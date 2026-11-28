@@ -58,7 +58,7 @@ docker run --rm hyp-3alg selftest
 ```
 
 Under strict steering every component must come from its pinned provider, or
-the group fails. Details: [USAGE.md](USAGE.md#validating-with-connectsh). If the
+the group fails. Details: [USAGE.md](USAGE.md#evidence-used-by-connectsh-and-selftest). If the
 wolfProvider module is missing at run time, the entrypoint sources ML-KEM-768
 from the default provider instead (still three algorithms, from two providers).
 

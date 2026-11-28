@@ -137,7 +137,7 @@ actually negotiated, and which provider served it:
 ```
 
 More in
-[USAGE.md](USAGE.md#interop-with-oqsproviders-own-hybrids).
+[USAGE.md](USAGE.md#reading-the-interop-result).
 
 **3. Switch stacks by hand.** Same curl, only `OPENSSL_CONF` changes:
 

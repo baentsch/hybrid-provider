@@ -114,7 +114,8 @@ selftest)
     "$NGINX" -p "$NGINX_PREFIX" -c "$NGINX_CONF" >/dev/null 2>"$SERVER_LOG" &
     NGINX_PID=$!
     hyp_wait_port 127.0.0.1 "$HYP_PORT" || { echo "FAIL: nginx did not come up" >&2; exit 1; }
-    "$(dirname "$0")/connect.sh"
+    shift
+    "$(dirname "$0")/connect.sh" "$@"
     RC=$?
     kill "$NGINX_PID" 2>/dev/null
     exit "$RC"
