@@ -12,6 +12,7 @@ NGINX=${NGINX_PREFIX}/sbin/nginx
 MODULES=${INSTALLDIR}/lib64/ossl-modules
 HYBRID_CNF=${INSTALLDIR}/ssl/openssl.cnf          # as shipped
 STOCK_CNF=${INSTALLDIR}/ssl/openssl-stock.cnf     # baseline without the plugin
+CEDE_CNF=${INSTALLDIR}/ssl/openssl-cede.cnf       # oqsprovider kept, hybrids ceded
 CA=${INSTALLDIR}/demo/CA.crt
 NGINX_TEMPLATE=${NGINX_PREFIX}/conf/nginx-demo.conf
 KEM_LOG=${NGINX_PREFIX}/logs/kem-access.log       # written by nginx.conf's access_log
@@ -46,6 +47,12 @@ OQS_KEM_LOG=${NGINX_PREFIX}/logs/kem-access-oqs.log
 #                  half comes from wolfProvider instead of OpenSSL's default
 #                  provider; groups whose 2nd component is not ML-KEM fall back
 #                  to the other component providers. Same groups as max.
+#   cede           keep oqsprovider loaded for its non-hybrid algorithms and
+#                  add hybrid-provider for the hybrids: the active config is
+#                  openssl-cede.cnf, which loads a patched oqsprovider
+#                  (oqsprovider-cede.so, image built with OQSPROVIDER_CEDE=1)
+#                  with "cede-hybrids = yes", so it withdraws its own hybrids.
+#                  Preview of oqs-provider PR 855 plus a config-file switch.
 #   strict         the three-provider proof (THREE-PROVIDERS.md; default for
 #                  `entrypoint.sh selftest`): adds the ML-KEM provider
 #                  (HYP_MLKEM_PROVIDER, default wolfProvider) to
@@ -66,6 +73,13 @@ hyp_prepare_cnf() {
     cp "$HYBRID_CNF" "$ACTIVE_CNF.tmp"
     case "${HYP_STEERING}" in
     max) ;;
+    cede)
+        if [ ! -e "${MODULES}/oqsprovider-cede.so" ]; then
+            echo "FAIL: HYP_STEERING=cede needs ${MODULES}/oqsprovider-cede.so; build the image with --build-arg OQSPROVIDER_CEDE=1" >&2
+            rm -f "$ACTIVE_CNF.tmp"; return 1
+        fi
+        cp "$CEDE_CNF" "$ACTIVE_CNF.tmp"
+        ;;
     wolfprov)
         if [ ! -e "${MODULES}/wolfprov.so" ]; then
             echo "FAIL: HYP_STEERING=wolfprov, but ${MODULES}/wolfprov.so is absent" >&2
@@ -94,7 +108,7 @@ alg2-propquery = provider=${prov}
 alg3-propquery = provider=oqsprovider
 EOF
         ;;
-    *)  echo "FAIL: HYP_STEERING must be 'max', 'wolfprov' or 'strict' (got '${HYP_STEERING}')" >&2
+    *)  echo "FAIL: HYP_STEERING must be 'max', 'wolfprov', 'strict' or 'cede' (got '${HYP_STEERING}')" >&2
         rm -f "$ACTIVE_CNF.tmp"
         return 1 ;;
     esac
@@ -108,11 +122,15 @@ hyp_component_steering() {
 }
 
 # Groups served by the hybrid provider: those offered under the active cnf
-# minus those OpenSSL offers without any cnf. Derived, never hardcoded.
+# minus those still offered when the hybrid provider is removed from it (for
+# max/wolfprov/strict that leaves the default provider; for cede, default +
+# oqsprovider's non-hybrid algorithms). Derived, never hardcoded.
 hyp_hybrid_groups() {
+    local base="${HYP_STATE}/openssl-without-hybrid.cnf"
+    sed -E '/^hybrid[[:space:]]*=/d' "$ACTIVE_CNF" >"$base"
     comm -23 \
         <(OPENSSL_CONF="$ACTIVE_CNF" "$OPENSSL" list -tls-groups 2>/dev/null | tr ':' '\n' | sort -u) \
-        <(OPENSSL_CONF=/dev/null "$OPENSSL" list -tls-groups 2>/dev/null | tr ':' '\n' | sort -u) \
+        <(OPENSSL_CONF="$base" "$OPENSSL" list -tls-groups 2>/dev/null | tr ':' '\n' | sort -u) \
         | grep -v '^$'
 }
 

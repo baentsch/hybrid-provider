@@ -1,0 +1,76 @@
+oqsprovider: cede hybrids via an openssl.cnf switch, not only an env var
+
+Applies on top of test/patches/oqsprovider-cede-hybrids.patch (the in-repo
+equivalent of oqs-provider PR 855, OQS_CEDE_HYBRIDS) against oqsprovider
+0.12.0. Adds "cede-hybrids = yes" (also 1/on/true) in oqsprovider's own
+openssl.cnf section as a second way to request the same withdrawal of all
+hybrid algorithms. The environment variable keeps working unchanged.
+
+Why: an environment variable has to be set for every process that uses the
+config (nginx, curl, systemd units, cron), and forgetting it fails in an
+order-dependent way. The config switch sits next to the config that loads
+both providers.
+
+Used by the curl/nginx demo when built with --build-arg OQSPROVIDER_CEDE=1.
+Not part of any oqsprovider release; offered as a proposal for PR 855.
+
+diff --git a/oqsprov/oqsprov.c b/oqsprov/oqsprov.c
+index b4c5cfc..35fa072 100644
+--- a/oqsprov/oqsprov.c
++++ b/oqsprov/oqsprov.c
+@@ -1330,6 +1330,35 @@ static int algname_strcmp(const char *const *a, const char *const *b) {
+     return strcmp(*a, *b);
+ }
+ 
++/*
++ * Whether to cede all hybrid algorithms to an external hybrid provider:
++ * requested either by the OQS_CEDE_HYBRIDS environment variable or by
++ * "cede-hybrids = yes" (also 1/on/true) in this provider's section of
++ * openssl.cnf, e.g.
++ *
++ *     [oqsprovider_sect]
++ *     module       = /path/to/oqsprovider.so
++ *     activate     = 1
++ *     cede-hybrids = yes
++ *
++ * The config switch sits next to the config that loads both providers, so
++ * it cannot be forgotten in one process the way an environment variable can.
++ */
++static int oqsprov_cede_hybrids_requested(const OSSL_CORE_HANDLE *handle) {
++    const char *val = NULL;
++    OSSL_PARAM request[] = {
++        {"cede-hybrids", OSSL_PARAM_UTF8_PTR, &val, sizeof(&val), 0},
++        {NULL, 0, NULL, 0, 0}};
++
++    if (getenv("OQS_CEDE_HYBRIDS") != NULL)
++        return 1;
++    if (c_get_params == NULL || !c_get_params(handle, request) || val == NULL)
++        return 0;
++    return strcmp(val, "1") == 0 || OPENSSL_strcasecmp(val, "yes") == 0 ||
++           OPENSSL_strcasecmp(val, "on") == 0 ||
++           OPENSSL_strcasecmp(val, "true") == 0;
++}
++
+ #if !defined(OQS_PROVIDER_STATIC) && !defined(_WIN32)
+ /*
+  * The provider entrypoint is the only symbol that must to be exported, all
+@@ -1514,7 +1543,9 @@ int OQS_PROVIDER_ENTRYPOINT_NAME(const OSSL_CORE_HANDLE *handle,
+     /*
+      * Optionally cede ALL hybrid algorithms to an external hybrid provider.
+      *
+-     * When OQS_CEDE_HYBRIDS is set in the environment, oqsprovider disables
++     * When requested (OQS_CEDE_HYBRIDS in the environment, or cede-hybrids in
++     * this provider's openssl.cnf section; see
++     * oqsprov_cede_hybrids_requested()), oqsprovider disables
+      * every hybrid KEM and hybrid signature so that a separately loaded
+      * provider (e.g. the OpenSSL hybrid-provider) serves the composite hybrid
+      * names instead. Only the composite hybrids are ceded; the standalone PQ
+@@ -1534,7 +1565,7 @@ int OQS_PROVIDER_ENTRYPOINT_NAME(const OSSL_CORE_HANDLE *handle,
+      * a classical prefix, and standalone ML-KEM registers lower-case
+      * ("mlkem512"), so neither test matches a non-hybrid.
+      */
+-    if (getenv("OQS_CEDE_HYBRIDS") != NULL) {
++    if (oqsprov_cede_hybrids_requested(handle)) {
+         static const char *const hybrid_prefixes[] = {
+             "p256_", "p384_", "p521_",  "x25519_",
+             "x448_", "bp256_", "bp384_", "bp512_", "rsa3072_"};

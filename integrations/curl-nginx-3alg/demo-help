@@ -40,6 +40,18 @@ ${B}4. Second source for ML-KEM${N}: wolfProvider instead of OpenSSL's default p
      docker run -d --name hyp -e HYP_STEERING=wolfprov hyp-3alg
      docker run --rm -e HYP_STEERING=wolfprov hyp-3alg interop     (one-shot)
 
+EOF
+
+if [ -e "${MODULES}/oqsprovider-cede.so" ]; then cat <<EOF
+${B}5. Keep oqsprovider loaded${N} (its non-hybrid algorithms too; preview of oqs-provider
+   PR 855 with a cede-hybrids config switch):
+     diff -u /opt/pq/ssl/openssl-stock.cnf /opt/pq/ssl/openssl-cede.cnf
+     docker run --rm -e HYP_STEERING=cede <this image> interop     (one-shot)
+
+EOF
+fi
+
+cat <<EOF
 More:
      connect.sh [GROUP...]        hybrid server only: which provider served each component
      noconf.sh                    what works without openssl.cnf (needs a fresh container:

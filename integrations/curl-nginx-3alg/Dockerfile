@@ -187,6 +187,7 @@ RUN OPENSSL_CONF=/dev/null openssl req -x509 -newkey ec -pkeyopt ec_paramgen_cur
 ### a stock oqs-demos stack and this one lives in openssl.cnf) +++
 COPY integrations/curl-nginx-3alg/openssl.cnf        ${INSTALLDIR}/ssl/openssl.cnf
 COPY integrations/curl-nginx-3alg/openssl-stock.cnf  ${INSTALLDIR}/ssl/openssl-stock.cnf
+COPY integrations/curl-nginx-3alg/openssl-cede.cnf   ${INSTALLDIR}/ssl/openssl-cede.cnf
 COPY integrations/curl-nginx-3alg/nginx.conf         ${NGINX_PREFIX}/conf/nginx-demo.conf
 ### +++ ADDED: long-running server (entrypoint.sh) + client validator
 ### (connect.sh), sharing paths/config via hyp-env.sh +++
@@ -202,6 +203,34 @@ COPY integrations/curl-nginx-3alg/demo-help          ${INSTALLDIR}/bin/demo-help
 RUN chmod +x ${INSTALLDIR}/bin/entrypoint.sh ${INSTALLDIR}/bin/connect.sh ${INSTALLDIR}/bin/interop.sh ${INSTALLDIR}/bin/noconf.sh ${INSTALLDIR}/bin/demo-help
 
 # -----------------------------------------------------------------------------
+### +++ ADDED (opt-in, OFF by default): a second oqsprovider module built with
+### the hybrid-disablement patches, so oqsprovider can stay loaded next to
+### hybrid-provider (HYP_STEERING=cede, openssl-cede.cnf). Preview only:
+###   test/patches/oqsprovider-cede-hybrids.patch           in-repo equivalent of
+###                                                         oqs-provider PR 855
+###                                                         (OQS_CEDE_HYBRIDS)
+###   patches/oqsprovider-cede-hybrids-config.patch         proposed addition:
+###                                                         "cede-hybrids = yes"
+###                                                         in oqsprovider's cnf
+###                                                         section
+### Installed as oqsprovider-cede.so; the stock oqsprovider.so (and so the
+### interop baseline on port 4434) is untouched. Release builds only: the
+### patches target oqsprovider 0.12.0 and no longer apply to main.
+### Enable with:  docker build --build-arg OQSPROVIDER_CEDE=1 ...  +++
+ARG OQSPROVIDER_CEDE=0
+RUN if [ "${OQSPROVIDER_CEDE}" = "1" ]; then \
+        [ "${UPSTREAM}" = "release" ] || { echo "OQSPROVIDER_CEDE=1 needs UPSTREAM=release (the patches target oqsprovider 0.12.0)" >&2; exit 1; } ; \
+        git clone -q /opt/oqs-provider /opt/oqs-provider-cede && cd /opt/oqs-provider-cede && \
+        git apply /opt/hybrid-provider/test/patches/oqsprovider-cede-hybrids.patch && \
+        git apply /opt/hybrid-provider/integrations/curl-nginx-3alg/patches/oqsprovider-cede-hybrids-config.patch && \
+        cmake -DCMAKE_BUILD_TYPE=Release -DOPENSSL_ROOT_DIR="${INSTALLDIR}" \
+              -DCMAKE_PREFIX_PATH="${INSTALLDIR}" -S . -B build && \
+        cmake --build build && \
+        cp build/lib/oqsprovider.so "${MODULES}/oqsprovider-cede.so" && \
+        echo "oqsprovider-cede=$(git rev-parse --short HEAD) + cede-hybrids patches (env + config switch)" \
+            >>${INSTALLDIR}/demo/upstream.txt ; \
+    fi
+
 ### +++ ADDED: drop static libraries before the runtime stage copies the
 ### install tree; nothing links against them after this point:
 ###   liboqs.a              oqsprovider links it statically, so nothing loads

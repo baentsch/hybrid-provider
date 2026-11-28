@@ -183,6 +183,49 @@ this image, causes not yet determined:
   works for P-256/384/521, X25519 and X448, but makes the three brainpool
   hybrids fail.
 
+**5. Keeping oqsprovider loaded (preview of oqs-provider PR 855).** In the
+drop-in config, oqsprovider is only a component source, so applications lose
+its **non-hybrid** algorithms (e.g. `falcon512`, the `frodo640aes` TLS group).
+Loading both providers side by side doesn't work today: both serve the same
+hybrid names. oqs-provider PR 855 lets oqsprovider withdraw its hybrids
+(`OQS_CEDE_HYBRIDS`); this demo adds a proposed config-file switch for the same
+thing, `cede-hybrids = yes` in oqsprovider's section, which can't be forgotten
+per process the way an environment variable can. It's opt-in at build time:
+
+```sh
+docker build --build-arg OQSPROVIDER_CEDE=1 -f integrations/curl-nginx-3alg/Dockerfile -t hyp-3alg-cede .
+docker run --rm -e HYP_STEERING=cede hyp-3alg-cede interop
+```
+
+The image then also contains `oqsprovider-cede.so`, built from the release
+oqsprovider with `test/patches/oqsprovider-cede-hybrids.patch` (the in-repo
+equivalent of PR 855) and `patches/oqsprovider-cede-hybrids-config.patch` (the
+config switch). The stock `oqsprovider.so`, and so the interop baseline on port
+4434, stays untouched. The change against the stock config
+(`/opt/pq/ssl/openssl-cede.cnf`):
+
+```diff
+ [prov_sect]
+ default     = default_sect
++hybrid      = hyb_sect
+ oqsprovider = pq_sect
+ ...
+ [pq_sect]
+ module   = /opt/pq/lib64/ossl-modules/oqsprovider.so     # -cede.so in this image only
+ activate = 1
++cede-hybrids = yes
++
++[hyb_sect]
++module   = /opt/pq/lib64/ossl-modules/hybrid.so
++activate = 1
+```
+
+Applications keep every algorithm oqsprovider offers (nothing lost in any
+category), the hybrids are served by hybrid-provider, and the composites come
+on top. List `hybrid` before `oqsprovider`: then a missing switch makes hybrid
+handshakes fail loudly instead of oqsprovider silently keeping its hybrids.
+Release builds only: the patches target oqsprovider 0.12.0.
+
 Leave the shell and stop the containers with `docker rm -f hyp hyp2`.
 
 Without a shell: `docker run --rm hyp-3alg interop` runs
@@ -194,6 +237,7 @@ the same check one-shot and exits with its result.
 |------|---------|
 | `Dockerfile` | multi-stage build: one shared OpenSSL, liboqs, oqsprovider, wolfProvider, hybrid-provider, curl, nginx |
 | `openssl.cnf` / `openssl-stock.cnf` | the hybrid config and the stock baseline; their `diff` is the whole functional change |
+| `openssl-cede.cnf`, `patches/` | keeping oqsprovider loaded next to hybrid-provider (step 5; image built with `OQSPROVIDER_CEDE=1`) |
 | `nginx.conf` | nginx template; the entrypoint fills in the offered groups and port per server, and the response names the negotiated group |
 | `entrypoint.sh` | container entrypoint: `server` (default, both nginx servers), `selftest` and `interop` (one-shot), or any other command |
 | `interop.sh` | the four-pairing interop check against oqsprovider's own hybrids |
