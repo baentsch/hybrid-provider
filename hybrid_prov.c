@@ -1047,6 +1047,7 @@ int OSSL_provider_init(const OSSL_CORE_HANDLE *handle,
     OSSL_FUNC_BIO_write_ex_fn *bio_write_ex = NULL;
     OSSL_FUNC_BIO_read_ex_fn *bio_read_ex = NULL;
     int cede_to_default;
+    char *log_conf = NULL;      /* "log" config key; core-owned, valid here */
 
     if (!HYBRID_ARG(in) || !HYBRID_ARG(out) || !HYBRID_ARG(provctx))
         return 0;
@@ -1086,7 +1087,6 @@ int OSSL_provider_init(const OSSL_CORE_HANDLE *handle,
     ctx->libctx = (OSSL_LIB_CTX *)c_get_libctx(handle);
     ctx->bio_write_ex = bio_write_ex;
     ctx->bio_read_ex = bio_read_ex;
-    ctx->log_mask = hybrid_log_mask_from_env();
 
     /*
      * Read optional component property queries from the provider's config
@@ -1106,7 +1106,7 @@ int OSSL_provider_init(const OSSL_CORE_HANDLE *handle,
             HYBRID_CONF_ALGN_PROPQUERY;
         char *propq_vals[HYBRID_MAX_COMP] = { NULL };
         char *comp = NULL, *comp_path = NULL, *cede = NULL;
-        OSSL_PARAM core_params[HYBRID_MAX_COMP + 4];
+        OSSL_PARAM core_params[HYBRID_MAX_COMP + 5];
         unsigned ci;
         int np = 0;
 
@@ -1119,6 +1119,8 @@ int OSSL_provider_init(const OSSL_CORE_HANDLE *handle,
             HYBRID_CONF_COMPONENT_PATH, &comp_path, 0);
         core_params[np++] = OSSL_PARAM_construct_utf8_ptr(
             HYBRID_CONF_CEDE_TO_DEFAULT, &cede, 0);
+        core_params[np++] = OSSL_PARAM_construct_utf8_ptr(
+            HYBRID_CONF_LOG, &log_conf, 0);
         core_params[np] = OSSL_PARAM_construct_end();
 
         if (c_get_params(handle, core_params)) {
@@ -1133,6 +1135,9 @@ int OSSL_provider_init(const OSSL_CORE_HANDLE *handle,
                 goto err;
         }
     }
+
+    /* HYBRID_LOG overrides the "log" config key when set. */
+    ctx->log_mask = hybrid_log_mask(log_conf);
 
     /* Environment variable overrides the config key when set. Then apply
      * withdrawals: the seed-less composites (always, below 3.5) and — when

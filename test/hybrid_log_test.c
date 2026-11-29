@@ -20,7 +20,8 @@
  * component, and no such line when another provider serves the algorithm.
  * HYBRID_LOG is read when the provider is loaded into a library context, so
  * every change of it here comes with a fresh context (set_log), and one change
- * without one must have no effect.
+ * without one must have no effect. The "log" config key does the same from a
+ * cnf, and HYBRID_LOG, when set, overrides it.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -33,6 +34,7 @@
 #include <openssl/err.h>
 #include <openssl/evp.h>
 #include "../hybrid_prov.h"
+#include "tmp_util.h"     /* hybrid_test_tmpfile */
 
 #define CAP_FILE "hybrid_log_test.captured"
 #define DROP_MARKER "not advertising TLS group"
@@ -235,11 +237,18 @@ static void close_ctx(OSSL_LIB_CTX *ctx, OSSL_PROVIDER *dflt,
 
 /* Set HYBRID_LOG to `v` (NULL: unset), then replace *ctx by a fresh default +
  * hybrid context: the provider reads HYBRID_LOG when it is first loaded into a
- * library context (a reload into the same one does not re-run its init).
- * Returns 0 on failure, *ctx then NULL. */
-static int set_log(const char *mods, const char *v, OSSL_LIB_CTX **ctx,
-                   OSSL_PROVIDER **dflt, OSSL_PROVIDER **hyb)
+ * library context (a reload into the same one does not re-run its init). With
+ * `conf` non-NULL the providers come from a temporary cnf whose hybrid section
+ * sets the "log" key to it (*dflt and *hyb then stay NULL: the context owns
+ * them). Returns 0 on failure, *ctx then NULL or unusable. */
+static int set_log(const char *mods, const char *v, const char *conf,
+                   OSSL_LIB_CTX **ctx, OSSL_PROVIDER **dflt,
+                   OSSL_PROVIDER **hyb)
 {
+    char cnf[HYBRID_TEST_PATH_MAX];
+    FILE *f;
+    int ok;
+
     close_ctx(*ctx, *dflt, *hyb);
     *dflt = *hyb = NULL;
     if (v != NULL)
@@ -250,8 +259,20 @@ static int set_log(const char *mods, const char *v, OSSL_LIB_CTX **ctx,
         return 0;
     if (mods != NULL)
         OSSL_PROVIDER_set_default_search_path(*ctx, mods);
-    return (*dflt = OSSL_PROVIDER_load(*ctx, "default")) != NULL
-           && (*hyb = OSSL_PROVIDER_load(*ctx, "hybrid")) != NULL;
+    if (conf == NULL)
+        return (*dflt = OSSL_PROVIDER_load(*ctx, "default")) != NULL
+               && (*hyb = OSSL_PROVIDER_load(*ctx, "hybrid")) != NULL;
+    /* No "module" line: the provider is found on the search path set above,
+     * under its name, with the platform's own module suffix. */
+    if ((f = hybrid_test_tmpfile(cnf, sizeof(cnf), "hybrid_log_test")) == NULL)
+        return 0;
+    fprintf(f, "openssl_conf = c\n[c]\nproviders = p\n"
+               "[p]\ndefault = d\nhybrid = h\n[d]\nactivate = 1\n"
+               "[h]\nactivate = 1\n%s = %s\n", HYBRID_CONF_LOG, conf);
+    ok = fclose(f) == 0 && OSSL_LIB_CTX_load_config(*ctx, cnf)
+         && OSSL_PROVIDER_available(*ctx, "hybrid");
+    remove(cnf);
+    return ok;
 }
 
 /* The per-operation ("ops") category, in a default + hybrid context. */
@@ -274,7 +295,7 @@ static void ops_tests(const char *mods, int *tests, int *passed, int *failed)
      *           by the other (OpenSSL exports the key to whichever KEM it
      *           fetches), so only a hybrid-only name has all three lines.
      *   native  served natively by the default provider, for the negative. */
-    if (!set_log(mods, NULL, &ctx, &dflt, &hyb))
+    if (!set_log(mods, NULL, NULL, &ctx, &dflt, &hyb))
         goto end;
     for (i = 0; i < HYBRID_KEM_ALG_COUNT; i++) {
         const char *n = hybrid_kem_table[i].hybrid_name;
@@ -303,7 +324,7 @@ static void ops_tests(const char *mods, int *tests, int *passed, int *failed)
             names[c] = ki->component[c].name;
             groups[c] = ki->component[c].group;
         }
-        if (!set_log(mods, "ops", &ctx, &dflt, &hyb))
+        if (!set_log(mods, "ops", NULL, &ctx, &dflt, &hyb))
             goto end;
         capture(kem_hybrid, ctx, kem, buf, sizeof(buf));
         for (i = 0; i < sizeof(kops) / sizeof(kops[0]); i++) {
@@ -328,13 +349,13 @@ static void ops_tests(const char *mods, int *tests, int *passed, int *failed)
             report(tests, passed, failed, what, strstr(buf, "hybrid: ") == NULL);
         }
 
-        if (!set_log(mods, "caps", &ctx, &dflt, &hyb))
+        if (!set_log(mods, "caps", NULL, &ctx, &dflt, &hyb))
             goto end;
         capture(kem_hybrid, ctx, kem, buf, sizeof(buf));
         report(tests, passed, failed, "HYBRID_LOG=caps: no operation lines",
                strstr(buf, "hybrid: keygen") == NULL);
 
-        if (!set_log(mods, "0", &ctx, &dflt, &hyb))
+        if (!set_log(mods, "0", NULL, &ctx, &dflt, &hyb))
             goto end;
         capture(kem_hybrid, ctx, kem, buf, sizeof(buf));
         report(tests, passed, failed, "HYBRID_LOG=0: silent", buf[0] == '\0');
@@ -345,6 +366,21 @@ static void ops_tests(const char *mods, int *tests, int *passed, int *failed)
         report(tests, passed, failed,
                "HYBRID_LOG changed without a new load: still silent",
                buf[0] == '\0');
+
+        /* The "log" config key, for an environment the operator does not
+         * control; HYBRID_LOG, when set, still wins. */
+        expect_line(want, sizeof(want), "keygen", kem, names, groups,
+                    ki->n_comp, "default");
+        if (!set_log(mods, NULL, "ops", &ctx, &dflt, &hyb))
+            goto end;
+        capture(kem_hybrid, ctx, kem, buf, sizeof(buf));
+        report(tests, passed, failed, "log = ops (config key): ops lines",
+               strstr(buf, want) != NULL);
+        if (!set_log(mods, "0", "ops", &ctx, &dflt, &hyb))
+            goto end;
+        capture(kem_hybrid, ctx, kem, buf, sizeof(buf));
+        report(tests, passed, failed,
+               "HYBRID_LOG=0 overrides log = ops: silent", buf[0] == '\0');
     }
 
     if (sig == NULL) {
@@ -354,7 +390,7 @@ static void ops_tests(const char *mods, int *tests, int *passed, int *failed)
 
         names[0] = si->alg1_name;  groups[0] = si->alg1_group;
         names[1] = si->alg2_name;  groups[1] = si->alg2_group;
-        if (!set_log(mods, "ops", &ctx, &dflt, &hyb))
+        if (!set_log(mods, "ops", NULL, &ctx, &dflt, &hyb))
             goto end;
         capture(sig_hybrid, ctx, sig, buf, sizeof(buf));
         for (i = 0; i < sizeof(sops) / sizeof(sops[0]); i++) {

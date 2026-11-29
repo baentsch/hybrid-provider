@@ -79,6 +79,14 @@
  */
 #define HYBRID_CONF_CEDE_TO_DEFAULT     "cede-to-default"
 #define HYBRID_ENV_CEDE_TO_DEFAULT      "HYBRID_CEDE_TO_DEFAULT"
+/*
+ * Diagnostic log categories (HYBRID_LOG values, see hybrid_log below) from the
+ * provider's config section, for processes whose environment the operator does
+ * not control: servers that clear their workers' environment, and privileged
+ * processes, where hybrid_getenv ignores it. The HYBRID_LOG environment
+ * variable, when set, takes precedence over the config key.
+ */
+#define HYBRID_CONF_LOG                 "log"
 
 #define HYBRID_MAX_COMPONENT_PROVIDERS  8
 
@@ -1305,7 +1313,8 @@ int hybrid_get_capabilities(void *provctx, const char *capability,
 
 /*
  * Diagnostic log (hybrid_caps.c), to stderr, one line per event. Silent unless
- * the environment variable HYBRID_LOG selects a category:
+ * the environment variable HYBRID_LOG, or else the "log" config key
+ * (HYBRID_CONF_LOG), selects a category:
  *   unset, empty or "0"   off
  *   "caps"                advertisement decisions the operator cannot otherwise
  *                         see: a hybrid dropped because a component is not
@@ -1316,15 +1325,16 @@ int hybrid_get_capabilities(void *provctx, const char *capability,
  *                         ran the operation, so it also proves which provider
  *                         served the hybrid itself.
  *   anything else ("1")   all categories
- * Categories combine with commas ("caps,ops"). The variable is read once per
- * provider instance, when it is loaded into a library context
- * (hybrid_log_mask_from_env, from OSSL_provider_init, into
- * HYBRID_PROV_CTX.log_mask), not per operation.
+ * Categories combine with commas ("caps,ops"). Both are read once per provider
+ * instance, when it is loaded into a library context (hybrid_log_mask, from
+ * OSSL_provider_init, into HYBRID_PROV_CTX.log_mask), not per operation.
  */
 #define HYBRID_ENV_LOG   "HYBRID_LOG"
 #define HYBRID_LOG_CAPS  0x1u
 #define HYBRID_LOG_OPS   0x2u
-unsigned int hybrid_log_mask_from_env(void);
+/* The categories selected by HYBRID_LOG if set, else by `conf` (the config
+ * key's value; NULL if absent). */
+unsigned int hybrid_log_mask(const char *conf);
 
 /*
  * getenv() that returns NULL in a privileged process (setuid/setgid or file
