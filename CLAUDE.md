@@ -113,6 +113,7 @@ hybrid-provider/
     ├── hybrid_count_test.c        ← README "Algorithms served:" headline == table counts
     ├── hybrid_sizes_test.c        ← component-size tables vs live components (verify/generate)
     ├── hybrid_cede_test.c         ← cede-to-default: withdraw what the default provider serves
+    ├── hybrid_cede_providers_test.c ← cede-to-providers: withdraw what named other providers serve
     ├── hybrid_log_test.c          ← HYBRID_LOG diagnostics for dropped (inoperable) groups
     ├── hybrid_adverse_test.c      ← load/coexistence/init-ordering robustness
     ├── hybrid_methodology_test.c  ← unpinned (store) resolution + explicit activation paths

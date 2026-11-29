@@ -924,6 +924,35 @@ covers both states across the whole inventory. This is symmetric with the
 `OQS_CEDE_HYBRIDS` lever that makes oqsprovider cede *its* hybrids to this
 provider (see the drop-in work).
 
+**Cede-to-providers** (`cede-to-providers = <list>`) applies the same probe to
+providers *named* in the config, so a setup that adds this provider next to one
+carrying the same hybrids has exactly one implementation per name: the other
+provider's. It needs no change on the other side, and when the other provider
+drops a hybrid this provider takes it over at its next load. Each name is looked up as the instance already loaded
+in the application context (so its own configuration counts), then in the
+component context, else loaded into a private probe context at init, probed and
+unloaded; so the result does not depend on load order, except where the other
+provider's algorithm set depends on its cnf configuration: the probe instance
+has none, so such a provider must be listed first (USAGE.md; deciding at the
+first fetch instead is a follow-up). Deliberate choices:
+
+- **name and OID only**, no code-point match: outside the IANA-assigned span
+  code points are private-use, so a collision says nothing about the algorithm;
+- **opt-in, by name**: another provider is not part of every installation.
+  Ceding automatically to every provider loaded before this one was rejected:
+  which implementation serves a name would then depend on load order, i.e. be
+  accidental rather than configured, and it would silently do nothing when this
+  provider is listed first;
+- **init-time only**, like cede-to-default. Re-probing on later queries would
+  need `no_cache = 1` on `hybrid_query`, the per-fetch tax this provider avoids,
+  and fetching from other providers from inside our own query would re-enter
+  method construction;
+- **fail open**: an unloadable name cedes nothing;
+- **config key only**: a fresh probe instance has no configuration, so it
+  reports the provider's built-in algorithm set; an environment override would
+  also reach a probe instance of this provider and could recurse. This
+  provider's own module is recognised by its reported name and skipped.
+
 `test/hybrid_tls_test.c` exercises this end to end: an in-process TLS 1.3
 handshake between two `OSSL_LIB_CTX`s connected by memory BIOs — one peer
 sourcing the group from the hybrid provider, the other from the default
