@@ -91,7 +91,8 @@ failure returns rather than hanging), concurrency / `fork()` / teardown stress
 (`hybrid_threads_test`, below), the full cross-version matrix vs
 [oqsprovider](https://github.com/open-quantum-safe/oqs-provider)
 (`hybrid_matrix_test`), hybrid digest-sign under a caller digest crossed with
-oqsprovider, one-shot and streamed (`hybrid_oqs_digest_test`), the coverage
+oqsprovider, one-shot, streamed and through CMS SignedData
+(`hybrid_oqs_digest_test`), the coverage
 guard asserting every hybrid
 [oqsprovider](https://github.com/open-quantum-safe/oqs-provider) advertises is
 also served here (`hybrid_coverage_test`), the X-Wing KAT interop check that

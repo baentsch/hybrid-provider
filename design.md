@@ -718,7 +718,8 @@ one, at init or as the `digest` ctx-param (`hybrid_sig_set_md`). The hybrid then
 hashes the message with it and runs the unchanged one-shot over the hash, so the
 PQ component signs H(message) and a digest-taking component hashes that again
 with its level digest. oqsprovider's hybrids do the same, which
-`hybrid_oqs_digest_test` checks in both directions. OpenSSL's CMS before 3.5
+`hybrid_oqs_digest_test` checks in both directions, directly and through CMS
+SignedData. OpenSSL's CMS before 3.5
 relies on it: it always names its SignerInfo digest and drives digest-sign
 through update/final. From 3.5, CMS passes no digest for keys whose mandatory
 digest is UNDEF.

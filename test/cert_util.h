@@ -11,6 +11,7 @@
 #define HYBRID_TEST_CERT_UTIL_H
 
 #include <openssl/x509.h>
+#include <openssl/objects.h>
 
 /*
  * Set a (self-signed) certificate's subject AND issuer distinguished name to a
@@ -37,6 +38,20 @@ static inline int hybrid_test_cert_set_cn(X509 *cert, const char *cn)
 
     X509_NAME_free(name);
     return ok;
+}
+
+/*
+ * Whether a (digest, key) -> signature OID triple is registered for `pkey`
+ * under digest `md_nid`. OpenSSL's CMS before 3.5 names a SignerInfo's
+ * signatureAlgorithm only from such a triple, so without one the key cannot
+ * be a CMS signer there.
+ */
+static inline int hybrid_test_sigid_registered(const EVP_PKEY *pkey, int md_nid)
+{
+    int snid;
+
+    return OBJ_find_sigid_by_algs(&snid, md_nid,
+                                  OBJ_txt2nid(EVP_PKEY_get0_type_name(pkey)));
 }
 
 #endif /* HYBRID_TEST_CERT_UTIL_H */

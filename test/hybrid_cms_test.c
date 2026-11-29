@@ -50,7 +50,6 @@
 #include <openssl/provider.h>
 #include <openssl/x509.h>
 #include <openssl/cms.h>
-#include <openssl/objects.h>
 #include <openssl/bio.h>
 #include <openssl/err.h>
 #include "hybrid_prov.h"
@@ -262,10 +261,7 @@ static void check(OSSL_LIB_CTX *libctx, const char *alg, int noattr,
          * registered (digest, key) -> signature OID triple. A row whose OID no
          * loaded provider registers (operation-only, or one oqsprovider does
          * not serve) cannot be a CMS signer there: skip exactly that case. */
-        int snid;
-
-        if (!OBJ_find_sigid_by_algs(&snid, NID_sha512,
-                                    OBJ_txt2nid(EVP_PKEY_get0_type_name(pkey)))) {
+        if (!hybrid_test_sigid_registered(pkey, NID_sha512)) {
             printf("SKIP (no registered sha512 signature OID for this CMS)\n");
             skipped++; tests--; ERR_clear_error();
             goto done;

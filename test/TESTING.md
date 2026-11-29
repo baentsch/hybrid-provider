@@ -175,7 +175,7 @@ TLS-share `ENCODED_PUBLIC_KEY` exchange path for the OQS-legacy ML-KEM hybrids;
 — Allocation-failure injection: each provider-site allocation (keygen, operation round-trip, key file, provider load) is failed in turn; the run must fail closed (no corrupted signature verifies, no signature verifies under another context string, no wrong secret) with no provider block leaked. Signature rows that bind context strings also sign under one through a copied operation context.
 #### 44. hybrid_oqs_digest_test
 
-— Hybrid digest-sign under a caller digest vs oqsprovider, each provider in its own library context. For every hybrid oqsprovider serves, both directions: one-shot digest-sign naming SHA-256/-384/-512 and SHA3-256 crosses under the same digest and fails under another; streamed (update/final, as CMS before 3.5 signs) SHA-512 crosses; no digest crosses. Fails if hybrid signatures are served but none crossed.
+— Hybrid digest-sign under a caller digest vs oqsprovider, each provider in its own library context. For every hybrid oqsprovider serves, both directions: one-shot digest-sign naming SHA-256/-384/-512 and SHA3-256 crosses under the same digest and fails under another; streamed (update/final, as CMS before 3.5 signs) SHA-512 crosses; no digest crosses; a CMS SignedData (signed attributes, SHA-512, detached content, self-signed signer certificate) made by either provider verifies with the other and fails over different content, with the hybrid side's keys pinned to this provider. Fails if hybrid signatures are served but none crossed, or none crossed through CMS.
 
 ### Benchmarks (guard-only smoke under `ctest`)
 

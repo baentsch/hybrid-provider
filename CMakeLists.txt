@@ -615,8 +615,8 @@ set_tests_properties(hybrid_matrix_test PROPERTIES
 
 # Hybrid digest-sign under a caller digest (signs H(message)) vs oqsprovider:
 # one-shot over several digests and streamed (update/final, as CMS before 3.5
-# signs), both directions. Each provider in its own libctx. Skipped wholesale
-# without oqsprovider.
+# signs), and CMS SignedData, both directions. Each provider in its own libctx.
+# Skipped wholesale without oqsprovider.
 add_executable(hybrid_oqs_digest_test test/hybrid_oqs_digest_test.c)
 target_include_directories(hybrid_oqs_digest_test PRIVATE ${OPENSSL_INCLUDE_DIR} ${CMAKE_SOURCE_DIR})
 target_link_libraries(hybrid_oqs_digest_test PRIVATE OpenSSL::Crypto)
