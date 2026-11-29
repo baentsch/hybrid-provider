@@ -616,20 +616,14 @@ set_tests_properties(hybrid_matrix_test PROPERTIES
 # Hybrid digest-sign under a caller digest (signs H(message)) vs oqsprovider:
 # one-shot over several digests and streamed (update/final, as CMS before 3.5
 # signs), and CMS SignedData, both directions, under the shortest and longest
-# provided digest a hybrid takes. Each provider in its own libctx. Skipped
-# without oqsprovider.
-# Exit code a test returns when its interop peer is missing: ctest then
-# reports it as skipped, not passed. One value for the C side and ctest.
-set(HYBRID_TEST_SKIP_RC 77)
+# provided digest a hybrid takes. Each provider in its own libctx. Fails without
+# oqsprovider.
 add_executable(hybrid_oqs_digest_test test/hybrid_oqs_digest_test.c)
 target_include_directories(hybrid_oqs_digest_test PRIVATE ${OPENSSL_INCLUDE_DIR} ${CMAKE_SOURCE_DIR})
 target_link_libraries(hybrid_oqs_digest_test PRIVATE OpenSSL::Crypto)
-target_compile_definitions(hybrid_oqs_digest_test PRIVATE
-    HYBRID_TEST_SKIP=${HYBRID_TEST_SKIP_RC})
 add_test(NAME hybrid_oqs_digest_test COMMAND hybrid_oqs_digest_test)
 set_tests_properties(hybrid_oqs_digest_test PROPERTIES
     ENVIRONMENT "OPENSSL_MODULES=${CMAKE_BINARY_DIR}"
-    SKIP_RETURN_CODE ${HYBRID_TEST_SKIP_RC}
 )
 
 # Coverage guard: every hybrid oqsprovider advertises must be in our tables

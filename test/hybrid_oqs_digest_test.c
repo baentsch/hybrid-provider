@@ -31,7 +31,8 @@
  * And once without a digest:
  *   M  the message itself.
  *
- * Skipped (HYBRID_TEST_SKIP) when oqsprovider is unavailable.
+ * Fails when oqsprovider is unavailable: an interop test that cannot reach its
+ * peer has tested nothing.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -47,10 +48,6 @@
 #include "cert_util.h"   /* hybrid_test_cert_set_cn, hybrid_test_sigid_registered */
 #include "prov_util.h"   /* hybrid_test_load, hybrid_test_libctx_free */
 #include "key_util.h"    /* hybrid_test_digests, hybrid_test_digest_extremes */
-
-#ifndef HYBRID_TEST_SKIP
-# error "HYBRID_TEST_SKIP (ctest SKIP_RETURN_CODE) must come from CMakeLists.txt"
-#endif
 
 static int tests, passed, failed, skipped;
 /* (row, digest) pairs crossed or skipped through CMS. */
@@ -476,8 +473,10 @@ int main(void)
     size_t i, lo = 0, hi = 0, pick[2], npick;
 
     if ((octx = new_side_ctx(mods, 0)) == NULL) {
-        printf("oqsprovider unavailable -- SKIPPING caller-digest interop\n");
-        return HYBRID_TEST_SKIP;
+        fprintf(stderr, "FAIL: oqsprovider unavailable: the interop peer is "
+                "missing\n");
+        ERR_print_errors_fp(stderr);
+        return 1;
     }
     if ((hctx = new_side_ctx(mods, 1)) == NULL) {
         fprintf(stderr, "failed to load the hybrid provider\n");
