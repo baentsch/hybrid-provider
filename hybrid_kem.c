@@ -17,11 +17,17 @@
 typedef struct {
     HYBRID_KEY *key;
     int op;
+    unsigned int log_mask;      /* the provider instance's HYBRID_LOG */
 } HYBRID_KEM_CTX;
 
 static void *hybrid_kem_newctx(void *provctx)
 {
-    return OPENSSL_zalloc(sizeof(HYBRID_KEM_CTX));
+    HYBRID_PROV_CTX *pc = provctx;
+    HYBRID_KEM_CTX *ctx = OPENSSL_zalloc(sizeof(HYBRID_KEM_CTX));
+
+    if (ctx != NULL && pc != NULL)
+        ctx->log_mask = pc->log_mask;
+    return ctx;
 }
 
 static void hybrid_kem_freectx(void *vctx)
@@ -414,7 +420,7 @@ static int hybrid_kem_encapsulate(void *vctx,
         OPENSSL_cleanse(sscomp, sizeof(sscomp));
     }
 
-    hybrid_log_op(key, "encapsulate", prov);
+    hybrid_log_op(ctx->log_mask, key, "encapsulate", prov);
     return 1;
 
 err:
@@ -527,7 +533,7 @@ static int hybrid_kem_decapsulate(void *vctx,
         OPENSSL_cleanse(sscomp, sizeof(sscomp));
     }
 
-    hybrid_log_op(key, "decapsulate", prov);
+    hybrid_log_op(ctx->log_mask, key, "decapsulate", prov);
     return 1;
 
 err:

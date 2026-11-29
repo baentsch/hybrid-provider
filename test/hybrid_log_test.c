@@ -225,7 +225,8 @@ static int report(int *tests, int *passed, int *failed, const char *what, int ok
 }
 
 /* Free ctx and its providers (each may be NULL). */
-static void close_ctx(OSSL_LIB_CTX *ctx, OSSL_PROVIDER *dflt, OSSL_PROVIDER *hyb)
+static void close_ctx(OSSL_LIB_CTX *ctx, OSSL_PROVIDER *dflt,
+                      OSSL_PROVIDER *hyb)
 {
     OSSL_PROVIDER_unload(hyb);
     OSSL_PROVIDER_unload(dflt);

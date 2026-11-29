@@ -1050,7 +1050,6 @@ int OSSL_provider_init(const OSSL_CORE_HANDLE *handle,
 
     if (!HYBRID_ARG(in) || !HYBRID_ARG(out) || !HYBRID_ARG(provctx))
         return 0;
-    hybrid_log_init();
     for (; in->function_id != 0; in++) {
         switch (in->function_id) {
         case OSSL_FUNC_CORE_GET_LIBCTX:
@@ -1087,6 +1086,7 @@ int OSSL_provider_init(const OSSL_CORE_HANDLE *handle,
     ctx->libctx = (OSSL_LIB_CTX *)c_get_libctx(handle);
     ctx->bio_write_ex = bio_write_ex;
     ctx->bio_read_ex = bio_read_ex;
+    ctx->log_mask = hybrid_log_mask_from_env();
 
     /*
      * Read optional component property queries from the provider's config

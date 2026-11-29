@@ -123,6 +123,9 @@ typedef struct {
     int filter_enabled;
     OSSL_ALGORITHM *keymgmts_rt, *kems_rt, *signatures_rt,
         *encoders_rt, *decoders_rt;
+    /* HYBRID_LOG categories (HYBRID_LOG_*), read from the environment at init
+     * and immutable thereafter; operation contexts copy it at creation. */
+    unsigned int log_mask;
 } HYBRID_PROV_CTX;
 
 /*
@@ -1313,15 +1316,15 @@ int hybrid_get_capabilities(void *provctx, const char *capability,
  *                         ran the operation, so it also proves which provider
  *                         served the hybrid itself.
  *   anything else ("1")   all categories
- * Categories combine with commas ("caps,ops"). The variable is read when the
- * provider is loaded into a library context (hybrid_log_init, from
- * OSSL_provider_init), not per operation.
+ * Categories combine with commas ("caps,ops"). The variable is read once per
+ * provider instance, when it is loaded into a library context
+ * (hybrid_log_mask_from_env, from OSSL_provider_init, into
+ * HYBRID_PROV_CTX.log_mask), not per operation.
  */
 #define HYBRID_ENV_LOG   "HYBRID_LOG"
 #define HYBRID_LOG_CAPS  0x1u
 #define HYBRID_LOG_OPS   0x2u
-void hybrid_log_init(void);
-int hybrid_log_enabled(unsigned int category);
+unsigned int hybrid_log_mask_from_env(void);
 
 /*
  * getenv() that returns NULL in a privileged process (setuid/setgid or file
@@ -1330,15 +1333,17 @@ int hybrid_log_enabled(unsigned int category);
  * algorithm choice. Use it for every variable the provider reads.
  */
 const char *hybrid_getenv(const char *name);
-void hybrid_log(const char *fmt, ...);      /* category HYBRID_LOG_CAPS */
+/* Category HYBRID_LOG_CAPS line, if `pc`'s mask selects it (pc may be NULL). */
+void hybrid_log(const HYBRID_PROV_CTX *pc, const char *fmt, ...);
 
 /*
- * HYBRID_LOG_OPS line for one operation on `key`:
+ * HYBRID_LOG_OPS line for one operation on `key`, if `log_mask` (the operation
+ * context's copy of HYBRID_PROV_CTX.log_mask) selects it:
  *   hybrid: <op> <hybrid>: <comp>[:<group>]@<provider> ...
  * prov[i] is the provider that served component i (NULL prints "?").
  */
-void hybrid_log_op(const HYBRID_KEY *key, const char *op,
-                   const OSSL_PROVIDER *const prov[]);
+void hybrid_log_op(unsigned int log_mask, const HYBRID_KEY *key,
+                   const char *op, const OSSL_PROVIDER *const prov[]);
 
 /*
  * Component extraction. A hybrid/composite key composes a

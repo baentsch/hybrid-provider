@@ -971,6 +971,7 @@ typedef struct {
     int selection;
     int is_kem;
     unsigned int algo_idx;
+    unsigned int log_mask;      /* the provider instance's HYBRID_LOG */
 } HYBRID_GEN_CTX;
 
 static void *hybrid_gen(void *vgctx, OSSL_CALLBACK *cb, void *cbarg)
@@ -1006,12 +1007,12 @@ static void *hybrid_gen(void *vgctx, OSSL_CALLBACK *cb, void *cbarg)
         }
     }
     key->state = HYBRID_HAVE_PRVKEY;
-    if (hybrid_log_enabled(HYBRID_LOG_OPS)) {
+    if ((gctx->log_mask & HYBRID_LOG_OPS) != 0) {
         const OSSL_PROVIDER *prov[HYBRID_MAX_COMP] = { NULL };
 
         for (i = 0; i < HYBRID_KEY_NCOMP(key); i++)
             prov[i] = EVP_PKEY_get0_provider(HYBRID_KEY_COMP(key, i));
-        hybrid_log_op(key, "keygen", prov);
+        hybrid_log_op(gctx->log_mask, key, "keygen", prov);
     }
     return key;
 }
@@ -1091,6 +1092,7 @@ static const OSSL_PARAM *hybrid_gen_settable_params(void *vgctx,
         gctx->algo_idx = variant;                                            \
         gctx->libctx = HYBRID_COMPONENT_LIBCTX(pctx);                       \
         memcpy(gctx->comp_propq, pctx->comp_propq, sizeof(gctx->comp_propq));\
+        gctx->log_mask = pctx->log_mask;                                     \
         gctx->selection = selection;                                         \
         if (!hybrid_gen_set_params(gctx, params)) {                          \
             hybrid_gen_cleanup(gctx);                                        \
