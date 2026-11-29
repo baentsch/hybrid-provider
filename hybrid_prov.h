@@ -603,10 +603,10 @@ enum { HYBRID_KEM_LIST(HYBRID_KEM_IDX_ROW, HYBRID_KEM_IDX_ROW)
  * HYBRID_SIZES, i.e. a component array; per component the fields are, in order:
  * { pub, prv, ss, ct, sig } — sig is 0 for every KEM component.
  *
- * (The composite family needs no such table: it always has its two component
- * EVP_PKEYs present when a size is needed and reads EVP_PKEY_get_size() off them
- * directly. The hybrids need constants because the decoder must know a component
- * size to split an incoming key blob *before* the component keys exist.)
+ * Constants are needed because the decoder must know a component size to split
+ * an incoming key blob *before* the component keys exist. The composite families
+ * keep theirs in composite_sig_sizes[] / composite_kem_sizes[], verified by the
+ * same test.
  */
 static const HYBRID_SIZES hybrid_kem_sizes[HYBRID_KEM_ALG_COUNT] = {
     { { {32,32,32,32,0}, {1184,2400,32,1088,0} } },         /* X25519MLKEM768 */

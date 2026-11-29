@@ -597,6 +597,10 @@ endif()
 add_executable(hybrid_sizes_test test/hybrid_sizes_test.c)
 target_include_directories(hybrid_sizes_test PRIVATE ${OPENSSL_INCLUDE_DIR} ${CMAKE_SOURCE_DIR})
 target_link_libraries(hybrid_sizes_test PRIVATE OpenSSL::Crypto)
+if(HYBRID_COMPOSITE)
+    # Also verifies the composite families' constant split lengths.
+    target_compile_definitions(hybrid_sizes_test PRIVATE HYBRID_COMPOSITE)
+endif()
 add_test(NAME hybrid_sizes_test COMMAND hybrid_sizes_test)
 set_tests_properties(hybrid_sizes_test PROPERTIES
     ENVIRONMENT "OPENSSL_MODULES=${CMAKE_BINARY_DIR}"

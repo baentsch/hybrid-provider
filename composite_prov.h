@@ -65,9 +65,17 @@
  * cms-composite-sigs-05 sec. 3.4 fixes the same 64 bytes for messageDigest. */
 #define COMPOSITE_XOF_PH_BYTES 64
 
-/* The PQ private split length is discovered at runtime from the component
- * algorithm (info->pq_priv_param on a fresh key) — no hardcoded seed size, so a
- * non-ML-DSA PQ component with a different seed / raw-private length works. */
+/*
+ * Constant PQ split lengths for one combo (bytes). Component sizes are fixed per
+ * algorithm, so like the hybrid family's hybrid_sig_sizes[] they are constants
+ * (composite_sig_sizes[] below), never learned at runtime from a throwaway
+ * keygen. The split needs them before any component key exists (decoder,
+ * import). Only the PQ half needs a length: the traditional half is the rest.
+ */
+typedef struct {
+    size_t pq_pub;   /* PQ public key (OSSL_PKEY_PARAM_PUB_KEY)              */
+    size_t pq_priv;  /* PQ private material named by the row's pq_priv_param */
+} COMPOSITE_SIG_SIZES;
 
 /* Default RSA modulus for the combiner self-test (composite_sig_test); the
  * provider itself uses the per-combo COMPOSITE_SIG_INFO.trad_rsa_bits instead. */
@@ -115,8 +123,8 @@ typedef struct {
                              /* the reason composite needs OpenSSL 3.5's ML-DSA    */
                              /* seed API); experimental rows use the raw private   */
                              /* key (OSSL_PKEY_PARAM_PRIV_KEY). The code never     */
-                             /* assumes ML-DSA: it reads this param and discovers  */
-                             /* the length from the algorithm, no hardcoded size.  */
+                             /* assumes ML-DSA: it reads this param; its length is */
+                             /* sizes->pq_priv (a verified constant).              */
                              /* Touches ONLY the PKCS#8 private key + interop: the */
                              /* SPKI/cert and signature are identical either way,  */
                              /* so cert size is unaffected. ML-DSA could use raw   */
@@ -128,6 +136,7 @@ typedef struct {
                              /* single source consumed by composite_caps.c —     */
                              /* mirrors HYBRID_SIG_INFO.tls_codepoint            */
     int         security_bits;/* strength lookup (ML-DSA 44/65/87 -> 128/192/256)*/
+    const COMPOSITE_SIG_SIZES *sizes;/* -> this combo's composite_sig_sizes[] row */
 } COMPOSITE_SIG_INFO;
 
 /*
@@ -318,19 +327,61 @@ typedef struct composite_key_st {
       OSSL_PKEY_PARAM_PRIV_KEY,         \
       COMPOSITE_TIER_EXPERIMENTAL, 0, 256)
 
-/* Generate the info table from the master list. */
-#define COMPOSITE_SIG_ROW(cf, nm, pq, tr, grp, bits, oid, lbl, ph, tmd, pqpp,  \
-                          tier, cp, sb)                                        \
-    { nm, pq, tr, grp, bits, oid, lbl, ph, tmd, pqpp, tier, cp, sb },
-static const COMPOSITE_SIG_INFO composite_sig_table[] = {
-    COMPOSITE_SIG_LIST(COMPOSITE_SIG_ROW)
-};
-#undef COMPOSITE_SIG_ROW
-
 /* Per-algorithm table index, in list order (used to bind keymgmt thunks). */
 #define COMPOSITE_SIG_IDX_ROW(cf, ...) COMPOSITE_SIG_IDX_##cf,
 enum { COMPOSITE_SIG_LIST(COMPOSITE_SIG_IDX_ROW) COMPOSITE_SIG_ALG_COUNT_ENUM };
 #undef COMPOSITE_SIG_IDX_ROW
+
+/*
+ * Constant PQ split lengths, one row per combo, keyed by its list index.
+ * MACHINE-GENERATED: do not hand-edit. Regenerate with `hybrid_sizes_test emit`
+ * and paste. hybrid_sizes_test re-derives every row from live component keygens
+ * and fails on drift; it also fails on a missing (all-zero) row. Fields:
+ * { pq_pub, pq_priv }.
+ */
+static const COMPOSITE_SIG_SIZES composite_sig_sizes[COMPOSITE_SIG_ALG_COUNT_ENUM] = {
+    [COMPOSITE_SIG_IDX_mldsa44_rsa2048_pss] = { 1312, 32 },
+    [COMPOSITE_SIG_IDX_mldsa44_rsa2048_pkcs15] = { 1312, 32 },
+    [COMPOSITE_SIG_IDX_mldsa44_ed25519] = { 1312, 32 },
+    [COMPOSITE_SIG_IDX_mldsa44_ecdsa_p256] = { 1312, 32 },
+    [COMPOSITE_SIG_IDX_mldsa65_rsa3072_pss] = { 1952, 32 },
+    [COMPOSITE_SIG_IDX_mldsa65_rsa3072_pkcs15] = { 1952, 32 },
+    [COMPOSITE_SIG_IDX_mldsa65_rsa4096_pss] = { 1952, 32 },
+    [COMPOSITE_SIG_IDX_mldsa65_rsa4096_pkcs15] = { 1952, 32 },
+    [COMPOSITE_SIG_IDX_mldsa65_ecdsa_p256] = { 1952, 32 },
+    [COMPOSITE_SIG_IDX_mldsa65_ecdsa_p384] = { 1952, 32 },
+    [COMPOSITE_SIG_IDX_mldsa65_ecdsa_bp256] = { 1952, 32 },
+    [COMPOSITE_SIG_IDX_mldsa65_ed25519] = { 1952, 32 },
+    [COMPOSITE_SIG_IDX_mldsa87_ecdsa_p384] = { 2592, 32 },
+    [COMPOSITE_SIG_IDX_mldsa87_ecdsa_bp384] = { 2592, 32 },
+    [COMPOSITE_SIG_IDX_mldsa87_ed448] = { 2592, 32 },
+    [COMPOSITE_SIG_IDX_mldsa87_rsa3072_pss] = { 2592, 32 },
+    [COMPOSITE_SIG_IDX_mldsa87_rsa4096_pss] = { 2592, 32 },
+    [COMPOSITE_SIG_IDX_mldsa87_ecdsa_p521] = { 2592, 32 },
+    [COMPOSITE_SIG_IDX_exp_falconpadded512_ecdsa_p256] = { 897, 1281 },
+    [COMPOSITE_SIG_IDX_exp_falconpadded1024_ecdsa_p521] = { 1793, 2305 },
+    [COMPOSITE_SIG_IDX_exp_mayo2_ecdsa_p256] = { 4912, 24 },
+    [COMPOSITE_SIG_IDX_exp_mayo3_ecdsa_p384] = { 2986, 32 },
+    [COMPOSITE_SIG_IDX_exp_mayo5_ecdsa_p521] = { 5554, 40 },
+    [COMPOSITE_SIG_IDX_exp_cross128bal_ecdsa_p256] = { 77, 32 },
+    [COMPOSITE_SIG_IDX_exp_ovIspkc_ecdsa_p256] = { 66576, 348704 },
+    [COMPOSITE_SIG_IDX_exp_snova2454_ecdsa_p256] = { 1016, 48 },
+    [COMPOSITE_SIG_IDX_exp_snova2455_ecdsa_p384] = { 1579, 48 },
+    [COMPOSITE_SIG_IDX_exp_snova2965_ecdsa_p521] = { 2716, 48 },
+    [COMPOSITE_SIG_IDX_exp_mqom2cat1_ecdsa_p256] = { 60, 88 },
+    [COMPOSITE_SIG_IDX_exp_mqom2cat3_ecdsa_p384] = { 90, 132 },
+    [COMPOSITE_SIG_IDX_exp_mqom2cat5_ecdsa_p521] = { 122, 180 },
+};
+
+/* Generate the info table from the master list. */
+#define COMPOSITE_SIG_ROW(cf, nm, pq, tr, grp, bits, oid, lbl, ph, tmd, pqpp,  \
+                          tier, cp, sb)                                        \
+    { nm, pq, tr, grp, bits, oid, lbl, ph, tmd, pqpp, tier, cp, sb,            \
+      &composite_sig_sizes[COMPOSITE_SIG_IDX_##cf] },
+static const COMPOSITE_SIG_INFO composite_sig_table[] = {
+    COMPOSITE_SIG_LIST(COMPOSITE_SIG_ROW)
+};
+#undef COMPOSITE_SIG_ROW
 
 #define COMPOSITE_SIG_ALG_COUNT \
     (sizeof(composite_sig_table) / sizeof(composite_sig_table[0]))

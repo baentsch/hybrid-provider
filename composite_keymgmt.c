@@ -17,11 +17,6 @@
 #include <openssl/x509.h>
 #include <string.h>
 
-/* Fixed PQ private / public component byte lengths, discovered from the algorithm
- * (defined below; forward-declared for composite_key_load_prv's split). */
-static size_t discover_pq_pub_len(COMPOSITE_KEY *key);
-static size_t discover_pq_priv_len(COMPOSITE_KEY *key);
-
 /* --- lifecycle --- */
 
 static void *composite_key_new(void *provctx, const COMPOSITE_SIG_INFO *info)
@@ -339,13 +334,13 @@ int composite_key_load_prv(COMPOSITE_KEY *key,
     /*
      * Reconstruct the PQ component from the row's serialized private material.
      * Experimental tier: pqpriv is pqPriv||pqPub (COMPOSITE_PQ_CARRIES_PUB) — split
-     * off the raw private at its discovered length and hand the provider both via
+     * off the raw private at its table length and hand the provider both via
      * the shared hybrid_component_load_privpub, since the research sig cannot
      * re-derive the public from the private. Standardized tier: pqpriv is the seed
      * (pq_priv_param), from which the provider re-derives the public itself.
      */
     if (COMPOSITE_PQ_CARRIES_PUB(key->info)) {
-        size_t privlen = discover_pq_priv_len(key);
+        size_t privlen = key->info->sizes->pq_priv;
 
         pqok = privlen != 0 && privlen < pqlen
             && hybrid_component_load_privpub(key->libctx, key->alg2_propq,
@@ -396,39 +391,11 @@ static int composite_key_match(const void *va, const void *vb, int selection)
         && EVP_PKEY_eq(a->trad_key, b->trad_key) == 1;
 }
 
-/* Fixed PQ public / private split lengths (component sizes are fixed per OID). */
-static size_t discover_pq_pub_len(COMPOSITE_KEY *key)
-{
-    EVP_PKEY_CTX *c = EVP_PKEY_CTX_new_from_name(key->libctx, key->info->pq_alg,
-                                                 key->alg2_propq);
-    EVP_PKEY *t = NULL;
-    size_t n = 0;
-
-    if (c != NULL && EVP_PKEY_keygen_init(c) > 0 && EVP_PKEY_keygen(c, &t) > 0)
-        EVP_PKEY_get_octet_string_param(t, OSSL_PKEY_PARAM_PUB_KEY, NULL, 0, &n);
-    EVP_PKEY_free(t);
-    EVP_PKEY_CTX_free(c);
-    return n;
-}
-
-static size_t discover_pq_priv_len(COMPOSITE_KEY *key)
-{
-    EVP_PKEY_CTX *c = EVP_PKEY_CTX_new_from_name(key->libctx, key->info->pq_alg,
-                                                 key->alg2_propq);
-    EVP_PKEY *t = NULL;
-    size_t n = 0;
-
-    if (c != NULL && EVP_PKEY_keygen_init(c) > 0 && EVP_PKEY_keygen(c, &t) > 0)
-        EVP_PKEY_get_octet_string_param(t, key->info->pq_priv_param, NULL, 0, &n);
-    EVP_PKEY_free(t);
-    EVP_PKEY_CTX_free(c);
-    return n;
-}
-
+/* The PQ split lengths are the row's constants (component sizes are fixed per OID). */
 static int import_pub_blob(COMPOSITE_KEY *key, const unsigned char *blob,
                            size_t len)
 {
-    size_t pqn = discover_pq_pub_len(key);
+    size_t pqn = key->info->sizes->pq_pub;
 
     return pqn != 0 && pqn < len
         && composite_key_load_pub(key, blob, pqn, blob + pqn, len - pqn);
@@ -437,12 +404,12 @@ static int import_pub_blob(COMPOSITE_KEY *key, const unsigned char *blob,
 static int import_prv_blob(COMPOSITE_KEY *key, const unsigned char *blob,
                            size_t len)
 {
-    size_t pqn = discover_pq_priv_len(key);
+    size_t pqn = key->info->sizes->pq_priv;
 
     /* Experimental tier appends the PQ raw public to the private (see
      * COMPOSITE_PQ_CARRIES_PUB); the pq segment then spans priv + pub. */
     if (pqn != 0 && COMPOSITE_PQ_CARRIES_PUB(key->info))
-        pqn += discover_pq_pub_len(key);
+        pqn += key->info->sizes->pq_pub;
     return pqn != 0 && pqn < len
         && composite_key_load_prv(key, blob, pqn, blob + pqn, len - pqn);
 }
