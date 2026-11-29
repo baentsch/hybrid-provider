@@ -15,7 +15,7 @@
  *
  * The two families deliberately keep separate ctx types and dispatch tables
  * (their serialization and combiner differ), but the buffer mechanics — the
- * realloc/overflow-guarded accumulator, the ownership/reset rules, and the
+ * bounded, geometrically grown accumulator, the ownership/reset rules, and the
  * signature ctx-param plumbing — are identical. This header is the single source
  * of truth for them: both ctxs embed a HYBRID_MSG_ACCUM and drive it through
  * these helpers. The families' own digest_sign/digest_verify plumbing stays put.
@@ -38,11 +38,25 @@
 #include <string.h>
 #include <stdint.h>
 
+/* Largest message the streaming path buffers. The one-shot components need the
+ * whole message, so it is held in memory; past this, update() fails. A larger
+ * message can still be signed one-shot, or by a hybrid under a caller digest
+ * (its digest-sign streams H(m)). Override at build time with
+ * -DHYBRID_MSG_ACCUM_MAX=<bytes>. */
+#ifndef HYBRID_MSG_ACCUM_MAX
+# define HYBRID_MSG_ACCUM_MAX ((size_t)256 * 1024 * 1024)
+#endif
+
 typedef struct hybrid_msg_accum_st {
     /* Message accumulated across streaming update() calls, signed/verified as a
-     * whole in final(). Owned here. */
+     * whole in final(). Owned here; msgcap bytes allocated, msglen used. */
     unsigned char *msg;
     size_t msglen;
+    size_t msgcap;
+    /* An update() failed: the buffer no longer holds the caller's message, so
+     * final() must refuse rather than sign or verify a prefix of it. Cleared
+     * only by reset (a new init). */
+    int failed;
     /* Signature to check for the streaming verify path, delivered via the
      * OSSL_SIGNATURE_PARAM_SIGNATURE ctx-param (verify_message_final() takes only
      * the ctx). Owned here. */
@@ -57,6 +71,8 @@ static inline void hybrid_msg_accum_init(HYBRID_MSG_ACCUM *a)
 {
     a->msg = NULL;
     a->msglen = 0;
+    a->msgcap = 0;
+    a->failed = 0;
     a->sigbuf = NULL;
     a->sigbuflen = 0;
 }
@@ -70,36 +86,79 @@ static inline void hybrid_msg_accum_reset(HYBRID_MSG_ACCUM *a)
     hybrid_msg_accum_init(a);
 }
 
-/* Append a message fragment. Returns 1 on success, 0 (with an error raised) on
- * failure. */
+/* Append a message fragment. The buffer doubles as it grows (amortized linear
+ * copying), up to HYBRID_MSG_ACCUM_MAX. On failure the accumulator is poisoned:
+ * hybrid_msg_accum_get then refuses until the next reset. Returns 1 on success,
+ * 0 (with an error raised) on failure. */
 static inline int hybrid_msg_accum_append(HYBRID_MSG_ACCUM *a,
                                           const unsigned char *data,
                                           size_t datalen)
 {
     unsigned char *grown;
+    size_t need, cap;
 
+    if (a == NULL) {
+        ERR_raise(ERR_LIB_PROV, ERR_R_PASSED_NULL_PARAMETER);
+        return 0;
+    }
+    if (a->failed) {
+        ERR_raise_data(ERR_LIB_PROV, PROV_R_INVALID_DATA,
+                       "an earlier message update failed");
+        return 0;
+    }
     if (datalen == 0)
         return 1;
-    if (a == NULL || data == NULL) {
+    if (data == NULL) {
         ERR_raise_data(ERR_LIB_PROV, ERR_R_PASSED_NULL_PARAMETER,
                        "message fragment of %zu bytes with a NULL buffer",
                        datalen);
-        return 0;
+        goto fail;
     }
-    /* Guard the running total against size_t wrap before it sizes the realloc:
-     * a wrapped (small) allocation would be overflowed by the memcpy below. */
-    if (datalen > SIZE_MAX - a->msglen) {
+    /* msglen <= HYBRID_MSG_ACCUM_MAX always holds, so neither side wraps. */
+    if (datalen > HYBRID_MSG_ACCUM_MAX - a->msglen) {
         ERR_raise_data(ERR_LIB_PROV, PROV_R_INVALID_DATA,
-                       "streamed message length overflow");
-        return 0;
+                       "streamed message exceeds %zu bytes",
+                       (size_t)HYBRID_MSG_ACCUM_MAX);
+        goto fail;
     }
-    if ((grown = OPENSSL_realloc(a->msg, a->msglen + datalen)) == NULL) {
-        ERR_raise(ERR_LIB_PROV, ERR_R_MALLOC_FAILURE);
-        return 0;
+    need = a->msglen + datalen;
+    if (need > a->msgcap) {
+        cap = a->msgcap > HYBRID_MSG_ACCUM_MAX / 2 ? HYBRID_MSG_ACCUM_MAX
+                                                   : a->msgcap * 2;
+        if (cap < need)
+            cap = need;
+        if ((grown = OPENSSL_realloc(a->msg, cap)) == NULL) {
+            ERR_raise(ERR_LIB_PROV, ERR_R_MALLOC_FAILURE);
+            goto fail;
+        }
+        a->msg = grown;
+        a->msgcap = cap;
     }
-    a->msg = grown;
     memcpy(a->msg + a->msglen, data, datalen);
-    a->msglen += datalen;
+    a->msglen = need;
+    return 1;
+fail:
+    OPENSSL_free(a->msg);
+    a->msg = NULL;
+    a->msglen = 0;
+    a->msgcap = 0;
+    a->failed = 1;
+    return 0;
+}
+
+/* The accumulated message for final(), in *msg and *msglen (msg is NULL for an
+ * empty message). Returns 0 (with an error raised) if an update failed. */
+static inline int hybrid_msg_accum_get(const HYBRID_MSG_ACCUM *a,
+                                       const unsigned char **msg,
+                                       size_t *msglen)
+{
+    if (a->failed) {
+        ERR_raise_data(ERR_LIB_PROV, PROV_R_INVALID_DATA,
+                       "an earlier message update failed");
+        return 0;
+    }
+    *msg = a->msg;
+    *msglen = a->msglen;
     return 1;
 }
 
@@ -111,6 +170,8 @@ static inline int hybrid_msg_accum_dup(HYBRID_MSG_ACCUM *dst,
 {
     dst->msg = NULL;
     dst->msglen = src->msglen;
+    dst->msgcap = src->msglen;
+    dst->failed = src->failed;
     dst->sigbuf = NULL;
     dst->sigbuflen = src->sigbuflen;
     if (src->msg != NULL

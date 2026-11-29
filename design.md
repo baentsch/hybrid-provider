@@ -769,11 +769,14 @@ common denominator. Buffer-then-one-shot was chosen because it:
   if a one-shot-only component such as pure EdDSA is ever composed), so
   buffering is the common denominator that always works.
 
-The one real cost is memory: the accumulator holds the whole message. The
-`update()` path guards the running length against `size_t` overflow but imposes
-no size cap, so this design assumes bounded content-signing inputs (as CMS
-content-signing is); large-message streaming would be the reason to revisit and
-drive the component contexts directly.
+The one real cost is memory: the accumulator holds the whole message. It grows
+by doubling (amortized linear copying) up to `HYBRID_MSG_ACCUM_MAX` (256 MiB,
+overridable at build time), past which `update()` fails. Any failed `update()`
+poisons the stream: `final()` then refuses until the next init, so a caller
+that ignores the error cannot sign or verify a prefix of its message. A larger
+message can still be signed one-shot, or by a hybrid under a caller digest (its
+digest-sign streams H(m)); large-message streaming would be the reason to
+revisit and drive the component contexts directly.
 
 ### Composite signatures: the prehash as mandatory digest
 
