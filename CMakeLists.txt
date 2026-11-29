@@ -615,8 +615,9 @@ set_tests_properties(hybrid_matrix_test PROPERTIES
 
 # Hybrid digest-sign under a caller digest (signs H(message)) vs oqsprovider:
 # one-shot over several digests and streamed (update/final, as CMS before 3.5
-# signs), and CMS SignedData, both directions, for every provided digest a
-# hybrid takes. Each provider in its own libctx. Skipped without oqsprovider.
+# signs), and CMS SignedData, both directions, under the shortest and longest
+# provided digest a hybrid takes. Each provider in its own libctx. Skipped
+# without oqsprovider.
 # Exit code a test returns when its interop peer is missing: ctest then
 # reports it as skipped, not passed. One value for the C side and ctest.
 set(HYBRID_TEST_SKIP_RC 77)

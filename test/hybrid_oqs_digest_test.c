@@ -14,18 +14,20 @@
  * Keys cross between contexts as SubjectPublicKeyInfo; the hybrid side's keys
  * must come from this provider (key_from).
  *
- * For every hybrid signature oqsprovider also serves, in both directions, and
- * for every digest the library provides that a hybrid takes (a NID and a fixed
- * output length, hybrid_test_digests):
+ * For every hybrid signature oqsprovider also serves, in both directions, under
+ * the shortest and the longest digest the library provides that a hybrid takes
+ * and CMS can name (a NID, a fixed output length and an OID,
+ * hybrid_test_digest_extremes). Both providers feed any such digest's output
+ * into the same code, so only its length can matter; the acceptance rule
+ * itself is checked for every provided digest by hybrid_op_neg_test.
  *   D  one-shot digest-sign: the other provider verifies under the same
  *      digest, and not under another provided digest nor without one;
  *   S  the same through update/final (as CMS before 3.5 signs);
  *   C  CMS SignedData (signed attributes, detached content, self-signed signer
  *      certificate): the other provider verifies it, and rejects it over
  *      different content. Before 3.5 CMS names the digest and streams
- *      digest-sign; from 3.5 it passes none. Only digests with an OID, which
- *      CMS needs for its digestAlgorithm. A digest is skipped for C only where
- *      that CMS cannot name the signature (hybrid_test_sigid_registered).
+ *      digest-sign; from 3.5 it passes none. A digest is skipped for C only
+ *      where that CMS cannot name the signature (hybrid_test_sigid_registered).
  * And once without a digest:
  *   M  the message itself.
  *
@@ -416,11 +418,12 @@ end:
     } while (0)
 
 static void check_cross(const char *alg, const SIDE *o, const SIDE *h,
-                        const HYBRID_TEST_DIGESTS *ds)
+                        const HYBRID_TEST_DIGESTS *ds, const size_t *pick,
+                        size_t npick)
 {
     LEG legs[2];
     char what[192];
-    size_t i, j;
+    size_t p, i, j;
     int ok = 1, nc = 0, ns = 0, c;
 
     tests++;
@@ -434,20 +437,17 @@ static void check_cross(const char *alg, const SIDE *o, const SIDE *h,
         snprintf(what, sizeof(what), "M: %s, no digest", legs[j].what);
         EXPECT(leg_digest(&legs[j], MODE_ONESHOT, NULL, NULL) == 1, what);
     }
-    for (i = 0; i < ds->n; i++) {
-        const char *md = ds->d[i].name, *alt = hybrid_test_other_fixed(ds, i);
+    for (p = 0; p < npick; p++) {
+        const char *md, *alt;
 
-        if (!ds->d[i].fixed)
-            continue;
+        i = pick[p];
+        md = ds->d[i].name;
+        alt = hybrid_test_other_fixed(ds, i);
         for (j = 0; j < 2; j++) {
             snprintf(what, sizeof(what), "D: %s, %s", legs[j].what, md);
             EXPECT(leg_digest(&legs[j], MODE_ONESHOT, md, alt) == 1, what);
             snprintf(what, sizeof(what), "S: %s, %s", legs[j].what, md);
             EXPECT(leg_digest(&legs[j], MODE_STREAM, md, alt) == 1, what);
-            /* CMS names its digest by OID (digestAlgorithm): one without an
-             * OID cannot be a CMS digest for any signature. */
-            if (!ds->d[i].has_oid)
-                continue;
             c = leg_cms(&legs[j], md);
             if (c == CMS_SKIP) {
                 ns++;
@@ -478,7 +478,7 @@ int main(void)
     HYBRID_TEST_DIGESTS ds;
     SIDE o, h;
     int crossed = 0;
-    size_t i, nfixed = 0, ncms = 0;
+    size_t i, lo = 0, hi = 0, pick[2], npick;
 
     if ((octx = new_side_ctx(mods, 0)) == NULL) {
         printf("oqsprovider unavailable -- SKIPPING caller-digest interop\n");
@@ -498,14 +498,21 @@ int main(void)
         hybrid_test_libctx_free(hctx);
         return 1;
     }
-    for (i = 0; i < ds.n; i++) {
-        nfixed += ds.d[i].fixed != 0;
-        ncms += ds.d[i].fixed && ds.d[i].has_oid;
+    if (!hybrid_test_digest_extremes(&ds, &lo, &hi)) {
+        fprintf(stderr, "no provided digest with a NID, a fixed size and "
+                "an OID\n");
+        hybrid_test_libctx_free(octx);
+        hybrid_test_libctx_free(hctx);
+        return 1;
     }
+    pick[0] = lo;
+    pick[1] = hi;
+    npick = lo == hi ? 1 : 2;
 
     printf("Hybrid digest-sign under a caller digest vs oqsprovider "
-           "(%zu hybrid signatures, %zu digests, %zu of them with an OID for "
-           "CMS)\n", (size_t)HYBRID_SIG_ALG_COUNT, nfixed, ncms);
+           "(%zu hybrid signatures; digests %s (%d bytes), %s (%d bytes))\n",
+           (size_t)HYBRID_SIG_ALG_COUNT, ds.d[lo].name, ds.d[lo].size,
+           ds.d[hi].name, ds.d[hi].size);
     printf("=================================================================="
            "\n");
     for (i = 0; i < HYBRID_SIG_ALG_COUNT; i++) {
@@ -513,7 +520,7 @@ int main(void)
         EVP_PKEY *probe = keygen(&o, alg);
 
         if (probe != NULL) {
-            check_cross(alg, &o, &h, &ds);
+            check_cross(alg, &o, &h, &ds, pick, npick);
             crossed = 1;
         } else {
             printf("  %-26s SKIP (oqsprovider does not serve it)\n", alg);

@@ -162,6 +162,7 @@ typedef struct {
     char name[HYBRID_TEST_DIGEST_NAME_MAX];
     int fixed;
     int has_oid;        /* encodable as an AlgorithmIdentifier (e.g. in CMS) */
+    int size;           /* output bytes (EVP_MD_get_size) */
 } HYBRID_TEST_DIGEST;
 
 typedef struct {
@@ -191,6 +192,7 @@ static void hybrid_test_digest_cb(EVP_MD *md, void *arg)
                          && (EVP_MD_get_flags(md) & EVP_MD_FLAG_XOF) == 0;
     ds->d[ds->n].has_oid = EVP_MD_get_type(md) != NID_undef
                            && OBJ_length(OBJ_nid2obj(EVP_MD_get_type(md))) > 0;
+    ds->d[ds->n].size = EVP_MD_get_size(md);
     ds->n++;
 }
 
@@ -223,6 +225,30 @@ static inline const char *hybrid_test_other_fixed(const HYBRID_TEST_DIGESTS *ds,
             return ds->d[j].name;
     }
     return NULL;
+}
+
+/*
+ * The shortest and longest fixed digest with an OID, by output size (ties: the
+ * first by name). Index into ds->d via *lo / *hi; 0 if there is none. Every
+ * such digest feeds the same code, which depends on the digest only through
+ * its output length, so these two bound what an interop test needs.
+ */
+static inline int hybrid_test_digest_extremes(const HYBRID_TEST_DIGESTS *ds,
+                                              size_t *lo, size_t *hi)
+{
+    size_t i;
+    int found = 0;
+
+    for (i = 0; i < ds->n; i++) {
+        if (!ds->d[i].fixed || !ds->d[i].has_oid)
+            continue;
+        if (!found || ds->d[i].size < ds->d[*lo].size)
+            *lo = i;
+        if (!found || ds->d[i].size > ds->d[*hi].size)
+            *hi = i;
+        found = 1;
+    }
+    return found;
 }
 
 #endif /* HYBRID_TEST_KEY_UTIL_H */
