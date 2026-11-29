@@ -87,7 +87,7 @@ int composite_get_capabilities(void *provctx, const char *capability,
 {
     size_t i;
 
-    if (capability == NULL
+    if (!HYBRID_ARG(capability) || !HYBRID_ARG(cb)
             || OPENSSL_strcasecmp(capability, "TLS-SIGALG") != 0)
         return 0;
 

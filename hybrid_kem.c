@@ -35,7 +35,10 @@ hybrid_kem_encapsulate_init(void *vctx, void *vkey, const OSSL_PARAM params[])
     HYBRID_KEM_CTX *ctx = vctx;
     HYBRID_KEY *key = vkey;
 
-    if (!hybrid_have_pubkey(key))
+    if (!HYBRID_ARG(ctx))
+        return 0;
+    ctx->key = NULL;            /* a failed init leaves nothing bound */
+    if (!HYBRID_ARG(key) || !hybrid_have_pubkey(key))
         return 0;
     ctx->key = key;
     ctx->op = EVP_PKEY_OP_ENCAPSULATE;
@@ -48,7 +51,10 @@ hybrid_kem_decapsulate_init(void *vctx, void *vkey, const OSSL_PARAM params[])
     HYBRID_KEM_CTX *ctx = vctx;
     HYBRID_KEY *key = vkey;
 
-    if (!hybrid_have_prvkey(key))
+    if (!HYBRID_ARG(ctx))
+        return 0;
+    ctx->key = NULL;            /* a failed init leaves nothing bound */
+    if (!HYBRID_ARG(key) || !hybrid_have_prvkey(key))
         return 0;
     ctx->key = key;
     ctx->op = EVP_PKEY_OP_DECAPSULATE;
@@ -306,9 +312,9 @@ static int hybrid_kem_encapsulate(void *vctx,
                                   unsigned char *shsec, size_t *slen)
 {
     HYBRID_KEM_CTX *ctx = vctx;
-    HYBRID_KEY *key = ctx->key;
-    int xwing = (key->combiner == HYBRID_COMBINER_XWING);
-    unsigned n = HYBRID_KEY_NCOMP(key), w, i;
+    HYBRID_KEY *key;
+    int xwing;
+    unsigned n, w, i;
     size_t total_clen = 0, total_slen = 0, comb_slen, coff, soff;
     /* Scratch for the component secrets when the X-Wing combiner derives the
      * output into shsec itself. 2*EVP_MAX_MD_SIZE comfortably holds both. */
@@ -320,8 +326,13 @@ static int hybrid_kem_encapsulate(void *vctx,
     size_t ctl[HYBRID_MAX_COMP], ssl[HYBRID_MAX_COMP];
     const OSSL_PROVIDER *prov[HYBRID_MAX_COMP] = { NULL };   /* HYBRID_LOG ops */
 
+    if (!HYBRID_INITED(ctx, EVP_PKEY_OP_ENCAPSULATE))
+        return 0;
+    key = ctx->key;
     if (!hybrid_have_pubkey(key))
         return 0;
+    xwing = (key->combiner == HYBRID_COMBINER_XWING);
+    n = HYBRID_KEY_NCOMP(key);
 
     /*
      * Per-component ciphertext/secret sizes. For a key-exchange component the
@@ -419,9 +430,9 @@ static int hybrid_kem_decapsulate(void *vctx,
                                   const unsigned char *ctext, size_t clen)
 {
     HYBRID_KEM_CTX *ctx = vctx;
-    HYBRID_KEY *key = ctx->key;
-    int xwing = (key->combiner == HYBRID_COMBINER_XWING);
-    unsigned n = HYBRID_KEY_NCOMP(key), w, i;
+    HYBRID_KEY *key;
+    int xwing;
+    unsigned n, w, i;
     size_t total_clen = 0, total_slen = 0, comb_slen, coff, soff;
     uint8_t sscomp[2 * EVP_MAX_MD_SIZE];
     uint8_t *ssbuf;
@@ -432,8 +443,14 @@ static int hybrid_kem_decapsulate(void *vctx,
     size_t ctl[HYBRID_MAX_COMP], ssl[HYBRID_MAX_COMP];
     const OSSL_PROVIDER *prov[HYBRID_MAX_COMP] = { NULL };   /* HYBRID_LOG ops */
 
+    if (!HYBRID_INITED(ctx, EVP_PKEY_OP_DECAPSULATE)
+            || !HYBRID_BUF(ctext, clen))
+        return 0;
+    key = ctx->key;
     if (!hybrid_have_prvkey(key))
         return 0;
+    xwing = (key->combiner == HYBRID_COMBINER_XWING);
+    n = HYBRID_KEY_NCOMP(key);
 
     for (i = 0; i < n; i++) {
         ctl[i] = hybrid_key_comp_ct_bytes(key, i);
@@ -530,7 +547,7 @@ static const OSSL_PARAM *hybrid_kem_settable_ctx_params(void *vctx,
 
 static int hybrid_kem_set_ctx_params(void *vctx, const OSSL_PARAM params[])
 {
-    return 1;
+    return HYBRID_ARG(vctx);    /* nothing settable */
 }
 
 const OSSL_DISPATCH hybrid_kem_functions[] = {

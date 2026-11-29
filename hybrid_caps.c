@@ -349,7 +349,7 @@ int hybrid_get_capabilities(void *provctx, const char *capability,
     size_t i;
     size_t advertised = 0;
 
-    if (capability == NULL)
+    if (!HYBRID_ARG(capability) || !HYBRID_ARG(cb))
         return 0;
 
     if (OPENSSL_strcasecmp(capability, "TLS-GROUP") == 0) {

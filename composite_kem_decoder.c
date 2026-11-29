@@ -94,6 +94,8 @@ static int composite_kem_decode(void *vctx, OSSL_CORE_BIO *cin, int selection,
     char oidbuf[COMPOSITE_KEM_OID_TXT_MAX];
     COMPOSITE_KEM_KEY *key = NULL;
 
+    if (!HYBRID_ARG(ctx) || !HYBRID_ARG(cin) || !HYBRID_ARG(data_cb))
+        return 0;
     if (!hybrid_dec_read_all(ctx->bio_read_ex, cin, &der, &derlen)
         || derlen == 0)
         goto end;
@@ -166,6 +168,8 @@ static int composite_kem_decode_p8(void *vctx, OSSL_CORE_BIO *cin, int selection
     char oidbuf[COMPOSITE_KEM_OID_TXT_MAX];
     COMPOSITE_KEM_KEY *key = NULL;
 
+    if (!HYBRID_ARG(ctx) || !HYBRID_ARG(cin) || !HYBRID_ARG(data_cb))
+        return 0;
     if (!hybrid_dec_read_all(ctx->bio_read_ex, cin, &der, &derlen)
         || derlen == 0)
         goto end;

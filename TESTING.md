@@ -72,7 +72,10 @@ SignedData (`hybrid_cms_test`),
 operation misuse negatives — missing key material, short buffers, malformed
 signatures/ciphertexts — over every family (`hybrid_op_neg_test`), the dispatch
 entry points no round-trip reaches — key/ctx dup, param introspection,
-set_params guards (`hybrid_dispatch_test`), malformed/oversize decoder input and
+set_params guards (`hybrid_dispatch_test`), every registered dispatch function
+called directly with hostile arguments — NULL pointers, NULL buffers with a
+length, uninitialized or wrong-operation contexts, empty and public-only keys,
+mistyped and oversized params (`hybrid_entry_guard_test`), malformed/oversize decoder input and
 mismatched classical components (`hybrid_decode_neg_test`), allocation-failure injection — each provider
 allocation failed in turn must fail closed and leak-free
 (`hybrid_alloc_fail_test`, ctest label `slow`: run in CI's coverage and weekly legs, skip locally

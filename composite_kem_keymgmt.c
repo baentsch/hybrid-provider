@@ -93,8 +93,10 @@ static int composite_kem_get_params(void *vkey, OSSL_PARAM params[])
     COMPOSITE_KEM_KEY *k = vkey;
     OSSL_PARAM *p;
 
-    if (k == NULL)
+    if (!HYBRID_ARG(k))
         return 0;
+    if (params == NULL)
+        return 1;
     p = OSSL_PARAM_locate(params, OSSL_PKEY_PARAM_MAX_SIZE);
     if (p != NULL) {
         int mx = 0;
@@ -161,10 +163,11 @@ static void *composite_kem_gen_init_info(void *provctx,
 static void *composite_kem_gen(void *vgctx, OSSL_CALLBACK *cb, void *cbarg)
 {
     COMPOSITE_KEM_GEN_CTX *g = vgctx;
-    COMPOSITE_KEM_KEY *k = composite_kem_key_new(g->provctx, g->info);
+    COMPOSITE_KEM_KEY *k;
     EVP_PKEY_CTX *pctx = NULL;
 
-    if (k == NULL)
+    if (!HYBRID_ARG(g)
+            || (k = composite_kem_key_new(g->provctx, g->info)) == NULL)
         return NULL;
     pctx = EVP_PKEY_CTX_new_from_name(k->libctx, g->info->pq_alg, k->alg2_propq);
     if (pctx == NULL || EVP_PKEY_keygen_init(pctx) <= 0
@@ -189,7 +192,7 @@ static void composite_kem_gen_cleanup(void *vgctx)
 
 static int composite_kem_gen_set_params(void *vgctx, const OSSL_PARAM params[])
 {
-    return 1;
+    return HYBRID_ARG(vgctx);   /* nothing settable */
 }
 
 static const OSSL_PARAM *composite_kem_gen_settable_params(void *vgctx,
@@ -205,6 +208,8 @@ static void *composite_kem_key_load(const void *reference, size_t reference_sz)
 {
     COMPOSITE_KEM_KEY *key = NULL;
 
+    if (!HYBRID_ARG(reference))
+        return NULL;
     if (reference_sz == sizeof(key)) {
         key = *(COMPOSITE_KEM_KEY **)reference;
         *(COMPOSITE_KEM_KEY **)reference = NULL;   /* ownership transfers */
@@ -339,6 +344,8 @@ static int composite_kem_key_match(const void *va, const void *vb, int selection
 {
     const COMPOSITE_KEM_KEY *a = va, *b = vb;
 
+    if (!HYBRID_ARG(a) || !HYBRID_ARG(b))
+        return 0;
     if (a->info != b->info)
         return 0;
     if ((selection & OSSL_KEYMGMT_SELECT_KEYPAIR) == 0)
@@ -393,22 +400,39 @@ static int composite_kem_import(void *vkey, int selection,
     const OSSL_PARAM *p;
     const void *data;
     size_t len;
+    int ok = 0;
 
-    if (key == NULL || (selection & OSSL_KEYMGMT_SELECT_KEYPAIR) == 0)
+    if (!HYBRID_ARG(key) || !HYBRID_ARG(params)
+            || (selection & OSSL_KEYMGMT_SELECT_KEYPAIR) == 0)
         return 0;
+    /* Import fills an empty key; it never replaces (and leaks) material. */
+    if (key->state != COMPOSITE_KEM_HAVE_NOKEYS || key->pq_key != NULL
+            || key->trad_key != NULL) {
+        ERR_raise_data(ERR_LIB_PROV, ERR_R_PASSED_INVALID_ARGUMENT,
+                       "%s import into a key that already holds material",
+                       key->info->name);
+        return 0;
+    }
     if ((selection & OSSL_KEYMGMT_SELECT_PRIVATE_KEY) != 0
             && (p = OSSL_PARAM_locate_const(params,
                                             OSSL_PKEY_PARAM_PRIV_KEY)) != NULL) {
         if (OSSL_PARAM_get_octet_string_ptr(p, &data, &len) != 1)
             return 0;
-        return import_prv_blob(key, data, len);
-    }
-    if ((p = OSSL_PARAM_locate_const(params, OSSL_PKEY_PARAM_PUB_KEY)) != NULL) {
+        ok = import_prv_blob(key, data, len);
+    } else if ((p = OSSL_PARAM_locate_const(params,
+                                            OSSL_PKEY_PARAM_PUB_KEY)) != NULL) {
         if (OSSL_PARAM_get_octet_string_ptr(p, &data, &len) != 1)
             return 0;
-        return import_pub_blob(key, data, len);
+        ok = import_pub_blob(key, data, len);
     }
-    return 0;
+    if (!ok) {
+        /* A half-loaded key (PQ in, traditional rejected) goes back to empty. */
+        EVP_PKEY_free(key->pq_key);
+        EVP_PKEY_free(key->trad_key);
+        key->pq_key = key->trad_key = NULL;
+        key->state = COMPOSITE_KEM_HAVE_NOKEYS;
+    }
+    return ok;
 }
 
 static int composite_kem_export(void *vkey, int selection, OSSL_CALLBACK *cb,
@@ -421,7 +445,8 @@ static int composite_kem_export(void *vkey, int selection, OSSL_CALLBACK *cb,
     size_t publen = 0, prvlen = 0;
     int ret = 0;
 
-    if (key == NULL || (selection & OSSL_KEYMGMT_SELECT_KEYPAIR) == 0
+    if (!HYBRID_ARG(key) || !HYBRID_ARG(cb)
+            || (selection & OSSL_KEYMGMT_SELECT_KEYPAIR) == 0
             || key->state < COMPOSITE_KEM_HAVE_PUBKEY)
         return 0;
     if ((bld = OSSL_PARAM_BLD_new()) == NULL)

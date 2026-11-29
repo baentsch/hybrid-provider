@@ -368,6 +368,9 @@ static int hybrid_get_params(void *provctx, OSSL_PARAM params[])
 {
     OSSL_PARAM *p;
 
+    if (params == NULL)
+        return 1;
+
     p = OSSL_PARAM_locate(params, OSSL_PROV_PARAM_NAME);
     if (p != NULL && !OSSL_PARAM_set_utf8_ptr(p, "hybrid-provider"))
         return 0;
@@ -998,7 +1001,8 @@ hybrid_query(void *provctx, int operation_id, int *no_cache)
     HYBRID_PROV_CTX *ctx = provctx;
     int filtered = (ctx != NULL && ctx->filter_enabled);
 
-    *no_cache = 0;
+    if (no_cache != NULL)
+        *no_cache = 0;
     switch (operation_id) {
     case OSSL_OP_KEYMGMT:
         return filtered ? ctx->keymgmts_rt : hybrid_keymgmts;
@@ -1044,6 +1048,8 @@ int OSSL_provider_init(const OSSL_CORE_HANDLE *handle,
     OSSL_FUNC_BIO_read_ex_fn *bio_read_ex = NULL;
     int cede_to_default;
 
+    if (!HYBRID_ARG(in) || !HYBRID_ARG(out) || !HYBRID_ARG(provctx))
+        return 0;
     for (; in->function_id != 0; in++) {
         switch (in->function_id) {
         case OSSL_FUNC_CORE_GET_LIBCTX:

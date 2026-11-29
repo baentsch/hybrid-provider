@@ -299,8 +299,35 @@ typedef struct hybrid_key_st {
     ((k)->comp_propq[HYBRID_COMP_ALG2] != NULL \
          ? (k)->comp_propq[HYBRID_COMP_ALG2] : (k)->propq)
 
-#define hybrid_have_pubkey(key)  ((key)->state >= HYBRID_HAVE_PUBKEY)
-#define hybrid_have_prvkey(key)  ((key)->state >= HYBRID_HAVE_PRVKEY)
+#define hybrid_have_pubkey(key)  ((key) != NULL && (key)->state >= HYBRID_HAVE_PUBKEY)
+#define hybrid_have_prvkey(key)  ((key) != NULL && (key)->state >= HYBRID_HAVE_PRVKEY)
+
+/*
+ * Entry-point argument guards. Every dispatch function checks its own pointer
+ * arguments and state rather than relying on libcrypto's calling conventions:
+ * a NULL it would dereference, a NULL buffer with a non-zero length, or an
+ * operation on a context that no init (of that operation) succeeded on fails
+ * closed with an error naming the function. Each macro evaluates to 1 when the
+ * argument is usable.
+ */
+static inline int hybrid_arg_check(int ok, int reason, const char *fn,
+                                   const char *what)
+{
+    if (!ok)
+        ERR_raise_data(ERR_LIB_PROV, reason, "%s: %s", fn, what);
+    return ok;
+}
+#define HYBRID_ARG(p) \
+    hybrid_arg_check((p) != NULL, ERR_R_PASSED_NULL_PARAMETER, __func__, \
+                     #p " is NULL")
+#define HYBRID_BUF(p, len) \
+    hybrid_arg_check((p) != NULL || (len) == 0, ERR_R_PASSED_NULL_PARAMETER, \
+                     __func__, #p " is NULL with a non-zero length")
+/* A context with a key bound by a successful init of operation `want`. */
+#define HYBRID_INITED(c, want) \
+    hybrid_arg_check((c) != NULL && (c)->key != NULL && (c)->op == (want), \
+                     ERR_R_PASSED_INVALID_ARGUMENT, __func__, \
+                     "context not initialized for this operation")
 
 /*
  * Master hybrid-KEM list — single source of truth. One row per algorithm drives
