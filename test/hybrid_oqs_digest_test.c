@@ -21,7 +21,7 @@
  * into the same code, so only its length can matter; the acceptance rule
  * itself is checked for every provided digest by hybrid_op_neg_test.
  *   D  one-shot digest-sign: the other provider verifies under the same
- *      digest, and not under another provided digest nor without one;
+ *      digest (that it verifies under no other is hybrid_op_neg_test's);
  *   S  the same through update/final (as CMS before 3.5 signs);
  *   C  CMS SignedData (signed attributes, detached content, self-signed signer
  *      certificate): the other provider verifies it, and rejects it over
@@ -46,7 +46,7 @@
 #include "hybrid_prov.h"
 #include "cert_util.h"   /* hybrid_test_cert_set_cn, hybrid_test_sigid_registered */
 #include "prov_util.h"   /* hybrid_test_load, hybrid_test_libctx_free */
-#include "key_util.h"    /* hybrid_test_digests, hybrid_test_other_fixed */
+#include "key_util.h"    /* hybrid_test_digests, hybrid_test_digest_extremes */
 
 #ifndef HYBRID_TEST_SKIP
 # error "HYBRID_TEST_SKIP (ctest SKIP_RETURN_CODE) must come from CMakeLists.txt"
@@ -347,22 +347,18 @@ static int leg_init(LEG *l, const char *alg, const SIDE *s, const SIDE *v,
 }
 
 /*
- * Sign under `md` on the leg's signer, verify on its verifier: 1 iff it
- * verifies under `md`, not under `alt` (when non-NULL) and not without a
- * digest; 0 otherwise; -1 if signing failed.
+ * Sign under `md` (NULL: none) on the leg's signer, verify under it on its
+ * verifier: 1 iff it verifies; 0 otherwise; -1 if signing failed. That a
+ * signature verifies only under its own digest is hybrid_op_neg_test's.
  */
-static int leg_digest(const LEG *l, MODE mode, const char *md, const char *alt)
+static int leg_digest(const LEG *l, MODE mode, const char *md)
 {
     unsigned char *sig = NULL;
     size_t siglen = 0;
     int r = -1;
 
     if (sig_sign(mode, l->s, l->sk, md, &sig, &siglen))
-        r = sig_verify(mode, l->v, l->vk, md, sig, siglen)
-            && (alt == NULL
-                || !sig_verify(mode, l->v, l->vk, alt, sig, siglen))
-            && (md == NULL
-                || !sig_verify(MODE_ONESHOT, l->v, l->vk, NULL, sig, siglen));
+        r = sig_verify(mode, l->v, l->vk, md, sig, siglen);
     OPENSSL_free(sig);
     return r;
 }
@@ -435,19 +431,18 @@ static void check_cross(const char *alg, const SIDE *o, const SIDE *h,
 
     for (j = 0; j < 2; j++) {
         snprintf(what, sizeof(what), "M: %s, no digest", legs[j].what);
-        EXPECT(leg_digest(&legs[j], MODE_ONESHOT, NULL, NULL) == 1, what);
+        EXPECT(leg_digest(&legs[j], MODE_ONESHOT, NULL) == 1, what);
     }
     for (p = 0; p < npick; p++) {
-        const char *md, *alt;
+        const char *md;
 
         i = pick[p];
         md = ds->d[i].name;
-        alt = hybrid_test_other_fixed(ds, i);
         for (j = 0; j < 2; j++) {
             snprintf(what, sizeof(what), "D: %s, %s", legs[j].what, md);
-            EXPECT(leg_digest(&legs[j], MODE_ONESHOT, md, alt) == 1, what);
+            EXPECT(leg_digest(&legs[j], MODE_ONESHOT, md) == 1, what);
             snprintf(what, sizeof(what), "S: %s, %s", legs[j].what, md);
-            EXPECT(leg_digest(&legs[j], MODE_STREAM, md, alt) == 1, what);
+            EXPECT(leg_digest(&legs[j], MODE_STREAM, md) == 1, what);
             c = leg_cms(&legs[j], md);
             if (c == CMS_SKIP) {
                 ns++;
