@@ -293,10 +293,10 @@ The Frodo/BIKE/HQC hybrids make the "PQ from
 carries it). In CI (`.github/workflows/ci.yml`) the weekly job runs this across
 OpenSSL 3.0 / 3.2 / latest / master (against liboqs/oqs-provider `main`), and the
 fast push/PR job also exercises it on 3.4 + latest — so the contract is proven
-per regime. The test self-skips only when
-[oqsprovider](https://github.com/open-quantum-safe/oqs-provider) is absent; if it
-is present but not honoring the lever (patch missing or drifted), the test
-**fails** rather than skipping, so the weekly drift watcher goes red.
+per regime. The test **fails** when
+[oqsprovider](https://github.com/open-quantum-safe/oqs-provider) is absent, and
+when it is present but not honoring the lever (patch missing or drifted), so the
+weekly drift watcher goes red.
 
 `hybrid_coverage_test` guards against drift at *test* time (against a built
 [oqsprovider](https://github.com/open-quantum-safe/oqs-provider)); a lightweight
@@ -375,6 +375,23 @@ The hybrid provider's settings exist only in an `openssl.cnf` (see
 always drives the hybrid side via `OPENSSL_CONF` and passes no `-provider` flags
 for it.
 
+
+## Interop tests need oqsprovider
+
+A test whose purpose is interop with oqsprovider **fails** without it, because a
+run that cannot reach its peer has tested nothing: `hybrid_matrix_test`,
+`hybrid_oqs_test`, `hybrid_encode_test`, `hybrid_kem_encode_test`,
+`hybrid_coverage_test`, `hybrid_capability_test`, `hybrid_compctx_test`,
+`hybrid_replace_test`, `hybrid_coexist_test`, `hybrid_oqs_digest_test`, and the
+`tls-compctx` and `sig-interop` scenarios (`hybrid_test_require_oqs` in
+`test/prov_util.h`). Within them, a row oqsprovider doesn't offer is skipped
+(its algorithm set varies by version and build); a row it offers must work,
+since a failing keygen or operation there is a FAIL (`hybrid_test_offers`).
+Every CI job that runs them builds oqsprovider as a required step. Locally,
+`test/setup_oqs_interop.sh` builds it and links it into the build directory.
+
+Tests that only use oqsprovider as an optional source of PQ components (e.g.
+`hybrid_cms_test`, `hybrid_sizes_test`) still skip the rows that need it.
 ## Code coverage
 
 Line, function and branch coverage of the provider sources (the top-level `*.c`;
@@ -394,8 +411,10 @@ cmake --build build-cov --target coverage-reset  # zero counters for a fresh run
 
 A fresh build dir has no oqsprovider. Link it in first with
 `BUILD_DIR=build-cov ./test/setup_oqs_interop.sh` (or symlink an existing
-`oqsprovider.so` into it). Without it, the oqsprovider-backed tests skip and the
-report silently understates coverage by several points.
+`oqsprovider.so` into it). Without it, the oqsprovider interop tests fail (see
+[Interop tests need oqsprovider](#interop-tests-need-oqsprovider)), and the
+tests that only use it as an optional PQ source skip rows, which understates
+coverage by several points.
 
 The CLI scenario tests count too: the module links libgcov statically, so the
 uninstrumented `openssl` binary records coverage when it loads it. Counters are

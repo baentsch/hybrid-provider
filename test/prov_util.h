@@ -14,6 +14,8 @@
 #include <stdio.h>
 #include <openssl/crypto.h>
 #include <openssl/provider.h>
+#include <openssl/evp.h>
+#include <openssl/err.h>
 
 /*
  * Explicitly loaded providers, recorded per libctx so they are unloaded before
@@ -85,6 +87,42 @@ static inline void hybrid_test_libctx_free(OSSL_LIB_CTX *ctx)
 {
     hybrid_test_unload_all(ctx);
     OSSL_LIB_CTX_free(ctx);
+}
+
+/*
+ * The interop peer. A test whose purpose is interop with oqsprovider fails,
+ * not skips, without it: a run that cannot reach its peer has tested nothing.
+ * Every CI job that runs such a test builds oqsprovider as a required step.
+ * Loads (tracked) or reports why on stderr; NULL means fail.
+ */
+static inline OSSL_PROVIDER *hybrid_test_require_oqs(OSSL_LIB_CTX *ctx,
+                                                     const char *test)
+{
+    OSSL_PROVIDER *p = hybrid_test_load(ctx, "oqsprovider");
+
+    if (p == NULL) {
+        fprintf(stderr, "FAIL: %s: oqsprovider unavailable, the interop peer "
+                "is missing (test/setup_oqs_interop.sh builds it)\n", test);
+        ERR_print_errors_fp(stderr);
+    }
+    return p;
+}
+
+/*
+ * Whether the provider `prop` selects offers key type `alg`. A peer that does
+ * not offer a row is a legitimate per-row skip (its algorithm set varies by
+ * version and build); one that offers it must then operate it, so a failing
+ * keygen or operation is a FAIL, never a skip.
+ */
+static inline int hybrid_test_offers(OSSL_LIB_CTX *ctx, const char *alg,
+                                     const char *prop)
+{
+    EVP_KEYMGMT *km = EVP_KEYMGMT_fetch(ctx, alg, prop);
+    int r = km != NULL;
+
+    EVP_KEYMGMT_free(km);
+    ERR_clear_error();
+    return r;
 }
 
 #endif /* HYBRID_TEST_PROV_UTIL_H */

@@ -298,9 +298,13 @@ int main(void)
     if (mods != NULL)
         OSSL_PROVIDER_set_default_search_path(ctx, mods);
     dflt = hybrid_test_load(ctx, "default");
-    oqs = hybrid_test_load(ctx, "oqsprovider");
     if (dflt == NULL) {
         fprintf(stderr, "cannot load default provider\n");
+        hybrid_test_libctx_free(ctx);
+        return 1;
+    }
+    /* oqsprovider is the origin of the OQS-legacy code points checked here. */
+    if ((oqs = hybrid_test_require_oqs(ctx, "hybrid_capability_test")) == NULL) {
         hybrid_test_libctx_free(ctx);
         return 1;
     }
@@ -308,10 +312,8 @@ int main(void)
     /* Collect the authoritative code points from the origin providers:
      * TLS groups from default + oqsprovider, TLS sigalgs from oqsprovider. */
     OSSL_PROVIDER_get_capabilities(dflt, "TLS-GROUP", collect, NULL);
-    if (oqs != NULL) {
-        OSSL_PROVIDER_get_capabilities(oqs, "TLS-GROUP", collect, NULL);
-        OSSL_PROVIDER_get_capabilities(oqs, "TLS-SIGALG", collect, NULL);
-    }
+    OSSL_PROVIDER_get_capabilities(oqs, "TLS-GROUP", collect, NULL);
+    OSSL_PROVIDER_get_capabilities(oqs, "TLS-SIGALG", collect, NULL);
 
     printf("TLS-GROUP code-point parity vs default/oqsprovider\n");
     printf("==================================================\n");
@@ -442,7 +444,7 @@ int main(void)
             OSSL_PROVIDER_set_default_search_path(dctx, mods);
         }
         hybrid_test_load(actx, "default");
-        hybrid_test_load(actx, "oqsprovider");     /* may be absent; that's fine */
+        hybrid_test_load(actx, "oqsprovider");     /* loaded above, so present */
         hybrid_test_load(dctx, "default");
         enum_hybrid(actx, &ag, &as);
         enum_hybrid(dctx, &dg, &ds);

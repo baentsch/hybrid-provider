@@ -139,7 +139,7 @@ Commands:
               provider's private component context (component-providers key in
               openssl.cnf) so it sources the PQ base from oqsprovider without
               oqsprovider's groups colliding in the application libctx. Tests
-              hybrid-vs-oqsprovider both directions. Self-skips when oqsprovider
+              hybrid-vs-oqsprovider both directions. Fails when oqsprovider
               is not on the module path. Requires --module-dir to contain both
               the hybrid and oqsprovider provider modules.
   sig-certs   Drive PQ-hybrid / composite signature algorithms through the
@@ -151,7 +151,7 @@ Commands:
   sig-interop Cross-provider private-key file interop for the hybrid signatures:
               a key written by the hybrid provider is read by oqsprovider and
               vice versa (shared names/OIDs/PKCS8 layout). Composite is excluded
-              (oqsprovider has no LAMPS). Self-skips without oqsprovider.
+              (oqsprovider has no LAMPS). Fails without oqsprovider.
   config      Print the openssl.cnf for the current settings.
   all         Run info then tls.
 
@@ -447,7 +447,7 @@ cmd_tls() {
 cmd_tls_compctx() {
     # oqsprovider module must exist on the module path.
     if [ ! -f "$MODULE_DIR/oqsprovider.$SOEXT" ]; then
-        note "oqsprovider.$SOEXT not found in $MODULE_DIR — skipping tls-compctx"
+        no "oqsprovider.$SOEXT not found in $MODULE_DIR: tls-compctx needs it as the interop peer"
         return
     fi
 
@@ -712,7 +712,7 @@ cmd_sig_certs() {
 # oqsprovider and vice versa (shared algorithm names, OIDs, and on-disk PKCS8
 # byte layout). Composite (LAMPS) is intentionally excluded — oqsprovider does
 # not implement it, so its interop target is external (Bouncy Castle), verified
-# elsewhere. Self-skips when oqsprovider is not on the module path.
+# elsewhere. Fails when oqsprovider is not on the module path.
 # ========================================================================
 sig_interop_oqs_cnf() {   # echo path to a default + oqsprovider cnf
     local cnf="$WORKDIR/interop_oqs.cnf"
@@ -763,7 +763,7 @@ sig_interop_one() {
 
 cmd_sig_interop() {
     if [ ! -f "$MODULE_DIR/oqsprovider.$SOEXT" ]; then
-        note "oqsprovider.$SOEXT not found in $MODULE_DIR — skipping sig-interop"
+        no "oqsprovider.$SOEXT not found in $MODULE_DIR: sig-interop needs it as the interop peer"
         return
     fi
     hdr "Hybrid-signature private-key file interop: hybrid <-> oqsprovider"

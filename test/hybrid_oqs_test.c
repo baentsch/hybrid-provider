@@ -11,7 +11,7 @@
  * direction we generate a keypair in provider A, hand its encoded public key to
  * provider B, encapsulate in B, decapsulate in A, and require equal secrets.
  *
- * Skipped (not failed) when oqsprovider is not on the module path.
+ * Fails when oqsprovider is not on the module path (hybrid_test_require_oqs).
  */
 #include <stdio.h>
 #include <string.h>
@@ -23,23 +23,6 @@
 #include "prov_util.h"   /* hybrid_test_load, hybrid_test_libctx_free */
 
 static int tests = 0, passed = 0, failed = 0, skipped = 0;
-
-/*
- * The cross-encapsulation set is every hybrid whose interop peer is oqsprovider,
- * derived from the master table (issue #78): raw-concat rows (not the non-concat
- * X-Wing rows) that are not default-provider built-ins. Which of these a given
- * oqsprovider build actually serves as a *hybrid* varies by version (e.g. eFrodo
- * hybrids are absent from older builds), so each alg is runtime-probed and
- * skipped — not failed — when the peer does not provide it. */
-static int provider_has(OSSL_LIB_CTX *ctx, const char *alg, const char *prop)
-{
-    EVP_PKEY_CTX *g = EVP_PKEY_CTX_new_from_name(ctx, alg, prop);
-    int ok = g != NULL && EVP_PKEY_keygen_init(g) > 0;
-
-    ERR_clear_error();
-    EVP_PKEY_CTX_free(g);
-    return ok;
-}
 
 /*
  * Import an encoded (raw-concat) public key into `prop`'s provider.
@@ -289,11 +272,9 @@ int main(void)
         hybrid_test_libctx_free(ctx);
         return 1;
     }
-    if (hybrid_test_load(ctx, "oqsprovider") == NULL) {
-        printf("oqsprovider unavailable -- SKIPPING cross-provider tests\n");
-        printf("(run test/setup_oqs_interop.sh to build the interop peer)\n");
+    if (hybrid_test_require_oqs(ctx, "hybrid_oqs_test") == NULL) {
         hybrid_test_libctx_free(ctx);
-        return 0;
+        return 1;
     }
 
     printf("hybrid <-> oqsprovider KEM interop (oqsprovider-peer hybrids)\n");
@@ -306,7 +287,7 @@ int main(void)
         if (hybrid_kem_combiner[i] != HYBRID_COMBINER_CONCAT
                 || hybrid_kem_is_default_builtin(alg))
             continue;
-        if (!provider_has(ctx, alg, "provider=oqsprovider")) {
+        if (!hybrid_test_offers(ctx, alg, "provider=oqsprovider")) {
             printf("  %-16s SKIPPED (oqsprovider does not serve it here)\n", alg);
             skipped += 2;    /* both directions */
             continue;

@@ -14,7 +14,7 @@
  *
  * We verify (a) the group resolves to the hybrid provider even with no property
  * query, and (b) a full TLS 1.3 handshake against pure oqsprovider succeeds
- * with matching keying material. Skipped when oqsprovider is unavailable.
+ * with matching keying material. Fails when oqsprovider is unavailable.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -254,10 +254,8 @@ int main(void)
         goto end;
     }
     if (hybrid_test_load(oqs, "default") == NULL
-            || (oq = hybrid_test_load(oqs, "oqsprovider")) == NULL) {
-        printf("oqsprovider unavailable -- SKIPPING\n");
-        ERR_clear_error();
-        rc = 0;
+            || (oq = hybrid_test_require_oqs(oqs, "hybrid_compctx_test")) == NULL) {
+        rc = 1;
         goto end;
     }
 

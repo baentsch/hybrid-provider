@@ -79,7 +79,7 @@ TLS-share `ENCODED_PUBLIC_KEY` exchange path for the OQS-legacy ML-KEM hybrids;
 — Unpinned (store) property-query resolution and programmatic config via `OSSL_PROVIDER_load_ex()` with no `.cnf` (3.5+).
 #### 5. hybrid_oqs_test
 
-— M3 acceptance: cross-encap/decap of the OQS-legacy ML-KEM hybrids vs oqsprovider via `ENCODED_PUBLIC_KEY`, both directions; skips if absent.
+— M3 acceptance: cross-encap/decap of the OQS-legacy ML-KEM hybrids vs oqsprovider via `ENCODED_PUBLIC_KEY`, both directions; fails if oqsprovider is absent.
 #### 6. hybrid_replace_test
 
 — Drop-in proof: with oqsprovider in PQ-only mode (`OQS_CEDE_HYBRIDS`), hybrid must serve every hybrid; fails if oqs present but not ceding.
