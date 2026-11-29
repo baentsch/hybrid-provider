@@ -1050,6 +1050,7 @@ int OSSL_provider_init(const OSSL_CORE_HANDLE *handle,
 
     if (!HYBRID_ARG(in) || !HYBRID_ARG(out) || !HYBRID_ARG(provctx))
         return 0;
+    hybrid_log_init();
     for (; in->function_id != 0; in++) {
         switch (in->function_id) {
         case OSSL_FUNC_CORE_GET_LIBCTX:

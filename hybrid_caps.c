@@ -8,6 +8,7 @@
 #include <openssl/prov_ssl.h>   /* TLS1_3_VERSION */
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdatomic.h>
 #include <string.h>
 #include <stdlib.h>
 #include <openssl/provider.h>
@@ -57,11 +58,17 @@ const char *hybrid_getenv(const char *name)
     return getenv(name);
 }
 
-/* See hybrid_prov.h. Read on every call (no cached state): getenv is cheap next
- * to the operations being logged, and nothing here needs a lock. */
-int hybrid_log_enabled(unsigned int category)
+/* The HYBRID_LOG categories, stored by hybrid_log_init whenever the provider
+ * is loaded into a library context, and read by every operation. Atomic: a load
+ * into one context may run while another context's operations read it. The
+ * environment is process-wide, so every load stores the same value unless the
+ * caller changes it between loads; the latest load's value then applies to
+ * all contexts. */
+static _Atomic unsigned int hybrid_log_mask;
+
+static unsigned int hybrid_log_parse(const char *v)
 {
-    const char *v = hybrid_getenv(HYBRID_ENV_LOG), *p, *e;
+    const char *p, *e;
     unsigned int mask = 0;
     size_t c;
 
@@ -84,7 +91,23 @@ int hybrid_log_enabled(unsigned int category)
         if (!known && n > 0)
             mask = ~0u;          /* any other value ("1", "yes"): everything */
     }
-    return (mask & category) != 0;
+    return mask;
+}
+
+/* See hybrid_prov.h. */
+void hybrid_log_init(void)
+{
+    atomic_store_explicit(&hybrid_log_mask,
+                          hybrid_log_parse(hybrid_getenv(HYBRID_ENV_LOG)),
+                          memory_order_relaxed);
+}
+
+/* See hybrid_prov.h. No getenv here: operations may run concurrently with a
+ * setenv elsewhere in the process, which makes getenv unsafe. */
+int hybrid_log_enabled(unsigned int category)
+{
+    return (atomic_load_explicit(&hybrid_log_mask, memory_order_relaxed)
+            & category) != 0;
 }
 
 void hybrid_log(const char *fmt, ...)

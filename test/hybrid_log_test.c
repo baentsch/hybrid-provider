@@ -18,6 +18,9 @@
  * It also covers the "ops" category: one line per keygen / encapsulate /
  * decapsulate / sign / verify naming the provider that actually served each
  * component, and no such line when another provider serves the algorithm.
+ * HYBRID_LOG is read when the provider is loaded into a library context, so
+ * every change of it here comes with a fresh context (set_log), and one change
+ * without one must have no effect.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -221,10 +224,39 @@ static int report(int *tests, int *passed, int *failed, const char *what, int ok
     return ok;
 }
 
+/* Free ctx and its providers (each may be NULL). */
+static void close_ctx(OSSL_LIB_CTX *ctx, OSSL_PROVIDER *dflt, OSSL_PROVIDER *hyb)
+{
+    OSSL_PROVIDER_unload(hyb);
+    OSSL_PROVIDER_unload(dflt);
+    OSSL_LIB_CTX_free(ctx);
+}
+
+/* Set HYBRID_LOG to `v` (NULL: unset), then replace *ctx by a fresh default +
+ * hybrid context: the provider reads HYBRID_LOG when it is first loaded into a
+ * library context (a reload into the same one does not re-run its init).
+ * Returns 0 on failure, *ctx then NULL. */
+static int set_log(const char *mods, const char *v, OSSL_LIB_CTX **ctx,
+                   OSSL_PROVIDER **dflt, OSSL_PROVIDER **hyb)
+{
+    close_ctx(*ctx, *dflt, *hyb);
+    *dflt = *hyb = NULL;
+    if (v != NULL)
+        setenv(HYBRID_ENV_LOG, v, 1);
+    else
+        unsetenv(HYBRID_ENV_LOG);
+    if ((*ctx = OSSL_LIB_CTX_new()) == NULL)
+        return 0;
+    if (mods != NULL)
+        OSSL_PROVIDER_set_default_search_path(*ctx, mods);
+    return (*dflt = OSSL_PROVIDER_load(*ctx, "default")) != NULL
+           && (*hyb = OSSL_PROVIDER_load(*ctx, "hybrid")) != NULL;
+}
+
 /* The per-operation ("ops") category, in a default + hybrid context. */
 static void ops_tests(const char *mods, int *tests, int *passed, int *failed)
 {
-    OSSL_LIB_CTX *ctx = OSSL_LIB_CTX_new();
+    OSSL_LIB_CTX *ctx = NULL;
     OSSL_PROVIDER *dflt = NULL, *hyb = NULL;
     char buf[65536], want[512];
     const char *kem = NULL, *native = NULL, *sig = NULL,
@@ -234,14 +266,6 @@ static void ops_tests(const char *mods, int *tests, int *passed, int *failed)
     size_t i;
     unsigned c;
 
-    if (ctx == NULL)
-        return;
-    if (mods != NULL)
-        OSSL_PROVIDER_set_default_search_path(ctx, mods);
-    if ((dflt = OSSL_PROVIDER_load(ctx, "default")) == NULL
-            || (hyb = OSSL_PROVIDER_load(ctx, "hybrid")) == NULL)
-        goto end;
-
     /* Pick rows from the tables, so this adapts to the OpenSSL version:
      *   kem     operable here from default components, and NOT also served
      *           natively by the default provider. A name both providers serve
@@ -249,7 +273,8 @@ static void ops_tests(const char *mods, int *tests, int *passed, int *failed)
      *           by the other (OpenSSL exports the key to whichever KEM it
      *           fetches), so only a hybrid-only name has all three lines.
      *   native  served natively by the default provider, for the negative. */
-    unsetenv(HYBRID_ENV_LOG);
+    if (!set_log(mods, NULL, &ctx, &dflt, &hyb))
+        goto end;
     for (i = 0; i < HYBRID_KEM_ALG_COUNT; i++) {
         const char *n = hybrid_kem_table[i].hybrid_name;
 
@@ -277,7 +302,8 @@ static void ops_tests(const char *mods, int *tests, int *passed, int *failed)
             names[c] = ki->component[c].name;
             groups[c] = ki->component[c].group;
         }
-        setenv(HYBRID_ENV_LOG, "ops", 1);
+        if (!set_log(mods, "ops", &ctx, &dflt, &hyb))
+            goto end;
         capture(kem_hybrid, ctx, kem, buf, sizeof(buf));
         for (i = 0; i < sizeof(kops) / sizeof(kops[0]); i++) {
             char what[160];
@@ -301,14 +327,23 @@ static void ops_tests(const char *mods, int *tests, int *passed, int *failed)
             report(tests, passed, failed, what, strstr(buf, "hybrid: ") == NULL);
         }
 
-        setenv(HYBRID_ENV_LOG, "caps", 1);
+        if (!set_log(mods, "caps", &ctx, &dflt, &hyb))
+            goto end;
         capture(kem_hybrid, ctx, kem, buf, sizeof(buf));
         report(tests, passed, failed, "HYBRID_LOG=caps: no operation lines",
                strstr(buf, "hybrid: keygen") == NULL);
 
-        setenv(HYBRID_ENV_LOG, "0", 1);
+        if (!set_log(mods, "0", &ctx, &dflt, &hyb))
+            goto end;
         capture(kem_hybrid, ctx, kem, buf, sizeof(buf));
         report(tests, passed, failed, "HYBRID_LOG=0: silent", buf[0] == '\0');
+
+        /* Read at load, not per operation: no new load, no change. */
+        setenv(HYBRID_ENV_LOG, "ops", 1);
+        capture(kem_hybrid, ctx, kem, buf, sizeof(buf));
+        report(tests, passed, failed,
+               "HYBRID_LOG changed without a new load: still silent",
+               buf[0] == '\0');
     }
 
     if (sig == NULL) {
@@ -318,7 +353,8 @@ static void ops_tests(const char *mods, int *tests, int *passed, int *failed)
 
         names[0] = si->alg1_name;  groups[0] = si->alg1_group;
         names[1] = si->alg2_name;  groups[1] = si->alg2_group;
-        setenv(HYBRID_ENV_LOG, "ops", 1);
+        if (!set_log(mods, "ops", &ctx, &dflt, &hyb))
+            goto end;
         capture(sig_hybrid, ctx, sig, buf, sizeof(buf));
         for (i = 0; i < sizeof(sops) / sizeof(sops[0]); i++) {
             char what[160];
@@ -334,9 +370,7 @@ static void ops_tests(const char *mods, int *tests, int *passed, int *failed)
 end:
     unsetenv(HYBRID_ENV_LOG);
     ERR_clear_error();
-    OSSL_PROVIDER_unload(hyb);
-    OSSL_PROVIDER_unload(dflt);
-    OSSL_LIB_CTX_free(ctx);
+    close_ctx(ctx, dflt, hyb);
 }
 
 int main(void)

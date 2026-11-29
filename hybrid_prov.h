@@ -1313,11 +1313,14 @@ int hybrid_get_capabilities(void *provctx, const char *capability,
  *                         ran the operation, so it also proves which provider
  *                         served the hybrid itself.
  *   anything else ("1")   all categories
- * Categories combine with commas ("caps,ops").
+ * Categories combine with commas ("caps,ops"). The variable is read when the
+ * provider is loaded into a library context (hybrid_log_init, from
+ * OSSL_provider_init), not per operation.
  */
 #define HYBRID_ENV_LOG   "HYBRID_LOG"
 #define HYBRID_LOG_CAPS  0x1u
 #define HYBRID_LOG_OPS   0x2u
+void hybrid_log_init(void);
 int hybrid_log_enabled(unsigned int category);
 
 /*

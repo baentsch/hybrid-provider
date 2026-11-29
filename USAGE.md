@@ -400,14 +400,15 @@ to validate every handshake.
 
 `HYBRID_LOG` values: unset, empty or `0` is off; `caps` and `ops` select a
 category and combine with commas (`caps,ops`); any other value (e.g. `1`)
-enables all categories. The variable is read on every log call, so it can be
-set per process. Some servers clear the environment of their worker processes
+enables all categories. The variable is read when the provider is loaded into a
+library context, so set it before then; a later change applies only to contexts
+that load the provider afterwards. Some servers clear the environment of their worker processes
 (nginx, for example, needs `env HYBRID_LOG;` in its config).
 
 ## Environment variables
 
 The provider reads two environment variables, both detailed in the sections
-above: `HYBRID_CEDE_TO_DEFAULT` at load time, `HYBRID_LOG` whenever it logs. (Benchmark/test knobs — `BENCH_*`, `HYBRID_BENCH_GUARD_ONLY`,
+above: both at load time. (Benchmark/test knobs — `BENCH_*`, `HYBRID_BENCH_GUARD_ONLY`,
 `COMPOSITE_TRAD_PROPQ` — are documented in [TESTING.md](TESTING.md) instead.)
 
 | Variable | Effect | Details |
