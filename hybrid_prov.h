@@ -88,6 +88,33 @@
  */
 #define HYBRID_CONF_LOG                 "log"
 
+/*
+ * Cede-to-providers: the same withdrawal for providers NAMED in the config.
+ * "cede-to-providers = oqsprovider" (a space/comma list like
+ * component-providers): at init each named provider is probed, in this order,
+ * as the instance already loaded under that name in the application context
+ * (so its own configuration counts), as the one in the component context, or
+ * else as a fresh instance loaded into a private probe context on the
+ * component-path search path (or OPENSSL_MODULES). Everything it serves under
+ * one of our names or (for signatures/composites) OIDs is withdrawn, so a setup
+ * that adds this provider next to one carrying the same hybrids (e.g. an
+ * oqsprovider build with its hybrids) has exactly one implementation per name,
+ * the other provider's, whatever the load order. If it cannot be loaded,
+ * nothing is withdrawn for it (HYBRID_LOG=caps says so). Instances of this
+ * provider, under any name, are never probed. Off unless set.
+ *
+ * Code points are NOT matched for these providers: outside the IANA-assigned
+ * span they are private-use values, so a shared code point does not imply the
+ * same algorithm.
+ *
+ * The probe trusts the list: name only providers the application also loads,
+ * or their names go unserved. A fresh probe instance gets no config of its own,
+ * so it reports the provider's built-in algorithm set. Config key only: an
+ * environment variable would also reach a probe instance of this provider and
+ * could recurse.
+ */
+#define HYBRID_CONF_CEDE_TO_PROVIDERS   "cede-to-providers"
+
 #define HYBRID_MAX_COMPONENT_PROVIDERS  8
 
 /* Provider context */
