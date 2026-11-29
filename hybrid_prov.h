@@ -1263,7 +1263,8 @@ extern const OSSL_DISPATCH hybrid_pkcs8_der_decoder_functions[];
 
 /* Read a whole core BIO (capped at HYBRID_MAX_KEY_DER), wiping on growth and on
  * error; release *out with OPENSSL_clear_free(*out, *outlen). Shared by every
- * decoder (hybrid_decoder.c). */
+ * decoder (hybrid_decoder.c). The decoders parse the first DER object and
+ * ignore any bytes after it, as OpenSSL's own SPKI/PKCS#8 decoders do. */
 int hybrid_dec_read_all(OSSL_FUNC_BIO_read_ex_fn *bio_read_ex,
                         OSSL_CORE_BIO *cin, unsigned char **out,
                         size_t *outlen);
