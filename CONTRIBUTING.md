@@ -99,6 +99,11 @@ The guide is the reference; the concrete expectations that already hold here are
   DER/SPKI/PKCS#8 blob or copying from it; never trust a length field blindly.
 - **Wipe secrets.** Zero private-key and shared-secret buffers on *every* exit
   path (`OPENSSL_cleanse` / `OPENSSL_clear_free` / `OPENSSL_secure_clear_free`).
+- **Guard every entry point.** A dispatch function checks its own pointer
+  arguments and state (`HYBRID_ARG` / `HYBRID_BUF` / `HYBRID_INITED` in
+  `hybrid_prov.h`) instead of relying on libcrypto's calling conventions, which
+  pass many caller arguments through unchecked. `hybrid_entry_guard_test` calls
+  every registered dispatch function with hostile arguments.
 - **No secrets in diagnostics.** `ERR_raise*` strings and logs carry algorithm
   names and public lengths only — never key or secret bytes.
 - **Test the failure paths**, not just the happy path — negative decode tests and

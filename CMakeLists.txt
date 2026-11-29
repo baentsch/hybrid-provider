@@ -487,7 +487,7 @@ set_tests_properties(hybrid_decode_neg_test PROPERTIES
 # entry points no round-trip reaches (key/ctx dup, param introspection,
 # set_params guards). Every family iterated from its table; composite with
 # -DHYBRID_COMPOSITE.
-foreach(_t hybrid_op_neg_test hybrid_dispatch_test)
+foreach(_t hybrid_op_neg_test hybrid_dispatch_test hybrid_entry_guard_test)
     add_executable(${_t} test/${_t}.c)
     target_include_directories(${_t} PRIVATE ${OPENSSL_INCLUDE_DIR} ${CMAKE_SOURCE_DIR})
     target_link_libraries(${_t} PRIVATE OpenSSL::Crypto)

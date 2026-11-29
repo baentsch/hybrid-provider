@@ -30,6 +30,8 @@ static void *hybrid_key_load(const void *reference, size_t reference_sz)
 {
     HYBRID_KEY *key = NULL;
 
+    if (!HYBRID_ARG(reference))
+        return NULL;
     if (reference_sz == sizeof(key)) {
         key = *(HYBRID_KEY **)reference;
         *(HYBRID_KEY **)reference = NULL;   /* avoid a double free */
@@ -102,6 +104,8 @@ static int hybrid_kem_match(const void *vkey1, const void *vkey2, int selection)
     const HYBRID_KEY *key2 = vkey2;
     unsigned i;
 
+    if (!HYBRID_ARG(key1) || !HYBRID_ARG(key2))
+        return 0;
     if (key1->info != key2->info)
         return 0;
     if (!(selection & OSSL_KEYMGMT_SELECT_KEYPAIR))
@@ -123,7 +127,7 @@ static void *hybrid_kem_dup(const void *vkey, int selection)
     unsigned i;
     int pub_only;
 
-    if ((ret = OPENSSL_zalloc(sizeof(*ret))) == NULL)
+    if (!HYBRID_ARG(key) || (ret = OPENSSL_zalloc(sizeof(*ret))) == NULL)
         return NULL;
     ret->libctx = key->libctx;
     ret->is_kem = key->is_kem;
@@ -481,8 +485,15 @@ static int hybrid_import(void *vkey, int selection,
     size_t publen = 0, prvlen = 0;
     int include_private;
 
-    if (key == NULL || (selection & OSSL_KEYMGMT_SELECT_KEYPAIR) == 0)
+    if (!HYBRID_ARG(key) || !HYBRID_ARG(params)
+            || (selection & OSSL_KEYMGMT_SELECT_KEYPAIR) == 0)
         return 0;
+    /* Import fills an empty key; it never replaces (and leaks) material. */
+    if (key->state != HYBRID_HAVE_NOKEYS) {
+        ERR_raise_data(ERR_LIB_PROV, ERR_R_PASSED_INVALID_ARGUMENT,
+                       "hybrid import into a key that already holds material");
+        return 0;
+    }
 
     include_private = (selection & OSSL_KEYMGMT_SELECT_PRIVATE_KEY) ? 1 : 0;
 
@@ -588,7 +599,7 @@ static int hybrid_export(void *vkey, int selection,
     size_t off[HYBRID_MAX_COMP], len[HYBRID_MAX_COMP];
     int ret = 0;
 
-    if (key == NULL || !hybrid_have_pubkey(key))
+    if (!HYBRID_ARG(key) || !HYBRID_ARG(param_cb) || !hybrid_have_pubkey(key))
         return 0;
     if ((selection & OSSL_KEYMGMT_SELECT_KEYPAIR) == 0)
         return 0;
@@ -739,8 +750,10 @@ static int hybrid_get_params_fn(void *vkey, OSSL_PARAM params[])
     OSSL_PARAM *p;
     size_t max_size;
 
-    if (key == NULL)
+    if (!HYBRID_ARG(key))
         return 0;
+    if (params == NULL)
+        return 1;
 
     /* Report the PQ component's key size; a hybrid's "bits" is otherwise
      * ill-defined and the PQ half dominates. */
@@ -870,8 +883,10 @@ static int hybrid_set_params_fn(void *vkey, const OSSL_PARAM params[])
     const void *pubenc;
     size_t publen;
 
-    if (key == NULL)
+    if (!HYBRID_ARG(key))
         return 0;
+    if (params == NULL)
+        return 1;
 
     p = OSSL_PARAM_locate_const(params, OSSL_PKEY_PARAM_PROPERTIES);
     if (p != NULL) {
@@ -965,7 +980,7 @@ static void *hybrid_gen(void *vgctx, OSSL_CALLBACK *cb, void *cbarg)
     char *propq;
     unsigned i;
 
-    if (gctx == NULL)
+    if (!HYBRID_ARG(gctx))
         return NULL;
 
     propq = gctx->propq;
@@ -1021,8 +1036,10 @@ static int hybrid_gen_set_params(void *vgctx, const OSSL_PARAM params[])
     HYBRID_GEN_CTX *gctx = vgctx;
     const OSSL_PARAM *p;
 
-    if (gctx == NULL)
+    if (!HYBRID_ARG(gctx))
         return 0;
+    if (params == NULL)
+        return 1;
     p = OSSL_PARAM_locate_const(params, OSSL_PKEY_PARAM_PROPERTIES);
     if (p != NULL) {
         OPENSSL_free(gctx->propq);

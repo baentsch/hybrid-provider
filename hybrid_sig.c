@@ -138,7 +138,7 @@ static void *hybrid_sig_dupctx(void *vctx)
     HYBRID_SIG_CTX *ctx = vctx;
     HYBRID_SIG_CTX *ret;
 
-    if ((ret = OPENSSL_zalloc(sizeof(*ret))) == NULL)
+    if (!HYBRID_ARG(ctx) || (ret = OPENSSL_zalloc(sizeof(*ret))) == NULL)
         return NULL;
     *ret = *ctx;
     /* Deep-copy the owned buffers so each ctx frees its own copy. Drop the
@@ -242,6 +242,14 @@ static int hybrid_sig_apply_params(HYBRID_SIG_CTX *ctx,
                            "signature context-string must be an octet string");
             return 0;
         }
+        /* One-octet length (HYBRID_SIG_CTX_MAX): refuse before allocating. */
+        if (p->data_size > HYBRID_SIG_CTX_MAX) {
+            ERR_raise_data(ERR_LIB_PROV, PROV_R_INVALID_DATA,
+                           "signature context-string of %zu bytes exceeds "
+                           "the maximum of %d", p->data_size,
+                           HYBRID_SIG_CTX_MAX);
+            return 0;
+        }
         if (!OSSL_PARAM_get_octet_string(p, &buf, 0, &len)) {
             ERR_raise_data(ERR_LIB_PROV, PROV_R_INVALID_DATA,
                            "cannot read the signature context-string parameter");
@@ -280,6 +288,9 @@ static int hybrid_sig_init(HYBRID_SIG_CTX *ctx, HYBRID_KEY *key, int op,
                            const char *mdname,
                            const OSSL_PARAM params[])
 {
+    if (!HYBRID_ARG(ctx))
+        return 0;
+    ctx->key = NULL;            /* a failed init leaves nothing bound */
     if (op == EVP_PKEY_OP_SIGN) {
         if (key == NULL || !hybrid_have_prvkey(key)) {
             ERR_raise_data(ERR_LIB_PROV, PROV_R_NOT_A_PRIVATE_KEY,
@@ -587,11 +598,15 @@ hybrid_sig_sign(void *vctx,
                         const unsigned char *tbs, size_t tbslen)
 {
     HYBRID_SIG_CTX *ctx = vctx;
-    HYBRID_KEY *key = ctx->key;
+    HYBRID_KEY *key;
     HYBRID_SIG_COMP c0, c1;
     size_t len0 = 0, len1 = 0, maxsig;
     const OSSL_PROVIDER *prov[HYBRID_MAX_COMP] = { NULL };   /* HYBRID_LOG ops */
 
+    if (!HYBRID_INITED(ctx, EVP_PKEY_OP_SIGN) || !HYBRID_ARG(siglen)
+            || !HYBRID_BUF(tbs, tbslen))
+        return 0;
+    key = ctx->key;
     maxsig = hybrid_sig_max_sig_bytes(key);
 
     if (sig == NULL) {          /* size query */
@@ -656,11 +671,15 @@ hybrid_sig_verify(void *vctx,
                           const unsigned char *tbs, size_t tbslen)
 {
     HYBRID_SIG_CTX *ctx = vctx;
-    HYBRID_KEY *key = ctx->key;
+    HYBRID_KEY *key;
     HYBRID_SIG_COMP c0, c1;
     size_t len0, len1;
     const OSSL_PROVIDER *prov[HYBRID_MAX_COMP] = { NULL };   /* HYBRID_LOG ops */
 
+    if (!HYBRID_INITED(ctx, EVP_PKEY_OP_VERIFY) || !HYBRID_BUF(sig, siglen)
+            || !HYBRID_BUF(tbs, tbslen))
+        return 0;
+    key = ctx->key;
     if (!hybrid_have_pubkey(key)) {
         ERR_raise_data(ERR_LIB_PROV, PROV_R_NOT_A_PUBLIC_KEY,
                        "hybrid verification requires a public key");
@@ -744,6 +763,8 @@ hybrid_sig_digest_sign(void *vctx, unsigned char *sig, size_t *siglen,
     unsigned char h[EVP_MAX_MD_SIZE];
     size_t hlen = 0;
 
+    if (!HYBRID_INITED(ctx, EVP_PKEY_OP_SIGN) || !HYBRID_BUF(tbs, tbslen))
+        return 0;
     if (ctx->md == NULL || sig == NULL)
         return hybrid_sig_sign(vctx, sig, siglen, sigsize, tbs, tbslen);
     return hybrid_sig_hash_input(ctx, tbs, tbslen, h, &hlen)
@@ -758,6 +779,8 @@ hybrid_sig_digest_verify(void *vctx, const unsigned char *sig, size_t siglen,
     unsigned char h[EVP_MAX_MD_SIZE];
     size_t hlen = 0;
 
+    if (!HYBRID_INITED(ctx, EVP_PKEY_OP_VERIFY) || !HYBRID_BUF(tbs, tbslen))
+        return 0;
     if (ctx->md == NULL)
         return hybrid_sig_verify(vctx, sig, siglen, tbs, tbslen);
     return hybrid_sig_hash_input(ctx, tbs, tbslen, h, &hlen)
@@ -775,7 +798,9 @@ static int hybrid_sig_digest_update(void *vctx, const unsigned char *data,
 {
     HYBRID_SIG_CTX *ctx = vctx;
 
-    if (ctx == NULL || ctx->digest_supported != HYBRID_SIG_DIGEST_SUPPORTED
+    if (!HYBRID_ARG(ctx) || !HYBRID_ARG(ctx->key) || !HYBRID_BUF(data, datalen))
+        return 0;
+    if (ctx->digest_supported != HYBRID_SIG_DIGEST_SUPPORTED
             || ctx->md == NULL) {
         ERR_raise_data(ERR_LIB_PROV, PROV_R_INVALID_DIGEST,
                        "streaming hybrid digest-sign needs a named digest "
@@ -824,6 +849,8 @@ hybrid_sig_digest_sign_final(void *vctx, unsigned char *sig, size_t *siglen,
     unsigned char h[EVP_MAX_MD_SIZE];
     size_t hlen = 0;
 
+    if (!HYBRID_INITED(ctx, EVP_PKEY_OP_SIGN))
+        return 0;
     if (sig == NULL)            /* size query: keep the stream */
         return hybrid_sig_sign(vctx, NULL, siglen, sigsize, NULL, 0);
     return hybrid_sig_digest_finish(ctx, h, &hlen)
@@ -838,6 +865,8 @@ hybrid_sig_digest_verify_final(void *vctx, const unsigned char *sig,
     unsigned char h[EVP_MAX_MD_SIZE];
     size_t hlen = 0;
 
+    if (!HYBRID_INITED(ctx, EVP_PKEY_OP_VERIFY) || !HYBRID_BUF(sig, siglen))
+        return 0;
     return hybrid_sig_digest_finish(ctx, h, &hlen)
            && hybrid_sig_verify(vctx, sig, siglen, h, hlen);
 }
@@ -855,6 +884,8 @@ hybrid_sig_sign_message_init(void *vctx, void *vkey, const OSSL_PARAM params[])
 {
     HYBRID_SIG_CTX *ctx = vctx;
 
+    if (!HYBRID_ARG(ctx))
+        return 0;
     hybrid_msg_accum_reset(&ctx->stream);
     return hybrid_sig_init(vctx, vkey, EVP_PKEY_OP_SIGN,
                            HYBRID_SIG_DIGEST_UNSUPPORTED, NULL, params);
@@ -865,6 +896,8 @@ hybrid_sig_verify_message_init(void *vctx, void *vkey, const OSSL_PARAM params[]
 {
     HYBRID_SIG_CTX *ctx = vctx;
 
+    if (!HYBRID_ARG(ctx))
+        return 0;
     hybrid_msg_accum_reset(&ctx->stream);
     return hybrid_sig_init(vctx, vkey, EVP_PKEY_OP_VERIFY,
                            HYBRID_SIG_DIGEST_UNSUPPORTED, NULL, params);
@@ -877,6 +910,8 @@ hybrid_sig_signverify_message_update(void *vctx, const unsigned char *data,
 {
     HYBRID_SIG_CTX *ctx = vctx;
 
+    if (!HYBRID_ARG(ctx) || !HYBRID_ARG(ctx->key))
+        return 0;
     return hybrid_msg_accum_append(&ctx->stream, data, datalen);
 }
 
@@ -887,6 +922,8 @@ hybrid_sig_sign_message_final(void *vctx, unsigned char *sig, size_t *siglen,
 {
     HYBRID_SIG_CTX *ctx = vctx;
 
+    if (!HYBRID_INITED(ctx, EVP_PKEY_OP_SIGN))
+        return 0;
     return hybrid_sig_sign(vctx, sig, siglen, sigsize, ctx->stream.msg,
                            ctx->stream.msglen);
 }
@@ -900,6 +937,8 @@ hybrid_sig_verify_message_final(void *vctx)
 {
     HYBRID_SIG_CTX *ctx = vctx;
 
+    if (!HYBRID_INITED(ctx, EVP_PKEY_OP_VERIFY))
+        return 0;
     if (ctx->stream.sigbuf == NULL) {
         ERR_raise_data(ERR_LIB_PROV, PROV_R_INVALID_DATA,
                        "no signature set for the streaming verify (expected the "
@@ -932,6 +971,8 @@ static const OSSL_PARAM *hybrid_sig_settable_ctx_params(void *vctx,
 
 static int hybrid_sig_set_ctx_params(void *vctx, const OSSL_PARAM params[])
 {
+    if (!HYBRID_ARG(vctx))
+        return 0;
     return hybrid_sig_apply_params(vctx, params);
 }
 
@@ -954,7 +995,13 @@ static const OSSL_PARAM *hybrid_sig_gettable_ctx_params(void *vctx,
 static int hybrid_sig_get_ctx_params(void *vctx, OSSL_PARAM params[])
 {
     HYBRID_SIG_CTX *ctx = vctx;
-    OSSL_PARAM *p = OSSL_PARAM_locate(params, OSSL_SIGNATURE_PARAM_ALGORITHM_ID);
+    OSSL_PARAM *p;
+
+    if (!HYBRID_ARG(ctx))
+        return 0;
+    if (params == NULL)
+        return 1;
+    p = OSSL_PARAM_locate(params, OSSL_SIGNATURE_PARAM_ALGORITHM_ID);
 
     if (p != NULL) {
         const HYBRID_SIG_INFO *info;

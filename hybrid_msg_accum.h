@@ -80,6 +80,12 @@ static inline int hybrid_msg_accum_append(HYBRID_MSG_ACCUM *a,
 
     if (datalen == 0)
         return 1;
+    if (a == NULL || data == NULL) {
+        ERR_raise_data(ERR_LIB_PROV, ERR_R_PASSED_NULL_PARAMETER,
+                       "message fragment of %zu bytes with a NULL buffer",
+                       datalen);
+        return 0;
+    }
     /* Guard the running total against size_t wrap before it sizes the realloc:
      * a wrapped (small) allocation would be overflowed by the memcpy below. */
     if (datalen > SIZE_MAX - a->msglen) {

@@ -415,10 +415,11 @@ static void composite_kem_freectx(void *vctx)
 
 static void *composite_kem_dupctx(void *vctx)
 {
-    COMPOSITE_KEM_CTX *c = OPENSSL_zalloc(sizeof(*c));
+    COMPOSITE_KEM_CTX *c;
 
-    if (c != NULL)
-        *c = *(COMPOSITE_KEM_CTX *)vctx;
+    if (!HYBRID_ARG(vctx) || (c = OPENSSL_zalloc(sizeof(*c))) == NULL)
+        return NULL;
+    *c = *(COMPOSITE_KEM_CTX *)vctx;
     return c;
 }
 
@@ -428,9 +429,13 @@ static int composite_kem_encaps_init(void *vctx, void *vkey,
     COMPOSITE_KEM_CTX *c = vctx;
     COMPOSITE_KEM_KEY *k = vkey;
 
-    if (k == NULL || k->state < COMPOSITE_KEM_HAVE_PUBKEY)
+    if (!HYBRID_ARG(c))
+        return 0;
+    c->key = NULL;              /* a failed init leaves nothing bound */
+    if (!HYBRID_ARG(k) || k->state < COMPOSITE_KEM_HAVE_PUBKEY)
         return 0;
     c->key = k;
+    c->op = EVP_PKEY_OP_ENCAPSULATE;
     return 1;
 }
 
@@ -440,9 +445,13 @@ static int composite_kem_decaps_init(void *vctx, void *vkey,
     COMPOSITE_KEM_CTX *c = vctx;
     COMPOSITE_KEM_KEY *k = vkey;
 
-    if (k == NULL || k->state < COMPOSITE_KEM_HAVE_PRVKEY)
+    if (!HYBRID_ARG(c))
+        return 0;
+    c->key = NULL;              /* a failed init leaves nothing bound */
+    if (!HYBRID_ARG(k) || k->state < COMPOSITE_KEM_HAVE_PRVKEY)
         return 0;
     c->key = k;
+    c->op = EVP_PKEY_OP_DECAPSULATE;
     return 1;
 }
 
@@ -451,11 +460,14 @@ static int composite_kem_encapsulate(void *vctx,
                                      unsigned char *shsec, size_t *slen)
 {
     COMPOSITE_KEM_CTX *c = vctx;
-    COMPOSITE_KEM_KEY *k = c->key;
+    COMPOSITE_KEM_KEY *k;
     unsigned char *ct = NULL, *ss = NULL;
     size_t ctlen = 0, sslen = 0;
     int ret = 0;
 
+    if (!HYBRID_INITED(c, EVP_PKEY_OP_ENCAPSULATE))
+        return 0;
+    k = c->key;
     if (ctext == NULL) {   /* size query: the row's constants, no encapsulation */
         if (clen != NULL)
             *clen = k->info->sizes->pq_ct + k->info->sizes->trad_ct;
@@ -486,11 +498,14 @@ static int composite_kem_decapsulate(void *vctx,
                                      const unsigned char *ctext, size_t clen)
 {
     COMPOSITE_KEM_CTX *c = vctx;
-    COMPOSITE_KEM_KEY *k = c->key;
+    COMPOSITE_KEM_KEY *k;
     unsigned char *ss = NULL;
     size_t sslen = 0;
     int ret = 0;
 
+    if (!HYBRID_INITED(c, EVP_PKEY_OP_DECAPSULATE) || !HYBRID_BUF(ctext, clen))
+        return 0;
+    k = c->key;
     if (shsec == NULL) {   /* size query: composite ss is always 32 bytes */
         if (slen != NULL) *slen = COMPOSITE_KEM_SS_BYTES;
         return 1;
@@ -519,7 +534,7 @@ static const OSSL_PARAM *composite_kem_settable_ctx_params(void *vctx,
 
 static int composite_kem_set_ctx_params(void *vctx, const OSSL_PARAM params[])
 {
-    return 1;
+    return HYBRID_ARG(vctx);    /* nothing settable */
 }
 
 const OSSL_DISPATCH composite_kem_functions[] = {

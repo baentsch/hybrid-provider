@@ -228,6 +228,8 @@ static int hybrid_decode(void *vctx, OSSL_CORE_BIO *cin, int selection,
     uint32_t clen;
     size_t pqlen, off;
 
+    if (!HYBRID_ARG(ctx) || !HYBRID_ARG(cin) || !HYBRID_ARG(data_cb))
+        return 0;
     if (!hybrid_dec_read_all(ctx->bio_read_ex, cin, &der, &derlen)
         || derlen == 0)
         goto end;
@@ -321,6 +323,8 @@ static int hybrid_decode_p8(void *vctx, OSSL_CORE_BIO *cin, int selection,
     unsigned n, w, i, pqc = 0;
     int have_classical = 0, have_pq = 0;
 
+    if (!HYBRID_ARG(ctx) || !HYBRID_ARG(cin) || !HYBRID_ARG(data_cb))
+        return 0;
     if (!hybrid_dec_read_all(ctx->bio_read_ex, cin, &der, &derlen)
         || derlen == 0)
         goto end;

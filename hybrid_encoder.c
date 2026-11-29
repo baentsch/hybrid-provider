@@ -467,6 +467,13 @@ static int hybrid_encode_spki(void *vctx, OSSL_CORE_BIO *cout, const void *key,
     size_t written = 0;
     int ret = 0;
 
+    if (!HYBRID_ARG(ctx) || !HYBRID_ARG(key) || !HYBRID_ARG(cout))
+        return 0;
+    if (!hybrid_have_pubkey(hkey)) {
+        ERR_raise_data(ERR_LIB_PROV, ERR_R_PASSED_INVALID_ARGUMENT,
+                       "encoder: key has no public key");
+        return 0;
+    }
     if ((selection & OSSL_KEYMGMT_SELECT_PUBLIC_KEY) == 0
         || ctx->bio_write_ex == NULL)
         return 0;
@@ -550,6 +557,13 @@ static int hybrid_encode_pkcs8(void *vctx, OSSL_CORE_BIO *cout, const void *key,
     size_t written = 0;
     int ret = 0;
 
+    if (!HYBRID_ARG(ctx) || !HYBRID_ARG(key) || !HYBRID_ARG(cout))
+        return 0;
+    if (!hybrid_have_prvkey(hkey)) {
+        ERR_raise_data(ERR_LIB_PROV, ERR_R_PASSED_INVALID_ARGUMENT,
+                       "encoder: key has no private key");
+        return 0;
+    }
     if ((selection & OSSL_KEYMGMT_SELECT_PRIVATE_KEY) == 0
         || ctx->bio_write_ex == NULL)
         return 0;
@@ -639,7 +653,8 @@ static int hybrid_encode_text(void *vctx, OSSL_CORE_BIO *cout, const void *key,
     long datalen;
     size_t written = 0;
 
-    if (ctx->bio_write_ex == NULL)
+    if (!HYBRID_ARG(ctx) || !HYBRID_ARG(hkey) || !HYBRID_ARG(cout)
+            || ctx->bio_write_ex == NULL)
         return 0;
     priv = (selection & OSSL_KEYMGMT_SELECT_PRIVATE_KEY) != 0
            && hybrid_have_prvkey(hkey);

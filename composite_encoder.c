@@ -115,6 +115,13 @@ static int composite_encode_spki(void *vctx, OSSL_CORE_BIO *cout,
     size_t written = 0;
     int ret = 0;
 
+    if (!HYBRID_ARG(ctx) || !HYBRID_ARG(key) || !HYBRID_ARG(cout))
+        return 0;
+    if (((COMPOSITE_KEY *)key)->state < COMPOSITE_HAVE_PUBKEY) {
+        ERR_raise_data(ERR_LIB_PROV, ERR_R_PASSED_INVALID_ARGUMENT,
+                       "encoder: key has no public key");
+        return 0;
+    }
     if ((selection & OSSL_KEYMGMT_SELECT_PUBLIC_KEY) == 0
             || ctx->bio_write_ex == NULL)
         return 0;
@@ -304,6 +311,13 @@ static int composite_encode_pkcs8(void *vctx, OSSL_CORE_BIO *cout,
     size_t written = 0;
     int ret = 0;
 
+    if (!HYBRID_ARG(ctx) || !HYBRID_ARG(key) || !HYBRID_ARG(cout))
+        return 0;
+    if (((COMPOSITE_KEY *)key)->state < COMPOSITE_HAVE_PRVKEY) {
+        ERR_raise_data(ERR_LIB_PROV, ERR_R_PASSED_INVALID_ARGUMENT,
+                       "encoder: key has no private key");
+        return 0;
+    }
     if ((selection & OSSL_KEYMGMT_SELECT_PRIVATE_KEY) == 0
             || ctx->bio_write_ex == NULL)
         return 0;
@@ -383,7 +397,7 @@ static int composite_encode_text(void *vctx, OSSL_CORE_BIO *cout,
 {
     COMPOSITE_ENC_CTX *ctx = vctx;
     COMPOSITE_KEY *ckey = (COMPOSITE_KEY *)key;
-    const COMPOSITE_SIG_INFO *info = ckey->info;
+    const COMPOSITE_SIG_INFO *info;
     BIO *mem = NULL;
     unsigned char *pqbuf = NULL, *trbuf = NULL;
     size_t pqlen = 0, trlen = 0;
@@ -393,8 +407,10 @@ static int composite_encode_text(void *vctx, OSSL_CORE_BIO *cout,
     long datalen;
     size_t written = 0;
 
-    if (ctx->bio_write_ex == NULL)
+    if (!HYBRID_ARG(ctx) || !HYBRID_ARG(ckey) || !HYBRID_ARG(cout)
+            || ctx->bio_write_ex == NULL)
         return 0;
+    info = ckey->info;
     priv = (selection & OSSL_KEYMGMT_SELECT_PRIVATE_KEY) != 0
            && ckey->state >= COMPOSITE_HAVE_PRVKEY;
 
