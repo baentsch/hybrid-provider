@@ -414,9 +414,11 @@ static void check_sig(OSSL_LIB_CTX *ctx, const char *alg, SIG_FAMILY fam)
      * digest and accepts exactly that one (cms-composite-sigs-05 sec. 3.4,
      * Table 1: CMS passes it as the SignerInfo digestAlgorithm), and refuses
      * the realistic wrong one (SHA-256 for SHA-512 combos, else SHA-512). A
-     * hybrid's digest-sign takes any fixed-length digest and signs H(message)
-     * (OpenSSL's CMS before 3.5 always names one), given at init or as the
-     * digest ctx-param, and refuses an XOF. The raw path takes none. */
+     * hybrid's digest-sign takes every provided digest with a NID and a fixed
+     * output length and signs H(message) (OpenSSL's CMS before 3.5 always
+     * names one), given at init or as the digest ctx-param; it refuses the
+     * rest (XOFs). Each signature verifies only under its own digest: not
+     * under another provided one, not without one. The raw path takes none. */
     {
         const char *bad = "SHA256";
         EVP_MD *badmd = NULL;
@@ -447,29 +449,54 @@ static void check_sig(OSSL_LIB_CTX *ctx, const char *alg, SIG_FAMILY fam)
         }
 #endif
         if (fam == SIG_FAMILY_HYBRID) {
-            const char *md = "SHA256", *alt = hybrid_test_other_digest(md);
-            EVP_MD *mdp = NULL;
+            HYBRID_TEST_DIGESTS ds;
+            char what[160];
+            size_t d;
 
-            siglen = maxlen;
-            EXPECT(md_sign(ctx, m, k, md, NULL, sig, &siglen),
-                   "digest-sign refused a named digest");
-            EXPECT(md_verifies(ctx, m, pub, md, sig, siglen),
-                   "named-digest signature fails verify under its digest");
-            EXPECT(!md_verifies(ctx, m, pub, alt, sig, siglen),
-                   "named-digest signature verifies under another digest");
-            EXPECT(!VERIFIES(pub, sig, siglen),
-                   "named-digest signature verifies over the message");
-            EXPECT((mdp = EVP_MD_fetch(ctx, md, NULL)) != NULL, "fetch md");
-            siglen = maxlen;
-            refused = !md_sign(ctx, m, k, NULL, mdp, sig, &siglen);
-            EVP_MD_free(mdp);
-            EXPECT(!refused, "digest ctx-param refused on digest-sign");
-            EXPECT(md_verifies(ctx, m, pub, md, sig, siglen),
-                   "digest ctx-param not applied to digest-sign");
-            EVP_MD_CTX_reset(m);
-            EXPECT(EVP_DigestSignInit_ex(m, NULL, "SHAKE256", ctx, PROPQ, k,
-                                         NULL) <= 0,
-                   "digest-sign accepted an XOF");
+            EXPECT(hybrid_test_digests(ctx, &ds),
+                   "more digests than HYBRID_TEST_MAX_DIGESTS");
+            for (d = 0; d < ds.n; d++) {
+                const char *md = ds.d[d].name;
+                const char *alt = hybrid_test_other_fixed(&ds, d);
+                EVP_MD *mdp = NULL;
+
+                if (!ds.d[d].fixed) {
+                    /* No NID or an XOF: no fixed H(message) to sign. */
+                    EVP_MD_CTX_reset(m);
+                    snprintf(what, sizeof(what),
+                             "digest-sign accepted %s (no NID or an XOF)", md);
+                    EXPECT(EVP_DigestSignInit_ex(m, NULL, md, ctx, PROPQ, k,
+                                                 NULL) <= 0, what);
+                    ERR_clear_error();
+                    continue;
+                }
+                siglen = maxlen;
+                snprintf(what, sizeof(what), "digest-sign refused %s", md);
+                EXPECT(md_sign(ctx, m, k, md, NULL, sig, &siglen), what);
+                snprintf(what, sizeof(what),
+                         "%s signature fails verify under %s", md, md);
+                EXPECT(md_verifies(ctx, m, pub, md, sig, siglen), what);
+                snprintf(what, sizeof(what),
+                         "%s signature verifies under %s", md,
+                         alt != NULL ? alt : "(none)");
+                EXPECT(alt == NULL
+                       || !md_verifies(ctx, m, pub, alt, sig, siglen), what);
+                snprintf(what, sizeof(what),
+                         "%s signature verifies over the message", md);
+                EXPECT(!VERIFIES(pub, sig, siglen), what);
+                /* The same digest as the ctx-param after init. */
+                EXPECT((mdp = EVP_MD_fetch(ctx, md, NULL)) != NULL,
+                       "fetch a provided digest");
+                siglen = maxlen;
+                refused = !md_sign(ctx, m, k, NULL, mdp, sig, &siglen);
+                EVP_MD_free(mdp);
+                snprintf(what, sizeof(what),
+                         "digest ctx-param %s refused on digest-sign", md);
+                EXPECT(!refused, what);
+                snprintf(what, sizeof(what),
+                         "digest ctx-param %s not applied to digest-sign", md);
+                EXPECT(md_verifies(ctx, m, pub, md, sig, siglen), what);
+            }
         }
         badmd = EVP_MD_fetch(ctx, bad, NULL);
         rc = EVP_PKEY_CTX_new_from_pkey(ctx, k, PROPQ);

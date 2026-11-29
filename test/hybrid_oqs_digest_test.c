@@ -11,20 +11,25 @@
  * other's implementation of the same name:
  *   O  default + oqsprovider
  *   H  default + oqsprovider (PQ halves it alone serves) + hybrid
- * Keys cross between contexts as SubjectPublicKeyInfo.
+ * Keys cross between contexts as SubjectPublicKeyInfo; the hybrid side's keys
+ * must come from this provider (key_from).
  *
- * For every hybrid signature oqsprovider also serves, in both directions:
- *   D  one-shot digest-sign naming SHA-256, SHA-384, SHA-512 and SHA3-256:
- *      each provider verifies the other's signature under the same digest,
- *      and not under another digest;
- *   S  the same through update/final (as CMS signs), SHA-512;
- *   M  no digest: the message itself;
- *   C  CMS SignedData (signed attributes, SHA-512, detached content) from a
- *      self-signed certificate: each provider verifies the other's, and
- *      rejects it over different content. Before 3.5 CMS names the digest and
- *      streams digest-sign; from 3.5 it passes none.
+ * For every hybrid signature oqsprovider also serves, in both directions, and
+ * for every digest the library provides that a hybrid takes (a NID and a fixed
+ * output length, hybrid_test_digests):
+ *   D  one-shot digest-sign: the other provider verifies under the same
+ *      digest, and not under another provided digest nor without one;
+ *   S  the same through update/final (as CMS before 3.5 signs);
+ *   C  CMS SignedData (signed attributes, detached content, self-signed signer
+ *      certificate): the other provider verifies it, and rejects it over
+ *      different content. Before 3.5 CMS names the digest and streams
+ *      digest-sign; from 3.5 it passes none. Only digests with an OID, which
+ *      CMS needs for its digestAlgorithm. A digest is skipped for C only where
+ *      that CMS cannot name the signature (hybrid_test_sigid_registered).
+ * And once without a digest:
+ *   M  the message itself.
  *
- * Skipped wholesale when oqsprovider is unavailable.
+ * Skipped (HYBRID_TEST_SKIP) when oqsprovider is unavailable.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -39,19 +44,23 @@
 #include "hybrid_prov.h"
 #include "cert_util.h"   /* hybrid_test_cert_set_cn, hybrid_test_sigid_registered */
 #include "prov_util.h"   /* hybrid_test_load, hybrid_test_libctx_free */
-#include "key_util.h"    /* hybrid_test_other_digest */
+#include "key_util.h"    /* hybrid_test_digests, hybrid_test_other_fixed */
 
-static int tests, passed, failed, skipped, cms_crossed, cms_skipped;
+#ifndef HYBRID_TEST_SKIP
+# error "HYBRID_TEST_SKIP (ctest SKIP_RETURN_CODE) must come from CMakeLists.txt"
+#endif
+
+static int tests, passed, failed, skipped;
+/* (row, digest) pairs crossed or skipped through CMS. */
+static int cms_crossed, cms_skipped;
 
 /* The name the hybrid provider is loaded under (new_side_ctx). */
 #define HNAME "hybrid"
 #define HPROP "provider=" HNAME
 
-static const char *const digests[] = { "SHA256", "SHA384", "SHA512",
-                                       "SHA3-256" };
-#define N_DIGESTS (sizeof(digests) / sizeof(digests[0]))
-
 static const unsigned char msg[] = "hybrid signature under a caller digest";
+static const unsigned char cms_content[] = "hybrid CMS SignedData payload";
+static const unsigned char other_content[] = "different CMS payload";
 
 /* One side of a cross: a library context and the property query that pins
  * the provider under test there. */
@@ -59,8 +68,8 @@ typedef struct {
     OSSL_LIB_CTX *ctx;
     const char *prop;
     /* What CMS and certificates there fetch under. CMS applies it to every
-     * fetch, including SHA-512, which only the default provider serves, so the
-     * hybrid side can only prefer the hybrid provider, not require it; the
+     * fetch, including the digest, which only the default provider serves, so
+     * the hybrid side can only prefer the hybrid provider, not require it; the
      * keys pin the provider (key_from). */
     const char *cmsprop;
 } SIDE;
@@ -207,41 +216,21 @@ static int md_verify_stream(const SIDE *s, EVP_PKEY *k, const char *md,
 
 typedef enum { MODE_ONESHOT, MODE_STREAM } MODE;
 
-/*
- * Sign on `s` with a fresh key, verify on `v` with its public key (smd/vmd:
- * the signer's and verifier's digest, NULL for none). 1 iff it verifies; -1 if
- * the signer failed (a setup error, not a verdict).
- */
-static int cross(const char *alg, const SIDE *s, const SIDE *v, MODE mode,
-                 const char *smd, const char *vmd)
+static int sig_sign(MODE mode, const SIDE *s, EVP_PKEY *k, const char *md,
+                    unsigned char **sig, size_t *siglen)
 {
-    EVP_PKEY *sk = keygen(s, alg), *vk = NULL;
-    unsigned char *sig = NULL;
-    size_t siglen = 0;
-    int r = -1;
-
-    if (sk == NULL || (vk = move_pub(sk, s, v)) == NULL)
-        goto end;
-    if (mode == MODE_STREAM) {
-        if (!md_sign_stream(s, sk, smd, msg, sizeof(msg), &sig, &siglen))
-            goto end;
-        r = md_verify_stream(v, vk, vmd, msg, sizeof(msg), sig, siglen);
-    } else {
-        if (!md_sign(s, sk, smd, msg, sizeof(msg), &sig, &siglen))
-            goto end;
-        r = md_verify(v, vk, vmd, msg, sizeof(msg), sig, siglen);
-    }
-end:
-    OPENSSL_free(sig);
-    EVP_PKEY_free(sk);
-    EVP_PKEY_free(vk);
-    return r;
+    return mode == MODE_STREAM
+        ? md_sign_stream(s, k, md, msg, sizeof(msg), sig, siglen)
+        : md_sign(s, k, md, msg, sizeof(msg), sig, siglen);
 }
 
-/* CMS cross verdicts beyond cross()'s 1/0/-1. */
-#define CMS_SKIP 2
-
-static const unsigned char cms_content[] = "hybrid CMS SignedData payload";
+static int sig_verify(MODE mode, const SIDE *v, EVP_PKEY *k, const char *md,
+                      const unsigned char *sig, size_t siglen)
+{
+    return mode == MODE_STREAM
+        ? md_verify_stream(v, k, md, msg, sizeof(msg), sig, siglen)
+        : md_verify(v, k, md, msg, sizeof(msg), sig, siglen);
+}
 
 /* 1 iff `k` comes from provider `want` (NULL: any). CMS signs and verifies
  * with the provider of the key it is handed, so this pins which provider an
@@ -305,60 +294,113 @@ end:
     return r;
 }
 
-/*
- * A fresh key and self-signed certificate on `s`, a detached SignedData over
- * cms_content with signed attributes and SHA-512, verified on `v`. The signing
- * and verifying keys must come from `s_prov` and `v_prov` (NULL: any). 1 iff
- * it verifies over cms_content
- * and not over other content; 0 otherwise; -1 if the signer failed; CMS_SKIP if
- * this CMS cannot name the signature (see hybrid_test_sigid_registered).
- */
-static int cms_cross(const char *alg, const SIDE *s, const SIDE *v,
-                     const char *s_prov, const char *v_prov)
-{
-    static const unsigned char other[] = "different CMS payload";
-    const unsigned int flags = CMS_BINARY | CMS_PARTIAL | CMS_DETACHED;
-    EVP_PKEY *sk = keygen(s, alg);
-    X509 *x = NULL;
-    CMS_ContentInfo *cms = NULL;
-    BIO *in = NULL;
-    unsigned char *cder = NULL, *xder = NULL;
-    long clen = 0;
-    int xlen, r = -1;
+/* CMS verdict beyond 1/0/-1: this CMS cannot name the signature. */
+#define CMS_SKIP 2
 
-    if (sk == NULL || !key_from(sk, s_prov)
-            || (x = X509_new_ex(s->ctx, s->cmsprop)) == NULL
-            || !X509_set_version(x, X509_VERSION_3)
-            || !ASN1_INTEGER_set(X509_get_serialNumber(x), 1)
-            || X509_gmtime_adj(X509_getm_notBefore(x), 0) == NULL
-            || X509_gmtime_adj(X509_getm_notAfter(x), 86400L) == NULL
-            || !X509_set_pubkey(x, sk)
-            || !hybrid_test_cert_set_cn(x, "hybrid-cms-cross")
-            || X509_sign(x, sk, NULL) == 0
-            || (xlen = i2d_X509(x, &xder)) <= 0)
+/*
+ * One direction of a cross: a key made on `s` (from provider s_prov, NULL:
+ * any), its public key and self-signed certificate on `v` (key from v_prov).
+ * Made once per row and reused for every digest.
+ */
+typedef struct {
+    const SIDE *s, *v;
+    const char *s_prov, *v_prov;
+    const char *what;   /* "oqs -> hybrid" or "hybrid -> oqs" */
+    EVP_PKEY *sk, *vk;
+    X509 *x;            /* on s */
+    unsigned char *xder;
+    int xlen;
+} LEG;
+
+static void leg_free(LEG *l)
+{
+    EVP_PKEY_free(l->sk);
+    EVP_PKEY_free(l->vk);
+    X509_free(l->x);
+    OPENSSL_free(l->xder);
+}
+
+static int leg_init(LEG *l, const char *alg, const SIDE *s, const SIDE *v,
+                    const char *s_prov, const char *v_prov, const char *what)
+{
+    memset(l, 0, sizeof(*l));
+    l->s = s; l->v = v; l->s_prov = s_prov; l->v_prov = v_prov;
+    l->what = what;
+    if ((l->sk = keygen(s, alg)) == NULL || !key_from(l->sk, s_prov)
+            || (l->vk = move_pub(l->sk, s, v)) == NULL
+            || !key_from(l->vk, v_prov)
+            || (l->x = X509_new_ex(s->ctx, s->cmsprop)) == NULL
+            || !X509_set_version(l->x, X509_VERSION_3)
+            || !ASN1_INTEGER_set(X509_get_serialNumber(l->x), 1)
+            || X509_gmtime_adj(X509_getm_notBefore(l->x), 0) == NULL
+            || X509_gmtime_adj(X509_getm_notAfter(l->x), 86400L) == NULL
+            || !X509_set_pubkey(l->x, l->sk)
+            || !hybrid_test_cert_set_cn(l->x, "hybrid-cms-cross")
+            || X509_sign(l->x, l->sk, NULL) == 0
+            || (l->xlen = i2d_X509(l->x, &l->xder)) <= 0) {
+        ERR_clear_error();
+        return 0;
+    }
+    return 1;
+}
+
+/*
+ * Sign under `md` on the leg's signer, verify on its verifier: 1 iff it
+ * verifies under `md`, not under `alt` (when non-NULL) and not without a
+ * digest; 0 otherwise; -1 if signing failed.
+ */
+static int leg_digest(const LEG *l, MODE mode, const char *md, const char *alt)
+{
+    unsigned char *sig = NULL;
+    size_t siglen = 0;
+    int r = -1;
+
+    if (sig_sign(mode, l->s, l->sk, md, &sig, &siglen))
+        r = sig_verify(mode, l->v, l->vk, md, sig, siglen)
+            && (alt == NULL
+                || !sig_verify(mode, l->v, l->vk, alt, sig, siglen))
+            && (md == NULL
+                || !sig_verify(MODE_ONESHOT, l->v, l->vk, NULL, sig, siglen));
+    OPENSSL_free(sig);
+    return r;
+}
+
+/*
+ * A detached SignedData over cms_content under `md`, signed on the leg's
+ * signer and verified on its verifier: 1 iff it verifies, and not over
+ * other_content; 0 otherwise; -1 if signing failed; CMS_SKIP if this CMS
+ * cannot name the signature.
+ */
+static int leg_cms(const LEG *l, const char *md)
+{
+    const unsigned int flags = CMS_BINARY | CMS_PARTIAL | CMS_DETACHED;
+    EVP_MD *mdp = EVP_MD_fetch(l->s->ctx, md, NULL);
+    CMS_ContentInfo *cms = NULL;
+    BIO *in = BIO_new_mem_buf(cms_content, sizeof(cms_content) - 1);
+    unsigned char *cder = NULL;
+    long clen = 0;
+    int r = -1;
+
+    if (mdp == NULL || in == NULL
+            || (cms = CMS_sign_ex(NULL, NULL, NULL, in, flags, l->s->ctx,
+                                  l->s->cmsprop)) == NULL)
         goto end;
-    in = BIO_new_mem_buf(cms_content, sizeof(cms_content) - 1);
-    cms = CMS_sign_ex(NULL, NULL, NULL, in, flags, s->ctx, s->cmsprop);
-    if (in == NULL || cms == NULL)
-        goto end;
-    if (CMS_add1_signer(cms, x, sk, EVP_sha512(), CMS_BINARY) == NULL) {
-        if (!hybrid_test_sigid_registered(sk, NID_sha512))
+    if (CMS_add1_signer(cms, l->x, l->sk, mdp, CMS_BINARY) == NULL) {
+        if (!hybrid_test_sigid_registered(l->sk, EVP_MD_get_type(mdp)))
             r = CMS_SKIP;
         goto end;
     }
     if (CMS_final(cms, in, NULL, flags) <= 0 || !der_of_cms(cms, &cder, &clen))
         goto end;
-    r = cms_verify_on(v, cder, clen, xder, xlen, cms_content,
-                      sizeof(cms_content) - 1, v_prov)
-        && !cms_verify_on(v, cder, clen, xder, xlen, other,
-                          sizeof(other) - 1, v_prov);
+    r = cms_verify_on(l->v, cder, clen, l->xder, l->xlen, cms_content,
+                      sizeof(cms_content) - 1, l->v_prov)
+        && !cms_verify_on(l->v, cder, clen, l->xder, l->xlen, other_content,
+                          sizeof(other_content) - 1, l->v_prov);
 end:
     OPENSSL_free(cder);
-    OPENSSL_free(xder);
     CMS_ContentInfo_free(cms);
     BIO_free(in);
-    X509_free(x);
-    EVP_PKEY_free(sk);
+    EVP_MD_free(mdp);
     ERR_clear_error();
     return r;
 }
@@ -373,58 +415,56 @@ end:
         }                                                                    \
     } while (0)
 
-static void check_cross(const char *alg, const SIDE *o, const SIDE *h)
+static void check_cross(const char *alg, const SIDE *o, const SIDE *h,
+                        const HYBRID_TEST_DIGESTS *ds)
 {
-    const char *smd = "SHA512";
-    char what[160];
-    int c1, c2;
-    size_t i;
-    int ok = 1;
+    LEG legs[2];
+    char what[192];
+    size_t i, j;
+    int ok = 1, nc = 0, ns = 0, c;
 
     tests++;
     printf("  %-26s hybrid<->oqsprovider ... ", alg);
     fflush(stdout);
+    EXPECT(leg_init(&legs[0], alg, o, h, NULL, HNAME, "oqs -> hybrid")
+           && leg_init(&legs[1], alg, h, o, HNAME, NULL, "hybrid -> oqs"),
+           "keys and certificates");
 
-    for (i = 0; i < N_DIGESTS; i++) {
-        const char *md = digests[i], *alt = hybrid_test_other_digest(md);
-
-        snprintf(what, sizeof(what), "D: oqs %s sig -> hybrid", md);
-        EXPECT(cross(alg, o, h, MODE_ONESHOT, md, md) == 1, what);
-        snprintf(what, sizeof(what), "D: hybrid %s sig -> oqs", md);
-        EXPECT(cross(alg, h, o, MODE_ONESHOT, md, md) == 1, what);
-        snprintf(what, sizeof(what), "D: hybrid %s sig verified under %s",
-                 md, alt);
-        EXPECT(cross(alg, h, o, MODE_ONESHOT, md, alt) == 0, what);
-        snprintf(what, sizeof(what),
-                 "D: oqs %s sig verified by hybrid under %s", md, alt);
-        EXPECT(cross(alg, o, h, MODE_ONESHOT, md, alt) == 0, what);
+    for (j = 0; j < 2; j++) {
+        snprintf(what, sizeof(what), "M: %s, no digest", legs[j].what);
+        EXPECT(leg_digest(&legs[j], MODE_ONESHOT, NULL, NULL) == 1, what);
     }
-    EXPECT(cross(alg, o, h, MODE_STREAM, smd, smd) == 1,
-           "S: oqs streamed sig -> hybrid");
-    EXPECT(cross(alg, h, o, MODE_STREAM, smd, smd) == 1,
-           "S: hybrid streamed sig -> oqs");
-    EXPECT(cross(alg, h, h, MODE_STREAM, smd, NULL) == 0,
-           "S: hybrid streamed sig verified over the message");
-    EXPECT(cross(alg, o, h, MODE_ONESHOT, NULL, NULL) == 1,
-           "M: oqs message sig -> hybrid");
-    EXPECT(cross(alg, h, o, MODE_ONESHOT, NULL, NULL) == 1,
-           "M: hybrid message sig -> oqs");
+    for (i = 0; i < ds->n; i++) {
+        const char *md = ds->d[i].name, *alt = hybrid_test_other_fixed(ds, i);
 
-    /* C: our side of each CMS cross must be served by this provider, not by
-     * oqsprovider co-loaded there for the PQ halves (key_from). */
-    c1 = cms_cross(alg, o, h, NULL, HNAME);
-    c2 = cms_cross(alg, h, o, HNAME, NULL);
-    if (c1 == CMS_SKIP || c2 == CMS_SKIP) {
-        printf("(CMS skipped: no registered sha512 signature OID) ");
-        cms_skipped++;
-    } else {
-        EXPECT(c1 == 1, "C: oqs CMS SignedData -> hybrid");
-        EXPECT(c2 == 1, "C: hybrid CMS SignedData -> oqs");
-        cms_crossed++;
+        if (!ds->d[i].fixed)
+            continue;
+        for (j = 0; j < 2; j++) {
+            snprintf(what, sizeof(what), "D: %s, %s", legs[j].what, md);
+            EXPECT(leg_digest(&legs[j], MODE_ONESHOT, md, alt) == 1, what);
+            snprintf(what, sizeof(what), "S: %s, %s", legs[j].what, md);
+            EXPECT(leg_digest(&legs[j], MODE_STREAM, md, alt) == 1, what);
+            /* CMS names its digest by OID (digestAlgorithm): one without an
+             * OID cannot be a CMS digest for any signature. */
+            if (!ds->d[i].has_oid)
+                continue;
+            c = leg_cms(&legs[j], md);
+            if (c == CMS_SKIP) {
+                ns++;
+                continue;
+            }
+            snprintf(what, sizeof(what), "C: %s, %s", legs[j].what, md);
+            EXPECT(c == 1, what);
+            nc++;
+        }
     }
 end:
+    leg_free(&legs[0]);
+    leg_free(&legs[1]);
+    cms_crossed += nc;
+    cms_skipped += ns;
     if (ok) {
-        printf("PASS\n");
+        printf("PASS (CMS: %d crossed, %d skipped)\n", nc, ns);
         passed++;
     } else {
         failed++;
@@ -435,13 +475,14 @@ int main(void)
 {
     const char *mods = getenv("OPENSSL_MODULES");
     OSSL_LIB_CTX *octx, *hctx;
+    HYBRID_TEST_DIGESTS ds;
     SIDE o, h;
     int crossed = 0;
-    size_t i;
+    size_t i, nfixed = 0, ncms = 0;
 
     if ((octx = new_side_ctx(mods, 0)) == NULL) {
         printf("oqsprovider unavailable -- SKIPPING caller-digest interop\n");
-        return 0;
+        return HYBRID_TEST_SKIP;
     }
     if ((hctx = new_side_ctx(mods, 1)) == NULL) {
         fprintf(stderr, "failed to load the hybrid provider\n");
@@ -451,9 +492,20 @@ int main(void)
     }
     o = (SIDE){ octx, NULL, NULL };
     h = (SIDE){ hctx, HPROP, "?" HPROP };
+    if (!hybrid_test_digests(hctx, &ds)) {
+        fprintf(stderr, "more digests than HYBRID_TEST_MAX_DIGESTS\n");
+        hybrid_test_libctx_free(octx);
+        hybrid_test_libctx_free(hctx);
+        return 1;
+    }
+    for (i = 0; i < ds.n; i++) {
+        nfixed += ds.d[i].fixed != 0;
+        ncms += ds.d[i].fixed && ds.d[i].has_oid;
+    }
 
     printf("Hybrid digest-sign under a caller digest vs oqsprovider "
-           "(%zu hybrid signatures)\n", (size_t)HYBRID_SIG_ALG_COUNT);
+           "(%zu hybrid signatures, %zu digests, %zu of them with an OID for "
+           "CMS)\n", (size_t)HYBRID_SIG_ALG_COUNT, nfixed, ncms);
     printf("=================================================================="
            "\n");
     for (i = 0; i < HYBRID_SIG_ALG_COUNT; i++) {
@@ -461,7 +513,7 @@ int main(void)
         EVP_PKEY *probe = keygen(&o, alg);
 
         if (probe != NULL) {
-            check_cross(alg, &o, &h);
+            check_cross(alg, &o, &h, &ds);
             crossed = 1;
         } else {
             printf("  %-26s SKIP (oqsprovider does not serve it)\n", alg);
@@ -488,18 +540,16 @@ int main(void)
         }
         EVP_SIGNATURE_free(any);
         ERR_clear_error();
-    }
-
-    /* Rows crossed but none through CMS: the C check never ran. */
-    if (crossed && cms_crossed == 0) {
+    } else if (cms_crossed == 0) {
+        /* Rows crossed but none through CMS: the C check never ran. */
         printf("  FAIL: rows crossed but none crossed through CMS "
                "(%d skipped)\n", cms_skipped);
         tests++;
         failed++;
     }
-    printf("\nResults: %d/%d passed, %d failed, %d skipped; CMS crossed for "
-           "%d rows, skipped for %d\n", passed, tests, failed, skipped,
-           cms_crossed, cms_skipped);
+    printf("\nResults: %d/%d passed, %d failed, %d skipped; CMS crossed "
+           "%d (row, digest, direction), skipped %d\n", passed, tests, failed,
+           skipped, cms_crossed, cms_skipped);
     hybrid_test_libctx_free(octx);
     hybrid_test_libctx_free(hctx);
     return failed == 0 ? 0 : 1;
