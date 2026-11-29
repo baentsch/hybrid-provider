@@ -718,11 +718,13 @@ static int composite_sig_digest_sign_final(void *vctx, unsigned char *sig,
                                            size_t *siglen, size_t sigsize)
 {
     COMPOSITE_SIGCTX *c = vctx;
+    const unsigned char *m;
+    size_t mlen;
 
-    if (!HYBRID_INITED(c, EVP_PKEY_OP_SIGN))
+    if (!HYBRID_INITED(c, EVP_PKEY_OP_SIGN)
+            || !hybrid_msg_accum_get(&c->stream, &m, &mlen))
         return 0;
-    return composite_sig_digest_sign(vctx, sig, siglen, sigsize,
-                                     c->stream.msg, c->stream.msglen);
+    return composite_sig_digest_sign(vctx, sig, siglen, sigsize, m, mlen);
 }
 
 static int composite_sig_digest_verify_final(void *vctx,
@@ -730,11 +732,13 @@ static int composite_sig_digest_verify_final(void *vctx,
                                              size_t siglen)
 {
     COMPOSITE_SIGCTX *c = vctx;
+    const unsigned char *m;
+    size_t mlen;
 
-    if (!HYBRID_INITED(c, EVP_PKEY_OP_VERIFY))
+    if (!HYBRID_INITED(c, EVP_PKEY_OP_VERIFY)
+            || !hybrid_msg_accum_get(&c->stream, &m, &mlen))
         return 0;
-    return composite_sig_digest_verify(vctx, sig, siglen,
-                                       c->stream.msg, c->stream.msglen);
+    return composite_sig_digest_verify(vctx, sig, siglen, m, mlen);
 }
 
 #ifdef COMPOSITE_HAVE_MSG_SIG
@@ -786,11 +790,13 @@ static int composite_sig_sign_message_final(void *vctx, unsigned char *sig,
                                             size_t *siglen, size_t sigsize)
 {
     COMPOSITE_SIGCTX *c = vctx;
+    const unsigned char *m;
+    size_t mlen;
 
-    if (!HYBRID_INITED(c, EVP_PKEY_OP_SIGN))
+    if (!HYBRID_INITED(c, EVP_PKEY_OP_SIGN)
+            || !hybrid_msg_accum_get(&c->stream, &m, &mlen))
         return 0;
-    return composite_sig_digest_sign(vctx, sig, siglen, sigsize,
-                                     c->stream.msg, c->stream.msglen);
+    return composite_sig_digest_sign(vctx, sig, siglen, sigsize, m, mlen);
 }
 
 /*
@@ -800,8 +806,11 @@ static int composite_sig_sign_message_final(void *vctx, unsigned char *sig,
 static int composite_sig_verify_message_final(void *vctx)
 {
     COMPOSITE_SIGCTX *c = vctx;
+    const unsigned char *m;
+    size_t mlen;
 
-    if (!HYBRID_INITED(c, EVP_PKEY_OP_VERIFY))
+    if (!HYBRID_INITED(c, EVP_PKEY_OP_VERIFY)
+            || !hybrid_msg_accum_get(&c->stream, &m, &mlen))
         return 0;
     if (c->stream.sigbuf == NULL) {
         ERR_raise_data(ERR_LIB_PROV, PROV_R_INVALID_DATA,
@@ -810,7 +819,7 @@ static int composite_sig_verify_message_final(void *vctx)
         return 0;
     }
     return composite_sig_digest_verify(vctx, c->stream.sigbuf, c->stream.sigbuflen,
-                                       c->stream.msg, c->stream.msglen);
+                                       m, mlen);
 }
 
 #endif /* COMPOSITE_HAVE_MSG_SIG */

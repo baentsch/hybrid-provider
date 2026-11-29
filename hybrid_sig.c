@@ -921,11 +921,13 @@ hybrid_sig_sign_message_final(void *vctx, unsigned char *sig, size_t *siglen,
                               size_t sigsize)
 {
     HYBRID_SIG_CTX *ctx = vctx;
+    const unsigned char *m;
+    size_t mlen;
 
-    if (!HYBRID_INITED(ctx, EVP_PKEY_OP_SIGN))
+    if (!HYBRID_INITED(ctx, EVP_PKEY_OP_SIGN)
+            || !hybrid_msg_accum_get(&ctx->stream, &m, &mlen))
         return 0;
-    return hybrid_sig_sign(vctx, sig, siglen, sigsize, ctx->stream.msg,
-                           ctx->stream.msglen);
+    return hybrid_sig_sign(vctx, sig, siglen, sigsize, m, mlen);
 }
 
 /*
@@ -936,8 +938,11 @@ static int
 hybrid_sig_verify_message_final(void *vctx)
 {
     HYBRID_SIG_CTX *ctx = vctx;
+    const unsigned char *m;
+    size_t mlen;
 
-    if (!HYBRID_INITED(ctx, EVP_PKEY_OP_VERIFY))
+    if (!HYBRID_INITED(ctx, EVP_PKEY_OP_VERIFY)
+            || !hybrid_msg_accum_get(&ctx->stream, &m, &mlen))
         return 0;
     if (ctx->stream.sigbuf == NULL) {
         ERR_raise_data(ERR_LIB_PROV, PROV_R_INVALID_DATA,
@@ -945,8 +950,8 @@ hybrid_sig_verify_message_final(void *vctx)
                        "OSSL_SIGNATURE_PARAM_SIGNATURE ctx-param)");
         return 0;
     }
-    return hybrid_sig_verify(vctx, ctx->stream.sigbuf, ctx->stream.sigbuflen,
-                             ctx->stream.msg, ctx->stream.msglen);
+    return hybrid_sig_verify(vctx, ctx->stream.sigbuf, ctx->stream.sigbuflen, m,
+                             mlen);
 }
 #endif /* HYBRID_HAVE_MSG_SIG */
 

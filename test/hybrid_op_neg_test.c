@@ -22,6 +22,12 @@
  *         message-signature API), the outcome must be the same
  *     S5. streaming verify-final without the SIGNATURE ctx-param (3.4+)
  *     S6. digest sign/verify-init with an explicit digest name
+ *     S7. streaming message buffer (3.5+): after a failed update, final
+ *         refuses (no signature over a prefix) until a re-init; a message
+ *         streamed one byte at a time signs as the one-shot does; once per
+ *         family, a message
+ *         of exactly HYBRID_MSG_ACCUM_MAX bytes is taken and one byte more
+ *         refused
  *
  *   KEMs (hybrid + composite):
  *     K1. encaps-init on a key with no material, decaps-init on a public-only
@@ -36,6 +42,7 @@
  * available in this build self-skips. Driven through the public EVP API only.
  */
 #include <stdio.h>
+#include <stdlib.h>
 #include <stdint.h>
 #include <string.h>
 #include <openssl/evp.h>
@@ -46,6 +53,7 @@
 #include "hybrid_prov.h"
 #include "prov_util.h"   /* hybrid_test_load, hybrid_test_libctx_free */
 #include "key_util.h"    /* keygen/reimport/empty-key/verify/decaps helpers */
+#include "hybrid_msg_accum.h" /* HYBRID_MSG_ACCUM_MAX */
 #ifdef HYBRID_COMPOSITE
 # include "composite_prov.h"
 # include "composite_kem_prov.h"
@@ -197,13 +205,17 @@ end:
 }
 
 /* Which family a check_sig row is: the wire formats and digest rules differ. */
-typedef enum { SIG_FAMILY_HYBRID, SIG_FAMILY_COMPOSITE } SIG_FAMILY;
+typedef enum {
+    SIG_FAMILY_HYBRID, SIG_FAMILY_COMPOSITE, SIG_FAMILIES
+} SIG_FAMILY;
 
 static void check_sig(OSSL_LIB_CTX *ctx, const char *alg, SIG_FAMILY fam)
 {
     EVP_PKEY *k = NULL, *pub = NULL, *empty = NULL;
     EVP_MD_CTX *m = NULL;
-    unsigned char *sig = NULL, *bad = NULL;
+    unsigned char *sig = NULL, *bad = NULL, *big = NULL;
+    EVP_SIGNATURE *ms = NULL;           /* S7 */
+    EVP_PKEY_CTX *mpc = NULL;           /* S7 */
     size_t maxlen = 0, siglen = 0, small;
     int ok = 1;
 
@@ -547,6 +559,54 @@ static void check_sig(OSSL_LIB_CTX *ctx, const char *alg, SIG_FAMILY fam)
         ERR_clear_error();
         EXPECT(r <= 0, "verify-message-final without a signature");
     }
+
+    /* S7: the streaming message buffer. */
+    {
+        static int cap_checked[SIG_FAMILIES];
+        size_t i, len = maxlen;
+        int r;
+
+        EXPECT((ms = EVP_SIGNATURE_fetch(ctx, alg, PROPQ)) != NULL
+               && (mpc = EVP_PKEY_CTX_new_from_pkey(ctx, k, PROPQ)) != NULL,
+               "message-signature fetch");
+
+        /* A failed update poisons the stream until the next init. */
+        EXPECT(EVP_PKEY_sign_message_init(mpc, ms, NULL) > 0
+               && EVP_PKEY_sign_message_update(mpc, msg, sizeof(msg)) > 0
+               && EVP_PKEY_sign_message_update(mpc, NULL, 5) <= 0,
+               "message update with a NULL fragment");
+        EXPECT(EVP_PKEY_sign_message_final(mpc, sig, &len) <= 0,
+               "sign-message-final after a failed update");
+        ERR_clear_error();
+
+        /* Re-init clears it; then byte-at-a-time, so every fragment grows the
+         * buffer, must sign what the one-shot verifies. */
+        r = EVP_PKEY_sign_message_init(mpc, ms, NULL) > 0;
+        for (i = 0; r && i < sizeof(msg); i++)
+            r = EVP_PKEY_sign_message_update(mpc, msg + i, 1) > 0;
+        len = maxlen;
+        EXPECT(r && EVP_PKEY_sign_message_final(mpc, sig, &len) > 0
+               && VERIFIES(pub, sig, len),
+               "re-init, then byte-at-a-time streamed signature verifies");
+
+        /* The cap, once per family (it is shared code). calloc, not
+         * OPENSSL_zalloc (which memsets): its zero pages stay unbacked, so
+         * only the provider's copy costs memory. */
+        if (!cap_checked[fam]) {
+            cap_checked[fam] = 1;
+            EXPECT((big = calloc(1, HYBRID_MSG_ACCUM_MAX)) != NULL
+                   && EVP_PKEY_sign_message_init(mpc, ms, NULL) > 0
+                   && EVP_PKEY_sign_message_update(mpc, big,
+                                                   HYBRID_MSG_ACCUM_MAX) > 0,
+                   "stream exactly HYBRID_MSG_ACCUM_MAX bytes");
+            EXPECT(EVP_PKEY_sign_message_update(mpc, big, 1) <= 0,
+                   "stream one byte past HYBRID_MSG_ACCUM_MAX");
+            len = maxlen;
+            EXPECT(EVP_PKEY_sign_message_final(mpc, sig, &len) <= 0,
+                   "sign-message-final after the cap");
+            ERR_clear_error();
+        }
+    }
 #endif
 end:
     if (ok) {
@@ -557,6 +617,9 @@ end:
     }
     OPENSSL_free(sig);
     OPENSSL_free(bad);
+    free(big);
+    EVP_PKEY_CTX_free(mpc);
+    EVP_SIGNATURE_free(ms);
     EVP_MD_CTX_free(m);
     EVP_PKEY_free(k);
     EVP_PKEY_free(pub);
