@@ -27,7 +27,7 @@
  *     "?provider=default" independently resolves to default (coexistence, no
  *     clobber); where it does not (all hybrid sigs, OQS-legacy KEMs), default
  *     does not resolve it (no accidental default registration);
- *   - when oqsprovider is present, "?provider=oqsprovider" independently
+ *   - "?provider=oqsprovider" (required: the test fails without it) independently
  *     resolves to oqsprovider for every name it shares with us.
  *
  * Fetch-only: no keygen, so it needs no PQ base and covers the whole inventory
@@ -77,7 +77,7 @@ int main(void)
 {
     OSSL_LIB_CTX *ctx = OSSL_LIB_CTX_new();
     const char *mods = getenv("OPENSSL_MODULES");
-    int have_oqs, default_has_pq, shared = 0, hybrid_only = 0;
+    int default_has_pq, shared = 0, hybrid_only = 0, oqs_resolved = 0;
     size_t i;
 
     if (mods != NULL)
@@ -88,8 +88,10 @@ int main(void)
         hybrid_test_libctx_free(ctx);
         return 1;
     }
-    have_oqs = hybrid_test_load(ctx, "oqsprovider") != NULL;
-    ERR_clear_error();
+    if (hybrid_test_require_oqs(ctx, "hybrid_coexist_test") == NULL) {
+        hybrid_test_libctx_free(ctx);
+        return 1;
+    }
 
     /* Does the default provider ship PQ (ML-KEM) at all? (No on 3.4.) If so, the
      * standardized MLX groups must be the shared-with-default names below. */
@@ -102,9 +104,8 @@ int main(void)
 
     printf("hybrid <-> default/oqsprovider coexistence (M8 drop-in contract)\n");
     printf("================================================================\n");
-    printf("  default PQ: %s   oqsprovider: %s\n\n",
-           default_has_pq ? "yes" : "no (pre-3.5)",
-           have_oqs ? "loaded" : "absent");
+    printf("  default PQ: %s   oqsprovider: loaded\n\n",
+           default_has_pq ? "yes" : "no (pre-3.5)");
 
     /* --- KEMs --- */
     for (i = 0; i < HYBRID_KEM_ALG_COUNT; i++) {
@@ -121,13 +122,15 @@ int main(void)
         } else {
             hybrid_only++;
         }
-        if (have_oqs) {
+        {
             const char *o = kem_prov(ctx, nm, "provider=oqsprovider");
             /* oqsprovider has the OQS-legacy/Frodo/BIKE/HQC names but NOT the
              * standardized MLX names; only assert when it resolves. */
-            if (o != NULL)
+            if (o != NULL) {
                 OK(name_is(o, "oqsprovider"),
                    "KEM %s: ?provider=oqsprovider -> %s", nm, o);
+                oqs_resolved++;
+            }
         }
     }
 
@@ -145,15 +148,20 @@ int main(void)
          * names with no oqsprovider counterpart — even now that they carry a
          * private-use OID. Expect oqsprovider resolution only for names it
          * actually serves, probed directly (not inferred from having an OID). */
-        if (have_oqs) {
+        {
             const char *o = sig_prov(ctx, nm, "provider=oqsprovider");
-            if (o != NULL)
+            if (o != NULL) {
                 OK(name_is(o, "oqsprovider"),
                    "SIG %s: ?provider=oqsprovider -> %s (want oqsprovider)",
                    nm, o);
+                oqs_resolved++;
+            }
         }
     }
 
+    /* oqsprovider is loaded, so the oqs side of coexistence must be exercised,
+     * not vacuously skipped for every name. */
+    OK(oqs_resolved > 0, "oqsprovider loaded but resolved none of our names");
     /* Sanity: if default ships PQ, the coexistence path must actually be
      * exercised (the MLX groups are shared) — not vacuously hybrid-only. */
     if (default_has_pq)

@@ -27,7 +27,7 @@
  *     that embeds "MLKEM" but is not the bare ML-KEM primitive itself.
  * No standalone PQ or classical algorithm matches either rule.
  *
- * The oqsprovider scan is skipped wholesale when oqsprovider is unavailable; the
+ * The oqsprovider scan fails the test when oqsprovider is unavailable; the
  * default-provider scan always runs.
  */
 #include <stdio.h>
@@ -213,8 +213,8 @@ int main(void)
 
     missing = dflt_kem.missing;
 
-    if (hybrid_test_load(ctx, "oqsprovider") == NULL) {
-        printf("oqsprovider unavailable -- SKIPPING oqsprovider coverage guard\n");
+    if (hybrid_test_require_oqs(ctx, "hybrid_coverage_test") == NULL) {
+        missing++;                  /* the guard could not run: fail */
     } else {
         printf("oqsprovider hybrid coverage guard\n");
         printf("=================================\n");

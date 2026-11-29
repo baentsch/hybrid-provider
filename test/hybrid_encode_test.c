@@ -10,7 +10,7 @@
  * the resulting oqsprovider key to verify the hybrid provider's signature.
  *
  * Success proves the SPKI byte format AND the signature wire format both match
- * oqsprovider. Skipped when oqsprovider is unavailable.
+ * oqsprovider. Fails when oqsprovider is unavailable.
  */
 #include <stdio.h>
 #include <string.h>
@@ -23,22 +23,6 @@
 #include "prov_util.h"   /* hybrid_test_load, hybrid_test_libctx_free */
 
 static int tests, passed, failed, skipped;
-
-/*
- * Every hybrid signature is exercised (all HYBRID_SIG_LIST rows, across every PQ
- * family and both classical types) — derived from the master table rather than a
- * hand sample (issue #78). The interop peer is oqsprovider; algorithms a given
- * oqsprovider build does not serve are runtime-probed and skipped, not failed.
- */
-static int provider_has(OSSL_LIB_CTX *ctx, const char *alg, const char *prop)
-{
-    EVP_PKEY_CTX *g = EVP_PKEY_CTX_new_from_name(ctx, alg, prop);
-    int ok = g != NULL && EVP_PKEY_keygen_init(g) > 0;
-
-    ERR_clear_error();
-    EVP_PKEY_CTX_free(g);
-    return ok;
-}
 
 static void check(OSSL_LIB_CTX *ctx, const char *alg)
 {
@@ -312,10 +296,9 @@ int main(void)
         hybrid_test_libctx_free(ctx);
         return 1;
     }
-    if (hybrid_test_load(ctx, "oqsprovider") == NULL) {
-        printf("oqsprovider unavailable -- SKIPPING\n");
+    if (hybrid_test_require_oqs(ctx, "hybrid_encode_test") == NULL) {
         hybrid_test_libctx_free(ctx);
-        return 0;
+        return 1;
     }
 
     printf("hybrid SPKI encode -> oqsprovider decode + verify\n");
@@ -323,7 +306,7 @@ int main(void)
     for (i = 0; i < HYBRID_SIG_ALG_COUNT; i++) {
         const char *alg = hybrid_sig_table[i].hybrid_name;
 
-        if (!provider_has(ctx, alg, "provider=oqsprovider")) {
+        if (!hybrid_test_offers(ctx, alg, "provider=oqsprovider")) {
             /* No oqs peer (the §3.4 provider-private rows): their SPKI/PKCS8
              * round-trip is proven self-consistently by hybrid_leakcheck_test
              * (encode -> decode -> EVP_PKEY_eq), so there is nothing to cross

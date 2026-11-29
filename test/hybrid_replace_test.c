@@ -224,11 +224,9 @@ int main(void)
         hybrid_test_libctx_free(ctx);
         return 1;
     }
-    if (hybrid_test_load(ctx, "oqsprovider") == NULL) {
-        printf("oqsprovider unavailable -- SKIPPING drop-in replacement test\n");
-        printf("(run test/setup_oqs_interop.sh to build the interop peer)\n");
+    if (hybrid_test_require_oqs(ctx, "hybrid_replace_test") == NULL) {
         hybrid_test_libctx_free(ctx);
-        return 0;
+        return 1;
     }
 
     ver = OpenSSL_version_num();

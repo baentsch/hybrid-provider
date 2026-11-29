@@ -48,17 +48,6 @@ static int tests, passed, failed;
  */
 #define KEM_IS_ENCODABLE(i) (hybrid_kem_table[(i)].oid != NULL)
 
-/* Can `prop` generate this algorithm? (peer-availability probe) */
-static int provider_has(OSSL_LIB_CTX *ctx, const char *alg, const char *prop)
-{
-    EVP_PKEY_CTX *g = EVP_PKEY_CTX_new_from_name(ctx, alg, prop);
-    int ok = g != NULL && EVP_PKEY_keygen_init(g) > 0;
-
-    ERR_clear_error();
-    EVP_PKEY_CTX_free(g);
-    return ok;
-}
-
 /* Encode key to DER of `structure` ("SubjectPublicKeyInfo"/"PrivateKeyInfo"). */
 static int encode(EVP_PKEY *pk, int sel, const char *structure, const char *prop,
                   unsigned char **der, size_t *derlen)
@@ -303,16 +292,18 @@ int main(void)
         return 1;
     }
     /* oqsprovider is the peer for the hybrid<->oqs interop section AND the source
-     * of the experimental composite tier's PQ half; optional, so its absence only
-     * skips the sections that need it, not the whole test. */
-    oqs = hybrid_test_load(ctx, "oqsprovider");
-    ERR_clear_error();
+     * of the experimental composite tier's PQ half: required, so its absence
+     * fails the test rather than skipping the interop. */
+    if ((oqs = hybrid_test_require_oqs(ctx, "hybrid_kem_encode_test")) == NULL) {
+        hybrid_test_libctx_free(ctx);
+        return 1;
+    }
 
     /*
-     * Section 1: hybrid<->oqsprovider KEM key-file interop. Needs both the peer
-     * (oqsprovider) and this provider's HYBRID_KEM_ENCODERS; otherwise skipped.
+     * Section 1: hybrid<->oqsprovider KEM key-file interop. Needs this
+     * provider's HYBRID_KEM_ENCODERS (a build option); skipped without them.
      */
-    if (oqs != NULL && sample != NULL && hybrid_kem_encoders_present(ctx, sample)) {
+    if (sample != NULL && hybrid_kem_encoders_present(ctx, sample)) {
         printf("hybrid <-> oqsprovider KEM key-file interop\n");
         printf("==========================================\n");
         for (i = 0; i < HYBRID_KEM_ALG_COUNT; i++) {
@@ -320,7 +311,7 @@ int main(void)
 
             if (!KEM_IS_ENCODABLE(i))
                 continue;
-            if (!provider_has(ctx, alg, "provider=oqsprovider")) {
+            if (!hybrid_test_offers(ctx, alg, "provider=oqsprovider")) {
                 /*
                  * No oqsprovider peer: an experimental private-arc hybrid that only
                  * this provider owns (e.g. exphyb_p256_frodo640aes, OID 1.3.9999.99.x).
@@ -343,7 +334,7 @@ int main(void)
         }
     } else {
         printf("hybrid <-> oqsprovider KEM key-file interop -- SKIPPING "
-               "(oqsprovider or HYBRID_KEM_ENCODERS unavailable)\n");
+               "(built without HYBRID_KEM_ENCODERS)\n");
     }
 
 #ifdef HYBRID_COMPOSITE
