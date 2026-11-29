@@ -1366,11 +1366,11 @@ EVP_PKEY *hybrid_component_dup_public(OSSL_LIB_CTX *libctx, const char *propq,
  * (FIPS 204 sec. 5.2, FIPS 205, draft-ietf-lamps-pq-composite-sigs). */
 #define HYBRID_SIG_CTX_MAX 255
 
-/* Signature inits take no caller digest: each component's digest is fixed by
- * the algorithm. As ML-DSA/SLH-DSA/EdDSA do, refuse one rather than silently
- * override it (the keys advertise an empty MANDATORY_DIGEST, so libcrypto
- * passes none unless the application insists). Inline: composite_sig.c is
- * also linked standalone (composite_sig_test). */
+/* For signature operations that take no caller digest (a hybrid's raw and
+ * message-signature paths): as ML-DSA/SLH-DSA/EdDSA do, refuse one rather than
+ * silently override it (the keys advertise an empty MANDATORY_DIGEST, so
+ * libcrypto passes none unless the application insists). Inline: composite_sig.c
+ * is also linked standalone (composite_sig_test). */
 static inline int hybrid_sig_no_explicit_digest(const char *mdname,
                                                 const char *family)
 {

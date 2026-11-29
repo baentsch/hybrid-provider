@@ -50,6 +50,7 @@
 #include <openssl/provider.h>
 #include <openssl/x509.h>
 #include <openssl/cms.h>
+#include <openssl/objects.h>
 #include <openssl/bio.h>
 #include <openssl/err.h>
 #include "hybrid_prov.h"
@@ -254,10 +255,24 @@ static void check(OSSL_LIB_CTX *libctx, const char *alg, int noattr,
      * regardless; only the digest needs to resolve from the default provider. */
     in = BIO_new_mem_buf(content, sizeof(content) - 1);
     cms = CMS_sign_ex(NULL, NULL, NULL, in, flags, libctx, NULL);
-    if (cms == NULL
-            || CMS_add1_signer(cms, cert, pkey, EVP_sha512(),
-                               signer_flags) == NULL
-            || CMS_final(cms, in, NULL, flags) <= 0)
+    if (cms == NULL)
+        goto fail;
+    if (CMS_add1_signer(cms, cert, pkey, EVP_sha512(), signer_flags) == NULL) {
+        /* Before 3.5 CMS names the SignerInfo signatureAlgorithm only from a
+         * registered (digest, key) -> signature OID triple. A row whose OID no
+         * loaded provider registers (operation-only, or one oqsprovider does
+         * not serve) cannot be a CMS signer there: skip exactly that case. */
+        int snid;
+
+        if (!OBJ_find_sigid_by_algs(&snid, NID_sha512,
+                                    OBJ_txt2nid(EVP_PKEY_get0_type_name(pkey)))) {
+            printf("SKIP (no registered sha512 signature OID for this CMS)\n");
+            skipped++; tests--; ERR_clear_error();
+            goto done;
+        }
+        goto fail;
+    }
+    if (CMS_final(cms, in, NULL, flags) <= 0)
         goto fail;
     /* Round-trip through DER (exercises the CMS encode/decode path too). */
     if (!cms_to_der(cms, &der, &derlen))

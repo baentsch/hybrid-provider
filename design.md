@@ -710,10 +710,31 @@ Both sub-signatures are over the same `tbs` (to-be-signed) data.
 4. Return success only if BOTH pass
 ```
 
+### Caller digests
+
+A hybrid has no digest of its own: each component's is fixed by the algorithm,
+and the key reports UNDEF as its mandatory digest. Digest-sign may still name
+one, at init or as the `digest` ctx-param (`hybrid_sig_set_md`). The hybrid then
+hashes the message with it and runs the unchanged one-shot over the hash, so the
+PQ component signs H(message) and a digest-taking component hashes that again
+with its level digest. oqsprovider's hybrids do the same, which
+`hybrid_oqs_digest_test` checks in both directions. OpenSSL's CMS before 3.5
+relies on it: it always names its SignerInfo digest and drives digest-sign
+through update/final. From 3.5, CMS passes no digest for keys whose mandatory
+digest is UNDEF.
+
+- Any fetchable digest with a NID and a fixed output length; an XOF is refused.
+- The raw `EVP_PKEY_sign` and the message-signature API take no digest and
+  refuse one, rather than silently ignoring it.
+- The digest is not listed among the settable parameters (it is no property of
+  the algorithm, unlike a composite's prehash); libcrypto delivers it anyway.
+
 ### One-shot vs streaming
 
 The provider implements the one-shot `digest_sign` / `digest_verify` dispatch
-functions and, on OpenSSL builds that expose it (3.5+), the message-signature
+functions, their streaming `*_update` / `*_final` under a caller digest only
+(the running hash is all they keep; without a digest there is nothing to stream
+into, so they refuse), and, on OpenSSL builds that expose it (3.5+), the message-signature
 API (`sign_message_init` / `verify_message_init`, one-shot `sign` / `verify`,
 and streaming `*_message_update` / `*_message_final`). The message-signature
 path is what OpenSSL routes attribute-free CMS content-signing through for

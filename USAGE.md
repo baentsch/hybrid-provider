@@ -28,11 +28,17 @@ Application code selects the provider by property query (`?provider=hybrid`) onc
 it is loaded.
 
 **Digests.** A composite signature fixes its own prehash (SHA-256, SHA-512 or
-SHAKE256, per combo) and accepts that digest or none; a hybrid signature
-accepts none. In CMS, pass no digest for a composite signer (`openssl cms -sign`
-without `-md`, or `CMS_add1_signer(..., NULL, ...)`): CMS then uses the prehash,
-as `draft-ietf-lamps-cms-composite-sigs-05` requires, and any other digest is
-refused. A hybrid signer needs one named (`-md sha256`). Composite certificates
+SHAKE256, per combo) and accepts that digest or none. A hybrid signature has
+none of its own: digest-sign (`EVP_DigestSign*`) accepts any fixed-length
+digest, named at init or with `EVP_PKEY_CTX_set_signature_md`, and then signs
+H(message) in place of the message, as oqsprovider's hybrids do. Streaming
+(`EVP_DigestSignUpdate`/`Final`) works only under a named digest. The raw and
+message-signature paths refuse a digest. In CMS, pass no digest for a composite
+signer (`openssl cms -sign` without `-md`, or `CMS_add1_signer(..., NULL, ...)`):
+CMS then uses the prehash, as `draft-ietf-lamps-cms-composite-sigs-05` requires,
+and any other digest is refused. A hybrid signer needs one named (`-md sha256`).
+From OpenSSL 3.5, CMS signs these keys without a digest; before 3.5 it passes
+the named one, so the hybrid signs its hash. Composite certificates
 verify only under a property query that can also fetch the prehash digest, so
 prefer `?provider=hybrid` over `provider=hybrid`.
 
@@ -73,7 +79,8 @@ EVP_PKEY_sign(pctx, sig, &siglen, ph, phlen);
 ```
 
 - Composites only. A hybrid key reports `UNDEF` as its mandatory digest: it has
-  no prehash, and `EVP_MD_fetch` returns NULL for that name.
+  no prehash, and `EVP_MD_fetch` returns NULL for that name. Its raw path
+  refuses `EVP_PKEY_CTX_set_signature_md`.
 - ph must be exactly PH's output length: 32 bytes for SHA-256, 64 for SHA-512
   and SHAKE256. The provider can't tell which function produced it, so a wrong
   hash of the right length gives a signature that won't verify.

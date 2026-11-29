@@ -17,6 +17,10 @@
  *   - md-less (every PQ signature and EdDSA): signs the raw message via
  *     EVP_DigestSign with a NULL digest.
  * Verify requires BOTH components to pass.
+ *
+ * Digest-sign may name a digest: the hybrid then signs H(message) in place of
+ * the message (hybrid_sig_set_md). The raw and message-signature paths take
+ * none.
  */
 
 #include "hybrid_prov.h"
@@ -78,11 +82,28 @@ typedef struct {
      * the accumulated message in final(). Freed in freectx, deep-copied in dupctx.
      */
     HYBRID_MSG_ACCUM stream;
+    /* The provider's own libctx, where a caller-named digest is fetched (the
+     * component context may hold no digests). */
+    OSSL_LIB_CTX *libctx;
+    /* Set by digest-sign/verify init, the only operations that take a caller
+     * digest. */
+    int digest_api;
+    /* The caller's digest, from digest-sign init or the digest ctx-param:
+     * digest-sign then signs H(message). Owned; NULL for none. */
+    EVP_MD *md;
+    /* Streaming digest-sign/verify (update/final) under md: the running
+     * H(message). Owned; NULL until the first update. */
+    EVP_MD_CTX *mdctx;
 } HYBRID_SIG_CTX;
 
 static void *hybrid_sig_newctx(void *provctx, const char *propq)
 {
-    return OPENSSL_zalloc(sizeof(HYBRID_SIG_CTX));
+    HYBRID_PROV_CTX *pc = provctx;
+    HYBRID_SIG_CTX *ctx = OPENSSL_zalloc(sizeof(HYBRID_SIG_CTX));
+
+    if (ctx != NULL && pc != NULL)
+        ctx->libctx = pc->libctx;
+    return ctx;
 }
 
 static void hybrid_sig_freectx(void *vctx)
@@ -92,6 +113,8 @@ static void hybrid_sig_freectx(void *vctx)
     if (ctx != NULL) {
         OPENSSL_free(ctx->ctxstr);
         hybrid_msg_accum_reset(&ctx->stream);
+        EVP_MD_free(ctx->md);
+        EVP_MD_CTX_free(ctx->mdctx);
     }
     OPENSSL_free(ctx);
 }
@@ -107,7 +130,20 @@ static void *hybrid_sig_dupctx(void *vctx)
     /* Deep-copy the owned buffers so each ctx frees its own copy. Drop the
      * aliases first so a partial-copy error path frees only what it allocated. */
     ret->ctxstr = NULL;
+    ret->md = NULL;
+    ret->mdctx = NULL;
     hybrid_msg_accum_init(&ret->stream);
+    if (ctx->md != NULL) {
+        if (!EVP_MD_up_ref(ctx->md))
+            goto err;
+        ret->md = ctx->md;
+    }
+    /* libcrypto dups the operation before a streaming final, so the running
+     * hash must be copied too. */
+    if (ctx->mdctx != NULL
+            && ((ret->mdctx = EVP_MD_CTX_new()) == NULL
+                || !EVP_MD_CTX_copy_ex(ret->mdctx, ctx->mdctx)))
+        goto err;
     if (ctx->ctxstr != NULL
             && (ret->ctxstr = OPENSSL_memdup(ctx->ctxstr, ctx->ctxstrlen)) == NULL)
         goto err;
@@ -120,19 +156,68 @@ err:
 }
 
 /*
- * Apply the settable ctx-params (issue #46). Currently just the signature
- * context string, which init and set_ctx_params both route through here so a
- * caller may supply it either in the *_init params or via a later
- * EVP_PKEY_CTX_set_params. An empty/absent value clears any stored string.
+ * A caller-named digest (digest-sign init, or the digest ctx-param). The
+ * components keep their own digests; digest-sign signs H(message) in place of
+ * the message, as oqsprovider's hybrids do. OpenSSL's CMS before 3.5 always
+ * names one (its SignerInfo digestAlgorithm). Any fetchable fixed-length digest
+ * with a NID is taken; an XOF has no fixed output length and is refused. The
+ * raw and message-signature paths take none. An empty name is none.
+ */
+static int hybrid_sig_set_md(HYBRID_SIG_CTX *ctx, const char *mdname)
+{
+    EVP_MD *md;
+
+    if (mdname == NULL || mdname[0] == '\0')
+        return 1;
+    if (!ctx->digest_api)
+        return hybrid_sig_no_explicit_digest(mdname, "hybrid");
+    if (ctx->mdctx != NULL) {
+        ERR_raise_data(ERR_LIB_PROV, PROV_R_INVALID_DIGEST,
+                       "hybrid signature digest cannot change mid-message");
+        return 0;
+    }
+    md = EVP_MD_fetch(ctx->libctx, mdname, NULL);
+    if (md == NULL || EVP_MD_get_type(md) == NID_undef
+            || (EVP_MD_get_flags(md) & EVP_MD_FLAG_XOF) != 0) {
+        EVP_MD_free(md);
+        ERR_raise_data(ERR_LIB_PROV, PROV_R_INVALID_DIGEST,
+                       "digest %s cannot be used for a hybrid signature",
+                       mdname);
+        return 0;
+    }
+    EVP_MD_free(ctx->md);
+    ctx->md = md;
+    return 1;
+}
+
+/*
+ * Apply the settable ctx-params (issue #46): the signature context string, and
+ * a caller digest (digest-sign only, see hybrid_sig_set_md). Init and
+ * set_ctx_params both route through here, so a caller may supply either in the
+ * *_init params or via a later EVP_PKEY_CTX_set_params. An empty context string
+ * clears any stored one.
  */
 static int hybrid_sig_apply_params(HYBRID_SIG_CTX *ctx,
                                     const OSSL_PARAM params[])
 {
+    const OSSL_PARAM *p;
+
     if (params == NULL)
         return 1;
+    p = OSSL_PARAM_locate_const(params, OSSL_SIGNATURE_PARAM_DIGEST);
+    if (p != NULL) {
+        const char *mdname = NULL;
+
+        if (!OSSL_PARAM_get_utf8_string_ptr(p, &mdname)) {
+            ERR_raise_data(ERR_LIB_PROV, PROV_R_INVALID_DATA,
+                           "signature digest must be a UTF8 string");
+            return 0;
+        }
+        if (!hybrid_sig_set_md(ctx, mdname))
+            return 0;
+    }
 #ifdef HYBRID_HAVE_CTX_STR
-    const OSSL_PARAM *p =
-        OSSL_PARAM_locate_const(params, OSSL_SIGNATURE_PARAM_CONTEXT_STRING);
+    p = OSSL_PARAM_locate_const(params, OSSL_SIGNATURE_PARAM_CONTEXT_STRING);
 
     if (p != NULL) {
         void *buf = NULL;
@@ -171,61 +256,67 @@ static int hybrid_sig_apply_params(HYBRID_SIG_CTX *ctx,
     return 1;
 }
 
+/*
+ * Every init: a key with the material `op` needs, then a fresh digest state (an
+ * init never inherits the previous operation's digest), then the caller's
+ * digest and params. Only digest-sign/verify (digest_api) take a digest.
+ */
+static int hybrid_sig_init(HYBRID_SIG_CTX *ctx, HYBRID_KEY *key, int op,
+                           int digest_api, const char *mdname,
+                           const OSSL_PARAM params[])
+{
+    if (op == EVP_PKEY_OP_SIGN) {
+        if (key == NULL || !hybrid_have_prvkey(key)) {
+            ERR_raise_data(ERR_LIB_PROV, PROV_R_NOT_A_PRIVATE_KEY,
+                           "hybrid signing requires a private key");
+            return 0;
+        }
+    } else if (key == NULL || !hybrid_have_pubkey(key)) {
+        ERR_raise_data(ERR_LIB_PROV, PROV_R_NOT_A_PUBLIC_KEY,
+                       "hybrid verification requires a public key");
+        return 0;
+    }
+    ctx->key = key;
+    ctx->op = op;
+    ctx->digest_api = digest_api;
+    EVP_MD_free(ctx->md);
+    ctx->md = NULL;
+    EVP_MD_CTX_free(ctx->mdctx);
+    ctx->mdctx = NULL;
+    return hybrid_sig_set_md(ctx, mdname)
+           && hybrid_sig_apply_params(ctx, params);
+}
+
 static int
 hybrid_sig_digest_sign_init(void *vctx, const char *mdname,
                              void *vkey, const OSSL_PARAM params[])
 {
-    HYBRID_SIG_CTX *ctx = vctx;
-    HYBRID_KEY *key = vkey;
-
-    if (!hybrid_sig_no_explicit_digest(mdname, "hybrid"))
-        return 0;
-    if (key == NULL || !hybrid_have_prvkey(key)) {
-        ERR_raise_data(ERR_LIB_PROV, PROV_R_NOT_A_PRIVATE_KEY,
-                       "hybrid signing requires a private key");
-        return 0;
-    }
-    ctx->key = key;
-    ctx->op = EVP_PKEY_OP_SIGN;
-    return hybrid_sig_apply_params(ctx, params);
+    return hybrid_sig_init(vctx, vkey, EVP_PKEY_OP_SIGN, 1, mdname, params);
 }
 
 static int
 hybrid_sig_digest_verify_init(void *vctx, const char *mdname,
                                void *vkey, const OSSL_PARAM params[])
 {
-    HYBRID_SIG_CTX *ctx = vctx;
-    HYBRID_KEY *key = vkey;
-
-    if (!hybrid_sig_no_explicit_digest(mdname, "hybrid"))
-        return 0;
-    if (key == NULL || !hybrid_have_pubkey(key)) {
-        ERR_raise_data(ERR_LIB_PROV, PROV_R_NOT_A_PUBLIC_KEY,
-                       "hybrid verification requires a public key");
-        return 0;
-    }
-    ctx->key = key;
-    ctx->op = EVP_PKEY_OP_VERIFY;
-    return hybrid_sig_apply_params(ctx, params);
+    return hybrid_sig_init(vctx, vkey, EVP_PKEY_OP_VERIFY, 1, mdname, params);
 }
 
 /*
  * Raw (non-digest) signature init. EVP_PKEY_sign_init()/EVP_PKEY_verify_init()
  * dispatch here; without these entries the raw one-shot SIGN/VERIFY below are
- * unreachable via the public EVP API. The digest is chosen internally by NIST
- * level, so there is no mdname to honour — defer to the digest-init helpers,
- * exactly as the message-signature init wrappers do.
+ * unreachable via the public EVP API. Their input is the message itself, signed
+ * as by digest-sign without a digest; a caller digest is refused.
  */
 static int
 hybrid_sig_sign_init(void *vctx, void *vkey, const OSSL_PARAM params[])
 {
-    return hybrid_sig_digest_sign_init(vctx, NULL, vkey, params);
+    return hybrid_sig_init(vctx, vkey, EVP_PKEY_OP_SIGN, 0, NULL, params);
 }
 
 static int
 hybrid_sig_verify_init(void *vctx, void *vkey, const OSSL_PARAM params[])
 {
-    return hybrid_sig_digest_verify_init(vctx, NULL, vkey, params);
+    return hybrid_sig_init(vctx, vkey, EVP_PKEY_OP_VERIFY, 0, NULL, params);
 }
 
 /*
@@ -467,11 +558,11 @@ static int hybrid_sig_component_op(HYBRID_SIG_CTX *ctx, const HYBRID_KEY *key,
 }
 
 /*
- * One-shot sign:
+ * One-shot sign of tbs as handed (the message, or digest-sign's H(message)):
  *   sig = ENCODE_UINT32(classical_len) || classical_sig || pq_sig
  */
 static int
-hybrid_sig_digest_sign(void *vctx,
+hybrid_sig_sign(void *vctx,
                         unsigned char *sig, size_t *siglen,
                         size_t sigsize,
                         const unsigned char *tbs, size_t tbslen)
@@ -541,7 +632,7 @@ hybrid_sig_digest_sign(void *vctx,
  * One-shot verify: split at the 4-byte classical length; both parts must pass.
  */
 static int
-hybrid_sig_digest_verify(void *vctx,
+hybrid_sig_verify(void *vctx,
                           const unsigned char *sig, size_t siglen,
                           const unsigned char *tbs, size_t tbslen)
 {
@@ -603,6 +694,134 @@ hybrid_sig_digest_verify(void *vctx,
     return 1;
 }
 
+/*
+ * H(tbs) with the caller digest, into buf (EVP_MAX_MD_SIZE).
+ */
+static int hybrid_sig_hash_input(const HYBRID_SIG_CTX *ctx,
+                                 const unsigned char *tbs, size_t tbslen,
+                                 unsigned char *buf, size_t *buflen)
+{
+    unsigned int l = 0;
+
+    if (!EVP_Digest(tbs, tbslen, buf, &l, ctx->md, NULL)) {
+        ERR_raise_data(ERR_LIB_PROV, ERR_R_EVP_LIB,
+                       "hashing the message with %s failed",
+                       EVP_MD_get0_name(ctx->md));
+        return 0;
+    }
+    *buflen = l;
+    return 1;
+}
+
+/*
+ * Digest-sign/verify (EVP_DigestSign/Verify). With a caller digest the hybrid
+ * signs H(message) in place of the message; otherwise the message itself.
+ */
+static int
+hybrid_sig_digest_sign(void *vctx, unsigned char *sig, size_t *siglen,
+                       size_t sigsize, const unsigned char *tbs, size_t tbslen)
+{
+    HYBRID_SIG_CTX *ctx = vctx;
+    unsigned char h[EVP_MAX_MD_SIZE];
+    size_t hlen = 0;
+
+    if (ctx->md == NULL || sig == NULL)
+        return hybrid_sig_sign(vctx, sig, siglen, sigsize, tbs, tbslen);
+    return hybrid_sig_hash_input(ctx, tbs, tbslen, h, &hlen)
+           && hybrid_sig_sign(vctx, sig, siglen, sigsize, h, hlen);
+}
+
+static int
+hybrid_sig_digest_verify(void *vctx, const unsigned char *sig, size_t siglen,
+                         const unsigned char *tbs, size_t tbslen)
+{
+    HYBRID_SIG_CTX *ctx = vctx;
+    unsigned char h[EVP_MAX_MD_SIZE];
+    size_t hlen = 0;
+
+    if (ctx->md == NULL)
+        return hybrid_sig_verify(vctx, sig, siglen, tbs, tbslen);
+    return hybrid_sig_hash_input(ctx, tbs, tbslen, h, &hlen)
+           && hybrid_sig_verify(vctx, sig, siglen, h, hlen);
+}
+
+/*
+ * Streaming digest-sign/verify (EVP_DigestSign/VerifyUpdate + Final), as
+ * OpenSSL's CMS before 3.5 drives it. Only under a caller digest, which can be
+ * computed incrementally; without one the hybrid signs the whole message and
+ * offers only the one-shot.
+ */
+static int hybrid_sig_digest_update(void *vctx, const unsigned char *data,
+                                    size_t datalen)
+{
+    HYBRID_SIG_CTX *ctx = vctx;
+
+    if (ctx == NULL || !ctx->digest_api || ctx->md == NULL) {
+        ERR_raise_data(ERR_LIB_PROV, PROV_R_INVALID_DIGEST,
+                       "streaming hybrid digest-sign needs a named digest "
+                       "(use the one-shot EVP_DigestSign without one)");
+        return 0;
+    }
+    if (ctx->mdctx == NULL) {
+        if ((ctx->mdctx = EVP_MD_CTX_new()) == NULL)
+            return 0;
+        if (!EVP_DigestInit_ex(ctx->mdctx, ctx->md, NULL)) {
+            EVP_MD_CTX_free(ctx->mdctx);
+            ctx->mdctx = NULL;
+            return 0;
+        }
+    }
+    return EVP_DigestUpdate(ctx->mdctx, data, datalen);
+}
+
+/* The running H(message) into buf (EVP_MAX_MD_SIZE); ends the stream. */
+static int hybrid_sig_digest_finish(HYBRID_SIG_CTX *ctx, unsigned char *buf,
+                                    size_t *buflen)
+{
+    unsigned int l = 0;
+    int ok;
+
+    if (ctx->md == NULL) {
+        ERR_raise_data(ERR_LIB_PROV, PROV_R_INVALID_DIGEST,
+                       "streaming hybrid digest-sign needs a named digest");
+        return 0;
+    }
+    /* No update at all is the empty message. */
+    if (ctx->mdctx == NULL)
+        return hybrid_sig_hash_input(ctx, NULL, 0, buf, buflen);
+    ok = EVP_DigestFinal_ex(ctx->mdctx, buf, &l);
+    EVP_MD_CTX_free(ctx->mdctx);
+    ctx->mdctx = NULL;
+    *buflen = l;
+    return ok;
+}
+
+static int
+hybrid_sig_digest_sign_final(void *vctx, unsigned char *sig, size_t *siglen,
+                             size_t sigsize)
+{
+    HYBRID_SIG_CTX *ctx = vctx;
+    unsigned char h[EVP_MAX_MD_SIZE];
+    size_t hlen = 0;
+
+    if (sig == NULL)            /* size query: keep the stream */
+        return hybrid_sig_sign(vctx, NULL, siglen, sigsize, NULL, 0);
+    return hybrid_sig_digest_finish(ctx, h, &hlen)
+           && hybrid_sig_sign(vctx, sig, siglen, sigsize, h, hlen);
+}
+
+static int
+hybrid_sig_digest_verify_final(void *vctx, const unsigned char *sig,
+                               size_t siglen)
+{
+    HYBRID_SIG_CTX *ctx = vctx;
+    unsigned char h[EVP_MAX_MD_SIZE];
+    size_t hlen = 0;
+
+    return hybrid_sig_digest_finish(ctx, h, &hlen)
+           && hybrid_sig_verify(vctx, sig, siglen, h, hlen);
+}
+
 #ifdef HYBRID_HAVE_MSG_SIG
 /*
  * Message-signature API. Unlike digest-sign, these entry points sign
@@ -617,7 +836,7 @@ hybrid_sig_sign_message_init(void *vctx, void *vkey, const OSSL_PARAM params[])
     HYBRID_SIG_CTX *ctx = vctx;
 
     hybrid_msg_accum_reset(&ctx->stream);
-    return hybrid_sig_digest_sign_init(vctx, NULL, vkey, params);
+    return hybrid_sig_init(vctx, vkey, EVP_PKEY_OP_SIGN, 0, NULL, params);
 }
 
 static int
@@ -626,7 +845,7 @@ hybrid_sig_verify_message_init(void *vctx, void *vkey, const OSSL_PARAM params[]
     HYBRID_SIG_CTX *ctx = vctx;
 
     hybrid_msg_accum_reset(&ctx->stream);
-    return hybrid_sig_digest_verify_init(vctx, NULL, vkey, params);
+    return hybrid_sig_init(vctx, vkey, EVP_PKEY_OP_VERIFY, 0, NULL, params);
 }
 
 /* Accumulate a message fragment for the streaming message-signature path. */
@@ -646,8 +865,8 @@ hybrid_sig_sign_message_final(void *vctx, unsigned char *sig, size_t *siglen,
 {
     HYBRID_SIG_CTX *ctx = vctx;
 
-    return hybrid_sig_digest_sign(vctx, sig, siglen, sigsize,
-                                  ctx->stream.msg, ctx->stream.msglen);
+    return hybrid_sig_sign(vctx, sig, siglen, sigsize, ctx->stream.msg,
+                           ctx->stream.msglen);
 }
 
 /*
@@ -665,12 +884,15 @@ hybrid_sig_verify_message_final(void *vctx)
                        "OSSL_SIGNATURE_PARAM_SIGNATURE ctx-param)");
         return 0;
     }
-    return hybrid_sig_digest_verify(vctx, ctx->stream.sigbuf,
-                                    ctx->stream.sigbuflen,
-                                    ctx->stream.msg, ctx->stream.msglen);
+    return hybrid_sig_verify(vctx, ctx->stream.sigbuf, ctx->stream.sigbuflen,
+                             ctx->stream.msg, ctx->stream.msglen);
 }
 #endif /* HYBRID_HAVE_MSG_SIG */
 
+/* The digest param is not listed: a hybrid has no digest of its own (its
+ * mandatory digest is UNDEF), unlike a composite's prehash. A caller's is still
+ * taken on digest-sign/verify (hybrid_sig_set_md): libcrypto delivers it
+ * whether or not it is listed. */
 static const OSSL_PARAM *hybrid_sig_settable_ctx_params(void *vctx,
                                                           void *provctx)
 {
@@ -756,22 +978,31 @@ const OSSL_DISPATCH hybrid_sig_functions[] = {
       (void (*)(void))hybrid_sig_digest_verify_init },
     { OSSL_FUNC_SIGNATURE_DIGEST_VERIFY,
       (void (*)(void))hybrid_sig_digest_verify },
+    /* Streaming digest-sign/verify: under a caller digest only. */
+    { OSSL_FUNC_SIGNATURE_DIGEST_SIGN_UPDATE,
+      (void (*)(void))hybrid_sig_digest_update },
+    { OSSL_FUNC_SIGNATURE_DIGEST_SIGN_FINAL,
+      (void (*)(void))hybrid_sig_digest_sign_final },
+    { OSSL_FUNC_SIGNATURE_DIGEST_VERIFY_UPDATE,
+      (void (*)(void))hybrid_sig_digest_update },
+    { OSSL_FUNC_SIGNATURE_DIGEST_VERIFY_FINAL,
+      (void (*)(void))hybrid_sig_digest_verify_final },
     /*
-     * Raw one-shot API (EVP_PKEY_sign/verify). sign/verify reuse the digest-sign
-     * one-shot, which already signs the raw message; their *_INIT entries make
-     * that path reachable via EVP_PKEY_sign_init/verify_init (issue #79).
+     * Raw one-shot API (EVP_PKEY_sign/verify): the one-shot core over the input
+     * as handed, never hashed with a caller digest.
+     * Their *_INIT entries make the path reachable (issue #79).
      */
     { OSSL_FUNC_SIGNATURE_SIGN_INIT,
       (void (*)(void))hybrid_sig_sign_init },
     { OSSL_FUNC_SIGNATURE_SIGN,
-      (void (*)(void))hybrid_sig_digest_sign },
+      (void (*)(void))hybrid_sig_sign },
     { OSSL_FUNC_SIGNATURE_VERIFY_INIT,
       (void (*)(void))hybrid_sig_verify_init },
     { OSSL_FUNC_SIGNATURE_VERIFY,
-      (void (*)(void))hybrid_sig_digest_verify },
+      (void (*)(void))hybrid_sig_verify },
 #ifdef HYBRID_HAVE_MSG_SIG
-    /* Message-signature API: one-shot + streaming. sign/verify reuse
-     * the digest-sign one-shot, which already signs the raw message. */
+    /* Message-signature API: one-shot + streaming over the message. A caller
+     * digest is refused here. */
     { OSSL_FUNC_SIGNATURE_SIGN_MESSAGE_INIT,
       (void (*)(void))hybrid_sig_sign_message_init },
     { OSSL_FUNC_SIGNATURE_SIGN_MESSAGE_UPDATE,

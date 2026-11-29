@@ -613,6 +613,18 @@ set_tests_properties(hybrid_matrix_test PROPERTIES
     ENVIRONMENT "OPENSSL_MODULES=${CMAKE_BINARY_DIR}"
 )
 
+# Hybrid digest-sign under a caller digest (signs H(message)) vs oqsprovider:
+# one-shot over several digests and streamed (update/final, as CMS before 3.5
+# signs), both directions. Each provider in its own libctx. Skipped wholesale
+# without oqsprovider.
+add_executable(hybrid_oqs_digest_test test/hybrid_oqs_digest_test.c)
+target_include_directories(hybrid_oqs_digest_test PRIVATE ${OPENSSL_INCLUDE_DIR} ${CMAKE_SOURCE_DIR})
+target_link_libraries(hybrid_oqs_digest_test PRIVATE OpenSSL::Crypto)
+add_test(NAME hybrid_oqs_digest_test COMMAND hybrid_oqs_digest_test)
+set_tests_properties(hybrid_oqs_digest_test PROPERTIES
+    ENVIRONMENT "OPENSSL_MODULES=${CMAKE_BINARY_DIR}"
+)
+
 # Coverage guard: every hybrid oqsprovider advertises must be in our tables
 # (inverse of the matrix test; catches whole families omitted from the list).
 add_executable(hybrid_coverage_test test/hybrid_coverage_test.c)
