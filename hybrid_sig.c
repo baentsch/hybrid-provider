@@ -102,6 +102,7 @@ typedef struct {
     OSSL_LIB_CTX *libctx;
     /* Set at init from the entry point (HYBRID_SIG_DIGEST). */
     HYBRID_SIG_DIGEST digest_supported;
+    unsigned int log_mask;      /* the provider instance's HYBRID_LOG */
     /* The caller's digest, from digest-sign init or the digest ctx-param:
      * digest-sign then signs H(message). Owned; NULL for none. */
     EVP_MD *md;
@@ -115,8 +116,10 @@ static void *hybrid_sig_newctx(void *provctx, const char *propq)
     HYBRID_PROV_CTX *pc = provctx;
     HYBRID_SIG_CTX *ctx = OPENSSL_zalloc(sizeof(HYBRID_SIG_CTX));
 
-    if (ctx != NULL && pc != NULL)
+    if (ctx != NULL && pc != NULL) {
         ctx->libctx = pc->libctx;
+        ctx->log_mask = pc->log_mask;
+    }
     return ctx;
 }
 
@@ -658,7 +661,7 @@ hybrid_sig_sign(void *vctx,
     }
 
     *siglen = sizeof(uint32_t) + len0 + len1;
-    hybrid_log_op(key, "sign", prov);
+    hybrid_log_op(ctx->log_mask, key, "sign", prov);
     return 1;
 }
 
@@ -728,7 +731,7 @@ hybrid_sig_verify(void *vctx,
         return 0;
     }
 
-    hybrid_log_op(key, "verify", prov);
+    hybrid_log_op(ctx->log_mask, key, "verify", prov);
     return 1;
 }
 

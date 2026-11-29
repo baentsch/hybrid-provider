@@ -1086,6 +1086,7 @@ int OSSL_provider_init(const OSSL_CORE_HANDLE *handle,
     ctx->libctx = (OSSL_LIB_CTX *)c_get_libctx(handle);
     ctx->bio_write_ex = bio_write_ex;
     ctx->bio_read_ex = bio_read_ex;
+    ctx->log_mask = hybrid_log_mask_from_env();
 
     /*
      * Read optional component property queries from the provider's config

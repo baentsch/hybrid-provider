@@ -57,11 +57,9 @@ const char *hybrid_getenv(const char *name)
     return getenv(name);
 }
 
-/* See hybrid_prov.h. Read on every call (no cached state): getenv is cheap next
- * to the operations being logged, and nothing here needs a lock. */
-int hybrid_log_enabled(unsigned int category)
+static unsigned int hybrid_log_parse(const char *v)
 {
-    const char *v = hybrid_getenv(HYBRID_ENV_LOG), *p, *e;
+    const char *p, *e;
     unsigned int mask = 0;
     size_t c;
 
@@ -84,14 +82,20 @@ int hybrid_log_enabled(unsigned int category)
         if (!known && n > 0)
             mask = ~0u;          /* any other value ("1", "yes"): everything */
     }
-    return (mask & category) != 0;
+    return mask;
 }
 
-void hybrid_log(const char *fmt, ...)
+/* See hybrid_prov.h. */
+unsigned int hybrid_log_mask_from_env(void)
+{
+    return hybrid_log_parse(hybrid_getenv(HYBRID_ENV_LOG));
+}
+
+void hybrid_log(const HYBRID_PROV_CTX *pc, const char *fmt, ...)
 {
     va_list ap;
 
-    if (!hybrid_log_enabled(HYBRID_LOG_CAPS))
+    if (pc == NULL || (pc->log_mask & HYBRID_LOG_CAPS) == 0)
         return;
     va_start(ap, fmt);
     vfprintf(stderr, fmt, ap);
@@ -99,14 +103,14 @@ void hybrid_log(const char *fmt, ...)
 }
 
 /* See hybrid_prov.h. Names and provider names only: nothing secret is logged. */
-void hybrid_log_op(const HYBRID_KEY *key, const char *op,
-                   const OSSL_PROVIDER *const prov[])
+void hybrid_log_op(unsigned int log_mask, const HYBRID_KEY *key,
+                   const char *op, const OSSL_PROVIDER *const prov[])
 {
     char line[512];
     size_t off = 0;
     unsigned i;
 
-    if (!hybrid_log_enabled(HYBRID_LOG_OPS))
+    if ((log_mask & HYBRID_LOG_OPS) == 0)
         return;
     line[0] = '\0';
     for (i = 0; i < HYBRID_KEY_NCOMP(key); i++) {
@@ -366,13 +370,15 @@ int hybrid_get_capabilities(void *provctx, const char *capability,
             /* Never advertise a group whose components are not both fetchable
              * here — libssl would otherwise negotiate it and fail mid-handshake. */
             if (ctx != NULL && !hybrid_group_operable(ctx, &hybrid_kem_table[i])) {
-                hybrid_log("hybrid: not advertising TLS group %s (0x%04x): "
+                hybrid_log(ctx,
+                           "hybrid: not advertising TLS group %s (0x%04x): "
                            "a component is not fetchable in this libctx\n",
                            name, hybrid_group_list[i].group_id);
                 continue;
             }
             if (advertised >= HYBRID_MAX_TLS_GROUPS) {
-                hybrid_log("hybrid: TLS-GROUP advertisement cap (%d) reached; "
+                hybrid_log(ctx,
+                           "hybrid: TLS-GROUP advertisement cap (%d) reached; "
                            "dropping %s (0x%04x)\n", (int)HYBRID_MAX_TLS_GROUPS,
                            name, hybrid_group_list[i].group_id);
                 continue;
@@ -397,13 +403,15 @@ int hybrid_get_capabilities(void *provctx, const char *capability,
             if (hybrid_is_ceded(provctx, name))
                 continue;
             if (ctx != NULL && !hybrid_sigalg_operable(ctx, &hybrid_sig_table[i])) {
-                hybrid_log("hybrid: not advertising TLS sigalg %s (0x%04x): "
+                hybrid_log(ctx,
+                           "hybrid: not advertising TLS sigalg %s (0x%04x): "
                            "a component is not fetchable in this libctx\n",
                            name, hybrid_sigalg_list[i].code_point);
                 continue;
             }
             if (advertised >= HYBRID_MAX_TLS_SIGALGS) {
-                hybrid_log("hybrid: TLS-SIGALG advertisement cap (%d) reached; "
+                hybrid_log(ctx,
+                           "hybrid: TLS-SIGALG advertisement cap (%d) reached; "
                            "dropping %s (0x%04x)\n", (int)HYBRID_MAX_TLS_SIGALGS,
                            name, hybrid_sigalg_list[i].code_point);
                 continue;
