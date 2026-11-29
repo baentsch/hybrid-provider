@@ -1219,10 +1219,14 @@ operational paths take **no locks at all**.
   hybrid name selects), so they are **compile-time constants**
   (`hybrid_kem_sizes[]` / `hybrid_sig_sizes[]`) copied into each key at
   construction — there is no lazily-computed, shared size cache to synchronize,
-  and no throwaway keygens on the hot path. The values are machine-generated;
-  `hybrid_sizes_test` re-derives them from live component keygens in CI and fails
-  on any drift (a new parameter set or a changed private-key encoding), so the
-  constants cannot silently diverge from what the components produce.
+  and no throwaway keygens on the hot path. The composite families do the same
+  with their PQ split lengths (`composite_sig_sizes[]` / `composite_kem_sizes[]`,
+  which each info row points at), so decoding, importing and the encapsulate size
+  query never run a component keygen or encapsulation. The values are
+  machine-generated; `hybrid_sizes_test` re-derives them from live component
+  keygens in CI and fails on any drift (a new parameter set or a changed
+  private-key encoding), so the constants cannot silently diverge from what the
+  components produce.
 
 Teardown is flat: keys free their two component `EVP_PKEY`s and the provctx frees
 its own tables, with no recursive free chains to bound and no shared object freed

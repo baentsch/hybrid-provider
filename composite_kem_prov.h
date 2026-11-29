@@ -80,6 +80,20 @@ enum {
     ((info)->tier == COMPOSITE_KEM_TIER_EXPERIMENTAL)
 
 /*
+ * Constant component lengths for one combo (bytes); KEM twin of
+ * COMPOSITE_SIG_SIZES (composite_kem_sizes[] below), never learned at runtime
+ * from a throwaway keygen or encapsulation. The PQ lengths split key blobs and
+ * the ciphertext; trad_ct completes the encapsulate size query.
+ */
+typedef struct {
+    size_t pq_pub;   /* PQ public key (OSSL_PKEY_PARAM_PUB_KEY)              */
+    size_t pq_priv;  /* PQ private material named by the row's pq_priv_param */
+    size_t pq_ct;    /* PQ ciphertext                                        */
+    size_t trad_ct;  /* traditional ciphertext: ephemeral public (ECDH/X) or */
+                     /* RSA-OAEP ciphertext (modulus bytes)                  */
+} COMPOSITE_KEM_SIZES;
+
+/*
  * One composite ML-KEM combination. The combiner reads a row and delegates to
  * both components via EVP with no ML-KEM hardcoding; adding a combo is one row.
  */
@@ -99,11 +113,11 @@ typedef struct {
                              /* (OSSL_PKEY_PARAM_ML_KEM_SEED); a future seed-based  */
                              /* KEM would name ITS OWN seed param, and a raw-private*/
                              /* KEM (Frodo/BIKE/HQC) OSSL_PKEY_PARAM_PRIV_KEY. The  */
-                             /* code never assumes ML-KEM: it reads this param and  */
-                             /* discovers the length from the algorithm, with no    */
-                             /* hardcoded seed size. Generalizes the sig family's   */
-                             /* boolean pq_priv_seed.                               */
+                             /* code never assumes ML-KEM: it reads this param;     */
+                             /* its length is sizes->pq_priv (a verified constant). */
+                             /* Generalizes the sig family's boolean pq_priv_seed.  */
     int         tier;        /* COMPOSITE_KEM_TIER_STANDARD | _EXPERIMENTAL      */
+    const COMPOSITE_KEM_SIZES *sizes;/* -> this combo's composite_kem_sizes[] row */
 } COMPOSITE_KEM_INFO;
 
 /*
@@ -120,9 +134,6 @@ typedef struct composite_kem_key_st {
     unsigned int state;         /* COMPOSITE_KEM_HAVE_*                         */
     const char *alg2_propq;       /* source for the ML-KEM component              */
     const char *trad_propq;     /* source for the classical component          */
-    size_t pq_ctlen;            /* memoized PQ ciphertext length (0 = not yet   */
-                                /* computed); fixed per algorithm, learned once */
-                                /* and reused across decapsulations            */
 } COMPOSITE_KEM_KEY;
 
 /*
@@ -225,18 +236,50 @@ typedef struct composite_kem_key_st {
       0, "1.3.9999.99.58", "COMPKEM-EXP-HQC5-P521", 256,                       \
       OSSL_PKEY_PARAM_PRIV_KEY, COMPOSITE_KEM_TIER_EXPERIMENTAL)
 
-/* Generate the info table from the master list. */
-#define COMPOSITE_KEM_ROW(cf, nm, pq, tr, grp, bits, oid, lbl, sb, pqpp, tier) \
-    { nm, pq, tr, grp, bits, oid, lbl, sb, pqpp, tier },
-static const COMPOSITE_KEM_INFO composite_kem_table[] = {
-    COMPOSITE_KEM_LIST(COMPOSITE_KEM_ROW)
-};
-#undef COMPOSITE_KEM_ROW
-
 /* Per-algorithm table index, in list order (used to bind keymgmt thunks). */
 #define COMPOSITE_KEM_IDX_ROW(cf, ...) COMPOSITE_KEM_IDX_##cf,
 enum { COMPOSITE_KEM_LIST(COMPOSITE_KEM_IDX_ROW) COMPOSITE_KEM_ALG_COUNT_ENUM };
 #undef COMPOSITE_KEM_IDX_ROW
+
+/*
+ * Constant component lengths, one row per combo, keyed by its list index.
+ * MACHINE-GENERATED: do not hand-edit. Regenerate with `hybrid_sizes_test emit`
+ * and paste. hybrid_sizes_test re-derives every row from live component keygens
+ * and fails on drift; it also fails on a missing (all-zero) row. Fields:
+ * { pq_pub, pq_priv, pq_ct, trad_ct }.
+ */
+static const COMPOSITE_KEM_SIZES composite_kem_sizes[COMPOSITE_KEM_ALG_COUNT_ENUM] = {
+    [COMPOSITE_KEM_IDX_mlkem768_rsa2048] = { 1184, 64, 1088, 256 },
+    [COMPOSITE_KEM_IDX_mlkem768_rsa3072] = { 1184, 64, 1088, 384 },
+    [COMPOSITE_KEM_IDX_mlkem768_rsa4096] = { 1184, 64, 1088, 512 },
+    [COMPOSITE_KEM_IDX_mlkem768_x25519] = { 1184, 64, 1088, 32 },
+    [COMPOSITE_KEM_IDX_mlkem768_p256] = { 1184, 64, 1088, 65 },
+    [COMPOSITE_KEM_IDX_mlkem768_p384] = { 1184, 64, 1088, 97 },
+    [COMPOSITE_KEM_IDX_mlkem768_bp256] = { 1184, 64, 1088, 65 },
+    [COMPOSITE_KEM_IDX_mlkem1024_rsa3072] = { 1568, 64, 1568, 384 },
+    [COMPOSITE_KEM_IDX_mlkem1024_p384] = { 1568, 64, 1568, 97 },
+    [COMPOSITE_KEM_IDX_mlkem1024_bp384] = { 1568, 64, 1568, 97 },
+    [COMPOSITE_KEM_IDX_mlkem1024_x448] = { 1568, 64, 1568, 56 },
+    [COMPOSITE_KEM_IDX_mlkem1024_p521] = { 1568, 64, 1568, 133 },
+    [COMPOSITE_KEM_IDX_exp_frodo640aes_p256] = { 9616, 19888, 9752, 65 },
+    [COMPOSITE_KEM_IDX_exp_frodo976aes_p384] = { 15632, 31296, 15792, 97 },
+    [COMPOSITE_KEM_IDX_exp_frodo1344aes_p521] = { 21520, 43088, 21696, 133 },
+    [COMPOSITE_KEM_IDX_exp_bikel1_p256] = { 1541, 5223, 1573, 65 },
+    [COMPOSITE_KEM_IDX_exp_bikel3_p384] = { 3083, 10105, 3115, 97 },
+    [COMPOSITE_KEM_IDX_exp_bikel5_p521] = { 5122, 16494, 5154, 133 },
+    [COMPOSITE_KEM_IDX_exp_hqc1_p256] = { 2241, 2321, 4433, 65 },
+    [COMPOSITE_KEM_IDX_exp_hqc3_p384] = { 4514, 4602, 8978, 97 },
+    [COMPOSITE_KEM_IDX_exp_hqc5_p521] = { 7237, 7333, 14421, 133 },
+};
+
+/* Generate the info table from the master list. */
+#define COMPOSITE_KEM_ROW(cf, nm, pq, tr, grp, bits, oid, lbl, sb, pqpp, tier) \
+    { nm, pq, tr, grp, bits, oid, lbl, sb, pqpp, tier,                         \
+      &composite_kem_sizes[COMPOSITE_KEM_IDX_##cf] },
+static const COMPOSITE_KEM_INFO composite_kem_table[] = {
+    COMPOSITE_KEM_LIST(COMPOSITE_KEM_ROW)
+};
+#undef COMPOSITE_KEM_ROW
 
 #define COMPOSITE_KEM_ALG_COUNT \
     (sizeof(composite_kem_table) / sizeof(composite_kem_table[0]))
@@ -266,23 +309,16 @@ int composite_kem_encaps(const COMPOSITE_KEM_INFO *info,
                          unsigned char **ss, size_t *sslen);
 
 /* Decapsulate composite ct with (pq_priv, trad_priv); recompute ss. *ss malloc'd.
- * pq_ctlen is an optional in/out cache for the fixed PQ ciphertext length: pass a
- * pointer (the provider passes its per-key COMPOSITE_KEM_KEY.pq_ctlen) to learn it
- * once and reuse; pass NULL to compute it each call. */
+ * The ct splits at the row's constant sizes->pq_ct. */
 int composite_kem_decaps(const COMPOSITE_KEM_INFO *info,
                          EVP_PKEY *pq_priv, EVP_PKEY *trad_priv,
                          OSSL_LIB_CTX *libctx, const char *alg2_propq,
                          const char *trad_propq,
                          const unsigned char *ct, size_t ctlen,
-                         unsigned char **ss, size_t *sslen,
-                         size_t *pq_ctlen);
+                         unsigned char **ss, size_t *sslen);
 
 /* Provider KEM dispatch (wraps the combiner over a COMPOSITE_KEM_KEY). */
 extern const OSSL_DISPATCH composite_kem_functions[];
-
-/* The PQ private split length is discovered at runtime from the component
- * algorithm (info->pq_priv_param on a fresh key) — no hardcoded seed size, so a
- * non-ML-KEM PQ component with a different seed / raw-private length works. */
 
 /* --- keymgmt (composite_kem_keymgmt.c) --- */
 /* Build the raw-concat public blob mlkemPK||tradPK (draft-18 order). Caller frees. */

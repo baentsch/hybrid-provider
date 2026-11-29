@@ -178,6 +178,10 @@ component keygens.
    `HYBRID_COMP_SIZES` per component (KEMs populate `ss`/`ct` with `sig == 0`;
    signatures populate `sig` with `ss == ct == 0`). A three-component row simply
    carries a third inner brace. You never hand-count these — see step 4.
+   A composite row (`COMPOSITE_SIG_LIST` / `COMPOSITE_KEM_LIST`) instead needs a
+   `[COMPOSITE_*_IDX_<cfield>] = { … }` row in `composite_sig_sizes[]` /
+   `composite_kem_sizes[]` (keyed by index, so order does not matter; a missing
+   row fails `hybrid_sizes_test`). `emit` prints those too.
    (A non-concatenation KEM additionally needs a `hybrid_kem_combiner[]` entry —
    see the combiner note above.)
 3. **Build the provider**, with the component providers reachable. If a component

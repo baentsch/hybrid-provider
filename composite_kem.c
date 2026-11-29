@@ -279,46 +279,6 @@ derr:
     }
 }
 
-/* Fixed PQ ciphertext length for this combo, learned from a FRESH keypair rather
- * than the decapsulation private key: a private key reconstructed from a raw octet
- * (the experimental tier) may lack the public key that the encaps size query
- * needs, whereas the ciphertext length is a fixed scheme parameter, so any
- * freshly generated key of the same algorithm yields it. */
-static size_t pq_ct_len(const char *pq_alg, OSSL_LIB_CTX *libctx,
-                        const char *propq)
-{
-    EVP_PKEY_CTX *g = EVP_PKEY_CTX_new_from_name(libctx, pq_alg, propq);
-    EVP_PKEY_CTX *e = NULL;
-    EVP_PKEY *t = NULL;
-    size_t ctlen = 0, sslen = 0;
-
-    if (g != NULL && EVP_PKEY_keygen_init(g) > 0 && EVP_PKEY_keygen(g, &t) > 0
-            && (e = EVP_PKEY_CTX_new_from_pkey(libctx, t, propq)) != NULL
-            && EVP_PKEY_encapsulate_init(e, NULL) > 0)
-        EVP_PKEY_encapsulate(e, NULL, &ctlen, NULL, &sslen);
-    EVP_PKEY_CTX_free(e);
-    EVP_PKEY_free(t);
-    EVP_PKEY_CTX_free(g);
-    return ctlen;
-}
-
-/* Cheap PQ ciphertext length: an encaps size query on the actual key. Returns 0
- * when the key cannot encapsulate — e.g. a private key reconstructed from a raw
- * octet (the experimental tier), which has no public half — so the caller falls
- * back to pq_ct_len (a throwaway keypair). Keygen'd keys keep their public half,
- * so this avoids the keygen entirely for them. */
-static size_t pq_encaps_ctlen(EVP_PKEY *pq_key, OSSL_LIB_CTX *libctx,
-                              const char *propq)
-{
-    EVP_PKEY_CTX *c = EVP_PKEY_CTX_new_from_pkey(libctx, pq_key, propq);
-    size_t ctlen = 0, sslen = 0;
-
-    if (c != NULL && EVP_PKEY_encapsulate_init(c, NULL) > 0)
-        EVP_PKEY_encapsulate(c, NULL, &ctlen, NULL, &sslen);
-    EVP_PKEY_CTX_free(c);
-    return ctlen;
-}
-
 int composite_kem_encaps(const COMPOSITE_KEM_INFO *info,
                          EVP_PKEY *pq_pub, EVP_PKEY *trad_pub,
                          OSSL_LIB_CTX *libctx, const char *alg2_propq,
@@ -349,6 +309,14 @@ int composite_kem_encaps(const COMPOSITE_KEM_INFO *info,
                      &trct, &trctlen, &trss, &trsslen)
             || !trad_pub_bytes(info, trad_pub, &trpk, &trpklen))
         goto end;
+    /* The size query and decaps split use the row's constants: a component
+     * (e.g. another version) emitting different lengths must not go out. */
+    if (mlctlen != info->sizes->pq_ct || trctlen != info->sizes->trad_ct) {
+        ERR_raise_data(ERR_LIB_PROV, ERR_R_INTERNAL_ERROR,
+                       "%s: component ciphertext length differs from size table",
+                       info->name);
+        goto end;
+    }
     if (!composite_kem_combine(libctx, mlss, mlsslen, trss, trsslen,
                                trct, trctlen, trpk, trpklen,
                                (const unsigned char *)info->label,
@@ -383,30 +351,16 @@ int composite_kem_decaps(const COMPOSITE_KEM_INFO *info,
                          OSSL_LIB_CTX *libctx, const char *alg2_propq,
                          const char *trad_propq,
                          const unsigned char *ct, size_t ctlen,
-                         unsigned char **ss, size_t *sslen,
-                         size_t *pq_ctlen)
+                         unsigned char **ss, size_t *sslen)
 {
     EVP_PKEY_CTX *pctx = NULL;
     unsigned char *mlss = NULL, *trss = NULL, *trpk = NULL;
     unsigned char out_ss[COMPOSITE_KEM_SS_BYTES];
-    size_t mlsslen = 0, trsslen = 0, trpklen = 0, mlctlen;
+    size_t mlsslen = 0, trsslen = 0, trpklen = 0;
+    size_t mlctlen = info->sizes->pq_ct;    /* fixed per algorithm (constant) */
     int ret = 0;
 
     *ss = NULL;
-    /* The PQ ciphertext length is fixed per algorithm — learn it once and memoize
-     * via *pq_ctlen (the provider passes its per-key cache). Cheap path: an encaps
-     * size query on the actual private key (works, and no keygen, when the key
-     * carries its public half); fall back to a throwaway keypair for a private key
-     * reconstructed from a raw octet, which cannot encapsulate. */
-    if (pq_ctlen != NULL && *pq_ctlen != 0) {
-        mlctlen = *pq_ctlen;
-    } else {
-        mlctlen = pq_encaps_ctlen(pq_priv, libctx, alg2_propq);
-        if (mlctlen == 0)
-            mlctlen = pq_ct_len(info->pq_alg, libctx, alg2_propq);
-        if (pq_ctlen != NULL)
-            *pq_ctlen = mlctlen;
-    }
     if (mlctlen == 0 || mlctlen >= ctlen)   /* need both components present */
         goto end;
     /* PQ KEM decapsulation of the leading pqCT. The PQ shared-secret length is
@@ -502,15 +456,11 @@ static int composite_kem_encapsulate(void *vctx,
     size_t ctlen = 0, sslen = 0;
     int ret = 0;
 
-    if (ctext == NULL) {   /* size query: encapsulate once to learn the length */
-        if (!composite_kem_encaps(k->info, k->pq_key, k->trad_key, k->libctx,
-                                  k->alg2_propq, k->trad_propq,
-                                  &ct, &ctlen, &ss, &sslen))
-            return 0;
-        if (clen != NULL) *clen = ctlen;
-        if (slen != NULL) *slen = sslen;
-        OPENSSL_free(ct);
-        OPENSSL_clear_free(ss, sslen);
+    if (ctext == NULL) {   /* size query: the row's constants, no encapsulation */
+        if (clen != NULL)
+            *clen = k->info->sizes->pq_ct + k->info->sizes->trad_ct;
+        if (slen != NULL)
+            *slen = COMPOSITE_KEM_SS_BYTES;
         return 1;
     }
     if (shsec == NULL || clen == NULL || slen == NULL)
@@ -549,7 +499,7 @@ static int composite_kem_decapsulate(void *vctx,
         return 0;
     if (!composite_kem_decaps(k->info, k->pq_key, k->trad_key, k->libctx,
                               k->alg2_propq, k->trad_propq, ctext, clen,
-                              &ss, &sslen, &k->pq_ctlen))
+                              &ss, &sslen))
         return 0;
     if (*slen >= sslen) {
         memcpy(shsec, ss, sslen);

@@ -5,8 +5,8 @@
  * Composite (LAMPS) key decoder (issue #6): DER SubjectPublicKeyInfo -> composite
  * public key, the inverse of composite_encoder.c. Reads the SPKI, matches the
  * AlgorithmIdentifier OID against the composite table, splits the raw concat
- * pqPub || tradPub (PQ length discovered from the component algorithm — sizes are
- * fixed per OID), and rebuilds both components. Lets us consume composite public
+ * pqPub || tradPub (PQ length from the row's constant sizes — fixed per OID), and
+ * rebuilds both components. Lets us consume composite public
  * keys we (or a real peer) wrote.
  *
  * Uses only OpenSSL's public ASN.1/X.509 API. The SPKI is parsed by the shared
@@ -63,21 +63,6 @@ static int index_for_oid(const char *oid)
                 && strcmp(composite_sig_table[i].oid, oid) == 0)
             return (int)i;
     return -1;
-}
-
-/* Fixed PQ public-key length for this combo, via a throwaway component key. */
-static size_t discover_pq_pub_len(COMPOSITE_KEY *key)
-{
-    EVP_PKEY_CTX *c = EVP_PKEY_CTX_new_from_name(key->libctx, key->info->pq_alg,
-                                                 key->alg2_propq);
-    EVP_PKEY *t = NULL;
-    size_t n = 0;
-
-    if (c != NULL && EVP_PKEY_keygen_init(c) > 0 && EVP_PKEY_keygen(c, &t) > 0)
-        EVP_PKEY_get_octet_string_param(t, OSSL_PKEY_PARAM_PUB_KEY, NULL, 0, &n);
-    EVP_PKEY_free(t);
-    EVP_PKEY_CTX_free(c);
-    return n;
 }
 
 /* Hand the decoded key back as an object reference (keymgmt LOAD materializes). */
@@ -138,7 +123,7 @@ static int composite_decode(void *vctx, OSSL_CORE_BIO *cin, int selection,
         ret = 0;
         goto end;
     }
-    pqn = discover_pq_pub_len(key);
+    pqn = key->info->sizes->pq_pub;
     if (pklen <= 0 || pqn == 0 || pqn >= (size_t)pklen) { /* need both components present */
         ERR_raise_data(ERR_LIB_PROV, ERR_R_PASSED_INVALID_ARGUMENT,
                        "composite decode: malformed %s public key", oidbuf);
@@ -177,23 +162,6 @@ static int composite_dec_does_selection_priv(void *provctx, int selection)
         || (selection & OSSL_KEYMGMT_SELECT_PRIVATE_KEY) != 0;
 }
 
-/* PQ private split length, discovered from the component algorithm: the length of
- * the row's pq_priv_param (ML-DSA seed for standardized combos, raw-private length
- * for experimental). No hardcoded seed size. */
-static size_t pq_priv_len(COMPOSITE_KEY *key)
-{
-    EVP_PKEY_CTX *c = EVP_PKEY_CTX_new_from_name(key->libctx, key->info->pq_alg,
-                                                 key->alg2_propq);
-    EVP_PKEY *t = NULL;
-    size_t n = 0;
-
-    if (c != NULL && EVP_PKEY_keygen_init(c) > 0 && EVP_PKEY_keygen(c, &t) > 0)
-        EVP_PKEY_get_octet_string_param(t, key->info->pq_priv_param, NULL, 0, &n);
-    EVP_PKEY_free(t);
-    EVP_PKEY_CTX_free(c);
-    return n;
-}
-
 static int composite_decode_p8(void *vctx, OSSL_CORE_BIO *cin, int selection,
                                OSSL_CALLBACK *data_cb, void *data_cbarg,
                                OSSL_PASSPHRASE_CALLBACK *pw_cb, void *pw_cbarg)
@@ -228,11 +196,11 @@ static int composite_decode_p8(void *vctx, OSSL_CORE_BIO *cin, int selection,
         ret = 0;
         goto end;
     }
-    pqn = pq_priv_len(key);
+    pqn = key->info->sizes->pq_priv;
     /* Experimental tier appends the PQ raw public to the private (see
      * COMPOSITE_PQ_CARRIES_PUB); the pq segment then spans priv + pub. */
     if (pqn != 0 && COMPOSITE_PQ_CARRIES_PUB(key->info))
-        pqn += discover_pq_pub_len(key);
+        pqn += key->info->sizes->pq_pub;
     if (privlen <= 0 || pqn == 0 || pqn >= (size_t)privlen) {
         ret = 0;
         goto end;

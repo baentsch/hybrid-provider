@@ -60,38 +60,6 @@ static int index_for_oid(const char *oid)
     return -1;
 }
 
-/* Fixed ML-KEM public-key length for this combo, via a throwaway component key. */
-static size_t discover_pq_pub_len(COMPOSITE_KEM_KEY *key)
-{
-    EVP_PKEY_CTX *c = EVP_PKEY_CTX_new_from_name(key->libctx, key->info->pq_alg,
-                                                 key->alg2_propq);
-    EVP_PKEY *t = NULL;
-    size_t n = 0;
-
-    if (c != NULL && EVP_PKEY_keygen_init(c) > 0 && EVP_PKEY_keygen(c, &t) > 0)
-        EVP_PKEY_get_octet_string_param(t, OSSL_PKEY_PARAM_PUB_KEY, NULL, 0, &n);
-    EVP_PKEY_free(t);
-    EVP_PKEY_CTX_free(c);
-    return n;
-}
-
-/* PQ private split length, discovered from the component algorithm: the length of
- * the row's pq_priv_param (ML-KEM seed for standardized combos; a different seed
- * or raw-private length for a future non-ML-KEM combo). No hardcoded seed size. */
-static size_t discover_pq_priv_len(COMPOSITE_KEM_KEY *key)
-{
-    EVP_PKEY_CTX *c = EVP_PKEY_CTX_new_from_name(key->libctx, key->info->pq_alg,
-                                                 key->alg2_propq);
-    EVP_PKEY *t = NULL;
-    size_t n = 0;
-
-    if (c != NULL && EVP_PKEY_keygen_init(c) > 0 && EVP_PKEY_keygen(c, &t) > 0)
-        EVP_PKEY_get_octet_string_param(t, key->info->pq_priv_param, NULL, 0, &n);
-    EVP_PKEY_free(t);
-    EVP_PKEY_CTX_free(c);
-    return n;
-}
-
 /* Hand the decoded key back as an object reference (keymgmt LOAD materializes). */
 static int handback(COMPOSITE_KEM_KEY **key, int idx, OSSL_CALLBACK *data_cb,
                     void *cbarg)
@@ -144,7 +112,7 @@ static int composite_kem_decode(void *vctx, OSSL_CORE_BIO *cin, int selection,
         ret = 0;
         goto end;
     }
-    pqn = discover_pq_pub_len(key);
+    pqn = key->info->sizes->pq_pub;
     if (pklen <= 0 || pqn == 0 || pqn >= (size_t)pklen) {
         ERR_raise_data(ERR_LIB_PROV, ERR_R_PASSED_INVALID_ARGUMENT,
                        "composite-KEM decode: malformed %s public key", oidbuf);
@@ -217,11 +185,11 @@ static int composite_kem_decode_p8(void *vctx, OSSL_CORE_BIO *cin, int selection
         ret = 0;
         goto end;
     }
-    pqn = discover_pq_priv_len(key);
+    pqn = key->info->sizes->pq_priv;
     /* Experimental tier appends the PQ raw public to the private (see
      * COMPOSITE_KEM_PQ_CARRIES_PUB); the pq segment then spans priv + pub. */
     if (pqn != 0 && COMPOSITE_KEM_PQ_CARRIES_PUB(key->info))
-        pqn += discover_pq_pub_len(key);
+        pqn += key->info->sizes->pq_pub;
     if (privlen <= 0 || pqn == 0 || pqn >= (size_t)privlen) {
         ret = 0;
         goto end;
