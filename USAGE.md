@@ -129,9 +129,10 @@ implements them.
 ## Configuration
 
 The hybrid provider's settings — `alg<N>-propquery`, `component-providers`,
-`component-path`, `cede-to-default` — live in its section of an `openssl.cnf`
-and have **no command-line equivalent** (only `cede-to-default` also has an
-environment override, see [Environment variables](#environment-variables)).
+`component-path`, `cede-to-default`, `log` — live in its section of an
+`openssl.cnf` and have **no command-line equivalent** (only `cede-to-default`
+and `log` also have environment overrides, see
+[Environment variables](#environment-variables)).
 
 The provider still works without a cnf. Loaded on the command line (`openssl …
 -provider default -provider oqsprovider -provider hybrid`, or by any application
@@ -402,24 +403,36 @@ to validate every handshake.
 category and combine with commas (`caps,ops`); any other value (e.g. `1`)
 enables all categories. The variable is read when the provider is loaded into a
 library context, so set it before then; a later change applies only to contexts
-that load the provider afterwards. Some servers clear the environment of their worker processes
-(nginx, for example, needs `env HYBRID_LOG;` in its config).
+that load the provider afterwards.
+
+Where you do not control the environment, set the same value as the `log` key
+in the provider's config section instead. Examples are a server that clears its
+workers' environment (nginx otherwise needs `env HYBRID_LOG;` in its config) and
+a privileged process, which ignores the environment. `HYBRID_LOG`, when set,
+overrides the key:
+
+```ini
+[hybrid_sect]
+module   = /path/to/hybrid.so
+activate = 1
+log      = ops               # same values as HYBRID_LOG
+```
 
 ## Environment variables
 
-The provider reads two environment variables, both detailed in the sections
-above: both at load time. (Benchmark/test knobs — `BENCH_*`, `HYBRID_BENCH_GUARD_ONLY`,
+The provider reads two environment variables, both at load time and both
+detailed in the sections above. (Benchmark/test knobs — `BENCH_*`, `HYBRID_BENCH_GUARD_ONLY`,
 `COMPOSITE_TRAD_PROPQ` — are documented in [TESTING.md](TESTING.md) instead.)
 
 | Variable | Effect | Details |
 |---|---|---|
 | `HYBRID_CEDE_TO_DEFAULT` | Boolean; overrides the `cede-to-default` config key. `0`/`no`/`off`/`false` keeps the default provider's algorithms present alongside the hybrid provider's own (coexist mode). Set wins over config. | [Ceding to the default provider](#ceding-to-the-default-provider-cede-to-default) above |
-| `HYBRID_LOG` | Diagnostic lines to stderr. `caps`: each advertisement dropped and why. `ops`: per operation, the provider that actually served each component. Comma-combinable; `1` (any other value) = all; unset/empty/`0` = off. | [Only operable algorithms are advertised](#only-operable-algorithms-are-advertised), [Which provider served it](#which-provider-served-it-hybrid_logops) above |
+| `HYBRID_LOG` | Diagnostic lines to stderr; overrides the `log` config key. `caps`: each advertisement dropped and why. `ops`: per operation, the provider that actually served each component. Comma-combinable; `1` (any other value) = all; unset/empty/`0` = off. Set wins over config. | [Only operable algorithms are advertised](#only-operable-algorithms-are-advertised), [Which provider served it](#which-provider-served-it-hybrid_logops) above |
 
 `OPENSSL_MODULES` (OpenSSL's standard module-search-path variable, not specific to
 this provider) locates `hybrid.so` when it is not on the default path; without
 `component-path` it is also the private component context's search path.
 
 In a privileged process (setuid/setgid or file capabilities) the provider ignores
-all of these variables, as OpenSSL does for its own: use the `cede-to-default` and
-`component-path` config keys instead (`HYBRID_LOG` then stays off).
+all of these variables, as OpenSSL does for its own: use the `cede-to-default`,
+`log` and `component-path` config keys instead.

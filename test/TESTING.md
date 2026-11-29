@@ -97,7 +97,7 @@ TLS-share `ENCODED_PUBLIC_KEY` exchange path for the OQS-legacy ML-KEM hybrids;
 — TLS-GROUP/TLS-SIGALG code-point parity: our code points vs the live default/oqsprovider advertisement (drift guard).
 #### 11. hybrid_log_test
 
-— `hybrid_log()` diagnostics: `HYBRID_LOG=1` reports the drop of an inoperable hybrid (a Frodo group in a default-only ctx); silent when unset.
+— `hybrid_log()` diagnostics: `HYBRID_LOG=1` reports the drop of an inoperable hybrid (a Frodo group in a default-only ctx); silent when unset. `ops` lines name each component's provider. The value is read when the provider loads into a library context, so a later change has no effect. The `log` config key does the same from a cnf, and `HYBRID_LOG`, when set, overrides it.
 #### 12. hybrid_cert_tls_test
 
 — End-to-end hybrid-signature X.509 cert over an in-process TLS 1.3 handshake; per-algorithm self-skip when components absent.

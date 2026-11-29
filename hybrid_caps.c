@@ -86,9 +86,11 @@ static unsigned int hybrid_log_parse(const char *v)
 }
 
 /* See hybrid_prov.h. */
-unsigned int hybrid_log_mask_from_env(void)
+unsigned int hybrid_log_mask(const char *conf)
 {
-    return hybrid_log_parse(hybrid_getenv(HYBRID_ENV_LOG));
+    const char *env = hybrid_getenv(HYBRID_ENV_LOG);
+
+    return hybrid_log_parse(env != NULL ? env : conf);
 }
 
 void hybrid_log(const HYBRID_PROV_CTX *pc, const char *fmt, ...)
