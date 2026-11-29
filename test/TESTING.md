@@ -118,7 +118,7 @@ TLS-share `ENCODED_PUBLIC_KEY` exchange path for the OQS-legacy ML-KEM hybrids;
 — Decoder robustness: multi-object PEM (target not first), malformed/truncated/garbage SPKI, and per-OID crafted SPKI/PKCS#8 (every family) must fail cleanly; oversize input and foreign OIDs are refused; a genuine key with its DER classical component swapped for the wrong curve/RSA size is refused (ASan).
 #### 18. hybrid_cms_test
 
-— CMS SignedData with hybrid signatures (signed-attr and `-noattr`); `OQS_CEDE_HYBRIDS` so our names aren't shadowed; per-alg self-skip.
+— CMS SignedData with hybrid signatures (signed-attr and `-noattr`); `OQS_CEDE_HYBRIDS` so our names aren't shadowed; per-alg self-skip. Also runs before 3.5, where CMS names its digest and streams digest-sign; a row is skipped there only when no loaded provider registers a SHA-512 signature OID for it, which that CMS needs.
 #### 19. hybrid_threads_test
 
 — Concurrency/fork/teardown stress (X25519MLKEM768 + p256_mldsa44): shared-key threads, concurrent load/unload, fork-then-operate.
@@ -166,13 +166,16 @@ TLS-share `ENCODED_PUBLIC_KEY` exchange path for the OQS-legacy ML-KEM hybrids;
 — Leak-check with teeth: exercise+free every allocation path across all 138 algorithms, unload-clean before LSan (no broad libcrypto catch-all).
 #### 41. hybrid_op_neg_test
 
-— Operation misuse across every family: missing key material at init, short output buffers, malformed signatures and ciphertexts must fail cleanly (never the real secret). Signature context strings must be bound (a signature verifies only under its own context string) or refused, never ignored, whichever way they are delivered: init param, set after init, a copied context, or the streaming message-signature API.
+— Operation misuse across every family: missing key material at init, short output buffers, malformed signatures and ciphertexts must fail cleanly (never the real secret). Signature context strings must be bound (a signature verifies only under its own context string) or refused, never ignored, whichever way they are delivered: init param, set after init, a copied context, or the streaming message-signature API. Caller digests: for every digest the library provides, a hybrid's digest-sign init takes each one with a NID and a fixed output length (at init or as the ctx-param) and refuses the rest (XOFs, digests without a NID); under the shortest and the longest it signs H(m), verifying under that digest only; its raw path refuses one; a composite accepts only its own prehash.
 #### 42. hybrid_dispatch_test
 
 — Entry points no round-trip reaches: key dup, ctx dup (incl. mid-stream), param introspection, set_params guards. A hybrid's dup must match exactly the worst of its components' own dups (probed from the same provider), so a component-provider limit is asserted precisely; composite keys must always copy faithfully.
 #### 43. hybrid_alloc_fail_test
 
 — Allocation-failure injection: each provider-site allocation (keygen, operation round-trip, key file, provider load) is failed in turn; the run must fail closed (no corrupted signature verifies, no signature verifies under another context string, no wrong secret) with no provider block leaked. Signature rows that bind context strings also sign under one through a copied operation context.
+#### 44. hybrid_oqs_digest_test
+
+— Hybrid digest-sign under a caller digest vs oqsprovider, each provider in its own library context. For every hybrid oqsprovider serves, both directions, under the shortest and the longest digest the library provides that a hybrid takes and CMS can name (picked at run time; any such digest feeds the same code, so only its length can matter): one-shot and streamed (update/final, as CMS before 3.5 signs) digest-sign crosses under the same digest; a CMS SignedData (signed attributes, detached content, self-signed signer certificate) made by either provider verifies with the other and fails over different content, with the hybrid side's keys pinned to this provider; no digest crosses. Fails if hybrid signatures are served but none crossed, or none crossed through CMS. Fails without oqsprovider.
 
 ### Benchmarks (guard-only smoke under `ctest`)
 

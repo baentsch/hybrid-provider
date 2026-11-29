@@ -83,6 +83,40 @@ static int sign_init(OSSL_LIB_CTX *ctx, EVP_MD_CTX *m, EVP_PKEY *k,
 }
 
 /*
+ * Digest-sign msg with `k` into sig (capacity *len in, length out), naming
+ * `mdname` at init and/or setting `md` as the digest ctx-param after it (either
+ * may be NULL). 1 on success.
+ */
+static int md_sign(OSSL_LIB_CTX *ctx, EVP_MD_CTX *m, EVP_PKEY *k,
+                   const char *mdname, const EVP_MD *md, unsigned char *sig,
+                   size_t *len)
+{
+    EVP_PKEY_CTX *pc = NULL;
+    int r;
+
+    EVP_MD_CTX_reset(m);
+    r = EVP_DigestSignInit_ex(m, &pc, mdname, ctx, PROPQ, k, NULL) > 0
+        && (md == NULL || EVP_PKEY_CTX_set_signature_md(pc, md) > 0)
+        && EVP_DigestSign(m, sig, len, msg, sizeof(msg)) > 0;
+    ERR_clear_error();
+    return r;
+}
+
+/* 1 iff sig verifies over msg under digest-verify naming `mdname`. */
+static int md_verifies(OSSL_LIB_CTX *ctx, EVP_MD_CTX *m, EVP_PKEY *pub,
+                       const char *mdname, const unsigned char *sig,
+                       size_t len)
+{
+    int r;
+
+    EVP_MD_CTX_reset(m);
+    r = EVP_DigestVerifyInit_ex(m, NULL, mdname, ctx, PROPQ, pub, NULL) > 0
+        && EVP_DigestVerify(m, sig, len, msg, sizeof(msg)) == 1;
+    ERR_clear_error();
+    return r;
+}
+
+/*
  * The ways a context string reaches a signature operation besides the one-shot
  * init param (S4): set through set_ctx_params after init, carried into a
  * copied operation context, or given to the streaming message-signature API.
@@ -376,14 +410,21 @@ static void check_sig(OSSL_LIB_CTX *ctx, const char *alg, SIG_FAMILY fam)
     }
 #endif
 
-    /* S6: the digests are fixed by the algorithm, so a caller digest must be
-     * refused, not silently overridden. A composite names its prehash PH as the
-     * mandatory digest and accepts exactly that one (cms-composite-sigs-05
-     * sec. 3.4, Table 1: CMS passes it as the SignerInfo digestAlgorithm), and
-     * refuses the realistic wrong one (SHA-256 for SHA-512 combos, else
-     * SHA-512). A hybrid accepts none. */
+    /* S6: caller digests. A composite names its prehash PH as the mandatory
+     * digest and accepts exactly that one (cms-composite-sigs-05 sec. 3.4,
+     * Table 1: CMS passes it as the SignerInfo digestAlgorithm), and refuses
+     * the realistic wrong one (SHA-256 for SHA-512 combos, else SHA-512). A
+     * hybrid's digest-sign takes every provided digest with a NID and a fixed
+     * output length, given at init or as the digest ctx-param, and refuses the
+     * rest (XOFs): checked for each. It then signs H(message) (OpenSSL's CMS
+     * before 3.5 always names one), verifying only under its own digest: not
+     * under another provided one, not without one (the shortest and longest
+     * digest). The raw path takes none. */
     {
         const char *bad = "SHA256";
+        EVP_MD *badmd = NULL;
+        EVP_PKEY_CTX *rc = NULL;
+        int refused;
 #ifdef HYBRID_COMPOSITE
         char ph[64] = "";
 
@@ -398,15 +439,95 @@ static void check_sig(OSSL_LIB_CTX *ctx, const char *alg, SIG_FAMILY fam)
             EXPECT(EVP_DigestVerifyInit_ex(m, NULL, ph, ctx, PROPQ, pub,
                                            NULL) > 0,
                    "verify-init refused the composite's own prehash");
+            EVP_MD_CTX_reset(m);
+            EXPECT(EVP_DigestSignInit_ex(m, NULL, bad, ctx, PROPQ, k,
+                                         NULL) <= 0,
+                   "sign-init accepted an explicit digest");
+            EVP_MD_CTX_reset(m);
+            EXPECT(EVP_DigestVerifyInit_ex(m, NULL, bad, ctx, PROPQ, pub,
+                                           NULL) <= 0,
+                   "verify-init accepted an explicit digest");
         }
 #endif
-        EVP_MD_CTX_reset(m);
-        EXPECT(EVP_DigestSignInit_ex(m, NULL, bad, ctx, PROPQ, k, NULL) <= 0,
-               "sign-init accepted an explicit digest");
-        EVP_MD_CTX_reset(m);
-        EXPECT(EVP_DigestVerifyInit_ex(m, NULL, bad, ctx, PROPQ, pub,
-                                       NULL) <= 0,
-               "verify-init accepted an explicit digest");
+        if (fam == SIG_FAMILY_HYBRID) {
+            HYBRID_TEST_DIGESTS ds;
+            char what[160];
+            size_t d, lo = 0, hi = 0;
+
+            EXPECT(hybrid_test_digests(ctx, &ds),
+                   "more digests than HYBRID_TEST_MAX_DIGESTS");
+            /* The acceptance rule, for every provided digest: init alone
+             * decides it, at init and as the ctx-param after it. */
+            for (d = 0; d < ds.n; d++) {
+                const char *md = ds.d[d].name;
+                EVP_MD *mdp = EVP_MD_fetch(ctx, md, NULL);
+                EVP_PKEY_CTX *pc = NULL;
+                int at_init, as_param;
+
+                EVP_MD_CTX_reset(m);
+                at_init = EVP_DigestSignInit_ex(m, NULL, md, ctx, PROPQ, k,
+                                                NULL) > 0;
+                EVP_MD_CTX_reset(m);
+                as_param = mdp != NULL
+                           && EVP_DigestSignInit_ex(m, &pc, NULL, ctx, PROPQ,
+                                                    k, NULL) > 0
+                           && EVP_PKEY_CTX_set_signature_md(pc, mdp) > 0;
+                EVP_MD_free(mdp);
+                ERR_clear_error();
+                snprintf(what, sizeof(what), "digest-sign %s %s at init", md,
+                         ds.d[d].fixed ? "refused" : "accepted (no NID or "
+                                                     "an XOF)");
+                EXPECT(at_init == ds.d[d].fixed, what);
+                snprintf(what, sizeof(what), "digest ctx-param %s %s", md,
+                         ds.d[d].fixed ? "refused" : "accepted (no NID or "
+                                                     "an XOF)");
+                EXPECT(as_param == ds.d[d].fixed, what);
+            }
+            /* What a taken digest does: the hybrid signs H(m), so the
+             * signature verifies only under that digest. The code depends on
+             * the digest only through its output length, so the shortest and
+             * the longest bound it. */
+            EXPECT(hybrid_test_digest_extremes(&ds, &lo, &hi),
+                   "no provided digest a hybrid takes");
+            for (d = 0; d < 2; d++) {
+                size_t x = d == 0 ? lo : hi;
+                const char *md = ds.d[x].name;
+                const char *alt = hybrid_test_other_fixed(&ds, x);
+                EVP_MD *mdp = NULL;
+
+                siglen = maxlen;
+                snprintf(what, sizeof(what), "digest-sign refused %s", md);
+                EXPECT(md_sign(ctx, m, k, md, NULL, sig, &siglen), what);
+                snprintf(what, sizeof(what),
+                         "%s signature fails verify under %s", md, md);
+                EXPECT(md_verifies(ctx, m, pub, md, sig, siglen), what);
+                snprintf(what, sizeof(what),
+                         "%s signature verifies under %s", md,
+                         alt != NULL ? alt : "(none)");
+                EXPECT(alt == NULL
+                       || !md_verifies(ctx, m, pub, alt, sig, siglen), what);
+                snprintf(what, sizeof(what),
+                         "%s signature verifies over the message", md);
+                EXPECT(!VERIFIES(pub, sig, siglen), what);
+                /* The same digest as the ctx-param after init. */
+                EXPECT((mdp = EVP_MD_fetch(ctx, md, NULL)) != NULL,
+                       "fetch a provided digest");
+                siglen = maxlen;
+                refused = !md_sign(ctx, m, k, NULL, mdp, sig, &siglen);
+                EVP_MD_free(mdp);
+                snprintf(what, sizeof(what),
+                         "digest ctx-param %s not applied to digest-sign", md);
+                EXPECT(!refused && md_verifies(ctx, m, pub, md, sig, siglen),
+                       what);
+            }
+        }
+        badmd = EVP_MD_fetch(ctx, bad, NULL);
+        rc = EVP_PKEY_CTX_new_from_pkey(ctx, k, PROPQ);
+        refused = badmd != NULL && rc != NULL && EVP_PKEY_sign_init(rc) > 0
+                  && EVP_PKEY_CTX_set_signature_md(rc, badmd) <= 0;
+        EVP_PKEY_CTX_free(rc);
+        EVP_MD_free(badmd);
+        EXPECT(refused, "raw sign accepted an explicit digest as ctx-param");
     }
     ERR_clear_error();
 

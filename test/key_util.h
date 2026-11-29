@@ -18,9 +18,11 @@
  * probe that fails by design leaves nothing behind for the next check.
  */
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <openssl/evp.h>
 #include <openssl/err.h>
+#include <openssl/objects.h>
 
 #define HYBRID_TEST_PROPQ "provider=hybrid"
 
@@ -145,6 +147,108 @@ static inline int hybrid_test_mandatory_digest(EVP_PKEY *k, char *buf,
 static inline const char *hybrid_test_other_digest(const char *ph)
 {
     return strcmp(ph, "SHA512") == 0 ? "SHA256" : "SHA512";
+}
+
+/*
+ * Every digest a library context provides, sorted by name, each marked with
+ * whether a hybrid's digest-sign takes it: a NID and a fixed output length
+ * (hybrid_sig_set_md), so not an XOF. Built at run time, so a test covers
+ * whatever the providers loaded there serve.
+ */
+#define HYBRID_TEST_MAX_DIGESTS 64
+#define HYBRID_TEST_DIGEST_NAME_MAX 64
+
+typedef struct {
+    char name[HYBRID_TEST_DIGEST_NAME_MAX];
+    int fixed;
+    int has_oid;        /* encodable as an AlgorithmIdentifier (e.g. in CMS) */
+    int size;           /* output bytes (EVP_MD_get_size) */
+} HYBRID_TEST_DIGEST;
+
+typedef struct {
+    HYBRID_TEST_DIGEST d[HYBRID_TEST_MAX_DIGESTS];
+    size_t n;
+    int overflow;       /* more digests than fit: the caller must fail */
+} HYBRID_TEST_DIGESTS;
+
+static void hybrid_test_digest_cb(EVP_MD *md, void *arg)
+{
+    HYBRID_TEST_DIGESTS *ds = arg;
+    const char *name = EVP_MD_get0_name(md);
+    size_t i;
+
+    if (name == NULL)
+        return;
+    for (i = 0; i < ds->n; i++)
+        if (strcmp(ds->d[i].name, name) == 0)
+            return;
+    if (ds->n == HYBRID_TEST_MAX_DIGESTS
+            || strlen(name) >= HYBRID_TEST_DIGEST_NAME_MAX) {
+        ds->overflow = 1;
+        return;
+    }
+    strcpy(ds->d[ds->n].name, name);
+    ds->d[ds->n].fixed = EVP_MD_get_type(md) != NID_undef
+                         && (EVP_MD_get_flags(md) & EVP_MD_FLAG_XOF) == 0;
+    ds->d[ds->n].has_oid = EVP_MD_get_type(md) != NID_undef
+                           && OBJ_length(OBJ_nid2obj(EVP_MD_get_type(md))) > 0;
+    ds->d[ds->n].size = EVP_MD_get_size(md);
+    ds->n++;
+}
+
+static int hybrid_test_digest_cmp(const void *a, const void *b)
+{
+    return strcmp(((const HYBRID_TEST_DIGEST *)a)->name,
+                  ((const HYBRID_TEST_DIGEST *)b)->name);
+}
+
+/* Fill `ds`. 1 on success; 0 if it overflowed (raise the limits above). */
+static inline int hybrid_test_digests(OSSL_LIB_CTX *ctx, HYBRID_TEST_DIGESTS *ds)
+{
+    memset(ds, 0, sizeof(*ds));
+    EVP_MD_do_all_provided(ctx, hybrid_test_digest_cb, ds);
+    qsort(ds->d, ds->n, sizeof(ds->d[0]), hybrid_test_digest_cmp);
+    return !ds->overflow;
+}
+
+/* The next fixed digest after index i (cyclic), a different function from
+ * d[i]: a signature under d[i] must not verify under it. NULL if d[i] is the
+ * only fixed one. */
+static inline const char *hybrid_test_other_fixed(const HYBRID_TEST_DIGESTS *ds,
+                                                  size_t i)
+{
+    size_t k, j;
+
+    for (k = 1; k < ds->n; k++) {
+        j = (i + k) % ds->n;
+        if (ds->d[j].fixed)
+            return ds->d[j].name;
+    }
+    return NULL;
+}
+
+/*
+ * The shortest and longest fixed digest with an OID, by output size (ties: the
+ * first by name). Index into ds->d via *lo / *hi; 0 if there is none. Every
+ * such digest feeds the same code, which depends on the digest only through
+ * its output length, so these two bound what an interop test needs.
+ */
+static inline int hybrid_test_digest_extremes(const HYBRID_TEST_DIGESTS *ds,
+                                              size_t *lo, size_t *hi)
+{
+    size_t i;
+    int found = 0;
+
+    for (i = 0; i < ds->n; i++) {
+        if (!ds->d[i].fixed || !ds->d[i].has_oid)
+            continue;
+        if (!found || ds->d[i].size < ds->d[*lo].size)
+            *lo = i;
+        if (!found || ds->d[i].size > ds->d[*hi].size)
+            *hi = i;
+        found = 1;
+    }
+    return found;
 }
 
 #endif /* HYBRID_TEST_KEY_UTIL_H */
