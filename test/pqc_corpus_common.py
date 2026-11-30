@@ -150,6 +150,54 @@ def oid_check(path, expected_oid, arc=ARC, openssl_bin='openssl'):
             f'OID {expected_oid}')
 
 
+def _der_children(data, start, end):
+    """(tag, value_start, value_end) of each DER TLV in data[start:end].
+
+    Raises ValueError on a malformed encoding (indefinite or overlong length,
+    or a value past *end*).
+    """
+    out = []
+    i = start
+    while i < end:
+        if i + 2 > end:
+            raise ValueError('truncated TLV')
+        tag, ln = data[i], data[i + 1]
+        i += 2
+        if ln & 0x80:
+            n = ln & 0x7f
+            if n == 0 or n > 4 or i + n > end:
+                raise ValueError('bad length')
+            ln = int.from_bytes(data[i:i + n], 'big')
+            i += n
+        if i + ln > end:
+            raise ValueError('value past end')
+        out.append((tag, i, i + ln))
+        i += ln
+    return out
+
+
+def cert_public_key_bits(der):
+    """The subjectPublicKey bytes of an X.509 certificate (DER), or None.
+
+    A pure structural walk (Certificate -> tbsCertificate -> SPKI -> BIT
+    STRING, unused-bits octet dropped): no key is decoded, so it works for keys
+    that no loaded provider would accept.
+    """
+    try:
+        (_, cs, ce), = _der_children(der, 0, len(der))
+        tbs = _der_children(der, cs, ce)[0]
+        fields = _der_children(der, tbs[1], tbs[2])
+        if fields and fields[0][0] == 0xa0:          # [0] version
+            fields = fields[1:]
+        _, ss, se = fields[5]                        # subjectPublicKeyInfo
+        alg, bits = _der_children(der, ss, se)
+        if bits[0] != 0x03 or bits[2] <= bits[1] or der[bits[1]] != 0:
+            return None
+        return der[bits[1] + 1:bits[2]]
+    except (ValueError, IndexError):
+        return None
+
+
 def file_oid(path):
     """The single OID in an artifact's filename, or '' if not exactly one.
 

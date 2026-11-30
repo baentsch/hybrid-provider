@@ -23,7 +23,11 @@ These hold the first release and do not repeat afterwards.
       yet: our `generate` artifacts have to be submitted to
       [IETF-Hackathon/pqc-certificates](https://github.com/IETF-Hackathon/pqc-certificates)
       and the corpus CI has to verify them against every other implementation
-      there, with no failure on either side. Submit last: only once every other
+      there. Every failure on either side must be explained: full conformance
+      of every peer cannot be achieved before a release, so a peer failure
+      does not block it if we can name the spec rule the peer breaks (a
+      NONCONF in our tool, or the corresponding report on their side). An
+      unexplained failure blocks. Submit last: only once every other
       item here is done and our own tests show compliance, that is, every
       STANDARDS.md §2 *Conformance evidence* block for a submitted algorithm
       lists nothing as *not yet tested*. The submission is a maintainer
@@ -87,13 +91,19 @@ issue left untriaged.
       `.github/workflows/ci.yml`), at oqsprovider's latest release and at its
       main branch (`hybrid_matrix_test`, weekly tier). If the pin has fallen
       behind the latest release, bump it in this release cycle.
-- [ ] IETF Hackathon corpus at the newest artifact round, 0 FAIL:
+- [ ] IETF Hackathon corpus at the newest artifact round, 0 FAIL, on an
+      OpenSSL with CMS KEMRI (3.6+):
 
       ```sh
       python3 test/pqc_corpus_interop.py --openssl <ossl> --libpath <libdir> \
           --module-dir <build> --strict all
       ```
 
+      Full peer conformance cannot be achieved before a release, but every peer
+      failure has to be explained. Each NONCONF line names the spec rule the
+      peer's artifact breaks: check it still holds, and that it is listed under
+      *Peer non-conformance* in [pqc-corpus-interop.md](pqc-corpus-interop.md),
+      with any new one added there. A FAIL is unexplained and blocks.
       If our `generate` output differs from what was last submitted, submit it
       again.
 - [ ] Composite ML-KEM CMS (KEMRI) both ways against kemri_toy:

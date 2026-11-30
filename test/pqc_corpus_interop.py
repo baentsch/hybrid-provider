@@ -22,6 +22,12 @@
 #               handles it -> interop with that component confirmed.  Loading
 #               oqsprovider thus qualifies its plain-PQ algs against the corpus
 #               for free -- no arc to curate.
+#   peer non-conformance (NONCONF)
+#               an artifact we must read but cannot, because it breaks a spec
+#               rule we enforce -- detected here from the artifact's own bytes
+#               (explain_peer), and printed with that rule.  Not a FAIL: we do
+#               not relax a MUST to read it.  A must-read artifact the tool
+#               cannot explain stays a FAIL, so every peer failure is explained.
 #   not-served  none of the providers WE loaded can complete the operation.  The
 #               artifact is of course valid -- the peer that produced it ran some
 #               provider we have not loaded (or one that assigns the algorithm a
@@ -58,8 +64,8 @@ sys.path.insert(0, os.path.dirname(__file__))
 from pqc_corpus_common import (  # noqa: E402  (import must follow sys.path setup)
     ARC, KEMRI_GLOB, N_COMPOSITE_KEM_OIDS, N_COMPOSITE_SIG_OIDS,
     PLAINTEXT_FILE, RAW_BASE, SUF_CT, SUF_EE, SUF_KEMRI, SUF_PRIV, SUF_PUB,
-    SUF_SS, SUF_TA, SUF_TA_PEM, _objects, file_oid, files_equal, oid_check,
-    privs, report_oid, soext)
+    SUF_SS, SUF_TA, SUF_TA_PEM, _objects, cert_public_key_bits, file_oid,
+    files_equal, oid_check, privs, report_oid, soext)
 
 # Peers that publish each artifact kind.  Classification is arc-free/capability-
 # driven, but *which peers* ship a given kind is curated: it mirrors the corpus
@@ -110,13 +116,17 @@ class Corpus:
         self.pass_count = 0
         self.fail_count = 0
         self.skip_count = 0
+        self.nonconf_count = 0
         self._use_color = False
         # Aggregated per-OID state for the coverage report / CSV:
-        #   oid -> {'fam','ship':set(peers),'served':set(peers),'wrong':bool}
+        #   oid -> {'fam','ship':set(peers),'served':set(peers),'wrong':bool,
+        #           'nonconf':set(peers)}
         self._oidstat = {}
         self._fetch_cache = {}
         self._compat_files = {}     # csv path -> set of rows already written
         self._component_cache = None  # lazily-built oid -> [component names]
+        self._our_key = {}          # oid -> a key file the hybrid provider made
+        self._our_parts = {}        # oid -> [(label, bytes)] of its public key
 
     # ---- CLI ---------------------------------------------------------------
 
@@ -321,6 +331,9 @@ class Corpus:
     def note(self, msg):
         print(f'  {self._c(33, "SKIP")}  {msg}'); self.skip_count += 1
 
+    def nonconf(self, msg):
+        print(f'  {self._c(35, "NONCONF")}  {msg}'); self.nonconf_count += 1
+
     def miss(self, msg):
         self.no(msg) if self.strict else self.note(msg)
 
@@ -458,6 +471,8 @@ class Corpus:
                 oid = next(_objects(pub, self.openssl_bin), '')
                 if oid:
                     oids.add(oid)
+                    if name == 'hybrid':
+                        self._our_key.setdefault(oid, key)
         return oids
 
     def discover_ours(self):
@@ -577,20 +592,94 @@ class Corpus:
             served = served or ok
         return served, ('' if served else 'no key form decrypted'), rows
 
+    # ---- peer non-conformance ----------------------------------------------
+    # A must-read artifact we cannot read is a FAIL unless explain_peer finds,
+    # in the artifact's own bytes, a spec rule it breaks that we enforce.  The
+    # layout comes from a key of the same OID that OUR provider generated (its
+    # text encoder lists the components), so no component size or curve is
+    # hard-coded here.
+
+    _HEX_LINE = re.compile(r'\s+(?:[0-9a-f]{2}:)*[0-9a-f]{2}:?')
+    _KEY_MATERIAL = ' key material:'
+
+    def _our_public_parts(self, oid):
+        """[(label, bytes)] of the public components of our key for *oid*."""
+        if oid not in self._our_parts:
+            parts = []
+            key = self._our_key.get(oid)
+            text = (self.oss_output('pkey', '-in', key, '-noout', '-text_pub')
+                    if key else '')
+            for ln in text.splitlines():
+                if ln.endswith(self._KEY_MATERIAL):
+                    parts.append((ln[:-len(self._KEY_MATERIAL)], bytearray()))
+                elif parts and self._HEX_LINE.fullmatch(ln):
+                    parts[-1][1].extend(bytes.fromhex(
+                        ln.replace(':', '').strip()))
+            self._our_parts[oid] = [(lbl, bytes(b)) for lbl, b in parts]
+        return self._our_parts[oid]
+
+    def _ec_point_form(self, oid, pk):
+        """Why composite public key *pk* is not an uncompressed EC point, or ''.
+
+        Both composite drafts (sec. 4, Serialization) require the EC component
+        as an uncompressed point; our provider refuses any other form.
+        """
+        parts = self._our_public_parts(oid)
+        if len(parts) != 2:
+            return ''
+        (_, pq), (label, trad) = parts
+        # An EC component: its label names a curve openssl knows, and our point
+        # is uncompressed (0x04 || X || Y).
+        if (len(trad) % 2 != 1 or trad[0] != 0x04
+                or not self.oss_ok('ecparam', '-name', label, '-noout')):
+            return ''
+        coord = (len(trad) - 1) // 2
+        forms = {0x02: ('compressed', 1 + coord),
+                 0x03: ('compressed', 1 + coord),
+                 0x06: ('hybrid-form', 1 + 2 * coord),
+                 0x07: ('hybrid-form', 1 + 2 * coord)}
+        theirs = pk[len(pq):]
+        if not theirs or theirs[0] not in forms:
+            return ''
+        form, size = forms[theirs[0]]
+        if len(theirs) != size:
+            return ''
+        return (f'{label} public key is a {form} point (leading byte '
+                f'0x{theirs[0]:02x}); draft sec. 4 requires uncompressed (0x04)')
+
+    def explain_peer(self, fam, art):
+        """The spec rule a must-read artifact breaks, or '' if none is found."""
+        if fam != 'sig':
+            return ''      # no detector yet: an unread KEM / CMS artifact FAILs
+        try:
+            with open(art, 'rb') as f:
+                pk = cert_public_key_bits(f.read())
+        except OSError:
+            return ''
+        return self._ec_point_form(file_oid(art), pk) if pk else ''
+
     # ---- verify ------------------------------------------------------------
 
-    def _classify(self, fam, peer, oid, src, served, detail):
-        """Record one probed artifact and emit its FAIL line if it is one."""
+    def _classify(self, fam, peer, oid, src, served, detail, why=''):
+        """Record one probed artifact and emit its FAIL / NONCONF line.
+
+        *why* is explain_peer's finding for an unread must-read artifact.
+        """
         report_oid(fam, peer, oid)
         st = self._oidstat.setdefault(
-            oid, {'fam': fam, 'ship': set(), 'served': set(), 'wrong': False})
+            oid, {'fam': fam, 'ship': set(), 'served': set(), 'wrong': False,
+                  'nonconf': set()})
         st['ship'].add(peer)
         base = os.path.basename(src)
         if served:
             st['served'].add(peer)
             return
-        # Not served.  Must-pass -> FAIL; otherwise it is simply not-served.
-        if self.must_pass(oid):
+        # Not served.  Must-pass -> FAIL unless the peer's artifact breaks a
+        # spec rule (NONCONF); otherwise it is simply not-served.
+        if self.must_pass(oid) and why:
+            st['nonconf'].add(peer)
+            self.nonconf(f'{peer}: {oid} ({base}) peer non-conformance: {why}')
+        elif self.must_pass(oid):
             st['wrong'] = True
             self.no(f'{peer}: {oid} ({base}) {detail} '
                     f'[served by hybrid: must read]')
@@ -620,8 +709,10 @@ class Corpus:
                     continue
             served, detail, rows = (probe(art, expected) if expected is not None
                                     else probe(art))
-            self._classify(fam, peer, oid, art, served, detail)
-            self._key_forms(peer, fam, zip_tag, oid, served, rows)
+            why = (self.explain_peer(fam, art)
+                   if not served and self.must_pass(oid) else '')
+            self._classify(fam, peer, oid, art, served, detail, why)
+            self._key_forms(peer, fam, zip_tag, oid, served, rows, why)
             if served and oid in self.ours:
                 ours += 1
                 verdict = 'PASS (ours)'
@@ -630,7 +721,7 @@ class Corpus:
                 comp = self._component_of(oid) if self.verbose else 'component'
                 verdict = f'PASS (component: {comp})'
             elif self.must_pass(oid):
-                verdict = f'FAIL ({detail})'
+                verdict = f'NONCONF ({why})' if why else f'FAIL ({detail})'
             else:
                 unserved += 1
                 verdict = f'skip (not served: {detail})' if detail \
@@ -640,7 +731,7 @@ class Corpus:
                       f'  ->  {verdict}')
         return n, ours, qual, unserved
 
-    def _key_forms(self, peer, fam, zip_tag, oid, served, rows):
+    def _key_forms(self, peer, fam, zip_tag, oid, served, rows, why=''):
         """Apply per-key-form results: compatMatrices CSV + FAIL/SKIP policy.
 
         A loadable key form that fails its check (wrong public key, failed
@@ -648,6 +739,8 @@ class Corpus:
         A form that does not load, or a failure on an artifact we only qualify, is
         informational -- the component's business -- printed only with -v and not
         counted as a SKIP (those count real environment gaps, not per-form detail).
+        So is a failure on an artifact explained as peer non-conformance (*why*):
+        the key forms are checked against that same non-conforming public key.
         """
         for typ, ok in rows:
             if self.compat_dir and ok is not None:
@@ -659,6 +752,10 @@ class Corpus:
             if ok is None:
                 if self.verbose:
                     print(f'    .. {peer}: {oid} key form {typ} not loadable')
+            elif self.must_pass(oid) and why:
+                if self.verbose:
+                    print(f'    .. {label} failed: follows from the peer '
+                          f'non-conformance above')
             elif self.must_pass(oid):
                 self.no(label + ' failed its check')
             elif self.verbose:
@@ -766,6 +863,8 @@ class Corpus:
                         comp_kem += 1
             elif served:
                 status = 'qualified'; n_qual += 1
+            elif self.must_pass(oid) and st['nonconf'] and not st['wrong']:
+                status = 'peer-nonconformant'
             elif self.must_pass(oid):
                 status = 'FAIL'
             else:
@@ -949,7 +1048,8 @@ class Corpus:
                 self.generate()
             self.hdr(f'Summary ({self.mode})')
             print(f'  passed: {self.pass_count}   failed: {self.fail_count}'
-                  f'   skipped: {self.skip_count}')
+                  f'   skipped: {self.skip_count}'
+                  f'   peer non-conformance: {self.nonconf_count}')
             sys.exit(0 if self.fail_count == 0 else 1)
         finally:
             self.cleanup()

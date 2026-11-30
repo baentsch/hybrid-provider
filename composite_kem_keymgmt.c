@@ -232,21 +232,9 @@ static EVP_PKEY *load_trad_pub(OSSL_LIB_CTX *libctx, const char *propq,
                                const COMPOSITE_KEM_INFO *info,
                                const unsigned char *pub, size_t len)
 {
-    if (strcmp(info->trad_alg, "EC") == 0) {
-        EVP_PKEY_CTX *c = EVP_PKEY_CTX_new_from_name(libctx, "EC", propq);
-        EVP_PKEY *k = NULL;
-        OSSL_PARAM p[3];
-
-        p[0] = OSSL_PARAM_construct_utf8_string(OSSL_PKEY_PARAM_GROUP_NAME,
-                                                (char *)info->trad_group, 0);
-        p[1] = OSSL_PARAM_construct_octet_string(OSSL_PKEY_PARAM_PUB_KEY,
-                                                 (void *)pub, len);
-        p[2] = OSSL_PARAM_construct_end();
-        if (c != NULL && EVP_PKEY_fromdata_init(c) > 0)
-            EVP_PKEY_fromdata(c, &k, EVP_PKEY_PUBLIC_KEY, p);
-        EVP_PKEY_CTX_free(c);
-        return k;
-    }
+    if (strcmp(info->trad_alg, "EC") == 0)
+        return hybrid_component_ec_pub(libctx, propq, info->trad_group,
+                                       pub, len);
     if (trad_is_raw(info))
         return EVP_PKEY_new_raw_public_key_ex(libctx, info->trad_alg,
                                               propq, pub, len);

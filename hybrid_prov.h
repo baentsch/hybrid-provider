@@ -1478,6 +1478,15 @@ EVP_PKEY *hybrid_component_d2i_priv(OSSL_LIB_CTX *libctx, const char *propq,
 EVP_PKEY *hybrid_component_d2i_rsa_pub(OSSL_LIB_CTX *libctx, const char *propq,
                                        const unsigned char *der, size_t len,
                                        int bits);
+/*
+ * An EC public key on |group| from its raw point, which must be uncompressed
+ * (0x04 || X || Y): the encoding draft-ietf-lamps-pq-composite-sigs and
+ * draft-ietf-lamps-pq-composite-kem both require (sec. 4, Serialization).
+ * Return NULL (error raised) for any other form or an invalid point.
+ */
+EVP_PKEY *hybrid_component_ec_pub(OSSL_LIB_CTX *libctx, const char *propq,
+                                  const char *group,
+                                  const unsigned char *pub, size_t len);
 
 /*
  * TLS code-point hygiene (issue #45).

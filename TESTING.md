@@ -261,7 +261,10 @@ absent, and FAILs only on a real mismatch:
   verify/decaps/decrypt, else FAIL — the composite arc is must-pass even before
   `COMPOSITE_*_LIST` grows), **qualified** (a loaded component handles it — so
   loading e.g. `oqsprovider` qualifies its plain-PQ algs against the corpus for
-  free), or **not-served** (nothing loaded can — informational). "Served" means
+  free), **peer non-conformance** (a must-read artifact that breaks a spec rule
+  we enforce, found in its own bytes and named; it does not fail the run, while
+  an unexplained unread must-read artifact stays a FAIL), or **not-served**
+  (nothing loaded can — informational). "Served" means
   the operation completed to the right answer, not that the key merely parsed, so
   an unsupported-but-parseable algorithm is correctly not a false FAIL.
   Representative run, 0 failures: `sig` **18/18** OIDs from 12 draft-19 providers,
@@ -281,8 +284,8 @@ That script drives its `generate` (for the composite OIDs our encoder emits) and
 unreachable peer, or a composite OID we cannot read, is a FAIL; a must-pass
 artifact whose embedded OID is not the one its filename names
 (`test/pqc_corpus_common.py`) also FAILs instead of being counted under the wrong
-OID. The report ends with an informational per-peer coverage table: which of our
-OIDs each peer ships. On drift the job opens a `pqc-certs-drift` tracking issue.
+OID. The report ends with two informational parts: the peer non-conformance
+lines, and a per-peer coverage table (which of our OIDs each peer ships). On drift the job opens a `pqc-certs-drift` tracking issue.
 Run it locally with the same `OPENSSL_BIN` / `OPENSSL_LIBPATH` / `MODULE_DIR` the
 tool takes; it exits 0 in sync, 1 on drift, and 2 on a tooling error.
 

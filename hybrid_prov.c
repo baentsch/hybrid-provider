@@ -257,6 +257,34 @@ EVP_PKEY *hybrid_component_d2i_rsa_pub(OSSL_LIB_CTX *libctx, const char *propq,
     return pk;
 }
 
+EVP_PKEY *hybrid_component_ec_pub(OSSL_LIB_CTX *libctx, const char *propq,
+                                  const char *group,
+                                  const unsigned char *pub, size_t len)
+{
+    EVP_PKEY_CTX *c;
+    EVP_PKEY *pk = NULL;
+    OSSL_PARAM p[3];
+
+    /* EC import would take any SEC 1 form (compressed 0x02/0x03, hybrid
+     * 0x06/0x07); the composite drafts allow only the uncompressed one. */
+    if (len == 0 || pub[0] != POINT_CONVERSION_UNCOMPRESSED) {
+        ERR_raise_data(ERR_LIB_PROV, ERR_R_PASSED_INVALID_ARGUMENT,
+                       "component %s public key is not an uncompressed point",
+                       group);
+        return NULL;
+    }
+    c = EVP_PKEY_CTX_new_from_name(libctx, "EC", propq);
+    p[0] = OSSL_PARAM_construct_utf8_string(OSSL_PKEY_PARAM_GROUP_NAME,
+                                            (char *)group, 0);
+    p[1] = OSSL_PARAM_construct_octet_string(OSSL_PKEY_PARAM_PUB_KEY,
+                                             (void *)pub, len);
+    p[2] = OSSL_PARAM_construct_end();
+    if (c != NULL && EVP_PKEY_fromdata_init(c) > 0)
+        EVP_PKEY_fromdata(c, &pk, EVP_PKEY_PUBLIC_KEY, p);
+    EVP_PKEY_CTX_free(c);
+    return pk;
+}
+
 static OSSL_FUNC_provider_teardown_fn hybrid_teardown;
 static OSSL_FUNC_provider_gettable_params_fn hybrid_gettable_params;
 static OSSL_FUNC_provider_get_params_fn hybrid_get_params;
