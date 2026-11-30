@@ -17,8 +17,10 @@ vendored from. EVERY field the RFC ships is vendored and tested by
 composite_kat_test, so none can silently go unchecked: the shared message `m`
 and context string `ctx`, and per vector `pk`, `s` (signature over m, empty
 ctx), `sWithContext` (over m with ctx), `sk` (raw private key), `sk_pkcs8` and
-`x5c` (self-signed certificate). The plain ML-DSA vectors (NOT_OURS) are the
-default provider's algorithms, not ours, and are deliberately not vendored.
+`x5c` (self-signed certificate). The RFC's three plain ML-DSA vectors
+(PLAIN_PQ) test ML-DSA on its own. This provider composes and experiments
+with algorithms; it does not implement standard ones like ML-DSA, so those
+vectors belong to the providers that do and are deliberately not vendored.
 """
 import base64
 import json
@@ -62,8 +64,9 @@ NAMES = {
 }
 
 
-# Plain ML-DSA vectors ("for the purposes of debugging"): not composite, not ours.
-NOT_OURS = {"id-ML-DSA-44", "id-ML-DSA-65", "id-ML-DSA-87"}
+# Plain ML-DSA vectors (the RFC: "for the purposes of debugging"): ML-DSA on
+# its own, a standard algorithm served by other providers, not a composite.
+PLAIN_PQ = {"id-ML-DSA-44", "id-ML-DSA-65", "id-ML-DSA-87"}
 
 
 def load_vectors(xml_bytes):
@@ -106,11 +109,11 @@ def main():
     ]
     seen = set()
     for t in data["tests"]:
-        if t["tcId"] in NOT_OURS:
+        if t["tcId"] in PLAIN_PQ:
             continue
         name = NAMES.get(t["tcId"])
         if name is None:
-            sys.exit("unknown tcId (add it to NAMES or NOT_OURS): %s"
+            sys.exit("unknown tcId (add it to NAMES or PLAIN_PQ): %s"
                      % t["tcId"])
         unknown = set(t) - set(FIELDS) - {"tcId"}
         if unknown:
