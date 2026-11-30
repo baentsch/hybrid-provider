@@ -309,6 +309,10 @@ ML-KEM's 32 bytes, so families with a different SS length (e.g. HQC's 64) work.
     API; native ML-KEM/ML-DSA did not exist before 3.5.0).
 - CMake 3.16+
 - C11 compiler
+- 64-bit Linux. CI builds and tests on x86_64 Linux only. Other platforms,
+  including 32-bit builds, are not tested and are supported on a best-effort
+  basis: a 32-bit CI leg will be added if the community asks for it
+  ([issue #51](https://github.com/baentsch/hybrid-provider/issues/51)).
 
 ## Build
 
