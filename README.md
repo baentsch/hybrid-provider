@@ -350,7 +350,8 @@ ephemeral, and only the hybrid KEMs that
 are key-file encodable (`SecP256r1MLKEM512`, `x25519_mlkem512`; `SecP384r1MLKEM1024`
 on OpenSSL < 3.5). The MLX KEMs the default provider implements are TLS groups
 with no key-file encoders on either side, so they are not serializable as key
-files. Signature key files (needed for certificates) are always built. When
+files. X-Wing is the exception either way: its key files are the ones its draft
+defines, so they are always built. Signature key files (needed for certificates) are always built. When
 enabled, `hybrid_kem_encode_test` round-trips KEM SPKI/PKCS8 key files against
 [oqsprovider](https://github.com/open-quantum-safe/oqs-provider) (built with
 `OQS_KEM_ENCODERS=ON`); it self-skips otherwise.

@@ -44,9 +44,11 @@ static int tests, passed, failed;
  * serializes these keys. SecP384r1MLKEM1024 is owned+encoded by oqsprovider on
  * OpenSSL < 3.5 but ceded to default (which can't encode it) on >= 3.5; on >= 3.5
  * the per-alg peer check below then has no oqsprovider peer and falls back to a
- * hybrid->hybrid self round-trip rather than skipping.
+ * hybrid->hybrid self round-trip rather than skipping. A row the provider does
+ * not serve here (HYBRID_KEM_ROW_SERVABLE: X-Wing below 3.5) is left out.
  */
-#define KEM_IS_ENCODABLE(i) (hybrid_kem_table[(i)].oid != NULL)
+#define KEM_IS_ENCODABLE(i) \
+    (hybrid_kem_table[(i)].oid != NULL && HYBRID_KEM_ROW_SERVABLE(i))
 
 /* Encode key to DER of `structure` ("SubjectPublicKeyInfo"/"PrivateKeyInfo"). */
 static int encode(EVP_PKEY *pk, int sel, const char *structure, const char *prop,

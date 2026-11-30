@@ -563,6 +563,18 @@ static const OSSL_ALGORITHM hybrid_encoders[] = {
     HYBRID_KEM_LIST(HYBRID_KEM_TEXT_ENC_REG, HYBRID_KEM_TEXT_ENC_REG_3)   /* -text: always available */
 #ifdef HYBRID_KEM_ENCODERS
     HYBRID_KEM_LIST(HYBRID_KEM_ENC_REG, HYBRID_KEM_ENC_REG_3)
+#else
+    /* X-Wing's key files are the draft's own (§5.8), not the hybrid blob the
+     * gate is about, so they are offered either way; with the gate on, the
+     * list above already registers them. */
+    { HYBRID_XWING_NAME, "provider=hybrid,output=der,structure=SubjectPublicKeyInfo",
+      hybrid_spki_der_encoder_functions, HYBRID_XWING_DESC " SPKI DER encoder" },
+    { HYBRID_XWING_NAME, "provider=hybrid,output=pem,structure=SubjectPublicKeyInfo",
+      hybrid_spki_pem_encoder_functions, HYBRID_XWING_DESC " SPKI PEM encoder" },
+    { HYBRID_XWING_NAME, "provider=hybrid,output=der,structure=PrivateKeyInfo",
+      hybrid_pkcs8_der_encoder_functions, HYBRID_XWING_DESC " PKCS8 DER encoder" },
+    { HYBRID_XWING_NAME, "provider=hybrid,output=pem,structure=PrivateKeyInfo",
+      hybrid_pkcs8_pem_encoder_functions, HYBRID_XWING_DESC " PKCS8 PEM encoder" },
 #endif
 #ifdef HYBRID_COMPOSITE
     COMPOSITE_SIG_LIST(COMPOSITE_ENC_REG)
@@ -621,6 +633,12 @@ static const OSSL_ALGORITHM hybrid_decoders[] = {
     HYBRID_SIG_LIST(HYBRID_SIG_DEC_REG)
 #ifdef HYBRID_KEM_ENCODERS
     HYBRID_KEM_LIST(HYBRID_KEM_DEC_REG, HYBRID_KEM_DEC_REG_3)
+#else
+    /* X-Wing's own key files (see the encoders above). */
+    { HYBRID_XWING_NAME, "provider=hybrid,input=der,structure=SubjectPublicKeyInfo",
+      hybrid_spki_der_decoder_functions, HYBRID_XWING_DESC " SPKI DER decoder" },
+    { HYBRID_XWING_NAME, "provider=hybrid,input=der,structure=PrivateKeyInfo",
+      hybrid_pkcs8_der_decoder_functions, HYBRID_XWING_DESC " PKCS8 DER decoder" },
 #endif
 #ifdef HYBRID_COMPOSITE
     COMPOSITE_SIG_LIST(COMPOSITE_DEC_REG)

@@ -309,9 +309,13 @@ an expanded private key is refused at import, alone or beside the seed, is not
 exported, its components cannot be extracted, and the text dump shows the seed
 and the public key (`xwing_kat_test`, `hybrid_extract_test`,
 `hybrid_text_test`). X-Wing is served from 3.5, where the default provider's
-ML-KEM imports a seed. *Not yet
-supported:* the draft's SPKI/PKCS#8 encoding (§5.8), so X-Wing keys cannot be
-written to or read from key files.
+ML-KEM imports a seed. Key files follow the draft's §5.8: the SPKI carries the
+raw encapsulation key and the PKCS#8 the 32-byte decapsulation key, both under
+`id-XWing` with parameters absent. The draft's own example (`x509/xwing.priv`
+and `x509/xwing.pub`, vendored verbatim in `test/xwing_x509.pem`) decodes to the
+key of seed `00 01 … 1f` and re-encodes byte for byte, and SPKI and PKCS#8 with
+parameters present, or with a key of the wrong length, are refused. These
+encoders are built whether or not `HYBRID_KEM_ENCODERS` is on.
 
 ### 2.6 HQC-KEM hybrid TLS groups — [`draft-preussmattsson-tls-hqckem-03`](https://datatracker.ietf.org/doc/draft-preussmattsson-tls-hqckem/)
 

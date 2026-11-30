@@ -417,9 +417,13 @@ int main(void)
      * (hybrid_prov.c); the standalone SPKI/PKCS8 decode itself is covered directly
      * by hybrid_kem_encode_test's hybrid->hybrid self round-trip. */
     printf("  -- experimental hybrid-family KEMs (HYBRID_KEM_ENCODERS) --\n");
+    /* X-Wing has an OID (its draft's key files) but no CMS profile, so it is no
+     * KEMRI recipient here. */
     for (i = 0; i < HYBRID_KEM_ALG_COUNT; i++)
         if (hybrid_kem_table[i].oid != NULL
-                && hybrid_kem_table[i].tls_codepoint == 0)
+                && hybrid_kem_table[i].tls_codepoint == 0
+                && strcmp(hybrid_kem_table[i].hybrid_name,
+                          HYBRID_XWING_NAME) != 0)
             check(ctx, hybrid_kem_table[i].hybrid_name,
                   hybrid_kem_table[i].component[1].name, kemri_supported);
 

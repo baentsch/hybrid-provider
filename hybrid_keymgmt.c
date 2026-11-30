@@ -638,6 +638,43 @@ static void raise_seed_only(void)
                    "the private key of this algorithm is its seed only");
 }
 
+/* --- Key-file support for raw-key rows (X-Wing, draft §5.8) --- */
+
+/* A public key from its raw bytes (the KEM's import layout). */
+int hybrid_key_load_raw_pub(HYBRID_KEY *key, const unsigned char *pub,
+                            size_t len)
+{
+    return key->is_kem && key->state == HYBRID_HAVE_NOKEYS
+        && len == hybrid_key_pubkey_bytes(key) && load_keys(key, pub, 1);
+}
+
+/* A private key from its seed alone (seeded rows). */
+int hybrid_key_load_seed(HYBRID_KEY *key, const unsigned char *seed, size_t len)
+{
+    return key->seed_form != HYBRID_SEED_NONE
+        && key->state == HYBRID_HAVE_NOKEYS && len == sizeof(key->seed)
+        && import_seed(key, seed, NULL, 0);
+}
+
+/* The raw public key (the KEM's export layout), allocated. */
+int hybrid_key_raw_pub(const HYBRID_KEY *key, unsigned char **out,
+                       size_t *outlen)
+{
+    size_t len = hybrid_key_pubkey_bytes(key);
+    unsigned char *buf;
+
+    if (!key->is_kem || !hybrid_have_pubkey(key)
+            || (buf = OPENSSL_malloc(len)) == NULL)
+        return 0;
+    if (!extract_pubkey(key, buf, len)) {
+        OPENSSL_free(buf);
+        return 0;
+    }
+    *out = buf;
+    *outlen = len;
+    return 1;
+}
+
 static int hybrid_import(void *vkey, int selection,
                           const OSSL_PARAM params[])
 {

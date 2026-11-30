@@ -46,6 +46,10 @@
 #include <openssl/params.h>
 #include <openssl/provider.h>
 #include <openssl/err.h>
+#include <openssl/pem.h>
+#include <openssl/x509.h>
+#include <openssl/encoder.h>
+#include <openssl/decoder.h>
 #include "hybrid_prov.h"   /* HYBRID_XWING_SS_LEN + hybrid_kem_sizes[] cross-check */
 #include "prov_util.h"   /* hybrid_test_load, hybrid_test_libctx_free */
 
@@ -598,6 +602,227 @@ end:
     }
 }
 
+/* The DER of the n-th PEM block of a file (0-based), or NULL. */
+static unsigned char *pem_block(const char *path, int n, long *len)
+{
+    BIO *b = BIO_new_file(path, "r");
+    char *name = NULL, *header = NULL;
+    unsigned char *data = NULL;
+    int i;
+
+    for (i = 0; b != NULL && i <= n; i++) {
+        OPENSSL_free(name);
+        OPENSSL_free(header);
+        OPENSSL_free(data);
+        name = header = NULL;
+        data = NULL;
+        if (PEM_read_bio(b, &name, &header, &data, len) != 1)
+            break;
+    }
+    OPENSSL_free(name);
+    OPENSSL_free(header);
+    BIO_free(b);
+    ERR_clear_error();
+    return i > n ? data : (OPENSSL_free(data), NULL);
+}
+
+/* A key decoded from DER of `structure` by our decoders only, or NULL. */
+static EVP_PKEY *decode_der(OSSL_LIB_CTX *ctx, const unsigned char *der,
+                            long len, const char *structure, int selection)
+{
+    EVP_PKEY *k = NULL;
+    OSSL_DECODER_CTX *d = OSSL_DECODER_CTX_new_for_pkey(&k, "DER", structure,
+                                                        ALG, selection, ctx,
+                                                        PROPQ);
+    const unsigned char *p = der;
+    size_t l = (size_t)len;
+
+    if (d == NULL || OSSL_DECODER_from_data(d, &p, &l) <= 0) {
+        EVP_PKEY_free(k);
+        k = NULL;
+    }
+    OSSL_DECODER_CTX_free(d);
+    return k;
+}
+
+/* 1 iff our encoder writes `key` as DER of `structure` equal to want. */
+static int encodes_to(EVP_PKEY *key, int selection, const char *structure,
+                      const unsigned char *want, long wantlen)
+{
+    OSSL_ENCODER_CTX *e = OSSL_ENCODER_CTX_new_for_pkey(key, selection, "DER",
+                                                        structure, PROPQ);
+    unsigned char *der = NULL;
+    size_t derlen = 0;
+    int ok = e != NULL && OSSL_ENCODER_CTX_get_num_encoders(e) > 0
+        && OSSL_ENCODER_to_data(e, &der, &derlen) > 0
+        && derlen == (size_t)wantlen && memcmp(der, want, derlen) == 0;
+
+    OPENSSL_clear_free(der, derlen);
+    OSSL_ENCODER_CTX_free(e);
+    return ok;
+}
+
+/* DER of an SPKI (pub) or PKCS#8 (!pub) for id-XWing with NULL parameters
+ * instead of absent ones, around key bytes v, or NULL. */
+static unsigned char *with_null_params(int pub, const unsigned char *v,
+                                       int vlen, int *outlen)
+{
+    ASN1_OBJECT *oid = OBJ_txt2obj(HYBRID_XWING_OID, 1);
+    unsigned char *copy = OPENSSL_memdup(v, (size_t)vlen), *out = NULL;
+    X509_PUBKEY *xpk = NULL;
+    PKCS8_PRIV_KEY_INFO *p8 = NULL;
+
+    *outlen = -1;
+    if (oid != NULL && copy != NULL && pub
+            && (xpk = X509_PUBKEY_new()) != NULL
+            && X509_PUBKEY_set0_param(xpk, oid, V_ASN1_NULL, NULL, copy, vlen)) {
+        oid = NULL;
+        copy = NULL;
+        *outlen = i2d_X509_PUBKEY(xpk, &out);
+    } else if (oid != NULL && copy != NULL && !pub
+               && (p8 = PKCS8_PRIV_KEY_INFO_new()) != NULL
+               && PKCS8_pkey_set0(p8, oid, 0, V_ASN1_NULL, NULL, copy, vlen)) {
+        oid = NULL;
+        copy = NULL;
+        *outlen = i2d_PKCS8_PRIV_KEY_INFO(p8, &out);
+    }
+    ASN1_OBJECT_free(oid);
+    OPENSSL_free(copy);
+    X509_PUBKEY_free(xpk);
+    PKCS8_PRIV_KEY_INFO_free(p8);
+    return *outlen > 0 ? out : (OPENSSL_free(out), NULL);
+}
+
+/*
+ * The draft's X.509 encoding (§5.8) against its own example (appendix "Example
+ * of use in X.509", vendored verbatim in xwing_x509.pem):
+ *   X1. the draft's SPKI decodes, and re-encodes to the same DER;
+ *   X2. an SPKI with NULL parameters ("MUST be absent") or a key one byte
+ *       short is refused;
+ *   X3. the draft's PKCS#8 decodes to the key of seed 00 01 .. 1f, whose public
+ *       key is the SPKI's, and it re-encodes to the same PKCS#8 and SPKI DER;
+ *   X4. a PKCS#8 with NULL parameters or a 31-byte key is refused.
+ */
+static void check_x509(OSSL_LIB_CTX *ctx, const char *path)
+{
+    long privlen = 0, publen = 0;
+    unsigned char *priv = pem_block(path, 0, &privlen);
+    unsigned char *pub = pem_block(path, 1, &publen);
+    unsigned char *bad_der = NULL;
+    int bad_len = 0;
+    EVP_PKEY *pk = NULL, *sk = NULL, *k = NULL;
+    const unsigned char *rawpub = NULL;
+    X509_PUBKEY *xpk = NULL;
+    const unsigned char *p;
+    int rawlen = 0;
+    const char *bad = NULL;
+
+    tests++;
+    printf("X-Wing X.509 example keys ... ");
+    p = pub;
+    if (priv == NULL || pub == NULL
+            || (xpk = d2i_X509_PUBKEY(NULL, &p, publen)) == NULL
+            || !X509_PUBKEY_get0_param(NULL, &rawpub, &rawlen, NULL, xpk)) {
+        bad = "reading xwing_x509.pem";
+        goto end;
+    }
+    if ((pk = decode_der(ctx, pub, publen, "SubjectPublicKeyInfo",
+                         EVP_PKEY_PUBLIC_KEY)) == NULL
+            || !encodes_to(pk, EVP_PKEY_PUBLIC_KEY, "SubjectPublicKeyInfo",
+                           pub, publen)) {
+        bad = "X1: the draft's SPKI does not decode and re-encode";
+        goto end;
+    }
+    if ((bad_der = with_null_params(1, rawpub, rawlen, &bad_len)) == NULL
+            || (k = decode_der(ctx, bad_der, bad_len, "SubjectPublicKeyInfo",
+                               EVP_PKEY_PUBLIC_KEY)) != NULL) {
+        bad = "X2: an SPKI with NULL parameters was accepted";
+        goto end;
+    }
+    OPENSSL_free(bad_der);
+    if ((bad_der = with_null_params(1, rawpub, rawlen - 1, &bad_len)) == NULL
+            || (k = decode_der(ctx, bad_der, bad_len, "SubjectPublicKeyInfo",
+                               EVP_PKEY_PUBLIC_KEY)) != NULL) {
+        bad = "X2: a short SPKI key was accepted";
+        goto end;
+    }
+    OPENSSL_free(bad_der);
+    bad_der = NULL;
+
+    sk = decode_der(ctx, priv, privlen, "PrivateKeyInfo", EVP_PKEY_KEYPAIR);
+    {
+        unsigned char seed[HYBRID_XWING_SEED_LEN];
+        const unsigned char *raw = NULL;
+        const ASN1_OBJECT *o = NULL;
+        PKCS8_PRIV_KEY_INFO *p8;
+        int i, rl = 0;
+
+        for (i = 0; i < (int)sizeof(seed); i++)
+            seed[i] = (unsigned char)i;
+        if (sk == NULL || !reports_seed(sk, seed) || EVP_PKEY_eq(sk, pk) != 1
+                || !encodes_to(sk, EVP_PKEY_KEYPAIR, "PrivateKeyInfo",
+                               priv, privlen)
+                || !encodes_to(sk, EVP_PKEY_PUBLIC_KEY, "SubjectPublicKeyInfo",
+                               pub, publen)) {
+            bad = "X3: the draft's PKCS#8 is not the key of seed 00..1f, "
+                  "or does not re-encode";
+            goto end;
+        }
+        p = priv;
+        if ((p8 = d2i_PKCS8_PRIV_KEY_INFO(NULL, &p, privlen)) == NULL
+                || !PKCS8_pkey_get0(&o, &raw, &rl, NULL, p8)
+                || (bad_der = with_null_params(0, raw, rl, &bad_len)) == NULL
+                || (k = decode_der(ctx, bad_der, bad_len, "PrivateKeyInfo",
+                                   EVP_PKEY_KEYPAIR)) != NULL) {
+            PKCS8_PRIV_KEY_INFO_free(p8);
+            bad = "X4: a PKCS#8 with NULL parameters was accepted";
+            goto end;
+        }
+        PKCS8_PRIV_KEY_INFO_free(p8);
+        OPENSSL_free(bad_der);
+        bad_der = NULL;
+        {
+            /* the same PKCS#8 with absent parameters, key one byte short */
+            ASN1_OBJECT *oid = OBJ_txt2obj(HYBRID_XWING_OID, 1);
+            unsigned char *c = OPENSSL_memdup(seed, sizeof(seed) - 1);
+            PKCS8_PRIV_KEY_INFO *s8 = PKCS8_PRIV_KEY_INFO_new();
+
+            if (oid != NULL && c != NULL && s8 != NULL
+                    && PKCS8_pkey_set0(s8, oid, 0, V_ASN1_UNDEF, NULL, c,
+                                       (int)sizeof(seed) - 1)) {
+                oid = NULL;
+                c = NULL;
+                bad_len = i2d_PKCS8_PRIV_KEY_INFO(s8, &bad_der);
+            }
+            ASN1_OBJECT_free(oid);
+            OPENSSL_free(c);
+            PKCS8_PRIV_KEY_INFO_free(s8);
+            if (bad_der == NULL || bad_len <= 0
+                    || (k = decode_der(ctx, bad_der, bad_len, "PrivateKeyInfo",
+                                       EVP_PKEY_KEYPAIR)) != NULL) {
+                bad = "X4: a 31-byte PKCS#8 key was accepted";
+                goto end;
+            }
+        }
+    }
+end:
+    ERR_clear_error();          /* the refusals above raise, by design */
+    if (bad == NULL) {
+        printf("PASS\n");
+        passed++;
+    } else {
+        printf("FAIL (%s)\n", bad);
+        failed++;
+    }
+    OPENSSL_free(bad_der);
+    X509_PUBKEY_free(xpk);
+    EVP_PKEY_free(k);
+    EVP_PKEY_free(sk);
+    EVP_PKEY_free(pk);
+    OPENSSL_free(priv);
+    OPENSSL_free(pub);
+}
+
 /* Is X-Wing served here? Probe with a keygen through the hybrid provider. */
 static int xwing_available(OSSL_LIB_CTX *ctx)
 {
@@ -618,6 +843,7 @@ int main(int argc, char **argv)
     OSSL_LIB_CTX *ctx = OSSL_LIB_CTX_new();
     const char *mods = getenv("OPENSSL_MODULES");
     const char *katfile = argc > 1 ? argv[1] : "xwing_kat.txt";
+    const char *x509file = argc > 2 ? argv[2] : "xwing_x509.pem";
     FILE *f;
     char *line = NULL;
     size_t cap = 0;
@@ -691,6 +917,7 @@ int main(int argc, char **argv)
     free(line);
     fclose(f);
     check_seed_handling(ctx);
+    check_x509(ctx, x509file);
 
     printf("\nResults: %d/%d passed, %d failed, %d skipped\n",
            passed, tests, failed, skipped);

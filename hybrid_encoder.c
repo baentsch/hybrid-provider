@@ -407,6 +407,40 @@ err:
     return ret;
 }
 
+/*
+ * X-Wing's PKCS#8 (draft §5.8): AlgId(id-XWing, parameters absent) and the
+ * 32-byte decapsulation key itself as the privateKey octets; no publicKey.
+ * Every X-Wing private key carries its seed (it is imported or generated only as
+ * one); a key without it fails closed.
+ */
+static PKCS8_PRIV_KEY_INFO *xwing_to_p8info(HYBRID_KEY *key, const char *oidstr)
+{
+    PKCS8_PRIV_KEY_INFO *p8 = NULL;
+    ASN1_OBJECT *oid = NULL;
+    unsigned char *seed = NULL;
+
+    if (!key->have_seed) {
+        ERR_raise_data(ERR_LIB_PROV, ERR_R_PASSED_INVALID_ARGUMENT,
+                       "encoder: an X-Wing private key is written as its seed, "
+                       "and this key has none");
+        return NULL;
+    }
+    if ((oid = OBJ_txt2obj(oidstr, 1)) == NULL
+        || (seed = OPENSSL_memdup(key->seed, sizeof(key->seed))) == NULL
+        || (p8 = PKCS8_PRIV_KEY_INFO_new()) == NULL)
+        goto err;
+    /* Transfers ownership of oid and seed to p8. */
+    if (!PKCS8_pkey_set0(p8, oid, 0, V_ASN1_UNDEF, NULL, seed,
+                         (int)sizeof(key->seed)))
+        goto err;
+    return p8;
+err:
+    ASN1_OBJECT_free(oid);
+    OPENSSL_clear_free(seed, sizeof(key->seed));
+    PKCS8_PRIV_KEY_INFO_free(p8);
+    return NULL;
+}
+
 /* Build a PKCS8_PRIV_KEY_INFO (AlgId(OID) + OCTET STRING(inner OCTET STRING)). */
 static PKCS8_PRIV_KEY_INFO *hybrid_key_to_p8info(HYBRID_KEY *key)
 {
@@ -418,6 +452,8 @@ static PKCS8_PRIV_KEY_INFO *hybrid_key_to_p8info(HYBRID_KEY *key)
     int innerlen = 0;
     const char *oidstr = hybrid_key_oid(key);
 
+    if (oidstr != NULL && key->seed_form == HYBRID_SEED_XWING)
+        return xwing_to_p8info(key, oidstr);
     if (oidstr == NULL || (oid = OBJ_txt2obj(oidstr, 1)) == NULL
         || !hybrid_encode_priv_blob(key, &blob, &bloblen)
         || (oct = ASN1_OCTET_STRING_new()) == NULL
@@ -441,7 +477,8 @@ err:
     return NULL;
 }
 
-/* Build an X509_PUBKEY (AlgId(OID) + BIT STRING(blob)) for the key. */
+/* Build an X509_PUBKEY (AlgId(OID) + BIT STRING(blob)) for the key; for X-Wing
+ * (draft §5.8) the BIT STRING is the raw encapsulation key, parameters absent. */
 static X509_PUBKEY *hybrid_key_to_x509_pubkey(HYBRID_KEY *key)
 {
     X509_PUBKEY *xpk = NULL;
@@ -452,7 +489,9 @@ static X509_PUBKEY *hybrid_key_to_x509_pubkey(HYBRID_KEY *key)
 
     if (oidstr == NULL
         || (oid = OBJ_txt2obj(oidstr, 1)) == NULL
-        || !hybrid_encode_pub_blob(key, &blob, &bloblen)
+        || !(key->seed_form == HYBRID_SEED_XWING
+             ? hybrid_key_raw_pub(key, &blob, &bloblen)
+             : hybrid_encode_pub_blob(key, &blob, &bloblen))
         || (xpk = X509_PUBKEY_new()) == NULL)
         goto err;
 

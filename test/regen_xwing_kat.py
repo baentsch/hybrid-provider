@@ -8,6 +8,7 @@ version-sensitive — the combiner label and the ML-KEM-768 finalisation shifted
 across early revisions — so they only compare at a matched draft version.
 
     python3 test/regen_xwing_kat.py > test/xwing_kat.txt
+    python3 test/regen_xwing_kat.py x509 > test/xwing_x509.pem
 
 Source of truth: dconnolly/draft-connolly-cfrg-xwing-kem spec/test-vectors.json
 (hex already). EVERY field is vendored, so none can silently go unchecked: a
@@ -38,13 +39,31 @@ REPO = "dconnolly/draft-connolly-cfrg-xwing-kem"   # GitHub owner/name
 TAG = "draft-connolly-cfrg-xwing-kem-11"           # pinned draft tag
 VECTORS_PATH = "spec/test-vectors.json"            # path within the repo
 URL = "https://raw.githubusercontent.com/%s/%s/%s" % (REPO, TAG, VECTORS_PATH)
+# The draft's X.509 example (appendix "Example of use in X.509": the key pair of
+# the decapsulation key 00 01 .. 1f), vendored verbatim by the x509 mode.
+X509_PATHS = ("x509/xwing.priv", "x509/xwing.pub")
 
 # Column order: the first four are what decapsulation needs (and what
 # regen_xwing_kat_keys.py reads sk from); the derandomization inputs follow.
 FIELDS = ("sk", "pk", "ct", "ss", "seed", "eseed")
 
 
+def x509():
+    out = ["# X-Wing X.509 example keys, verbatim from %s %s:" % (REPO, TAG),
+           "#   %s (PKCS#8 of the decapsulation key 00 01 .. 1f), then %s (its"
+           % X509_PATHS,
+           "#   SPKI). regenerate: python3 test/regen_xwing_kat.py x509 > "
+           "test/xwing_x509.pem"]
+    for path in X509_PATHS:
+        url = "https://raw.githubusercontent.com/%s/%s/%s" % (REPO, TAG, path)
+        with urllib.request.urlopen(url) as f:  # nosec: pinned, read-only
+            out.append(f.read().decode("ascii").strip())
+    sys.stdout.write("\n".join(out) + "\n")
+
+
 def main():
+    if sys.argv[1:] == ["x509"]:
+        return x509()
     with urllib.request.urlopen(URL) as f:      # nosec: pinned, read-only
         data = json.load(f)
     lines = [

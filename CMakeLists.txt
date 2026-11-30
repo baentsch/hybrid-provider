@@ -647,13 +647,15 @@ set_tests_properties(hybrid_coverage_test PROPERTIES
 # SKIPs. Each vector's 32-byte sk imports as the seed and must derive pk and
 # decapsulate ct to ss; the key is its seed only (no expanded private key in or
 # out), and the seed parameter is tested too. It also encapsulates with each
-# vector's eseed (ikme) to its exact ct and ss.
+# vector's eseed (ikme) to its exact ct and ss, and decodes and re-encodes the
+# draft's X.509 example keys (xwing_x509.pem) byte for byte.
 add_executable(xwing_kat_test test/xwing_kat_test.c)
 target_include_directories(xwing_kat_test PRIVATE ${OPENSSL_INCLUDE_DIR} ${CMAKE_SOURCE_DIR})
 target_link_libraries(xwing_kat_test PRIVATE OpenSSL::Crypto)
 add_dependencies(xwing_kat_test hybrid-provider)
 add_test(NAME xwing_kat_test
-    COMMAND xwing_kat_test ${CMAKE_SOURCE_DIR}/test/xwing_kat.txt)
+    COMMAND xwing_kat_test ${CMAKE_SOURCE_DIR}/test/xwing_kat.txt
+                           ${CMAKE_SOURCE_DIR}/test/xwing_x509.pem)
 set_tests_properties(xwing_kat_test PROPERTIES
     ENVIRONMENT "OPENSSL_MODULES=${CMAKE_BINARY_DIR}"
 )

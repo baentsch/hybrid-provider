@@ -107,6 +107,10 @@ key generation fails; pin the component (`alg2-propquery = provider=default`,
 which pins the second component of every hybrid, so rows whose second component
 only oqsprovider serves are no longer offered).
 
+Key files follow the draft (§5.8): `openssl genpkey -algorithm X-Wing` writes
+the seed as PKCS#8, and `openssl pkey -pubout` the raw public key as SPKI, both
+under OID `1.3.6.1.4.1.62253.25722`.
+
 For testing, the draft's derandomized encapsulation (`EncapsulateDerand`) takes
 its 64-byte `eseed` as the KEM parameter `ikme` (`OSSL_KEM_PARAM_IKME`, at
 `EVP_PKEY_encapsulate_init` or with `EVP_PKEY_CTX_set_params`), as OpenSSL's
