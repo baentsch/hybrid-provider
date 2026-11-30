@@ -299,6 +299,19 @@ typedef struct {
 #define HYBRID_XWING_PQ_SEED_LEN  64
 #define HYBRID_XWING_CL_PRV_LEN   32
 
+/*
+ * X-Wing's derandomized encapsulation (draft §5.4.1, EncapsulateDerand) takes a
+ * 64-byte eseed: the ML-KEM-768 encapsulation randomness m (32 bytes, FIPS 203
+ * §6.2 ML-KEM.Encaps_internal) followed by the X25519 ephemeral scalar ek_X.
+ * The provider takes it as the KEM context parameter OSSL_KEM_PARAM_IKME, the
+ * name OpenSSL gives ML-KEM's derandomized encapsulation input.
+ */
+#define HYBRID_XWING_PQ_ESEED_LEN 32
+#define HYBRID_XWING_ESEED_LEN    (HYBRID_XWING_PQ_ESEED_LEN + HYBRID_XWING_CL_PRV_LEN)
+#ifndef OSSL_KEM_PARAM_IKME             /* 3.2+ */
+# define OSSL_KEM_PARAM_IKME "ikme"
+#endif
+
 /* Hybrid key — used for both KEM and SIG hybrids */
 typedef struct hybrid_key_st {
     OSSL_LIB_CTX *libctx;
