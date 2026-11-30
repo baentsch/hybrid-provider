@@ -7,7 +7,7 @@
  * ML-KEM CMS KEMRI coverage in hybrid_cms_kem_test.c, #108).
  *
  * hybrid_cms_test.c covers CMS SignedData for the *concatenation* hybrid keytype;
- * the composite keytype (draft-ietf-lamps-pq-composite-sigs-19) is a distinct
+ * the composite keytype (RFC 10073) is a distinct
  * algorithm, and draft-ietf-lamps-cms-composite-sigs is its CMS binding. For each
  * composite combo we generate a key + a self-signed certificate signed with it,
  * build a CMS SignedData over a message, then CMS_verify it — proving the
@@ -22,13 +22,13 @@
  *    (64 bytes for SHAKE256), and CMS signs the attributes via the streaming
  *    digest-sign path;
  *  - without signed attributes (CMS_NOATTR, `openssl cms -sign -noattr`): CMS
- *    hashes the content with PH and signs ph through EVP_PKEY_sign -- draft-19
+ *    hashes the content with PH and signs ph through EVP_PKEY_sign -- RFC 10073
  *    "External Pre-hashing". The SignerInfo signature must then also verify
  *    over the raw content through the message route, independently of CMS.
  * Another digest (SHA-256 for SHA-512 combos, else SHA-512) must be refused.
  *
  * The draft's own example SignedData (Appendix B) is checked against the
- * draft-19 x5c in composite_kat_test (K9).
+ * RFC 10073 x5c in composite_kat_test (K9).
  *
  * The combo set is driven off the master composite_sig_table, split by tier: the
  * standardized (ML-DSA) combos use the default provider's ML-DSA (3.5+, and the

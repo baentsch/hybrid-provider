@@ -45,7 +45,7 @@ prefer `?provider=hybrid` over `provider=hybrid`.
 **Signing a precomputed prehash (composites).** An application that already
 holds ph = PH(M) passes it to the raw signature API. `EVP_PKEY_sign_init` and
 `EVP_PKEY_verify_init` mean the input is ph. `EVP_DigestSign*` and
-`EVP_PKEY_sign_message_init` take the message M. This is draft-19's "External
+`EVP_PKEY_sign_message_init` take the message M. This is RFC 10073's "External
 Pre-hashing": the signature is the same as signing M.
 
 ```c
@@ -89,7 +89,7 @@ EVP_PKEY_sign(pctx, sig, &siglen, ph, phlen);
 - A context string is set as usual (`OSSL_SIGNATURE_PARAM_CONTEXT_STRING`, at
   init or via `EVP_PKEY_CTX_set_params`).
 - `openssl cms -sign -noattr` signs this way. `composite_kat_test` (K8) checks
-  the path against the draft-19 vectors.
+  the path against the RFC 10073 vectors.
 
 ## Mixing sub-algorithms from different providers
 

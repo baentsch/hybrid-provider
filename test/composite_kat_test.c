@@ -2,14 +2,13 @@
  * Copyright 2026 hybrid-provider contributors
  * SPDX-License-Identifier: Apache-2.0
  *
- * Composite (LAMPS) KAT interop test (issue #6) — the real draft-19 cross-
- * implementation check against the reference test vectors of
- * draft-ietf-lamps-pq-composite-sigs (lamps-wg/draft-composite-sigs,
- * src/testvectors.json, distilled into test/composite_kat.txt). EVERY field the
- * draft ships is exercised, per vector:
+ * Composite (LAMPS) KAT interop test (issue #6) — the cross-implementation
+ * check against the test vectors of RFC 10073 (Appendix E, distilled into
+ * test/composite_kat.txt by test/regen_composite_kat.py). EVERY field the RFC
+ * ships is exercised, per vector:
  *
  *   K1. `s` (over m, empty ctx) verifies under the reference `pk`.
- *   K2. `sWithContext` verifies under `pk` with the draft's `ctx`.
+ *   K2. `sWithContext` verifies under `pk` with the RFC's `ctx`.
  *   K3. ...and the context is bound: `sWithContext` fails without ctx, and `s`
  *       fails with it.
  *   K4. `sk` (raw private key) imports, and its public key equals `pk`.
@@ -237,7 +236,7 @@ static int prehash(OSSL_LIB_CTX *ctx, const COMPOSITE_SIG_INFO *info,
 typedef enum { PH_VERIFY, PH_SIGN } PH_OP;
 
 /*
- * Raw EVP_PKEY_sign/verify over ph = PH(M) (draft-19 "External Pre-hashing"):
+ * Raw EVP_PKEY_sign/verify over ph = PH(M) (RFC 10073 "External Pre-hashing"):
  * PH_VERIFY checks *sig, PH_SIGN signs into *sig. digest (optional) is set as
  * the signature digest param the way EVP_SignFinal_ex does.
  */
@@ -370,7 +369,7 @@ static void check(OSSL_LIB_CTX *ctx, const KAT *k,
     int ok = 1;
 
     tests++;
-    printf("  %-22s all draft vector fields ... ", k->name);
+    printf("  %-22s all RFC vector fields ... ", k->name);
     fflush(stdout);
 
     if (info == NULL) {
@@ -426,7 +425,7 @@ static void check(OSSL_LIB_CTX *ctx, const KAT *k,
     EXPECT(EVP_PKEY_eq(X509_get0_pubkey(x), pub) == 1,
            "K7: x5c public key != pk");
     EXPECT(X509_verify(x, pub) == 1, "K7: x5c self-signature");
-    /* K8: external prehash (draft-19), the route CMS takes: s and
+    /* K8: external prehash (RFC 10073), the route CMS takes: s and
      * sWithContext verify over ph = PH(m); a ph signature verifies over m;
      * a wrong-length ph or a digest other than PH is refused. */
     {
@@ -515,7 +514,7 @@ int main(int argc, char **argv)
         return 1;
     }
 
-    printf("composite (LAMPS) KAT interop vs draft-19 reference vectors\n");
+    printf("composite (LAMPS) KAT interop vs RFC 10073 reference vectors\n");
     printf("(K1-K9: s, sWithContext+ctx binding, sk, sk_pkcs8, x5c, external "
            "prehash, CMS Appendix B)\n");
     printf("==========================================================\n");

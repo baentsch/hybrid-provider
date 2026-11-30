@@ -354,7 +354,7 @@ static void check_sig(OSSL_LIB_CTX *ctx, const char *alg, SIG_FAMILY fam)
                    what);
         }
         /* An empty context string is no context string (FIPS 204 and
-         * draft-19 both use len(ctx) = 0 for "none"): every row must sign
+         * RFC 10073 both use len(ctx) = 0 for "none"): every row must sign
          * under it, and the two must be interchangeable, on every path. */
         {
             /* A real, non-NULL buffer passed with length 0: the empty
@@ -409,7 +409,7 @@ static void check_sig(OSSL_LIB_CTX *ctx, const char *alg, SIG_FAMILY fam)
             }
         }
         {
-            /* len(ctx) > 255 MUST be an error: draft-19 for a composite, and
+            /* len(ctx) > 255 MUST be an error: RFC 10073 for a composite, and
              * FIPS 204/205 for every component that takes one -- a hybrid
              * delegates the check to them, so it must hold on every row. */
             static unsigned char cs_long[HYBRID_SIG_CTX_MAX + 1];

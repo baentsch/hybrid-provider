@@ -7,7 +7,7 @@
  * Composite is a build-flag-gated capability *inside this provider*
  * (-DHYBRID_COMPOSITE), NOT a separate module.
  *
- * Construction (draft-ietf-lamps-pq-composite-sigs-19):
+ * Construction (RFC 10073):
  *     M' = COMPOSITE_SIG_PREFIX || label || len(ctx) || ctx || PH(M)
  *     pqSig   = PQ.Sign(pqSK,   M', ctx = label)
  *     tradSig = Trad.Sign(tradSK, M')
@@ -21,7 +21,7 @@
  * in a table row, so the family can span research PQ sigs (experimental tier).
  * Two tiers, never blurred:
  *   - standardized : PQ = ML-DSA only, IANA/LAMPS OID arc; byte-exact against the
- *                    draft-19 reference vectors. Ceded to the default provider if
+ *                    RFC 10073 reference vectors. Ceded to the default provider if
  *                    OpenSSL ships native composite (openssl#26121), like MLX.
  *   - experimental : any other PQ sig, DISJOINT OID arc, non-normative labels.
  */
@@ -54,13 +54,13 @@
  * standardized composite tiers at build (tests) and at registration time. */
 #define COMPOSITE_SEED_AVAILABLE (OPENSSL_VERSION_NUMBER >= 0x30500000L)
 
-/* Whole-scheme domain separator (fixed ASCII, draft-19). Shared by every combo,
+/* Whole-scheme domain separator (fixed ASCII, RFC 10073). Shared by every combo,
  * standardized and experimental; the per-combo `label` differentiates them. */
 #define COMPOSITE_SIG_PREFIX "CompositeAlgorithmSignatures2025"
-/* Caller context string bound into M': len(ctx) is a single octet (draft-19),
+/* Caller context string bound into M': len(ctx) is a single octet (RFC 10073),
  * so at most 255 bytes, as for ML-DSA. */
 #define COMPOSITE_SIG_CTX_MAX HYBRID_SIG_CTX_MAX
-/* draft-19 uses SHAKE256 with a fixed 64-byte (512-bit) output for the one XOF
+/* RFC 10073 uses SHAKE256 with a fixed 64-byte (512-bit) output for the one XOF
  * prehash (the Ed448 combo); a fixed-length digest just uses its natural size.
  * cms-composite-sigs-05 sec. 3.4 fixes the same 64 bytes for messageDigest. */
 #define COMPOSITE_XOF_PH_BYTES 64
@@ -111,8 +111,8 @@ typedef struct {
                              /* "ED25519" | "ED448"                             */
     const char *trad_group;  /* EC curve group (e.g. "P-256"), else NULL        */
     int         trad_rsa_bits;/* RSA modulus size (2048/3072/4096); 0 if not RSA */
-    const char *oid;         /* composite OID (draft-19); NULL for experimental */
-    const char *label;       /* domain-sep label bytes (ASCII), per draft-19    */
+    const char *oid;         /* composite OID (RFC 10073); NULL for experimental */
+    const char *label;       /* domain-sep label bytes (ASCII), per RFC 10073    */
     const char *prehash;     /* PH(M) digest name ("SHA256"/"SHA512"/"SHAKE256")*/
     const char *trad_md;     /* traditional component's OWN hash — distinct from */
                              /* prehash (e.g. RSA3072-PSS uses SHA256 here even  */
@@ -165,16 +165,14 @@ typedef struct composite_key_st {
  * X(cfield, name, pq_alg, trad_alg, trad_group, rsa_bits, oid, label, prehash,
  *   trad_md, pq_priv_param, tier, tls_codepoint, security_bits)
  *
- * This is the FULL draft-19 standardized composite ML-DSA matrix (18 combos,
- * OIDs 1.3.6.1.5.5.7.6.37 .. .54), each field taken verbatim from the
- * authoritative sources in lamps-wg/draft-composite-sigs at tag
- * draft-ietf-lamps-pq-composite-sigs-19:
- *   - OID + prehash (PH) + RSA size + traditional signature algorithm: src/algParams.md
- *   - label bytes: src/algParams.md "Label:" (NOT labelsTable.md, which drops the
- *     "ECDSA-" infix and is a known doc bug — see composite-sigs-labelsTable.patch)
- *   - RSA-PSS params: draft body {{rsa-pss-params2048-3072}} = SHA256/MGF1-SHA256/
- *     salt 32; {{rsa-pss-params4096}} = SHA384/MGF1-SHA384/salt 48 (salt == hash
- *     length, so trad_md fully determines them via RSA_PSS_SALTLEN_DIGEST).
+ * This is the FULL RFC 10073 standardized composite ML-DSA matrix (18 combos,
+ * OIDs 1.3.6.1.5.5.7.6.37 .. .54), each field taken verbatim from RFC 10073:
+ *   - OID, label, prehash (PH), ML-DSA variant, curve / RSA size and traditional
+ *     signature algorithm: sec. 6, one entry per combo
+ *   - RSA-PSS params: sec. 6.1 = SHA256/MGF1-SHA256/salt 32 (2048, 3072) and
+ *     SHA384/MGF1-SHA384/salt 48 (4096) (salt == hash length, so trad_md fully
+ *     determines them via RSA_PSS_SALTLEN_DIGEST).
+ * The labels are what composite_kat_test's reference signatures verify under.
  * `trad_md` is the traditional component's OWN hash, distinct from PH(M): for
  * ECDSA it is the curve-native hash (P-256/bp256 -> SHA-256, P-384/bp384 ->
  * SHA-384, P-521 -> SHA-512); for RSA-PKCS#1v1.5 it is the shaNNNWithRSAEncryption
@@ -414,7 +412,7 @@ extern const OSSL_DISPATCH composite_text_encoder_functions[];
 int composite_get_capabilities(void *provctx, const char *capability,
                                OSSL_CALLBACK *cb, void *arg);
 
-/* Build the raw-concat composite public key blob: pqPub || tradPub (draft-19
+/* Build the raw-concat composite public key blob: pqPub || tradPub (RFC 10073
  * order), component sizes fixed per OID. Caller frees *out. */
 int composite_encode_pub_blob(COMPOSITE_KEY *key, unsigned char **out,
                               size_t *outlen);
@@ -439,13 +437,13 @@ int composite_key_load_prv(COMPOSITE_KEY *key,
 /* --- Combiner (composite_sig.c) ---
  *
  * The cryptographic core, independent of the provider plumbing so it can be
- * unit-tested directly with EVP-generated component keys. Builds the draft-19
+ * unit-tested directly with EVP-generated component keys. Builds the RFC 10073
  * message representative M' = PREFIX || label || len(ctx) || ctx || PH(M) (ctx
  * the caller's context string, NULL/0 for none), signs it with each component
  * (PQ one-shot with context = label; classic with trad_md, or pure for Ed), and
  * concatenates PQ-sig || trad-sig. Verify splits at the fixed ML-DSA signature
  * length. *sig is malloc'd; caller frees. */
-/* M' alone into *out (caller frees); exposed for the draft's M' samples. */
+/* M' alone into *out (caller frees); exposed for RFC 10073's M' examples. */
 int composite_build_mprime(const COMPOSITE_SIG_INFO *info,
                            OSSL_LIB_CTX *libctx,
                            const unsigned char *msg, size_t msglen,

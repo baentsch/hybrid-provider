@@ -122,7 +122,7 @@ hybrid-provider/
     ├── patches/                   ← in-repo oqsprovider patches (cede-hybrids lever)
     ├── composite_test.c           ← composite sig provider via EVP: keygen/sign/verify/tamper
     ├── composite_sig_test.c       ← composite sig combiner self-consistency (no provider)
-    ├── composite_kat_test.c       ← composite sig KAT vs draft-ietf-lamps-pq-composite-sigs
+    ├── composite_kat_test.c       ← composite sig KAT vs RFC 10073 (ex draft-ietf-lamps-pq-composite-sigs)
     ├── composite_kem_test.c       ← composite KEM combiner KAT + encaps/decaps self-consistency
     ├── composite_kem_kat_test.c   ← composite KEM KAT vs draft-ietf-lamps-pq-composite-kem
     ├── composite_cms_test.c       ← composite signatures as CMS SignedData (attr + -noattr)

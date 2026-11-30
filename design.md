@@ -247,7 +247,7 @@ is `HYBRID_SIG_LIST` in `hybrid_prov.h`.
 
 An optional, build-flag-gated (`-DHYBRID_COMPOSITE`, default on) capability *of
 this same provider* implements composite ML-DSA
-(draft-ietf-lamps-pq-composite-sigs). The **standardized** tier needs OpenSSL
+(RFC 10073). The **standardized** tier needs OpenSSL
 3.5+ (it serializes the PQ private key as its ML-DSA/ML-KEM seed via the 3.5 seed
 API); the **experimental** tier serializes the raw private key and so runs from
 the oqsprovider floor (3.2+). Below
@@ -304,7 +304,7 @@ pubkey = mldsaPK || tradPK   privkey = mldsaSeed || tradSK   sig = mldsaSig || t
 
 The whole concatenation is wrapped in a single SPKI BIT STRING /
 `OneAsymmetricKey` OCTET STRING under one composite OID (component sizes are fixed
-per OID, so the split is unambiguous). It implements the **full draft-19
+per OID, so the split is unambiguous). It implements the **full RFC 10073
 standardized matrix** — 18 combos, OIDs `1.3.6.1.5.5.7.6.37`…`.54`: ML-DSA-44/65/87
 paired with RSA-2048/3072/4096 (both RSA-PSS and RSA-PKCS#1 v1.5), ECDSA on
 P-256/P-384/P-521 and brainpoolP256r1/P384r1, and Ed25519/Ed448.
@@ -333,7 +333,7 @@ can ever be mistaken for a standards-track OID.
 
 **Packaged as a capability, not a separate provider.** Composite ships inside
 this provider behind a build flag rather than as its own `composite.so`, because
-the spec is at draft-19, the matrix is bounded,
+the spec is published (RFC 10073), the matrix is bounded,
 and deployment-surface isolation needs only a build flag (the `HYBRID_KEM_ENCODERS`
 precedent) — a separate provider would just duplicate the shared two-`EVP_PKEY`
 core. It is validated against the draft's published KAT vectors
@@ -354,7 +354,7 @@ KEMs, and the hybrid is at parity with oqsprovider's own hybrid — see *Perform
 | **Signature role** | oqsprovider-compatible concat sigs; any PQ family | X.509 / CMS certificate signatures; standardized tier is ML-DSA-only |
 | **Binding** | two independent signatures with a length prefix (separable) | joint message representative `M'` — **non-separable** |
 | **Interop peer** | default provider + oqsprovider (TLS wire, OQS ecosystem) | LAMPS implementations (BouncyCastle, future OpenSSL-native) in certificates |
-| **Standardization** | MLX KEM is IETF-standard (RFC 10024); concat sigs follow the oqsprovider convention | IETF/LAMPS standards-track (composite-sigs draft-19, composite-kem draft-23) |
+| **Standardization** | MLX KEM is IETF-standard (RFC 10024); concat sigs follow the oqsprovider convention | IETF/LAMPS standards-track (composite-sigs RFC 10073, composite-kem draft-23) |
 | **Performance** | primitive-bound; ~1.0× glue (up to ~1.2× fastest KEMs), at parity with oqsprovider's own hybrid | primitive-bound; ~1.0× glue incl. one SHA3-256 combiner pass (up to ~1.2× fastest KEM) |
 
 **Can the hybrids be dropped in favour of composites only? No.**
@@ -519,7 +519,7 @@ to extract is a hard failure, never a silent skip.
 **Inner == standalone.** The bytes a component contributes to the container equal
 that component's standalone encoding. For the hybrid family the concatenated
 `OSSL_PKEY_PARAM_PUB_KEY` is exactly `raw(comp_a) || raw(comp_b)`; for the
-composite family the SPKI `BIT STRING` is exactly `pqPub || tradPub` (draft-19).
+composite family the SPKI `BIT STRING` is exactly `pqPub || tradPub` (RFC 10073).
 `hybrid_extract_test` asserts this across every row of the master tables: it
 extracts both halves (public and private) as standalone keys, checks the extracted
 private and public agree (`EVP_PKEY_eq`), and **recomposes** the container by
@@ -811,7 +811,7 @@ revisit and drive the component contexts directly.
 ### Composite signatures: the prehash as mandatory digest
 
 A composite signature hashes the message with a fixed prehash `PH` before
-building `M'`, and draft-19 allows that step to run outside the signer
+building `M'`, and RFC 10073 allows that step to run outside the signer
 ("External Pre-hashing") as long as the output is the same. The CMS binding
 (`draft-ietf-lamps-cms-composite-sigs-05` §3.1, §3.4) requires the SignerInfo
 `digestAlgorithm` to be `PH`. So a composite key reports `PH` as its mandatory

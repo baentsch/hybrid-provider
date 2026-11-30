@@ -6,18 +6,18 @@
  * family (issue #6), kept independent of the provider plumbing so it can be unit-
  * tested directly with EVP-generated component keys (test/composite_sig_test.c).
  *
- * draft-ietf-lamps-pq-composite-sigs-19 (verify verbatim before interop):
+ * RFC 10073 (verify verbatim before interop):
  *   M'      = PREFIX || label || len(ctx) || ctx || PH(M)      (ctx empty here)
  *   pqSig   = PQ.Sign(pqSK, M', context = label)               (ML-DSA one-shot)
  *   tradSig = Trad.Sign(tradSK, M')  — with trad_md (EC/RSA-PSS) or pure (Ed)
  *   sig     = pqSig || tradSig       (raw concat)
  * Verify splits at the fixed ML-DSA signature length (EVP_PKEY_get_size(pq)).
  *
- * SCOPE / caveats (self-consistent, not yet interop-verified):
- *  - The domain-separator content in `label` (ASCII vs OID DER) and the ML-DSA
- *    context value are a best-effort draft-19 reading; both sign and verify use
- *    the same values, so round-trip passes regardless — interop fidelity against
- *    Bouncy Castle / OpenSSL-native composite still needs confirming.
+ * SCOPE / caveats:
+ *  - `label` is the ASCII Label of RFC 10073 sec. 6 and is also the ML-DSA
+ *    context (sec. 3.2: ML-DSA.Sign(mldsaSK, M', mldsa_ctx=Label)). Checked
+ *    against the RFC's Appendix E vectors (composite_kat_test) and Appendix D
+ *    M' examples (composite_sig_test).
  *  - The concat split assumes a FIXED-length PQ signature (verify splits at
  *    EVP_PKEY_get_size(pq)). Every experimental-tier PQ component is chosen to be
  *    fixed-length for this reason: MAYO/CROSS/UOV/SNOVA/MQOM2 already are, and
@@ -145,7 +145,7 @@ int composite_build_mprime(const COMPOSITE_SIG_INFO *info,
 }
 
 /* What sign()/verify() are handed: the message M, or ph = PH(M) computed by
- * the caller (draft-19 "External Pre-hashing"). */
+ * the caller (RFC 10073 "External Pre-hashing"). */
 typedef enum {
     COMPOSITE_INPUT_MESSAGE,
     COMPOSITE_INPUT_PREHASH
@@ -153,7 +153,7 @@ typedef enum {
 
 /*
  * M' from the caller's input: the message itself, or ph = PH(M)
- * computed outside -- draft-19 "External Pre-hashing", compliant as it yields
+ * computed outside -- RFC 10073 "External Pre-hashing", compliant as it yields
  * the same output. A ph must be exactly PH's length.
  */
 static int composite_mprime(const COMPOSITE_SIG_INFO *info,
@@ -178,7 +178,7 @@ static int composite_mprime(const COMPOSITE_SIG_INFO *info,
 }
 
 /*
- * PQ component: one-shot over M'. draft-19 passes the Label to ML-DSA as its
+ * PQ component: one-shot over M'. RFC 10073 passes the Label to ML-DSA as its
  * own context string (mldsa_ctx = Label), so the standardized (ML-DSA) tier
  * sets it -- after init, where a component must honour or refuse it, and a
  * refusal fails closed. The experimental tier's components (Falcon, MAYO, ...)
@@ -255,7 +255,7 @@ static int trad_op(int sign, const COMPOSITE_SIG_INFO *info, EVP_PKEY *trad,
             goto end;
     }
     if (is_pss) {
-        /* draft Table 2: MGF1 == message hash, salt == hash length. */
+        /* RFC 10073 Tables 2/3: MGF1 == message hash, salt == hash length. */
         if (EVP_PKEY_CTX_set_rsa_padding(pctx, RSA_PKCS1_PSS_PADDING) <= 0
                 || EVP_PKEY_CTX_set_rsa_pss_saltlen(pctx,
                                                     RSA_PSS_SALTLEN_DIGEST) <= 0
@@ -488,7 +488,7 @@ static int composite_sig_apply_params(COMPOSITE_SIGCTX *c,
                            "composite context-string must be an octet string");
             return 0;
         }
-        /* draft-19 Sign/Verify step 1: len(ctx) > 255 MUST be an error. */
+        /* RFC 10073 Sign/Verify step 1: len(ctx) > 255 MUST be an error. */
         if (p->data_size > COMPOSITE_SIG_CTX_MAX) {
             ERR_raise_data(ERR_LIB_PROV, PROV_R_INVALID_DATA,
                            "composite context-string of %zu bytes exceeds "

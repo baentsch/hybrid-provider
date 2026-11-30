@@ -212,14 +212,14 @@ PQ/PQ pairs arrives with #112; see [STANDARDS.md §3.4](STANDARDS.md).
 ### Composite signatures (LAMPS) — optional, `-DHYBRID_COMPOSITE`
 
 An implementation of composite ML-DSA
-([draft-ietf-lamps-pq-composite-sigs](STANDARDS.md#references)), built as a **capability of this provider**
+([RFC 10073](STANDARDS.md#references)), built as a **capability of this provider**
 (not a separate module) when configured with `-DHYBRID_COMPOSITE=ON`. Unlike the
 concatenation hybrids above, composite uses the draft's message-representative
 construction (`M' = prefix || label || len(ctx) || ctx || PH(M)`) and raw-concat
 serialization, and is validated against the draft's reference test vectors
 (`composite_kat_test`).
 
-The **full [draft-19](STANDARDS.md#references) standardized matrix** (18 combos, OIDs `1.3.6.1.5.5.7.6.37`
+The **full [RFC 10073](STANDARDS.md#references) standardized matrix** (18 combos, OIDs `1.3.6.1.5.5.7.6.37`
 … `.54`) is implemented and each combo is verified against the draft's reference
 test vectors:
 
@@ -291,7 +291,7 @@ ML-KEM's 32 bytes, so families with a different SS length (e.g. HQC's 64) work.
 - **Interoperability** — verified, as applicable, against the OpenSSL default
   provider's hybrid KEMs, every hybrid KEM and signature supported by
   [oqsprovider](https://github.com/open-quantum-safe/oqs-provider), the
-  composite draft-19 signature and draft-23 ML-KEM known-answer tests (KATs), and
+  composite RFC 10073 signature and draft-23 ML-KEM known-answer tests (KATs), and
   the LAMPS composite-KEM reference implementation.
 
 ## Prerequisites

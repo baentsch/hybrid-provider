@@ -12,7 +12,7 @@
  * C/EVP level. End-to-end certificate coverage through the `openssl` command line
  * lives in hybrid_scenarios.sh, which drives the composite combos too. One
  * deliberately-out-of-scope item here:
- *  - Cross-implementation wire-format interop (vs the draft-19 reference) is
+ *  - Cross-implementation wire-format interop (vs the RFC 10073 reference) is
  *    covered separately by composite_kat_test; interop against Bouncy Castle /
  *    a future OpenSSL-native composite is external and version-dependent.
  */

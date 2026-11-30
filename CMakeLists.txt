@@ -206,7 +206,7 @@ option(HYBRID_KEM_ENCODERS "Build encoders/decoders for hybrid KEM key files" OF
 # native composite signatures.
 option(HYBRID_COMPOSITE "Build the composite (LAMPS) signature family" ON)
 # Composite tiers have different OpenSSL floors:
-#   - standardized (ML-DSA / ML-KEM): 3.5+. draft-19 mandates the composite private
+#   - standardized (ML-DSA / ML-KEM): 3.5+. RFC 10073 mandates the composite private
 #     key BE the ML-DSA/ML-KEM seed, and serializing that seed uses OpenSSL's seed
 #     API (OSSL_PKEY_PARAM_ML_DSA_SEED / _ML_KEM_SEED), added in 3.5. The header
 #     names those macros, but composite_prov.h provides a compile fallback and the
@@ -714,8 +714,8 @@ if(HYBRID_COMPOSITE)
     # composite KEMs by the composite rows in hybrid_test, which self-skip the
     # standardized rows.
     if(SEED_API)
-    # KAT interop: verify the draft-19 reference test vectors (real cross-impl
-    # check against lamps-wg/draft-composite-sigs, distilled into composite_kat.txt).
+    # KAT interop: verify the RFC 10073 test vectors (real cross-impl
+    # check against RFC 10073 Appendix E, distilled into composite_kat.txt).
     add_executable(composite_kat_test test/composite_kat_test.c)
     target_include_directories(composite_kat_test PRIVATE ${OPENSSL_INCLUDE_DIR} ${CMAKE_SOURCE_DIR})
     target_link_libraries(composite_kat_test PRIVATE OpenSSL::Crypto)
