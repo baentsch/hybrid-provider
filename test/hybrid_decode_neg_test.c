@@ -37,7 +37,8 @@
  *      padded past the cap still decodes through the default provider.
  *
  *   6. A genuine key whose DER-encoded classical component is swapped for a
- *      well-formed key of the wrong curve or RSA size is refused (type pinning).
+ *      well-formed key of the wrong curve, RSA size or key type, or followed by
+ *      one trailing byte inside its slot, is refused (type pinning).
  *
  *   7. Hybrid families: a genuine private key whose inner OCTET STRING (the
  *      private blob) is followed by one byte inside the privateKey octets is
@@ -50,6 +51,7 @@
  *
  * Driven through the public OSSL_ENCODER / OSSL_DECODER / PEM APIs by name.
  */
+#include <limits.h>
 #include <stdio.h>
 #include <string.h>
 #include <openssl/evp.h>
@@ -602,6 +604,11 @@ end:
  *    curve or RSA size could be spliced in. For every row whose classical
  *    component is DER-encoded (EC/RSA), splice a mismatched key (another curve,
  *    or RSA-1024) into a genuine key's blob: the decoder must refuse it. The
+ *    hybrid signature rows also splice in a key of the other type (same-size
+ *    DH for RSA, RSA for EC; private slot only, as an EC public point is not
+ *    DER) and the genuine DER followed by one byte: component_conforms and the
+ *    trailing-data checks of hybrid_component_d2i_priv / _d2i_rsa_pub must
+ *    refuse them. The
  *    unmodified re-spliced blob must still decode (control), so the rejection
  *    is the mismatch, not the harness.
  */
@@ -616,6 +623,48 @@ static EVP_PKEY *mismatched_classical(OSSL_LIB_CTX *ctx, int is_rsa,
     return EVP_PKEY_Q_keygen(ctx, NULL, "EC",
                              group != NULL && strcmp(group, "P-256") == 0
                                  ? "P-384" : "P-256");
+}
+
+/* A well-formed classical key of the OTHER type than the slot's, for a slot
+ * holding `der`. For an RSA slot a DH key of the same size (an ffdhe group,
+ * RFC 7919), so only the type check can refuse it: a size or curve check
+ * would pass it. An EC slot's group check already refuses any non-EC key, so
+ * there RSA-1024 serves. */
+static EVP_PKEY *other_type_classical(OSSL_LIB_CTX *ctx, int is_rsa,
+                                      const unsigned char *der, size_t len)
+{
+    const unsigned char *p = der;
+    EVP_PKEY *rsa, *k = NULL;
+    EVP_PKEY_CTX *g;
+    char grp[16];
+
+    if (!is_rsa)
+        return EVP_PKEY_Q_keygen(ctx, NULL, "RSA", (size_t)1024);
+    if (len > LONG_MAX
+            || (rsa = d2i_AutoPrivateKey_ex(NULL, &p, (long)len, ctx, NULL)) == NULL)
+        return NULL;
+    snprintf(grp, sizeof(grp), "ffdhe%d", EVP_PKEY_get_bits(rsa));
+    EVP_PKEY_free(rsa);
+    g = EVP_PKEY_CTX_new_from_name(ctx, "DH", NULL);
+    if (g == NULL || EVP_PKEY_keygen_init(g) <= 0
+            || EVP_PKEY_CTX_set_group_name(g, grp) <= 0
+            || EVP_PKEY_keygen(g, &k) <= 0)
+        k = NULL;
+    EVP_PKEY_CTX_free(g);
+    return k;
+}
+
+/* A copy of der[0..len) followed by one zero byte. Caller OPENSSL_clear_free. */
+static unsigned char *with_trailing_byte(const unsigned char *der, size_t len,
+                                         size_t *outlen)
+{
+    unsigned char *b = OPENSSL_zalloc(len + 1);
+
+    if (b == NULL)
+        return NULL;
+    memcpy(b, der, len);
+    *outlen = len + 1;
+    return b;
 }
 
 /* The provider's inner key blob (PKCS#8 privateKey octets -- inside an inner
@@ -735,7 +784,7 @@ static int pin_case(OSSL_LIB_CTX *ctx, const char *oid, int pub,
         return 0;
     }
     if (blob_decodes(ctx, oid, pub, octet_wrap, bad, bl)) {
-        printf("FAIL: %s: mismatched classical component accepted\n", what);
+        printf("FAIL: %s: spoiled classical component accepted\n", what);
         return 0;
     }
     return 1;
@@ -756,7 +805,7 @@ static void check_pin_hybrid_sig(OSSL_LIB_CTX *ctx, const HYBRID_SIG_INFO *row)
 
     if (!der[0] && !der[1])
         return;
-    printf("  %-28s mismatched classical -> refused ... ", row->hybrid_name);
+    printf("  %-28s spoiled classical -> refused ... ", row->hybrid_name);
     fflush(stdout);
     tests++;
     if ((k = keygen(ctx, row->hybrid_name)) == NULL) {
@@ -771,36 +820,61 @@ static void check_pin_hybrid_sig(OSSL_LIB_CTX *ctx, const HYBRID_SIG_INFO *row)
             continue;
         sub = mismatched_classical(ctx, rsa[slot], grp[slot]);
         for (pub = 0; pub <= 1; pub++) {
-            unsigned char *blob, *sd = NULL, *orig = NULL, *bad = NULL;
-            size_t bl = 0, sl = 0, ol = 0, xl = 0, l1;
+            static const char *const spoil[3] = { "curve/size", "key type",
+                                                  "trailing byte" };
+            unsigned char *blob;
+            size_t bl = 0, l1;
+            int v;
 
             /* An EC public point goes through a group-pinned fromdata already;
              * only RSA's public half is self-describing DER. */
             if (pub && !rsa[slot])
                 continue;
             blob = key_blob(k, pub, 1, &bl);
-            if (sub != NULL)
-                sd = classical_der(sub, pub, &sl);
-            if (blob != NULL && bl >= 4) {
-                l1 = ((size_t)blob[0] << 24) | ((size_t)blob[1] << 16)
-                   | ((size_t)blob[2] << 8) | blob[3];
-                if (l1 <= bl - 4) {
-                    const unsigned char *s1 = blob + 4, *s2 = blob + 4 + l1;
-                    size_t l2 = bl - 4 - l1;
+            for (v = 0; v < 3; v++) {
+                unsigned char *sd = NULL, *orig = NULL, *bad = NULL;
+                size_t sl = 0, ol = 0, xl = 0;
+                char what[64];
 
-                    orig = splice(1, NULL, 0, s1, l1, s2, l2, &ol);
-                    if (sd != NULL)
-                        bad = slot == 0
-                            ? splice(1, NULL, 0, sd, sl, s2, l2, &xl)
-                            : splice(1, NULL, 0, s1, l1, sd, sl, &xl);
+                /* The other type's public half is not DER-pinned (above). */
+                if (pub && v == 1)
+                    continue;
+                if (blob != NULL && bl >= 4) {
+                    l1 = ((size_t)blob[0] << 24) | ((size_t)blob[1] << 16)
+                       | ((size_t)blob[2] << 8) | blob[3];
+                    if (l1 <= bl - 4) {
+                        const unsigned char *s1 = blob + 4, *s2 = blob + 4 + l1;
+                        size_t l2 = bl - 4 - l1;
+
+                        orig = splice(1, NULL, 0, s1, l1, s2, l2, &ol);
+                        const unsigned char *gs = slot == 0 ? s1 : s2;
+                        size_t gl = slot == 0 ? l1 : l2;
+
+                        if (v == 0 && sub != NULL) {
+                            sd = classical_der(sub, pub, &sl);
+                        } else if (v == 1) {
+                            EVP_PKEY *o = other_type_classical(ctx, rsa[slot],
+                                                               gs, gl);
+
+                            if (o != NULL)
+                                sd = classical_der(o, 0, &sl);
+                            EVP_PKEY_free(o);
+                        } else if (v == 2) {
+                            sd = with_trailing_byte(gs, gl, &sl);
+                        }
+                        if (sd != NULL)
+                            bad = slot == 0
+                                ? splice(1, NULL, 0, sd, sl, s2, l2, &xl)
+                                : splice(1, NULL, 0, s1, l1, sd, sl, &xl);
+                    }
                 }
+                snprintf(what, sizeof(what), "%s slot, %s",
+                         pub ? "public" : "private", spoil[v]);
+                all &= pin_case(ctx, row->oid, pub, 1, what, orig, ol, bad, xl);
+                OPENSSL_clear_free(orig, ol);
+                OPENSSL_clear_free(bad, xl);
+                OPENSSL_clear_free(sd, sl);
             }
-            all &= pin_case(ctx, row->oid, pub, 1,
-                            pub ? "public slot" : "private slot",
-                            orig, ol, bad, xl);
-            OPENSSL_clear_free(orig, ol);
-            OPENSSL_clear_free(bad, xl);
-            OPENSSL_clear_free(sd, sl);
             OPENSSL_clear_free(blob, bl);
         }
         EVP_PKEY_free(sub);

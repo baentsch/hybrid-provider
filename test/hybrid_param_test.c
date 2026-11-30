@@ -770,6 +770,98 @@ static EVP_PKEY *fromdata_raw(OSSL_LIB_CTX *ctx, const char *alg,
     return k;
 }
 
+/* 1 iff KEM `name`, fetched unpinned as the hybrid fetches its components,
+ * refuses an all-0xFF public key of its own length. */
+static int component_refuses_ff(OSSL_LIB_CTX *ctx, const char *name)
+{
+    EVP_PKEY_CTX *g = EVP_PKEY_CTX_new_from_name(ctx, name, NULL), *f = NULL;
+    EVP_PKEY *k = NULL, *got = NULL;
+    unsigned char *ff = NULL;
+    size_t len = 0;
+    OSSL_PARAM p[2];
+    int refused = 0;
+
+    if (g != NULL && EVP_PKEY_keygen_init(g) > 0 && EVP_PKEY_keygen(g, &k) > 0
+            && EVP_PKEY_get_octet_string_param(k, OSSL_PKEY_PARAM_PUB_KEY,
+                                               NULL, 0, &len)
+            && (ff = OPENSSL_malloc(len)) != NULL
+            && (f = EVP_PKEY_CTX_new_from_name(ctx, name, NULL)) != NULL
+            && EVP_PKEY_fromdata_init(f) > 0) {
+        memset(ff, 0xFF, len);
+        p[0] = OSSL_PARAM_construct_octet_string(OSSL_PKEY_PARAM_PUB_KEY, ff, len);
+        p[1] = OSSL_PARAM_construct_end();
+        refused = EVP_PKEY_fromdata(f, &got, EVP_PKEY_PUBLIC_KEY, p) <= 0;
+    }
+    EVP_PKEY_free(got);
+    EVP_PKEY_free(k);
+    EVP_PKEY_CTX_free(f);
+    EVP_PKEY_CTX_free(g);
+    OPENSSL_free(ff);
+    ERR_clear_error();
+    return refused;
+}
+
+/*
+ * A KEM raw public key whose first component loads and whose second does not
+ * is refused (load_keys' error path). X25519MLKEM768: X25519 (component 1)
+ * takes any 32 bytes; ML-KEM (component 2) refuses an out-of-range key (FIPS
+ * 203 section 7.2 modulus check), so an all-0xFF key of the right length fails at
+ * component 2. A PQ provider that skips that check accepts it: SKIP then, as
+ * the refusal is the component's to make.
+ */
+static void check_kem_raw_neg(OSSL_LIB_CTX *ctx)
+{
+    static const char alg[] = "X25519MLKEM768";
+    const char *comp2 = NULL;
+    EVP_PKEY *k = NULL, *got = NULL;
+    unsigned char *pub = NULL, *bad = NULL;
+    size_t publen = 0, i;
+
+    printf("  %-24s raw import, bad component 2 ... ", alg);
+    fflush(stdout);
+    tests++;
+    for (i = 0; i < HYBRID_KEM_ALG_COUNT; i++)
+        if (strcmp(hybrid_kem_table[i].hybrid_name, alg) == 0)
+            comp2 = hybrid_kem_table[i].component[HYBRID_COMP_ALG2].name;
+    if (comp2 == NULL || (k = keygen(ctx, alg)) == NULL) {
+        printf("SKIP (not served here)\n");
+        skipped++; tests--; ERR_clear_error();
+        return;
+    }
+    if (!component_refuses_ff(ctx, comp2)) {
+        printf("SKIP (the %s component accepts an out-of-range key)\n", comp2);
+        skipped++; tests--;
+        goto end;
+    }
+    if (!EVP_PKEY_get_octet_string_param(k, OSSL_PKEY_PARAM_PUB_KEY, NULL, 0,
+                                         &publen)
+            || (pub = OPENSSL_malloc(publen)) == NULL
+            || !EVP_PKEY_get_octet_string_param(k, OSSL_PKEY_PARAM_PUB_KEY, pub,
+                                                publen, &publen)
+            || (bad = OPENSSL_malloc(publen)) == NULL) {
+        FAIL("%s: setup (raw public export)", alg);
+        goto end;
+    }
+    if ((got = fromdata_raw(ctx, alg, pub, publen, NULL, 0)) == NULL) {
+        FAIL("%s: control: the genuine public key does not import", alg);
+        goto end;
+    }
+    EVP_PKEY_free(got);
+    memset(bad, 0xFF, publen);
+    if ((got = fromdata_raw(ctx, alg, bad, publen, NULL, 0)) != NULL) {
+        FAIL("%s: imported although its %s component refuses the key", alg,
+             comp2);
+    } else {
+        printf("PASS (refused)\n");
+        passed++;
+    }
+end:
+    EVP_PKEY_free(got);
+    EVP_PKEY_free(k);
+    OPENSSL_free(pub);
+    OPENSSL_free(bad);
+}
+
 static void put_u32(unsigned char *b, size_t v)
 {
     b[0] = (unsigned char)(v >> 24);
@@ -912,6 +1004,7 @@ int main(void)
 
         if (kem != NULL)
             check_neg_import(ctx, kem);
+        check_kem_raw_neg(ctx);
         if (sig != NULL) {
             check_neg_import(ctx, sig);
             check_sig_blob_neg(ctx, sig);
