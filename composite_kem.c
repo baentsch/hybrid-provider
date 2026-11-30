@@ -6,7 +6,7 @@
  * family, kept independent of the provider plumbing so it can be unit-tested
  * directly with EVP-generated component keys (test/composite_kem_test.c).
  *
- * draft-ietf-lamps-pq-composite-kem-18 (combiner unchanged since -14):
+ * draft-ietf-lamps-pq-composite-kem-23 (combiner unchanged since -14):
  *     ss = SHA3-256( mlkemSS || tradSS || tradCT || tradPK || Label )
  * with the component encodings documented in composite_kem_prov.h. Everything is
  * fixed-size per OID, so there is no length prefixing and the composite ciphertext
@@ -238,7 +238,7 @@ static int trad_decaps(const COMPOSITE_KEM_INFO *info, EVP_PKEY *trad_priv,
         return 0;
     if (!is_dh) {
         /* RSA-OAEP. A padding failure is returned as an error on purpose:
-         * the draft requires explicit rejection (-18 §3.5, "MUST be explicitly
+         * the draft requires explicit rejection (-23 §3.5, "MUST be explicitly
          * rejecting whenever one of its components is"), so no implicit-
          * rejection fallback. OAEP's own check is constant-time in OpenSSL. */
         EVP_PKEY_CTX *c = rsa_oaep_ctx(libctx, propq, trad_priv, 0);

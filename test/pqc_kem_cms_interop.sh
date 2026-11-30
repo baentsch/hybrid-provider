@@ -177,7 +177,7 @@ kt_advertises() {   # $1 = our alg name, e.g. mlkem1024_bp384
 # with our cert/key, so its own capability decides the outcome:
 #   OK    both cross-directions agree.
 #   SKEW  kemri_toy processed the combo but disagreed, while our own output is
-#         self-valid — a draft-12 vs -18 difference, not a fault (draft-18
+#         self-valid — a draft-12 vs -23 difference, not a fault (draft-23
 #         correctness is asserted by hybrid_cms_kem_test +
 #         pqc_corpus_interop.py against the pqc-certificates corpus).
 #   SKIP  kemri_toy errors on the combo (cannot process it); confirmed absent from
@@ -241,7 +241,7 @@ while read -r oid our; do
         fi
         skip=$((skip+1))
     else
-        st="SKEW (kemri_toy draft-12 vs our -18)"; skew=$((skew+1))
+        st="SKEW (kemri_toy draft-12 vs our -23)"; skew=$((skew+1))
     fi
     printf '%-20s %-7s %-7s %s\n' "$our(.$oid)" "$pa" "$pb" "$st"
 done < "$WORK/ourmap"

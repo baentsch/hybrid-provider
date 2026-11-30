@@ -23,7 +23,10 @@ These hold the first release and do not repeat afterwards.
       yet: our `generate` artifacts have to be submitted to
       [IETF-Hackathon/pqc-certificates](https://github.com/IETF-Hackathon/pqc-certificates)
       and the corpus CI has to verify them against every other implementation
-      there, with no failure on either side. The submission is a maintainer
+      there, with no failure on either side. Submit last: only once every other
+      item here is done and our own tests show compliance, that is, every
+      STANDARDS.md §2 *Conformance evidence* block for a submitted algorithm
+      lists nothing as *not yet tested*. The submission is a maintainer
       action.
 
 ## B. Every release

@@ -6,10 +6,12 @@
  * EVP-generated component keys, independent of the provider plumbing (the KEM
  * analogue of composite_sig_test.c). Two checks:
  *
- *   1. Combiner KAT: the worked X25519 example from lamps-wg/draft-composite-kem
- *      (src/kemCombiner_MLKEM768_X25519_SHA3_256.md) — fixed inputs -> fixed ss.
- *      This proves byte-exactness of the SHA3-256 combiner against the draft with
- *      no provider and no ML-KEM (SHA3-256 alone suffices), so it runs anywhere.
+ *   1. Combiner KAT: every worked example the draft includes (its appendix
+ *      "Combiner Function Examples": X25519, P-256 and P-384), vendored as the
+ *      "combiner" rows of test/composite_kem_kat.txt (argv[1]) — fixed inputs ->
+ *      fixed ss, and the draft's label equals our table's for that combo. This
+ *      proves byte-exactness of the SHA3-256 combiner against the draft with no
+ *      provider and no ML-KEM (SHA3-256 alone suffices), so it runs anywhere.
  *
  *   2. Encaps/decaps self-consistency: for every table combo whose components are
  *      available, generate the PQ + a classical keypair via EVP, encapsulate and
@@ -52,43 +54,134 @@ static unsigned char *hexdec(const char *h, size_t *outlen)
     return b;
 }
 
-/* Check 1 — the draft-18 worked X25519 combiner vector. */
-static void combiner_kat(OSSL_LIB_CTX *ctx)
+/*
+ * Column offsets of a "combiner" row of composite_kem_kat.txt: the row tag, the
+ * combo name, then the COMBINER fields of regen_composite_kem_kat.py in order.
+ * The file's "#! combiner:" header names them (without the tag), and
+ * combiner_kats() refuses a file whose header differs.
+ */
+enum {
+    CMB_TAG, CMB_NAME, CMB_MLKEM_SS, CMB_TRAD_SS, CMB_TRAD_CT, CMB_TRAD_PK,
+    CMB_LABEL, CMB_SS, CMB_COLS
+};
+static const char *const cmb_col_name[CMB_COLS] = {
+    "combiner", "name", "mlkemSS", "tradSS", "tradCT", "tradPK", "Label", "ss"
+};
+#define CMB_HEADER "#! combiner:"
+
+static const COMPOSITE_KEM_INFO *find_info(const char *name)
 {
-    /* draft-ietf-lamps-pq-composite-kem-18 worked example, from
-     * https://github.com/lamps-wg/draft-composite-kem/blob/
-     * draft-ietf-lamps-pq-composite-kem-18/src/kemCombiner_MLKEM768_X25519_SHA3_256.md */
-    const char *mlss_h = "461b74b074818906edcd2fd976008caca5247f496670ae86e34abe35e62a7ae1";
-    const char *trss_h = "4c62bd6d6f76294f3c14d7e79dbf56e4bf82cb1fb803accfaf2a59c1663a8843";
-    const char *trct_h = "0ec7210a4aa22bb75af9243f95a6ccf857e872efbe5e77e8e917b56178fa473f";
-    const char *trpk_h = "1e9d4f72d56cef589864e102c6d6fa86cd3ac5163839556f7555ad083f37b03b";
-    const unsigned char label[] = { 0x5c, 0x2e, 0x2f, 0x2f, 0x5e, 0x5c };
-    const char *want_h = "21ee673fdeac21dd78ef13bc8432a50c0ac31893cbe97d14c0e82f5fe4a28d98";
-    unsigned char *mlss, *trss, *trct, *trpk, *want;
-    size_t l1, l2, l3, l4, wl;
+    size_t i;
+
+    for (i = 0; i < COMPOSITE_KEM_ALG_COUNT; i++)
+        if (strcmp(composite_kem_table[i].name, name) == 0)
+            return &composite_kem_table[i];
+    return NULL;
+}
+
+/* One worked combiner example: tok[] holds the row's CMB_COLS hex fields. */
+static void combiner_kat(OSSL_LIB_CTX *ctx, char *const tok[CMB_COLS])
+{
+    const COMPOSITE_KEM_INFO *info = find_info(tok[CMB_NAME]);
+    unsigned char *v[CMB_COLS] = { NULL };
+    size_t len[CMB_COLS] = { 0 }, c;
     unsigned char got[COMPOSITE_KEM_SS_BYTES];
 
     tests++;
-    printf("  %-22s draft X25519 combiner vector ... ", "combiner-kat");
+    printf("  %-22s draft combiner example ... ", tok[CMB_NAME]);
     fflush(stdout);
 
-    mlss = hexdec(mlss_h, &l1); trss = hexdec(trss_h, &l2);
-    trct = hexdec(trct_h, &l3); trpk = hexdec(trpk_h, &l4);
-    want = hexdec(want_h, &wl);
-    if (mlss == NULL || trss == NULL || trct == NULL || trpk == NULL
-            || want == NULL) {
+    for (c = CMB_MLKEM_SS; c < CMB_COLS; c++)
+        if ((v[c] = hexdec(tok[c], &len[c])) == NULL)
+            break;
+    if (c != CMB_COLS) {
         printf("FAIL (hex)\n"); failed++; goto done;
     }
-    if (composite_kem_combine(ctx, mlss, l1, trss, l2, trct, l3, trpk, l4,
-                              label, sizeof(label), got)
-            && wl == sizeof(got) && memcmp(got, want, wl) == 0) {
+    /* The draft's label for this combo is the one our table carries. */
+    if (info == NULL || strlen(info->label) != len[CMB_LABEL]
+            || memcmp(info->label, v[CMB_LABEL], len[CMB_LABEL]) != 0) {
+        printf("FAIL (draft label != our table's label)\n"); failed++;
+        goto done;
+    }
+    if (composite_kem_combine(ctx, v[CMB_MLKEM_SS], len[CMB_MLKEM_SS],
+                              v[CMB_TRAD_SS], len[CMB_TRAD_SS],
+                              v[CMB_TRAD_CT], len[CMB_TRAD_CT],
+                              v[CMB_TRAD_PK], len[CMB_TRAD_PK],
+                              v[CMB_LABEL], len[CMB_LABEL], got)
+            && len[CMB_SS] == sizeof(got)
+            && memcmp(got, v[CMB_SS], sizeof(got)) == 0) {
         printf("PASS\n"); passed++;
     } else {
         printf("FAIL (combiner output != draft ss)\n"); failed++;
     }
 done:
-    OPENSSL_free(mlss); OPENSSL_free(trss); OPENSSL_free(trct);
-    OPENSSL_free(trpk); OPENSSL_free(want);
+    for (c = CMB_MLKEM_SS; c < CMB_COLS; c++)
+        OPENSSL_free(v[c]);
+}
+
+/*
+ * Check 1 — every worked combiner example of the draft, vendored as the
+ * "combiner" rows of composite_kem_kat.txt. A malformed file, or one without
+ * a single example, is a failure: the check must not pass vacuously.
+ */
+static void combiner_kats(OSSL_LIB_CTX *ctx, const char *katfile)
+{
+    FILE *f = fopen(katfile, "r");
+    char *line = NULL;
+    size_t cap = 0;
+    const char *bad = NULL;
+    int have_header = 0, rows = 0;
+
+    if (f == NULL) {
+        bad = "cannot open";
+        goto end;
+    }
+    while (getline(&line, &cap, f) > 0) {
+        char *save, *t, *tok[CMB_COLS + 1] = { NULL };
+        size_t nt = 0;
+
+        if (strncmp(line, CMB_HEADER, strlen(CMB_HEADER)) == 0) {
+            /* The header names the columns after the row tag. */
+            nt = CMB_NAME;
+            for (t = strtok_r(line + strlen(CMB_HEADER), " \t\r\n", &save);
+                 t != NULL && nt < CMB_COLS;
+                 t = strtok_r(NULL, " \t\r\n", &save))
+                if (strcmp(t, cmb_col_name[nt++]) != 0)
+                    break;
+            if (nt != CMB_COLS || t != NULL) {
+                bad = "combiner header differs from this test's layout";
+                break;
+            }
+            have_header = 1;
+            continue;
+        }
+        if (strncmp(line, cmb_col_name[CMB_TAG], strlen(cmb_col_name[CMB_TAG]))
+                != 0)
+            continue;
+        for (t = strtok_r(line, " \t\r\n", &save);
+             t != NULL && nt <= CMB_COLS;
+             t = strtok_r(NULL, " \t\r\n", &save))
+            tok[nt++] = t;
+        if (strcmp(tok[CMB_TAG], cmb_col_name[CMB_TAG]) != 0)
+            continue;
+        if (!have_header || nt != CMB_COLS) {
+            bad = "malformed combiner row, or header missing before it";
+            break;
+        }
+        combiner_kat(ctx, tok);
+        rows++;
+    }
+    if (bad == NULL && rows == 0)
+        bad = "no combiner examples";
+end:
+    if (bad != NULL) {
+        printf("  FAIL: %s: %s\n", katfile, bad);
+        failed++;
+        tests++;
+    }
+    free(line);
+    if (f != NULL)
+        fclose(f);
 }
 
 /* Property query selecting the provider for the PQ component. The standardized
@@ -183,10 +276,11 @@ done:
     EVP_PKEY_free(trad);
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
     OSSL_LIB_CTX *ctx = OSSL_LIB_CTX_new();
     const char *mods = getenv("OPENSSL_MODULES");
+    const char *katfile = argc > 1 ? argv[1] : "composite_kem_kat.txt";
     size_t i;
 
     if (mods != NULL)
@@ -201,7 +295,7 @@ int main(void)
 
     printf("composite (LAMPS) ML-KEM combiner tests\n");
     printf("=======================================\n");
-    combiner_kat(ctx);
+    combiner_kats(ctx, katfile);
     for (i = 0; i < COMPOSITE_KEM_ALG_COUNT; i++)
         roundtrip(ctx, &composite_kem_table[i]);
 

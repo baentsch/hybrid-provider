@@ -245,7 +245,7 @@ absent, and FAILs only on a real mismatch:
   that the provider serves** (discovered at run time — no frozen combo list that
   could go stale as kemri_toy evolves), handing kemri_toy our cert/key so it needs
   no `--kem` name: per combo kemri_toy encrypts → we decrypt, and we encrypt →
-  kemri_toy decrypts. kemri_toy pins composite-kem **draft-12** vs our **-18**, so
+  kemri_toy decrypts. kemri_toy pins composite-kem **draft-12** vs our **-23**, so
   it classifies honestly: `OK` (both agree), `SKEW` (differ yet our output is
   re-checked self-valid, so a real regression still fails), `SKIP` (kemri_toy
   errors on the combo — `*` if its `--help` advertises the combo yet it still

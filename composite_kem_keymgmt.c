@@ -6,7 +6,7 @@
  * composite_keymgmt.c. Each key holds an ML-KEM component + a classical
  * component as EVP_PKEYs; keygen generates both via the public EVP API, each half
  * sourced from whichever provider the config selects. The ML-KEM private key is
- * serialized as its 64-byte seed (draft-18 §4.2); the classical component is EC
+ * serialized as its 64-byte seed (draft-23 §4.2); the classical component is EC
  * (uncompressed point), X25519/X448 (raw octets) or RSA (for the RSA-OAEP combos).
  */
 #include "composite_kem_prov.h"

@@ -727,19 +727,22 @@ if(HYBRID_COMPOSITE)
         ENVIRONMENT "OPENSSL_MODULES=${CMAKE_BINARY_DIR}"
     )
 
-    # Composite ML-KEM combiner test (drives composite_kem.c directly): draft
-    # X25519 combiner KAT + encaps/decaps self-consistency across the combos.
+    # Composite ML-KEM combiner test (drives composite_kem.c directly): every
+    # worked combiner example of the draft (the "combiner" rows of
+    # composite_kem_kat.txt) + encaps/decaps self-consistency across the combos.
     add_executable(composite_kem_test test/composite_kem_test.c composite_kem.c)
     target_include_directories(composite_kem_test PRIVATE ${OPENSSL_INCLUDE_DIR} ${CMAKE_SOURCE_DIR})
     target_link_libraries(composite_kem_test PRIVATE OpenSSL::Crypto)
-    add_test(NAME composite_kem_test COMMAND composite_kem_test)
+    add_test(NAME composite_kem_test
+        COMMAND composite_kem_test ${CMAKE_SOURCE_DIR}/test/composite_kem_kat.txt)
     set_tests_properties(composite_kem_test PROPERTIES
         ENVIRONMENT "OPENSSL_MODULES=${CMAKE_BINARY_DIR}"
     )
 
-    # Composite ML-KEM KAT interop: decapsulate the draft-18 reference ciphertexts
-    # (lamps-wg/draft-composite-kem, distilled into composite_kem_kat.txt) and check
-    # each recovers the reference shared secret.
+    # Composite ML-KEM KAT interop: every field of the draft's reference vectors
+    # (lamps-wg/draft-composite-kem, distilled into composite_kem_kat.txt): raw and
+    # PKCS#8 keys, decapsulation to the reference secret, encapsulation, and each
+    # x5c certificate under the vectors' CA certificate.
     add_executable(composite_kem_kat_test test/composite_kem_kat_test.c)
     target_include_directories(composite_kem_kat_test PRIVATE ${OPENSSL_INCLUDE_DIR} ${CMAKE_SOURCE_DIR})
     target_link_libraries(composite_kem_kat_test PRIVATE OpenSSL::Crypto)

@@ -2,18 +2,31 @@
  * Copyright 2026 hybrid-provider contributors
  * SPDX-License-Identifier: Apache-2.0
  *
- * Composite (LAMPS) ML-KEM KAT interop test — the real draft-18 cross-
- * implementation check. Loads the reference vectors from
- * draft-ietf-lamps-pq-composite-kem (lamps-wg/draft-composite-kem,
- * src/testvectors.json, distilled into test/composite_kem_kat.txt), imports each
- * reference PKCS#8 private key into the composite provider, DECAPSULATES the
- * reference ciphertext, and checks it recovers the reference shared secret.
+ * Composite (LAMPS) ML-KEM KAT interop test — the cross-implementation check
+ * against the reference test vectors of draft-ietf-lamps-pq-composite-kem
+ * (lamps-wg/draft-composite-kem, src/testvectors.json, distilled into
+ * test/composite_kem_kat.txt; the "# draft:" header names the revision). EVERY
+ * field the draft ships is exercised, per vector:
  *
- * A pass means the decoder, the ML-KEM seed expansion, the traditional-component
- * decapsulation and the SHA3-256 combiner are all byte-compatible with the
- * reference across bytes this provider did not produce — which self-consistent
- * encaps/decaps cannot establish. It is also the oracle that settles the RSA
- * tradPK combiner encoding for the RSA-OAEP combos.
+ *   K1. `ek` imports as the raw public key.
+ *   K2. `dk` imports as the raw private key, and its public key equals `ek`.
+ *   K3. `dk_pkcs8` decodes to the same key: public equals `ek`, and the raw
+ *       private export equals `dk` byte for byte.
+ *   K4. Decapsulating `c` recovers `k`, with the `dk` key and with the
+ *       `dk_pkcs8` key.
+ *   K5. Encapsulating to `ek` gives a ciphertext that `dk` decapsulates to the
+ *       same secret (encapsulation is randomized, so there is no byte-exact
+ *       encapsulation KAT; this is the draft's test 1).
+ *   K6. `x5c` decodes, carries `ek`, and its signature verifies under the
+ *       global `cacert`; encapsulating to the certificate's key works as K5.
+ *   K7. `cacert` decodes and its self-signature verifies (once, file-wide).
+ *
+ * The worked combiner examples in the same file are composite_kem_test's.
+ *
+ * A pass means the decoder, the raw key formats, the ML-KEM seed expansion, the
+ * traditional-component decapsulation and the SHA3-256 combiner are all
+ * byte-compatible with the reference across bytes this provider did not
+ * produce — which self-consistent encaps/decaps cannot establish.
  *
  * Needs ML-KEM from the default provider (3.5+); each combo self-skips otherwise.
  */
@@ -22,8 +35,10 @@
 #include <stdlib.h>
 #include <string.h>
 #include <openssl/evp.h>
+#include <openssl/core_names.h>
 #include <openssl/decoder.h>
 #include <openssl/provider.h>
+#include <openssl/x509.h>
 #include <openssl/err.h>
 #include "composite_kem_prov.h"
 #include "prov_util.h"   /* hybrid_test_load, hybrid_test_libctx_free */
@@ -70,18 +85,152 @@ static int pq_available_in_default(OSSL_LIB_CTX *ctx, const char *pq_alg)
     return ok;
 }
 
-static void check_kat_decaps(OSSL_LIB_CTX *ctx, const char *name,
-                  const char *p8h, const char *ch, const char *kh)
+/*
+ * Column offsets of a composite_kem_kat.txt vector row: the name, then the
+ * FIELDS of regen_composite_kem_kat.py in order. The file's "#! columns:"
+ * header names them, and main() refuses a file whose header differs.
+ */
+enum { KAT_NAME, KAT_EK, KAT_DK, KAT_DK_PKCS8, KAT_X5C, KAT_C, KAT_K, KAT_COLS };
+static const char *const kat_col_name[KAT_COLS] = {
+    "name", "ek", "dk", "dk_pkcs8", "x5c", "c", "k"
+};
+#define KAT_HEADER "#! columns:"
+#define KAT_CACERT "cacert"
+#define KAT_COMBINER "combiner"     /* composite_kem_test's rows */
+
+/* One decoded KAT row: v[c]/len[c] hold column c (KAT_NAME is in name). */
+#define KAT_FIELD(k, c) (k)->v[c], (k)->len[c]     /* buffer, length */
+typedef struct {
+    const char *name;
+    unsigned char *v[KAT_COLS];
+    size_t len[KAT_COLS];
+} KAT;
+
+#define PROPQ "provider=hybrid"
+#define EXPECT(cond, what)                                                 \
+    do {                                                                   \
+        if (!(cond)) {                                                     \
+            printf("FAIL (%s)\n", what);                                   \
+            ERR_print_errors_fp(stdout);                                   \
+            ok = 0;                                                        \
+            goto end;                                                      \
+        }                                                                  \
+    } while (0)
+
+/* Import a raw key blob as `name` (`param` PUB_KEY or PRIV_KEY). */
+static EVP_PKEY *import_raw(OSSL_LIB_CTX *ctx, const char *name,
+                            const char *param, int selection,
+                            unsigned char *blob, size_t len)
 {
-    const COMPOSITE_KEM_INFO *info = find_info(name);
-    unsigned char *p8 = NULL, *ct = NULL, *k = NULL, *ss = NULL;
-    size_t p8len = 0, ctlen = 0, klen = 0, sslen = 0;
+    EVP_PKEY_CTX *fc = EVP_PKEY_CTX_new_from_name(ctx, name, PROPQ);
     EVP_PKEY *key = NULL;
-    EVP_PKEY_CTX *dctx = NULL;
-    OSSL_DECODER_CTX *odc = NULL;
+    OSSL_PARAM p[2];
+
+    p[0] = OSSL_PARAM_construct_octet_string(param, blob, len);
+    p[1] = OSSL_PARAM_construct_end();
+    if (fc == NULL || EVP_PKEY_fromdata_init(fc) <= 0
+            || EVP_PKEY_fromdata(fc, &key, selection, p) <= 0)
+        key = NULL;
+    EVP_PKEY_CTX_free(fc);
+    return key;
+}
+
+/* 1 iff `key`'s exported raw private key equals want[0..wantlen). */
+static int priv_equals(EVP_PKEY *key, const unsigned char *want,
+                       size_t wantlen)
+{
+    OSSL_PARAM *params = NULL;
+    const OSSL_PARAM *p;
+    const void *got;
+    size_t gotlen = 0;
+    int r = EVP_PKEY_todata(key, EVP_PKEY_KEYPAIR, &params) > 0
+        && (p = OSSL_PARAM_locate_const(params,
+                                        OSSL_PKEY_PARAM_PRIV_KEY)) != NULL
+        && OSSL_PARAM_get_octet_string_ptr(p, &got, &gotlen) == 1
+        && gotlen == wantlen && memcmp(got, want, wantlen) == 0;
+
+    OSSL_PARAM_free(params);
+    return r;
+}
+
+/* Decode a DER PrivateKeyInfo as `name` with the hybrid provider. */
+static EVP_PKEY *decode_p8(OSSL_LIB_CTX *ctx, const char *name,
+                           const unsigned char *der, size_t len)
+{
+    EVP_PKEY *key = NULL;
+    OSSL_DECODER_CTX *dc = OSSL_DECODER_CTX_new_for_pkey(
+        &key, "DER", "PrivateKeyInfo", name, EVP_PKEY_KEYPAIR, ctx, PROPQ);
+
+    if (dc == NULL || !OSSL_DECODER_from_data(dc, &der, &len)) {
+        EVP_PKEY_free(key);
+        key = NULL;
+    }
+    OSSL_DECODER_CTX_free(dc);
+    return key;
+}
+
+/* Decode one whole DER certificate in `ctx`; NULL on error or trailing bytes. */
+static X509 *decode_cert(OSSL_LIB_CTX *ctx, const unsigned char *der,
+                         size_t len)
+{
+    const unsigned char *q = der;
+    X509 *x = X509_new_ex(ctx, NULL);
+
+    if (x == NULL || d2i_X509(&x, &q, (long)len) == NULL
+            || q != der + len) {
+        X509_free(x);
+        return NULL;
+    }
+    return x;
+}
+
+/* 1 iff decapsulating ct with `key` gives want[0..wantlen). */
+static int decaps_equals(OSSL_LIB_CTX *ctx, EVP_PKEY *key,
+                         const unsigned char *ct, size_t ctlen,
+                         const unsigned char *want, size_t wantlen)
+{
+    EVP_PKEY_CTX *c = EVP_PKEY_CTX_new_from_pkey(ctx, key, PROPQ);
+    unsigned char *ss = NULL;
+    size_t sslen = 0;
+    int r = c != NULL && EVP_PKEY_decapsulate_init(c, NULL) > 0
+        && EVP_PKEY_decapsulate(c, NULL, &sslen, ct, ctlen) > 0
+        && (ss = OPENSSL_malloc(sslen)) != NULL
+        && EVP_PKEY_decapsulate(c, ss, &sslen, ct, ctlen) > 0
+        && sslen == wantlen && memcmp(ss, want, wantlen) == 0;
+
+    OPENSSL_clear_free(ss, sslen);
+    EVP_PKEY_CTX_free(c);
+    return r;
+}
+
+/* 1 iff a fresh encapsulation to `pub` decapsulates under `prv` to its secret. */
+static int encaps_roundtrip(OSSL_LIB_CTX *ctx, EVP_PKEY *pub, EVP_PKEY *prv)
+{
+    EVP_PKEY_CTX *c = EVP_PKEY_CTX_new_from_pkey(ctx, pub, PROPQ);
+    unsigned char *ct = NULL, *ss = NULL;
+    size_t ctlen = 0, sslen = 0;
+    int r = c != NULL && EVP_PKEY_encapsulate_init(c, NULL) > 0
+        && EVP_PKEY_encapsulate(c, NULL, &ctlen, NULL, &sslen) > 0
+        && (ct = OPENSSL_malloc(ctlen)) != NULL
+        && (ss = OPENSSL_malloc(sslen)) != NULL
+        && EVP_PKEY_encapsulate(c, ct, &ctlen, ss, &sslen) > 0
+        && decaps_equals(ctx, prv, ct, ctlen, ss, sslen);
+
+    OPENSSL_free(ct);
+    OPENSSL_clear_free(ss, sslen);
+    EVP_PKEY_CTX_free(c);
+    return r;
+}
+
+static void check(OSSL_LIB_CTX *ctx, const KAT *k, X509 *cacert)
+{
+    const COMPOSITE_KEM_INFO *info = find_info(k->name);
+    EVP_PKEY *pub = NULL, *prv = NULL, *p8 = NULL, *capub;
+    X509 *x = NULL;
+    int ok = 1;
 
     tests++;
-    printf("  %-22s decaps reference ct -> k ... ", name);
+    printf("  %-22s all draft vector fields ... ", k->name);
     fflush(stdout);
 
     if (info == NULL) {
@@ -94,54 +243,69 @@ static void check_kat_decaps(OSSL_LIB_CTX *ctx, const char *name,
         skipped++; tests--;
         return;
     }
-    if ((p8 = hexdec(p8h, &p8len)) == NULL || (ct = hexdec(ch, &ctlen)) == NULL
-            || (k = hexdec(kh, &klen)) == NULL) {
-        printf("FAIL (bad hex in KAT)\n");
-        failed++;
-        goto done;
-    }
-
-    /* Import the reference PKCS#8 private key through the provider decoder. */
-    {
-        const unsigned char *p = p8;
-        size_t l = p8len;
-
-        odc = OSSL_DECODER_CTX_new_for_pkey(&key, "DER", "PrivateKeyInfo", NULL,
-                                            EVP_PKEY_KEYPAIR, ctx,
-                                            "provider=hybrid");
-        if (odc == NULL || !OSSL_DECODER_from_data(odc, &p, &l) || key == NULL) {
-            printf("FAIL (private-key decode)\n");
-            ERR_print_errors_fp(stdout);
-            failed++;
-            goto done;
-        }
-    }
-
-    dctx = EVP_PKEY_CTX_new_from_pkey(ctx, key, "provider=hybrid");
-    if (dctx == NULL || EVP_PKEY_decapsulate_init(dctx, NULL) <= 0
-            || EVP_PKEY_decapsulate(dctx, NULL, &sslen, ct, ctlen) <= 0
-            || (ss = OPENSSL_malloc(sslen)) == NULL
-            || EVP_PKEY_decapsulate(dctx, ss, &sslen, ct, ctlen) <= 0) {
-        printf("FAIL (decapsulate)\n");
-        ERR_print_errors_fp(stdout);
-        failed++;
-        goto done;
-    }
-    if (sslen == klen && memcmp(ss, k, klen) == 0) {
+    /* K1-K3 */
+    EXPECT((pub = import_raw(ctx, k->name, OSSL_PKEY_PARAM_PUB_KEY,
+                             EVP_PKEY_PUBLIC_KEY, KAT_FIELD(k, KAT_EK)))
+           != NULL, "K1: ek import");
+    EXPECT((prv = import_raw(ctx, k->name, OSSL_PKEY_PARAM_PRIV_KEY,
+                             EVP_PKEY_KEYPAIR, KAT_FIELD(k, KAT_DK))) != NULL,
+           "K2: dk import");
+    EXPECT(EVP_PKEY_eq(prv, pub) == 1, "K2: dk's public key != ek");
+    EXPECT((p8 = decode_p8(ctx, k->name, KAT_FIELD(k, KAT_DK_PKCS8))) != NULL,
+           "K3: dk_pkcs8 decode");
+    EXPECT(EVP_PKEY_eq(p8, pub) == 1, "K3: dk_pkcs8 public key != ek");
+    EXPECT(priv_equals(p8, KAT_FIELD(k, KAT_DK)), "K3: dk_pkcs8 private != dk");
+    /* K4 */
+    EXPECT(decaps_equals(ctx, prv, KAT_FIELD(k, KAT_C), KAT_FIELD(k, KAT_K)),
+           "K4: decapsulating c with dk does not give k");
+    EXPECT(decaps_equals(ctx, p8, KAT_FIELD(k, KAT_C), KAT_FIELD(k, KAT_K)),
+           "K4: decapsulating c with dk_pkcs8 does not give k");
+    /* K5 */
+    EXPECT(encaps_roundtrip(ctx, pub, prv), "K5: encapsulate to ek");
+    /* K6. Decode in the test's libctx, where the hybrid provider is loaded:
+     * the certificate's key is ours, its CA signature the default provider's. */
+    EXPECT((x = decode_cert(ctx, KAT_FIELD(k, KAT_X5C))) != NULL,
+           "K6: x5c decode");
+    EXPECT(EVP_PKEY_eq(X509_get0_pubkey(x), pub) == 1,
+           "K6: x5c public key != ek");
+    EXPECT((capub = X509_get0_pubkey(cacert)) != NULL
+           && X509_verify(x, capub) == 1, "K6: x5c signature under cacert");
+    EXPECT(encaps_roundtrip(ctx, X509_get0_pubkey(x), prv),
+           "K6: encapsulate to x5c");
+end:
+    if (ok) {
         printf("PASS\n");
         passed++;
     } else {
-        printf("FAIL (recovered secret != reference k)\n");
         failed++;
     }
-done:
-    OPENSSL_free(p8);
-    OPENSSL_free(ct);
-    OPENSSL_free(k);
-    OPENSSL_clear_free(ss, sslen);
-    EVP_PKEY_free(key);
-    EVP_PKEY_CTX_free(dctx);
-    OSSL_DECODER_CTX_free(odc);
+    ERR_clear_error();
+    X509_free(x);
+    EVP_PKEY_free(pub);
+    EVP_PKEY_free(prv);
+    EVP_PKEY_free(p8);
+}
+
+/* K7: the global CA certificate is self-signed. Run before the first row. */
+static int check_cacert(X509 *cacert)
+{
+    EVP_PKEY *capub = X509_get0_pubkey(cacert);
+    int ok = 1;
+
+    tests++;
+    printf("  %-22s self-signature ... ", KAT_CACERT);
+    fflush(stdout);
+    EXPECT(capub != NULL && X509_verify(cacert, capub) == 1,
+           "K7: cacert self-signature");
+end:
+    if (ok) {
+        printf("PASS\n");
+        passed++;
+    } else {
+        failed++;
+    }
+    ERR_clear_error();
+    return ok;
 }
 
 int main(int argc, char **argv)
@@ -149,9 +313,12 @@ int main(int argc, char **argv)
     OSSL_LIB_CTX *ctx = OSSL_LIB_CTX_new();
     const char *mods = getenv("OPENSSL_MODULES");
     const char *katfile = argc > 1 ? argv[1] : "composite_kem_kat.txt";
+    const char *bad = NULL;
+    X509 *cacert = NULL;
     FILE *f;
     char *line = NULL;
     size_t cap = 0;
+    int have_header = 0, rows = 0, cacert_checked = 0;
     ssize_t n;
 
     if (mods != NULL)
@@ -171,23 +338,98 @@ int main(int argc, char **argv)
     }
 
     printf("composite (LAMPS) ML-KEM KAT interop vs reference vectors\n");
+    printf("(K1-K7: ek, dk, dk_pkcs8, c -> k, encaps, x5c under cacert, "
+           "cacert)\n");
     printf("=========================================================\n");
     while ((n = getline(&line, &cap, f)) > 0) {
-        char *save, *name, *p8h, *ch, *kh;
+        char *save, *t, *tok[KAT_COLS + 1] = { NULL };
+        size_t c, nt = 0;
+        int hex_ok;
+        KAT k = { 0 };
 
         /* The vectors carry their own provenance: echo the draft revision from
          * the file's "# draft:" header rather than hard-coding it here. */
         if (strncmp(line, "# draft:", 8) == 0)
             printf(" vectors:%s", line + 8);
+        if (strncmp(line, KAT_HEADER, strlen(KAT_HEADER)) == 0) {
+            /* The column layout must be exactly the one this test indexes. */
+            for (t = strtok_r(line + strlen(KAT_HEADER), " \t\r\n", &save);
+                 t != NULL && nt < KAT_COLS;
+                 t = strtok_r(NULL, " \t\r\n", &save))
+                if (strcmp(t, kat_col_name[nt++]) != 0)
+                    break;
+            if (nt != KAT_COLS || t != NULL) {
+                bad = "column header differs from this test's layout";
+                break;
+            }
+            have_header = 1;
+            continue;
+        }
         if (line[0] == '#' || line[0] == '\n')
             continue;
-        name = strtok_r(line, " \t\r\n", &save);
-        p8h = strtok_r(NULL, " \t\r\n", &save);
-        ch = strtok_r(NULL, " \t\r\n", &save);
-        kh = strtok_r(NULL, " \t\r\n", &save);
-        if (name && p8h && ch && kh)
-            check_kat_decaps(ctx, name, p8h, ch, kh);
+        /* Collect one token more than a row has, to tell a long row apart. */
+        for (t = strtok_r(line, " \t\r\n", &save);
+             t != NULL && nt <= KAT_COLS;
+             t = strtok_r(NULL, " \t\r\n", &save))
+            tok[nt++] = t;
+        if (nt == 0 || strcmp(tok[0], KAT_COMBINER) == 0)
+            continue;
+        if (strcmp(tok[0], KAT_CACERT) == 0) {
+            unsigned char *der;
+            size_t derlen = 0;
+
+            if (nt != 2 || cacert != NULL
+                    || (der = hexdec(tok[1], &derlen)) == NULL) {
+                bad = "malformed or repeated cacert line";
+                break;
+            }
+            cacert = decode_cert(ctx, der, derlen);
+            OPENSSL_free(der);
+            if (cacert == NULL) {
+                bad = "cacert does not decode";
+                break;
+            }
+            continue;
+        }
+        if (!have_header || nt != KAT_COLS || cacert == NULL) {
+            bad = "malformed vector row, or header/cacert missing before it";
+            break;
+        }
+        k.name = tok[KAT_NAME];
+        for (c = KAT_NAME + 1; c < KAT_COLS; c++)
+            if ((k.v[c] = hexdec(tok[c], &k.len[c])) == NULL)
+                break;
+        hex_ok = c == KAT_COLS;
+        if (hex_ok) {
+            /* cacert's key is ML-DSA: check it only where the row's ML-KEM
+             * (3.5+, like ML-DSA) is there, i.e. where the row is not skipped. */
+            const COMPOSITE_KEM_INFO *info = find_info(k.name);
+
+            if (!cacert_checked && info != NULL
+                    && pq_available_in_default(ctx, info->pq_alg)) {
+                cacert_checked = 1;
+                check_cacert(cacert);
+            }
+            check(ctx, &k, cacert);
+            rows++;
+        }
+        for (c = KAT_NAME + 1; c < KAT_COLS; c++)
+            OPENSSL_free(k.v[c]);
+        if (!hex_ok) {
+            bad = "bad hex in a vector row";
+            break;
+        }
     }
+    /* A malformed vendored file is a broken test, not a failed vector:
+     * stop at once rather than test a partial set. */
+    if (bad == NULL && rows == 0)
+        bad = "no vector rows";
+    if (bad != NULL) {
+        printf("  FAIL: %s: %s\n", katfile, bad);
+        failed++;
+        tests++;
+    }
+    X509_free(cacert);
     free(line);
     fclose(f);
 

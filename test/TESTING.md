@@ -148,10 +148,10 @@ TLS-share `ENCODED_PUBLIC_KEY` exchange path for the OQS-legacy ML-KEM hybrids;
 — draft-19 reference KAT interop for composite signatures (cross-impl vs lamps-wg/draft-composite-sigs), covering every vector field: `s`, `sWithContext` under the draft's `ctx` (and that ctx is bound), `sk` import, a fresh signature by `sk`, `sk_pkcs8` decode, the self-signed `x5c`, external prehashing over `PH(m)` (K8), and the CMS draft's Appendix B SignedData under the `mldsa65_ecdsa_p256` `x5c` (K9); 3.5+ only.
 #### 28. composite_kem_test
 
-— Composite KEM combiner self-consistency + draft X25519 combiner KAT, driving `composite_kem.c` directly over EVP-generated components. Covers **both** tiers — standardized ML-KEM from the default provider (3.5+) and experimental Frodo/BIKE/HQC from oqsprovider (best-effort loaded; combos self-skip only if their PQ provider is absent).
+— Composite KEM combiner self-consistency + every worked combiner example of the draft (X25519, P-256, P-384; the `combiner` rows of `composite_kem_kat.txt`), driving `composite_kem.c` directly over EVP-generated components. Covers **both** tiers — standardized ML-KEM from the default provider (3.5+) and experimental Frodo/BIKE/HQC from oqsprovider (best-effort loaded; combos self-skip only if their PQ provider is absent).
 #### 29. composite_kem_kat_test
 
-— draft-18 composite ML-KEM KAT interop: decapsulate reference ciphertexts and recover the reference shared secret; 3.5+ only.
+— Composite ML-KEM KAT interop against every field of the draft's reference vectors (revision in the vector file's `# draft:` header): raw `ek`/`dk` and `dk_pkcs8` keys, decapsulation of the reference ciphertexts to the reference secret, fresh encapsulation to `ek` and to `x5c`, and each `x5c` under the vectors' `cacert`; 3.5+ only.
 #### 30. hybrid_cms_kem_test
 
 — Composite KEM as CMS EnvelopedData KEMRI recipient (RFC 9629): encrypt→DER→decrypt + wrong-key negative per combo, both tiers; 3.5+.
