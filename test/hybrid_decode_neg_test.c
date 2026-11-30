@@ -32,7 +32,9 @@
  *      well-formed SPKI with a FOREIGN OID is declined (not ours, no key).
  *      The cap is exact: a genuine PKCS#8 padded to HYBRID_MAX_KEY_DER bytes
  *      decodes (bytes after the first object are ignored, as OpenSSL's own
- *      decoders ignore them), padded one byte further it does not.
+ *      decoders ignore them), padded one byte further it does not. Over the
+ *      cap our decoders decline rather than fail, so a genuine EC PKCS#8
+ *      padded past the cap still decodes through the default provider.
  *
  *   6. A genuine key whose DER-encoded classical component is swapped for a
  *      well-formed key of the wrong curve or RSA size is refused (type pinning).
@@ -386,6 +388,54 @@ end:
     EVP_PKEY_free(at);
     EVP_PKEY_free(past);
     EVP_PKEY_free(spki);
+    OPENSSL_clear_free(p8, p8len);
+    OPENSSL_clear_free(big, n);
+}
+
+/* Over the cap, our decoders decline input they cannot yet tell is theirs
+ * rather than fail, because OpenSSL stops the decoder chain at the first
+ * decoder that fails: another provider's large key must still decode. With
+ * every provider eligible, a genuine EC PKCS#8 padded past the cap decodes (the
+ * default provider reads the first object only). */
+static void check_oversize_foreign(OSSL_LIB_CTX *ctx)
+{
+    const size_t n = (size_t)HYBRID_MAX_KEY_DER + 1;
+    EVP_PKEY *ec = EVP_PKEY_Q_keygen(ctx, NULL, "EC", "P-256"), *got = NULL;
+    OSSL_DECODER_CTX *d = NULL;
+    unsigned char *p8 = NULL, *big = NULL;
+    const unsigned char *p;
+    size_t p8len = 0, l = n;
+
+    printf("  %-28s padded past the cap -> still decodes ... ", "id-ecPublicKey");
+    fflush(stdout);
+    tests++;
+    if (ec == NULL
+            || (p8 = encode(ec, EVP_PKEY_KEYPAIR, "DER", "PrivateKeyInfo",
+                            NULL, &p8len)) == NULL
+            || (big = OPENSSL_zalloc(n)) == NULL || p8len >= n) {
+        printf("FAIL: setup (EC keygen / PKCS#8 encode)\n");
+        ERR_print_errors_fp(stdout);
+        failed++;
+        goto end;
+    }
+    memcpy(big, p8, p8len);
+    p = big;
+    d = OSSL_DECODER_CTX_new_for_pkey(&got, "DER", "PrivateKeyInfo", NULL,
+                                      EVP_PKEY_KEYPAIR, ctx, NULL);
+    if (d == NULL || OSSL_DECODER_from_data(d, &p, &l) <= 0
+            || got == NULL || !EVP_PKEY_is_a(got, "EC")) {
+        printf("FAIL: our decoders stopped the chain\n");
+        ERR_print_errors_fp(stdout);
+        failed++;
+    } else {
+        printf("PASS\n");
+        passed++;
+    }
+end:
+    ERR_clear_error();
+    OSSL_DECODER_CTX_free(d);
+    EVP_PKEY_free(got);
+    EVP_PKEY_free(ec);
     OPENSSL_clear_free(p8, p8len);
     OPENSSL_clear_free(big, n);
 }
@@ -979,6 +1029,7 @@ int main(void)
         check_oid(ctx, composite_kem_table[i].oid);
 #endif
     check_oversize(ctx);
+    check_oversize_foreign(ctx);
     check_foreign_oid(ctx);
 
     for (i = 0; i < HYBRID_SIG_ALG_COUNT; i++)
