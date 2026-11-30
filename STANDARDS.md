@@ -232,9 +232,14 @@ two tests); `x5c` carries `ek` and verifies under `cacert`, which verifies
 itself. All three worked combiner examples the draft includes (X25519, P-256,
 P-384) byte for byte, each label checked against our table
 (`composite_kem_test`). The vendoring script refuses any vector field, test id
-or combiner input it does not vendor. Corpus decapsulation and CMS KEMRI interop
-as above. *Not yet tested:* the encoding and validation requirements
-(uncompressed-only ECDH points, RSA modulus size at decapsulation).
+or combiner input it does not vendor. The RSA modulus size: a key of another
+size is refused at import (`hybrid_decode_neg_test`), and a traditional
+ciphertext of another length at decapsulation (`hybrid_op_neg_test` K3). A
+traditional ciphertext that is not an uncompressed point is refused at
+decapsulation, compressed or in hybrid form (`hybrid_op_neg_test` K6). Corpus
+decapsulation and CMS KEMRI interop as above. *Not yet conformant:* an ECDH
+public key "MUST be encoded as an uncompressed elliptic curve point" (§4), but
+import still accepts a compressed or hybrid-form point (#183).
 
 ### 2.5 X-Wing — [`draft-connolly-cfrg-xwing-kem-11`](https://datatracker.ietf.org/doc/draft-connolly-cfrg-xwing-kem/) (CFRG)
 
