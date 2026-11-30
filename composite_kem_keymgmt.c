@@ -233,8 +233,8 @@ static EVP_PKEY *load_trad_pub(OSSL_LIB_CTX *libctx, const char *propq,
                                const unsigned char *pub, size_t len)
 {
     if (strcmp(info->trad_alg, "EC") == 0)
-        return hybrid_component_ec_pub(libctx, propq, info->trad_group,
-                                       pub, len);
+        return composite_component_ec_pub(libctx, propq, info->trad_group,
+                                          pub, len);
     if (trad_is_raw(info))
         return EVP_PKEY_new_raw_public_key_ex(libctx, info->trad_alg,
                                               propq, pub, len);

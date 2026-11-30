@@ -80,7 +80,7 @@ hybrid-provider/
 ├── hybrid_decoder.c       ← SPKI/PKCS8 key decoders
 ├── hybrid_prov.h          ← shared types, HYBRID_KEY, info tables
 ├── composite_*.{c,h}      ← composite (LAMPS) family — only with -DHYBRID_COMPOSITE
-│                            (keymgmt, sig, caps, encoder, decoder, prov.h)
+│                            (keymgmt, sig, caps, encoder, decoder, prov.h, common.h)
 ├── test/
     ├── hybrid_test.c              ← interop tests against default provider
     ├── hybrid_tls_test.c          ← in-process TLS 1.3 handshake interop (dual libctx)
