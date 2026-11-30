@@ -47,7 +47,7 @@
  *
  *   8. Composite families: an EC component public point that is not
  *      uncompressed (compressed, or hybrid form) is refused by the SPKI
- *      decoder and by raw import, as both composite drafts require.
+ *      decoder and by raw import, as both composite specs require.
  *
  * All families share one SPKI parser (hybrid_spki_parse) and one read-all/OID
  * routing path; the composite families are additionally iterated when built
@@ -1023,7 +1023,7 @@ static int raw_pub_imports(OSSL_LIB_CTX *ctx, const char *name,
 }
 
 /*
- * 8. Composite EC point form. Both composite drafts (sec. 4) require the EC
+ * 8. Composite EC point form. Both composite specs (sec. 4) require the EC
  *    public key as an uncompressed point. For every composite row with an EC
  *    component, the genuine public key (pq || 0x04 || X || Y) is rewritten with
  *    the same point compressed ((0x02 | y parity) || X, shorter) and in hybrid

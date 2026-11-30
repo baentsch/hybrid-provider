@@ -31,7 +31,7 @@ currently loaded handle this?* — which partitions each algorithm OID:
   detector (`explain_peer`) learns the component layout from a key of the same
   OID that our provider generates, so it hard-codes no component size or curve.
   Today it recognises one rule: an EC component public key that is not an
-  uncompressed point (both composite drafts, §4).
+  uncompressed point (both composite specs, §4).
 - **qualified** — not ours, but a loaded component provider handles it: interop
   with that component is confirmed. Loading `oqsprovider` thus qualifies its
   plain-PQ algorithms (Falcon, …) against the corpus for free — no arc to curate
@@ -124,18 +124,19 @@ blocks (see [release-checklist.md](release-checklist.md)). Current findings:
 
 - **carl-redhound, composite ML-DSA with ECDSA** (`.40`, `.45`, `.46`, `.49`,
   `.54`, round r5): the ECDSA public key in each trust anchor is a compressed
-  point (leading byte `0x02`/`0x03`). `draft-ietf-lamps-pq-composite-sigs` §4
-  requires it uncompressed ("MUST be encoded as an uncompressed X9.62 …,
-  including the leading byte `0x04`"), and our provider refuses any other form.
+  point (leading byte `0x02`/`0x03`). RFC 10073 §4 requires it uncompressed
+  ("The public key MUST be encoded as an uncompressed X9.62 …, including the
+  leading byte 0x04"), as did every draft revision since `-08`, and our
+  provider refuses any other form.
   The corpus's r5 compat matrices show the split among other consumers, as run
   against carl-redhound's March 2026 zip (whose five certificates were also
   compressed; the current zip is from 2026-10-31): entrust and cryptonext
   record all five as not verified, composite-crypto and
-  openssl-composite-preliminary-impl as verified. The draft's
-  size-table appendix still lists "Compressed vs uncompressed EC point" as a
-  source of size variation, a bullet older than the §4 MUST (it dates from
-  `-05`, the MUST from `-08`); the size table itself gives the uncompressed
-  length.
+  openssl-composite-preliminary-impl as verified. Drafts `-05` to `-19` also
+  listed "Compressed vs uncompressed EC point" as a source of size variation
+  in their size-table appendix, a bullet older than the §4 MUST; RFC 10073
+  Appendix A drops it, and its Table 6 gives every ECDSA public key the fixed,
+  uncompressed length.
 
 Pure ML-DSA/ML-KEM/SLH-DSA artifacts from the same corpus come out as
 **qualified** (served by the default provider), demonstrating the plain-PQ

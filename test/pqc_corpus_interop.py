@@ -621,8 +621,9 @@ class Corpus:
     def _ec_point_form(self, oid, pk):
         """Why composite public key *pk* is not an uncompressed EC point, or ''.
 
-        Both composite drafts (sec. 4, Serialization) require the EC component
-        as an uncompressed point; our provider refuses any other form.
+        Both composite specs (RFC 10073 and draft-ietf-lamps-pq-composite-kem,
+        sec. 4, Serialization) require the EC component as an uncompressed
+        point; our provider refuses any other form.
         """
         parts = self._our_public_parts(oid)
         if len(parts) != 2:
@@ -645,7 +646,8 @@ class Corpus:
         if len(theirs) != size:
             return ''
         return (f'{label} public key is a {form} point (leading byte '
-                f'0x{theirs[0]:02x}); draft sec. 4 requires uncompressed (0x04)')
+                f'0x{theirs[0]:02x}); the composite spec, sec. 4, requires '
+                f'uncompressed (0x04)')
 
     def explain_peer(self, fam, art):
         """The spec rule a must-read artifact breaks, or '' if none is found."""
