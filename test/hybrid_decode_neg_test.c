@@ -50,6 +50,9 @@
  * (-DHYBRID_COMPOSITE).
  *
  * Driven through the public OSSL_ENCODER / OSSL_DECODER / PEM APIs by name.
+ * Cases 2-7 decode in a context where ours are the only decoders for our OIDs
+ * (dctx, from make_dec_ctx), so a refusal is our decoders' on every OpenSSL
+ * version.
  */
 #include <limits.h>
 #include <stdio.h>
@@ -64,6 +67,7 @@
 #include "hybrid_prov.h"
 #include "hybrid_asn1_compat.h"
 #include "prov_util.h"   /* hybrid_test_load, hybrid_test_libctx_free */
+#include "tmp_util.h"    /* hybrid_test_tmpfile */
 #ifdef HYBRID_COMPOSITE
 # include "composite_prov.h"
 # include "composite_kem_prov.h"
@@ -99,36 +103,71 @@ static unsigned char *encode(EVP_PKEY *pk, int selection, const char *outtype,
     return out;
 }
 
-/* Decode a SubjectPublicKeyInfo DER blob via the hybrid provider (NULL on fail). */
-static EVP_PKEY *decode_spki_der(OSSL_LIB_CTX *ctx, const unsigned char *der,
-                                 size_t derlen)
-{
-    EVP_PKEY *pk = NULL;
-    OSSL_DECODER_CTX *d = OSSL_DECODER_CTX_new_for_pkey(
-        &pk, "DER", "SubjectPublicKeyInfo", NULL, EVP_PKEY_PUBLIC_KEY, ctx,
-        "provider=hybrid");
-    const unsigned char *p = der;
-    size_t l = derlen;
+/* The provider under test. */
+#define OUR_PROVIDER "hybrid"
 
-    if (d == NULL || OSSL_DECODER_from_data(d, &p, &l) <= 0)
-        pk = NULL;
-    OSSL_DECODER_CTX_free(d);
-    return pk;
+/*
+ * A context for the decode checks: default + our provider only. When
+ * oqsprovider is present, our provider loads it, with default, in its private
+ * component context. Before OpenSSL 3.5 the decoder ctx ignores the property
+ * query, so in a context that also holds oqsprovider its decoders compete with
+ * ours and may take a key first, before ours ever see it: a refusal there
+ * proves nothing.
+ */
+static OSSL_LIB_CTX *make_dec_ctx(const char *mods, int with_oqs)
+{
+    char cnf[HYBRID_TEST_PATH_MAX];
+    OSSL_LIB_CTX *libctx = OSSL_LIB_CTX_new();
+    FILE *f;
+
+    if (libctx == NULL)
+        return NULL;
+    f = hybrid_test_tmpfile(cnf, sizeof(cnf), "hybrid_decode_neg");
+    if (f == NULL) {
+        OSSL_LIB_CTX_free(libctx);
+        return NULL;
+    }
+    fprintf(f, "openssl_conf = c\n[c]\nproviders = p\n"
+               "[p]\ndefault = d\n" OUR_PROVIDER " = h\n"
+               "[d]\nactivate = 1\n"
+               "[h]\nactivate = 1\n");
+    if (with_oqs)
+        fprintf(f, "component-providers = default oqsprovider\n");
+    if (with_oqs && mods != NULL)
+        fprintf(f, "component-path = %s\n", mods);
+    fclose(f);
+    if (mods != NULL)
+        OSSL_PROVIDER_set_default_search_path(libctx, mods);
+    if (!OSSL_LIB_CTX_load_config(libctx, cnf)
+            || !OSSL_PROVIDER_available(libctx, OUR_PROVIDER)) {
+        OSSL_LIB_CTX_free(libctx);
+        libctx = NULL;
+    }
+    remove(cnf);
+    return libctx;
 }
 
-/* Decode a PKCS#8 PrivateKeyInfo DER blob via the hybrid provider (NULL on fail). */
-static EVP_PKEY *decode_p8_der(OSSL_LIB_CTX *ctx, const unsigned char *der,
-                               size_t derlen)
+/*
+ * Decode a SubjectPublicKeyInfo (pub) or PrivateKeyInfo DER blob in dctx
+ * (make_dec_ctx): NULL unless our provider produced the key.
+ */
+static EVP_PKEY *decode_der(OSSL_LIB_CTX *dctx, int pub,
+                            const unsigned char *der, size_t derlen)
 {
     EVP_PKEY *pk = NULL;
     OSSL_DECODER_CTX *d = OSSL_DECODER_CTX_new_for_pkey(
-        &pk, "DER", "PrivateKeyInfo", NULL, EVP_PKEY_KEYPAIR, ctx,
-        "provider=hybrid");
+        &pk, "DER", pub ? "SubjectPublicKeyInfo" : "PrivateKeyInfo", NULL,
+        pub ? EVP_PKEY_PUBLIC_KEY : EVP_PKEY_KEYPAIR, dctx,
+        "provider=" OUR_PROVIDER);
     const unsigned char *p = der;
     size_t l = derlen;
 
-    if (d == NULL || OSSL_DECODER_from_data(d, &p, &l) <= 0)
+    if (d == NULL || OSSL_DECODER_from_data(d, &p, &l) <= 0
+            || strcmp(OSSL_PROVIDER_get0_name(EVP_PKEY_get0_provider(pk)),
+                      OUR_PROVIDER) != 0) {
+        EVP_PKEY_free(pk);
         pk = NULL;
+    }
     OSSL_DECODER_CTX_free(d);
     return pk;
 }
@@ -185,7 +224,7 @@ static unsigned char *make_p8(const char *oidstr, const unsigned char *inner,
 
 /* Feed one crafted-inner PKCS#8 to the private decoder; pass iff it fails cleanly
  * (no key, no crash -- the crash being the point under ASan). */
-static int reject_p8(OSSL_LIB_CTX *ctx, const char *oid, const char *what,
+static int reject_p8(OSSL_LIB_CTX *dctx, const char *oid, const char *what,
                      const unsigned char *inner, size_t innerlen)
 {
     unsigned char *der = NULL;
@@ -198,7 +237,7 @@ static int reject_p8(OSSL_LIB_CTX *ctx, const char *oid, const char *what,
         ERR_print_errors_fp(stdout);
         return 0;
     }
-    got = decode_p8_der(ctx, der, derlen);
+    got = decode_der(dctx, 0, der, derlen);
     ERR_clear_error();
     ok = (got == NULL);
     if (!ok)
@@ -211,7 +250,7 @@ static int reject_p8(OSSL_LIB_CTX *ctx, const char *oid, const char *what,
 /* Structurally valid PKCS#8 carrying a malformed inner hybrid blob must
  * fail cleanly in the slot-symmetric private loader. Targets the UINT32 slot-1
  * length prefix (clen) bound and the per-slot size checks in load_prv_bykind. */
-static void check_malformed_p8(OSSL_LIB_CTX *ctx, const char *oid)
+static void check_malformed_p8(OSSL_LIB_CTX *dctx, const char *oid)
 {
     /* UINT32(clen) big-endian prefix helper. */
     unsigned char blob[96];
@@ -225,25 +264,25 @@ static void check_malformed_p8(OSSL_LIB_CTX *ctx, const char *oid)
      * common slot-1 bound must reject before any slot read. */
     memset(blob, 0xAB, sizeof(blob));
     blob[0] = blob[1] = blob[2] = blob[3] = 0xFF;
-    all &= reject_p8(ctx, oid, "clen=0xFFFFFFFF", blob, 32);
+    all &= reject_p8(dctx, oid, "clen=0xFFFFFFFF", blob, 32);
 
     /* (b) clen = 0: slot 1 is empty. A PQ slot-1 component (len < the classical
      * component's prv size) and a classical slot-1 (d2i over 0 bytes) both reject. */
     memset(blob, 0xAB, sizeof(blob));
     blob[0] = blob[1] = blob[2] = blob[3] = 0x00;
-    all &= reject_p8(ctx, oid, "clen=0 (empty slot1)", blob, 32);
+    all &= reject_p8(dctx, oid, "clen=0 (empty slot1)", blob, 32);
 
     /* (c) clen = octlen-4: slot 2 is empty. Neither a PQ nor a classical slot-2
      * component reconstructs from zero bytes. */
     memset(blob, 0xAB, sizeof(blob));
     blob[0] = 0x00; blob[1] = 0x00; blob[2] = 0x00; blob[3] = 28;   /* 4 + 28 = 32 */
-    all &= reject_p8(ctx, oid, "clen=octlen-4 (empty slot2)", blob, 32);
+    all &= reject_p8(dctx, oid, "clen=octlen-4 (empty slot2)", blob, 32);
 
     /* (d) internally consistent lengths, pure-garbage content of a plausible size:
      * routes to the component loaders, which must reject the junk key material. */
     memset(blob, 0xAB, sizeof(blob));
     blob[0] = 0x00; blob[1] = 0x00; blob[2] = 0x00; blob[3] = 48;   /* slot1 = 48 */
-    all &= reject_p8(ctx, oid, "garbage components", blob, sizeof(blob));
+    all &= reject_p8(dctx, oid, "garbage components", blob, sizeof(blob));
 
     if (all) {
         printf("PASS (no key, no crash)\n");
@@ -283,7 +322,7 @@ err:
 }
 
 /* Feed one crafted SPKI to the public decoder; pass iff it fails cleanly. */
-static int reject_spki(OSSL_LIB_CTX *ctx, const char *oid, const char *what,
+static int reject_spki(OSSL_LIB_CTX *dctx, const char *oid, const char *what,
                        const unsigned char *pub, size_t publen)
 {
     unsigned char *der;
@@ -296,7 +335,7 @@ static int reject_spki(OSSL_LIB_CTX *ctx, const char *oid, const char *what,
         ERR_print_errors_fp(stdout);
         return 0;
     }
-    got = decode_spki_der(ctx, der, derlen);
+    got = decode_der(dctx, 1, der, derlen);
     ERR_clear_error();
     ok = (got == NULL);
     if (!ok)
@@ -310,7 +349,7 @@ static int reject_spki(OSSL_LIB_CTX *ctx, const char *oid, const char *what,
  * cases target the hybrid UINT32(len1) prefix bounds and the component loaders;
  * for the composite layouts (fixed-length PQ part first) they are simply too
  * short / garbage, hitting the split-length bound and the loaders. */
-static void check_malformed_spki_oid(OSSL_LIB_CTX *ctx, const char *oid)
+static void check_malformed_spki_oid(OSSL_LIB_CTX *dctx, const char *oid)
 {
     unsigned char blob[64];
     int all = 1;
@@ -320,12 +359,13 @@ static void check_malformed_spki_oid(OSSL_LIB_CTX *ctx, const char *oid)
     tests++;
 
     memset(blob, 0xAB, sizeof(blob));
-    all &= reject_spki(ctx, oid, "empty public key", blob, 0);
-    all &= reject_spki(ctx, oid, "public key shorter than the prefix", blob, 3);
+    all &= reject_spki(dctx, oid, "empty public key", blob, 0);
+    all &= reject_spki(dctx, oid, "public key shorter than the prefix",
+                       blob, 3);
     blob[0] = blob[1] = blob[2] = blob[3] = 0xFF;
-    all &= reject_spki(ctx, oid, "len1=0xFFFFFFFF", blob, 32);
+    all &= reject_spki(dctx, oid, "len1=0xFFFFFFFF", blob, 32);
     blob[0] = blob[1] = blob[2] = 0x00; blob[3] = 8;   /* consistent split */
-    all &= reject_spki(ctx, oid, "garbage components", blob, sizeof(blob));
+    all &= reject_spki(dctx, oid, "garbage components", blob, sizeof(blob));
 
     if (all) {
         printf("PASS (no key, no crash)\n");
@@ -340,7 +380,7 @@ static void check_malformed_spki_oid(OSSL_LIB_CTX *ctx, const char *oid)
  * with zero bytes: HYBRID_MAX_KEY_DER bytes in all still decode, one byte
  * more and the cap refuses the read (before the cap fix, reads ran to twice
  * the cap). Garbage of that size on the SPKI path yields no key either. */
-static void check_oversize(OSSL_LIB_CTX *ctx)
+static void check_oversize(OSSL_LIB_CTX *ctx, OSSL_LIB_CTX *dctx)
 {
     const size_t n = (size_t)HYBRID_MAX_KEY_DER + 1;
     unsigned char *big = NULL, *p8 = NULL;
@@ -369,11 +409,11 @@ static void check_oversize(OSSL_LIB_CTX *ctx)
         goto end;
     }
     memcpy(big, p8, p8len);
-    at = decode_p8_der(ctx, big, n - 1);
-    past = decode_p8_der(ctx, big, n);
+    at = decode_der(dctx, 0, big, n - 1);
+    past = decode_der(dctx, 0, big, n);
     memset(big, 0xAB, n);
     big[0] = 0x30;                       /* looks like the start of a SEQUENCE */
-    spki = decode_spki_der(ctx, big, n);
+    spki = decode_der(dctx, 1, big, n);
     ERR_clear_error();
     if (at == NULL) {
         printf("FAIL: %zu bytes (at the cap) did not decode\n", n - 1);
@@ -443,11 +483,8 @@ end:
 }
 
 /* A well-formed SPKI with an OID none of our families claims (a real P-256
- * key) is declined by our decoders: no hybrid key, no crash. On OpenSSL 3.0 the
- * decoder ctx does not filter decoders by the property query, so another
- * provider's decoder may still (correctly) return the EC key; what must not
- * happen is a key from OUR provider. */
-static void check_foreign_oid(OSSL_LIB_CTX *ctx)
+ * key) is declined by our decoders: no hybrid key, no crash. */
+static void check_foreign_oid(OSSL_LIB_CTX *ctx, OSSL_LIB_CTX *dctx)
 {
     EVP_PKEY *ec = EVP_PKEY_Q_keygen(ctx, NULL, "EC", "P-256"), *got = NULL;
     unsigned char *spki = NULL;
@@ -463,10 +500,9 @@ static void check_foreign_oid(OSSL_LIB_CTX *ctx)
         failed++;
         goto end;
     }
-    got = decode_spki_der(ctx, spki, len);
+    got = decode_der(dctx, 1, spki, len);
     ERR_clear_error();
-    if (got == NULL || strcmp(OSSL_PROVIDER_get0_name(
-                                  EVP_PKEY_get0_provider(got)), "hybrid") != 0) {
+    if (got == NULL) {
         printf("PASS (not ours, declined)\n");
         passed++;
     } else {
@@ -480,12 +516,12 @@ end:
 }
 
 /* Both malformed-OID-routed checks for one OID (NULL: not key-file encodable). */
-static void check_oid(OSSL_LIB_CTX *ctx, const char *oid)
+static void check_oid(OSSL_LIB_CTX *dctx, const char *oid)
 {
     if (oid == NULL)
         return;
-    check_malformed_spki_oid(ctx, oid);
-    check_malformed_p8(ctx, oid);
+    check_malformed_spki_oid(dctx, oid);
+    check_malformed_p8(dctx, oid);
 }
 
 /* Hybrid key as the SECOND object of a multi-object PEM, decoded via
@@ -550,7 +586,8 @@ end:
 }
 
 /* Malformed SPKI DER must fail cleanly, no crash, no key. */
-static void check_malformed(OSSL_LIB_CTX *ctx, const char *alg)
+static void check_malformed(OSSL_LIB_CTX *ctx, OSSL_LIB_CTX *dctx,
+                            const char *alg)
 {
     EVP_PKEY *k = NULL, *got = NULL;
     unsigned char *spki = NULL;
@@ -573,7 +610,7 @@ static void check_malformed(OSSL_LIB_CTX *ctx, const char *alg)
     }
 
     /* (a) truncated to half length. */
-    got = decode_spki_der(ctx, spki, spkilen / 2);
+    got = decode_der(dctx, 1, spki, spkilen / 2);
     ERR_clear_error();
     if (got != NULL) {
         printf("FAIL: truncated SPKI decoded to a key\n");
@@ -583,7 +620,7 @@ static void check_malformed(OSSL_LIB_CTX *ctx, const char *alg)
 
     /* (b) pure garbage. */
     memset(garbage, 0xAB, sizeof(garbage));
-    got = decode_spki_der(ctx, garbage, sizeof(garbage));
+    got = decode_der(dctx, 1, garbage, sizeof(garbage));
     ERR_clear_error();
     if (got != NULL) {
         printf("FAIL: garbage decoded to a key\n");
@@ -725,7 +762,7 @@ static unsigned char *classical_der(EVP_PKEY *k, int pub, size_t *len)
 }
 
 /* 1 iff the blob, wrapped as `oid`'s SPKI (pub) or PKCS#8, decodes to a key. */
-static int blob_decodes(OSSL_LIB_CTX *ctx, const char *oid, int pub,
+static int blob_decodes(OSSL_LIB_CTX *dctx, const char *oid, int pub,
                         int octet_wrap, const unsigned char *blob, size_t len)
 {
     size_t derlen = 0;
@@ -734,8 +771,7 @@ static int blob_decodes(OSSL_LIB_CTX *ctx, const char *oid, int pub,
     EVP_PKEY *got = NULL;
 
     if (der != NULL)
-        got = pub ? decode_spki_der(ctx, der, derlen)
-                  : decode_p8_der(ctx, der, derlen);
+        got = decode_der(dctx, pub, der, derlen);
     ERR_clear_error();
     EVP_PKEY_free(got);
     OPENSSL_clear_free(der, derlen);
@@ -769,7 +805,7 @@ static unsigned char *splice(int prefix, const unsigned char *head, size_t hl,
 
 /* Record one pinning case: the re-spliced original (orig) must decode and the
  * mismatched splice (bad) must not. NULL buffers are a setup failure. */
-static int pin_case(OSSL_LIB_CTX *ctx, const char *oid, int pub,
+static int pin_case(OSSL_LIB_CTX *dctx, const char *oid, int pub,
                     int octet_wrap, const char *what,
                     const unsigned char *orig, size_t ol,
                     const unsigned char *bad, size_t bl)
@@ -779,11 +815,11 @@ static int pin_case(OSSL_LIB_CTX *ctx, const char *oid, int pub,
         ERR_print_errors_fp(stdout);
         return 0;
     }
-    if (!blob_decodes(ctx, oid, pub, octet_wrap, orig, ol)) {
+    if (!blob_decodes(dctx, oid, pub, octet_wrap, orig, ol)) {
         printf("FAIL: control (%s): unmodified blob did not decode\n", what);
         return 0;
     }
-    if (blob_decodes(ctx, oid, pub, octet_wrap, bad, bl)) {
+    if (blob_decodes(dctx, oid, pub, octet_wrap, bad, bl)) {
         printf("FAIL: %s: spoiled classical component accepted\n", what);
         return 0;
     }
@@ -792,7 +828,8 @@ static int pin_case(OSSL_LIB_CTX *ctx, const char *oid, int pub,
 
 /* Hybrid signatures: slot-symmetric UINT32(len1) || slot1 || slot2, either slot
  * may be the classical one; RSA additionally in the SPKI (RSAPublicKey DER). */
-static void check_pin_hybrid_sig(OSSL_LIB_CTX *ctx, const HYBRID_SIG_INFO *row)
+static void check_pin_hybrid_sig(OSSL_LIB_CTX *ctx, OSSL_LIB_CTX *dctx,
+                                 const HYBRID_SIG_INFO *row)
 {
     const char *grp[2] = { row->alg1_group, row->alg2_group };
     /* DER-encoded classical slots: EC (a group) or RSA. */
@@ -870,7 +907,8 @@ static void check_pin_hybrid_sig(OSSL_LIB_CTX *ctx, const HYBRID_SIG_INFO *row)
                 }
                 snprintf(what, sizeof(what), "%s slot, %s",
                          pub ? "public" : "private", spoil[v]);
-                all &= pin_case(ctx, row->oid, pub, 1, what, orig, ol, bad, xl);
+                all &= pin_case(dctx, row->oid, pub, 1, what, orig, ol,
+                                bad, xl);
                 OPENSSL_clear_free(orig, ol);
                 OPENSSL_clear_free(bad, xl);
                 OPENSSL_clear_free(sd, sl);
@@ -907,8 +945,9 @@ static size_t pq_param_len(OSSL_LIB_CTX *ctx, const char *pq_alg,
 }
 
 /* Composite (sig and KEM): pq || trad, the PQ part at a fixed length. */
-static void check_pin_composite(OSSL_LIB_CTX *ctx, const char *name,
-                                const char *oid, const char *pq_alg,
+static void check_pin_composite(OSSL_LIB_CTX *ctx, OSSL_LIB_CTX *dctx,
+                                const char *name, const char *oid,
+                                const char *pq_alg,
                                 const char *pq_priv_param,
                                 const char *trad_alg, const char *trad_group,
                                 int trad_rsa_bits)
@@ -941,7 +980,7 @@ static void check_pin_composite(OSSL_LIB_CTX *ctx, const char *name,
             sd = classical_der(sub, pub, &sl);
         if (blob != NULL && sd != NULL && pqn > 0 && pqn < bl)
             bad = splice(0, blob, pqn, sd, sl, NULL, 0, &xl);
-        all &= pin_case(ctx, oid, pub, 0,
+        all &= pin_case(dctx, oid, pub, 0,
                         pub ? "public trad" : "private trad",
                         blob, bl, bad, xl);
         OPENSSL_clear_free(bad, xl);
@@ -963,8 +1002,8 @@ static void check_pin_composite(OSSL_LIB_CTX *ctx, const char *name,
  * hybrid families' double wrap). Returns 0 if `alg` cannot be checked here (no
  * key, or no PKCS#8 encoder: hybrid KEMs without HYBRID_KEM_ENCODERS), so the
  * caller can try the family's next row; 1 once it was checked. */
-static int check_inner_trailing(OSSL_LIB_CTX *ctx, const char *alg,
-                                const char *oid)
+static int check_inner_trailing(OSSL_LIB_CTX *ctx, OSSL_LIB_CTX *dctx,
+                                const char *alg, const char *oid)
 {
     int checked = 0;
 
@@ -998,7 +1037,7 @@ static int check_inner_trailing(OSSL_LIB_CTX *ctx, const char *alg,
         innerlen = (size_t)i2d_ASN1_OCTET_STRING(oct, &q);
     }
     if ((wrap = make_p8_wrap(oid, 0, inner, innerlen, &wraplen)) == NULL
-            || (got = decode_p8_der(ctx, wrap, wraplen)) == NULL) {
+            || (got = decode_der(dctx, 0, wrap, wraplen)) == NULL) {
         printf("FAIL: rebuilt PKCS#8 does not decode (control)\n");
         ERR_print_errors_fp(stdout);
         failed++;
@@ -1007,7 +1046,7 @@ static int check_inner_trailing(OSSL_LIB_CTX *ctx, const char *alg,
     EVP_PKEY_free(got);
     OPENSSL_free(wrap);
     wrap = make_p8_wrap(oid, 0, inner, innerlen + 1, &wraplen); /* + 0x00 */
-    got = wrap != NULL ? decode_p8_der(ctx, wrap, wraplen) : NULL;
+    got = wrap != NULL ? decode_der(dctx, 0, wrap, wraplen) : NULL;
     ERR_clear_error();
     if (wrap == NULL) {
         printf("FAIL: could not build PKCS#8\n");
@@ -1030,14 +1069,16 @@ end:
 }
 
 /* check_inner_trailing on the first row of a family that can be checked. */
-static void check_inner_trailing_family(OSSL_LIB_CTX *ctx, const char *family,
+static void check_inner_trailing_family(OSSL_LIB_CTX *ctx, OSSL_LIB_CTX *dctx,
+                                        const char *family,
                                         const char *const names[],
                                         const char *const oids[], size_t n)
 {
     size_t i;
 
     for (i = 0; i < n; i++)
-        if (oids[i] != NULL && check_inner_trailing(ctx, names[i], oids[i]))
+        if (oids[i] != NULL
+                && check_inner_trailing(ctx, dctx, names[i], oids[i]))
             return;
     printf("  %-28s byte after inner blob -> refused ... SKIP (no row has a "
            "key and a PKCS#8 encoder here)\n", family);
@@ -1048,7 +1089,9 @@ int main(void)
 {
     OSSL_LIB_CTX *ctx = OSSL_LIB_CTX_new();
     const char *mods = getenv("OPENSSL_MODULES");
+    OSSL_LIB_CTX *dctx;
     size_t i;
+    int with_oqs;
 
     if (mods != NULL)
         OSSL_PROVIDER_set_default_search_path(ctx, mods);
@@ -1058,8 +1101,14 @@ int main(void)
         hybrid_test_libctx_free(ctx);
         return 1;
     }
-    hybrid_test_load(ctx, "oqsprovider");
+    with_oqs = hybrid_test_load(ctx, "oqsprovider") != NULL;
     ERR_clear_error();
+    if ((dctx = make_dec_ctx(mods, with_oqs)) == NULL) {
+        fprintf(stderr, "failed to set up the decode context\n");
+        ERR_print_errors_fp(stderr);
+        hybrid_test_libctx_free(ctx);
+        return 1;
+    }
 
     printf("decoder robustness: external + malformed inputs\n");
     printf("========================================================\n");
@@ -1071,11 +1120,11 @@ int main(void)
         if (hybrid_sig_table[i].oid == NULL)
             continue;
         check_multiobj(ctx, hybrid_sig_table[i].hybrid_name);
-        check_malformed(ctx, hybrid_sig_table[i].hybrid_name);
-        check_oid(ctx, hybrid_sig_table[i].oid);
+        check_malformed(ctx, dctx, hybrid_sig_table[i].hybrid_name);
+        check_oid(dctx, hybrid_sig_table[i].oid);
     }
     for (i = 0; i < HYBRID_KEM_ALG_COUNT; i++)
-        check_oid(ctx, hybrid_kem_table[i].oid);
+        check_oid(dctx, hybrid_kem_table[i].oid);
     {
         static const char *sn[HYBRID_SIG_ALG_COUNT], *so[HYBRID_SIG_ALG_COUNT];
         static const char *kn[HYBRID_KEM_ALG_COUNT], *ko[HYBRID_KEM_ALG_COUNT];
@@ -1088,30 +1137,30 @@ int main(void)
             kn[i] = hybrid_kem_table[i].hybrid_name;
             ko[i] = hybrid_kem_table[i].oid;
         }
-        check_inner_trailing_family(ctx, "hybrid signatures", sn, so,
+        check_inner_trailing_family(ctx, dctx, "hybrid signatures", sn, so,
                                     HYBRID_SIG_ALG_COUNT);
-        check_inner_trailing_family(ctx, "hybrid KEMs", kn, ko,
+        check_inner_trailing_family(ctx, dctx, "hybrid KEMs", kn, ko,
                                     HYBRID_KEM_ALG_COUNT);
     }
 #ifdef HYBRID_COMPOSITE
     for (i = 0; i < COMPOSITE_SIG_ALG_COUNT; i++) {
         check_multiobj(ctx, composite_sig_table[i].name);
-        check_malformed(ctx, composite_sig_table[i].name);
-        check_oid(ctx, composite_sig_table[i].oid);
+        check_malformed(ctx, dctx, composite_sig_table[i].name);
+        check_oid(dctx, composite_sig_table[i].oid);
     }
     for (i = 0; i < COMPOSITE_KEM_ALG_COUNT; i++)
-        check_oid(ctx, composite_kem_table[i].oid);
+        check_oid(dctx, composite_kem_table[i].oid);
 #endif
-    check_oversize(ctx);
+    check_oversize(ctx, dctx);
     check_oversize_foreign(ctx);
-    check_foreign_oid(ctx);
+    check_foreign_oid(ctx, dctx);
 
     for (i = 0; i < HYBRID_SIG_ALG_COUNT; i++)
         if (hybrid_sig_table[i].oid != NULL)
-            check_pin_hybrid_sig(ctx, &hybrid_sig_table[i]);
+            check_pin_hybrid_sig(ctx, dctx, &hybrid_sig_table[i]);
 #ifdef HYBRID_COMPOSITE
     for (i = 0; i < COMPOSITE_SIG_ALG_COUNT; i++)
-        check_pin_composite(ctx, composite_sig_table[i].name,
+        check_pin_composite(ctx, dctx, composite_sig_table[i].name,
                             composite_sig_table[i].oid,
                             composite_sig_table[i].pq_alg,
                             composite_sig_table[i].pq_priv_param,
@@ -1119,7 +1168,7 @@ int main(void)
                             composite_sig_table[i].trad_group,
                             composite_sig_table[i].trad_rsa_bits);
     for (i = 0; i < COMPOSITE_KEM_ALG_COUNT; i++)
-        check_pin_composite(ctx, composite_kem_table[i].name,
+        check_pin_composite(ctx, dctx, composite_kem_table[i].name,
                             composite_kem_table[i].oid,
                             composite_kem_table[i].pq_alg,
                             composite_kem_table[i].pq_priv_param,
@@ -1131,6 +1180,7 @@ int main(void)
     printf("\nResults: %d/%d passed, %d failed, %d skipped\n",
            passed, tests, failed, skipped);
 
+    OSSL_LIB_CTX_free(dctx);
     hybrid_test_libctx_free(ctx);
     return failed == 0 ? 0 : 1;
 }
