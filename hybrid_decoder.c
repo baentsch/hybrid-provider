@@ -223,13 +223,6 @@ static int hybrid_decode(void *vctx, OSSL_CORE_BIO *cin, int selection,
     int pklen = 0, variant, is_kem = 0, ret = 1; /* default: not ours, continue */
     char oidbuf[128];
     HYBRID_KEY *key = NULL;
-    /* Fixed-capacity (HYBRID_MAX_COMP) scratch; n (set once the key exists, below)
-     * entries are used. key is NULL here, so n can only be read after it loads. */
-    const unsigned char *compptr[HYBRID_MAX_COMP];
-    size_t complen[HYBRID_MAX_COMP];
-    unsigned n, w;
-    uint32_t clen;
-    size_t pqlen, off;
 
     if (!HYBRID_ARG(ctx) || !HYBRID_ARG(cin) || !HYBRID_ARG(data_cb))
         return 0;
@@ -250,19 +243,6 @@ static int hybrid_decode(void *vctx, OSSL_CORE_BIO *cin, int selection,
     /* From here the OID is a hybrid one we own, so a failure is a real error for
      * this key rather than a "let another decoder try" decline: raise a message
      * so the user learns why an otherwise-recognized hybrid key did not load. */
-    /* Bounds are checked subtractively: clen is an untrusted UINT32, and
-     * `4 + clen` would wrap where size_t is 32 bits. */
-    clen = 0;
-    if (pklen >= 4)
-        clen = dec_uint32_be(pk);
-    if (pklen < 4 || (size_t)clen > (size_t)pklen - 4) {
-        ERR_raise_data(ERR_LIB_PROV, ERR_R_PASSED_INVALID_ARGUMENT,
-                       "hybrid decode: malformed %s public key", oidbuf);
-        ret = 0;
-        goto end;
-    }
-    pqlen = (size_t)pklen - 4 - clen;
-
     key = hybrid_keymgmt_new_by_variant(ctx->provctx, is_kem, (unsigned)variant);
     if (key == NULL) {
         ERR_raise_data(ERR_LIB_PROV, ERR_R_PASSED_INVALID_ARGUMENT,
@@ -270,27 +250,11 @@ static int hybrid_decode(void *vctx, OSSL_CORE_BIO *cin, int selection,
         ret = 0;
         goto end;
     }
-    /* Split the blob into per-component byte ranges. The UINT32 prefix is
-     * component ALG1's public-key length and the remainder is component ALG2 —
-     * keyed to the slot, not the kind: for KEMs ALG1 is the classical share, but
-     * for signatures ALG1 may itself be PQ (or both components PQ), so this is a
-     * genuine ALG1-length prefix, not a classical-length one. The wire iterator
-     * places each component at its on-wire offset (PQ share first for
-     * reverse-share KEMs). */
-    complen[HYBRID_COMP_ALG1] = clen;
-    complen[HYBRID_COMP_ALG2] = pqlen;
-    off = sizeof(uint32_t);
-    n = HYBRID_KEY_NCOMP(key);
-    for (w = 0; w < n; w++) {
-        unsigned ci = hybrid_wire_to_comp(key, w);
-
-        compptr[ci] = pk + off;
-        off += complen[ci];
-    }
-    if (!hybrid_key_load_pub_components(key, compptr[HYBRID_COMP_ALG1], clen,
-                                        compptr[HYBRID_COMP_ALG2], pqlen)) {
+    /* The shared blob (hybrid_key_split_blob: UINT32 length of ALG1,
+     * components in wire order; bounds checked), both families. */
+    if (pklen < 0 || !hybrid_key_load_pub_blob(key, pk, (size_t)pklen)) {
         ERR_raise_data(ERR_LIB_PROV, ERR_R_PASSED_INVALID_ARGUMENT,
-                       "hybrid decode: cannot load %s components", oidbuf);
+                       "hybrid decode: malformed %s public key", oidbuf);
         ret = 0;
         goto end;
     }
@@ -369,11 +333,9 @@ static int hybrid_decode_p8(void *vctx, OSSL_CORE_BIO *cin, int selection,
         goto end;
 
     if (!is_kem) {
-        /* Signatures: slot-symmetric. UINT32(len1) || slot1 || slot2 — each slot
-         * reconstructed by its component's kind (classical DER / PQ priv||pub).
-         * slot1 is the prefixed block, slot2 the remainder. */
-        if (!hybrid_key_load_prv_components_sym(key, octdata + 4, clen,
-                 octdata + 4 + clen, octlen - 4 - (size_t)clen)) {
+        /* Signatures: slot-symmetric, the shared private blob (each slot
+         * rebuilt by its component's kind; see hybrid_key_load_prv_blob_sig). */
+        if (!hybrid_key_load_prv_blob_sig(key, octdata, octlen, NULL, 0)) {
             ret = 0;
             goto end;
         }
@@ -442,8 +404,8 @@ static int hybrid_decode_p8(void *vctx, OSSL_CORE_BIO *cin, int selection,
         pqpub = octdata + off;
     else
         pqpublen = 0;
-    if (!hybrid_key_load_prv_components(key, cder, clen, pqv, pqvlen,
-                                        pqpub, pqpublen)) {
+    if (!hybrid_key_load_prv_components_kem(key, cder, clen, pqv, pqvlen,
+                                            pqpub, pqpublen)) {
         ret = 0;
         goto end;
     }

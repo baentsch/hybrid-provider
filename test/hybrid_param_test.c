@@ -15,8 +15,9 @@
  *   - exports the public key with EVP_PKEY_todata(), re-imports it with
  *     EVP_PKEY_fromdata(), and requires EVP_PKEY_eq() == 1;
  *   - for signatures, additionally signs with the original key and verifies with
- *     the param-reimported public key, proving the reimport is functional and
- *     not merely byte-equal.
+ *     the param-reimported public key, and signs with the param-reimported
+ *     keypair and verifies with the original, proving both reimports are
+ *     functional and not merely byte-equal.
  *
  * Drives the full master tables. Algorithms whose components are unavailable
  * (e.g. Frodo/BIKE/HQC without oqsprovider, or any PQ on 3.4) self-skip.
@@ -605,9 +606,32 @@ static void check_sig(OSSL_LIB_CTX *ctx, const HYBRID_SIG_INFO *info)
         FAIL("%s: sign(orig)/verify(param-reimported pub) failed", alg);
         goto end;
     }
-    printf("PASS (bits/sec/size ok, reimport verifies)\n");
+    /* The keypair too: a signature by the reimported private key verifies
+     * under the original (every component kind: EC/RSA private keys travel
+     * as DER inside the blob, not as their components' own params). */
+    OSSL_PARAM_free(params);
+    params = NULL;
+    EVP_PKEY_free(copy);
+    copy = NULL;
+    if (EVP_PKEY_todata(k, EVP_PKEY_KEYPAIR, &params) <= 0
+            || EVP_PKEY_fromdata_init(fc) <= 0
+            || EVP_PKEY_fromdata(fc, &copy, EVP_PKEY_KEYPAIR, params) <= 0) {
+        FAIL("%s: keypair reimport failed", alg);
+        goto end;
+    }
+    if (!sig_ok(ctx, copy, k)) {
+        FAIL("%s: sign(param-reimported keypair)/verify(orig) failed", alg);
+        goto end;
+    }
+    printf("PASS (bits/sec/size ok, reimports sign and verify)\n");
     passed++;
 end:
+    if (params != NULL) {
+        OSSL_PARAM *pp = OSSL_PARAM_locate(params, OSSL_PKEY_PARAM_PRIV_KEY);
+
+        if (pp != NULL && pp->data != NULL)
+            OPENSSL_cleanse(pp->data, pp->data_size);
+    }
     OSSL_PARAM_free(params);
     EVP_PKEY_CTX_free(fc);
     EVP_PKEY_free(copy);
@@ -718,6 +742,137 @@ end:
     EVP_PKEY_CTX_free(fc);
 }
 
+/* fromdata of alg from a raw PUB_KEY and/or PRIV_KEY (NULL: absent). */
+static EVP_PKEY *fromdata_raw(OSSL_LIB_CTX *ctx, const char *alg,
+                              const unsigned char *pub, size_t publen,
+                              const unsigned char *prv, size_t prvlen)
+{
+    EVP_PKEY_CTX *c = EVP_PKEY_CTX_new_from_name(ctx, alg, "provider=hybrid");
+    EVP_PKEY *k = NULL;
+    OSSL_PARAM p[3];
+    size_t n = 0;
+
+    if (pub != NULL)
+        p[n++] = OSSL_PARAM_construct_octet_string(OSSL_PKEY_PARAM_PUB_KEY,
+                                                   (void *)pub, publen);
+    if (prv != NULL)
+        p[n++] = OSSL_PARAM_construct_octet_string(OSSL_PKEY_PARAM_PRIV_KEY,
+                                                   (void *)prv, prvlen);
+    p[n] = OSSL_PARAM_construct_end();
+    if (c == NULL || EVP_PKEY_fromdata_init(c) <= 0
+            || EVP_PKEY_fromdata(c, &k, prv != NULL ? EVP_PKEY_KEYPAIR
+                                                    : EVP_PKEY_PUBLIC_KEY, p) <= 0) {
+        EVP_PKEY_free(k);
+        k = NULL;
+    }
+    EVP_PKEY_CTX_free(c);
+    ERR_clear_error();
+    return k;
+}
+
+static void put_u32(unsigned char *b, size_t v)
+{
+    b[0] = (unsigned char)(v >> 24);
+    b[1] = (unsigned char)(v >> 16);
+    b[2] = (unsigned char)(v >> 8);
+    b[3] = (unsigned char)v;
+}
+
+/*
+ * A signature key's raw blobs (UINT32(len1) || slot1 || slot2) damaged in each
+ * way the import must refuse: slot-1 length past the end, a PQ private key cut
+ * short, a corrupted classical DER, a malformed public blob next to a valid
+ * private one, a PQ public key of the wrong length, a truncated public-only
+ * import, and a malformed blob set as the encoded public key of an empty key.
+ * The genuine blobs import (control), so each refusal is the damage's doing.
+ */
+static void check_sig_blob_neg(OSSL_LIB_CTX *ctx, const char *alg)
+{
+    EVP_PKEY *k = NULL, *got = NULL, *empty = NULL;
+    EVP_PKEY_CTX *pc = NULL;
+    OSSL_PARAM *params = NULL, *pp;
+    unsigned char *pub = NULL, *prv = NULL, *bad = NULL;
+    size_t publen = 0, prvlen = 0, l1;
+    const char *what = NULL;
+
+    printf("  %-24s raw blob negatives ... ", alg);
+    fflush(stdout);
+    tests++;
+    if ((k = keygen(ctx, alg)) == NULL
+            || EVP_PKEY_todata(k, EVP_PKEY_KEYPAIR, &params) <= 0
+            || (pp = OSSL_PARAM_locate(params, OSSL_PKEY_PARAM_PUB_KEY)) == NULL
+            || !OSSL_PARAM_get_octet_string(pp, (void **)&pub, 0, &publen)
+            || (pp = OSSL_PARAM_locate(params, OSSL_PKEY_PARAM_PRIV_KEY)) == NULL
+            || !OSSL_PARAM_get_octet_string(pp, (void **)&prv, 0, &prvlen)
+            || prvlen < 8 || publen < 8
+            || (bad = OPENSSL_malloc(prvlen > publen ? prvlen : publen)) == NULL) {
+        FAIL("%s: setup (keygen / raw export)", alg);
+        goto end;
+    }
+    l1 = ((size_t)prv[0] << 24) | ((size_t)prv[1] << 16)
+       | ((size_t)prv[2] << 8) | prv[3];
+#define REFUSE(desc, expr) do { \
+        if (what == NULL && (got = (expr)) != NULL) what = (desc); \
+        EVP_PKEY_free(got); got = NULL; } while (0)
+    if ((got = fromdata_raw(ctx, alg, pub, publen, prv, prvlen)) == NULL
+            || (EVP_PKEY_free(got), got = fromdata_raw(ctx, alg, pub, publen,
+                                                       NULL, 0)) == NULL) {
+        FAIL("%s: control: the genuine blobs do not import", alg);
+        goto end;
+    }
+    EVP_PKEY_free(got);
+    got = NULL;
+
+    memcpy(bad, prv, prvlen);
+    put_u32(bad, prvlen - 3);                         /* past the end */
+    REFUSE("slot-1 length past the end",
+           fromdata_raw(ctx, alg, pub, publen, bad, prvlen));
+    REFUSE("PQ private key cut short",                /* slot 2 too short */
+           fromdata_raw(ctx, alg, pub, publen, prv, 4 + l1 + 1));
+    memcpy(bad, prv, prvlen);
+    memset(bad + 4, 0xA5, l1);                        /* classical DER garbage */
+    REFUSE("corrupted slot 1",
+           fromdata_raw(ctx, alg, pub, publen, bad, prvlen));
+    memcpy(bad, pub, publen);
+    put_u32(bad, publen);                             /* > publen - 4 */
+    REFUSE("malformed public blob beside a valid private one",
+           fromdata_raw(ctx, alg, bad, publen, prv, prvlen));
+    REFUSE("PQ public key one byte short",
+           fromdata_raw(ctx, alg, pub, publen - 1, prv, prvlen));
+    REFUSE("truncated public-only import",
+           fromdata_raw(ctx, alg, pub, publen - 1, NULL, 0));
+    if (what == NULL) {
+        if ((pc = EVP_PKEY_CTX_new_from_name(ctx, alg, "provider=hybrid")) == NULL
+                || EVP_PKEY_paramgen_init(pc) <= 0
+                || EVP_PKEY_paramgen(pc, &empty) <= 0) {
+            FAIL("%s: setup (empty key for set1_encoded_public_key)", alg);
+            goto end;
+        }
+        if (EVP_PKEY_set1_encoded_public_key(empty, bad, publen) > 0)
+            what = "malformed encoded public key on an empty key";
+    }
+#undef REFUSE
+    ERR_clear_error();
+    if (what != NULL) {
+        FAIL("%s: accepted: %s", alg, what);
+    } else {
+        printf("PASS (7 malformed blobs refused)\n");
+        passed++;
+    }
+end:
+    if (params != NULL && (pp = OSSL_PARAM_locate(params,
+                                OSSL_PKEY_PARAM_PRIV_KEY)) != NULL
+            && pp->data != NULL)
+        OPENSSL_cleanse(pp->data, pp->data_size);
+    OSSL_PARAM_free(params);
+    OPENSSL_clear_free(prv, prvlen);
+    OPENSSL_clear_free(bad, prvlen > publen ? prvlen : publen);
+    OPENSSL_free(pub);
+    EVP_PKEY_CTX_free(pc);
+    EVP_PKEY_free(empty);
+    EVP_PKEY_free(k);
+}
+
 int main(void)
 {
     OSSL_LIB_CTX *ctx = OSSL_LIB_CTX_new();
@@ -757,8 +912,10 @@ int main(void)
 
         if (kem != NULL)
             check_neg_import(ctx, kem);
-        if (sig != NULL)
+        if (sig != NULL) {
             check_neg_import(ctx, sig);
+            check_sig_blob_neg(ctx, sig);
+        }
         if (kem == NULL && sig == NULL)
             printf("  (no hybrid components available -> skipped)\n");
     }

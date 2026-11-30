@@ -18,10 +18,11 @@
  *       private against the extracted public), which also proves they are usable.
  *
  *   (2) INNER == STANDALONE parity. The bytes a component contributes to the
- *       container equal that component's standalone encoding. For the hybrid
- *       family the concatenated OSSL_PKEY_PARAM_PUB_KEY is exactly the two
- *       components' raw public keys; for the composite family the SPKI BIT STRING
- *       is exactly pqPub || tradPub (draft-19).
+ *       container equal that component's standalone encoding. For hybrid KEMs
+ *       the concatenated OSSL_PKEY_PARAM_PUB_KEY is exactly the two components'
+ *       raw public keys; for hybrid signatures it is UINT32(len of component 1)
+ *       || both (the key-file blob, oqsprovider's raw form); for the composite
+ *       family the SPKI BIT STRING is exactly pqPub || tradPub (draft-19).
  *
  *   (3) COMPOSITION. Rebuild the container's public blob from the two extracted
  *       components' raw public keys and re-import it (EVP_PKEY_fromdata); the
@@ -49,7 +50,7 @@
 
 static int tests, passed, failed, skipped;
 
-enum family { HYBRID, COMPOSITE };
+enum family { HYBRID, HYBRID_SIG, COMPOSITE };
 
 static EVP_PKEY *gen(OSSL_LIB_CTX *ctx, const char *alg)
 {
@@ -277,7 +278,7 @@ static void check(OSSL_LIB_CTX *ctx, const char *alg, enum family fam,
     size_t clen = 0, qlen = 0, blen = 0, comlen = 0;
 
     tests++;
-    printf("  %-24s (%-9s) ... ", alg, fam == HYBRID ? "hybrid" : "composite");
+    printf("  %-24s (%-9s) ... ", alg, fam == COMPOSITE ? "composite" : "hybrid");
     fflush(stdout);
 
     if ((key = gen(ctx, alg)) == NULL) {
@@ -382,6 +383,25 @@ static void check(OSSL_LIB_CTX *ctx, const char *alg, enum family fam,
             failed++; goto done;
         }
         comlen = blen;
+    } else if (fam == HYBRID_SIG) {
+        /* signatures: the key-file blob (oqsprovider's raw form too),
+         * UINT32(len of ALG1) || ALG1 || ALG2; ALG1 is passed as "classical" */
+        comlen = 4 + clen + qlen;
+        if ((composed = OPENSSL_malloc(comlen)) == NULL) {
+            printf("FAIL (alloc)\n");
+            failed++; goto done;
+        }
+        composed[0] = (unsigned char)(clen >> 24);
+        composed[1] = (unsigned char)(clen >> 16);
+        composed[2] = (unsigned char)(clen >> 8);
+        composed[3] = (unsigned char)clen;
+        memcpy(composed + 4, craw, clen);
+        memcpy(composed + 4 + clen, qraw, qlen);
+        if (!get_octet(key, OSSL_PKEY_PARAM_PUB_KEY, &blob, &blen)
+                || blen != comlen || memcmp(blob, composed, comlen) != 0) {
+            printf("FAIL (hybrid sig pub blob != UINT32 || components)\n");
+            ERR_print_errors_fp(stdout); failed++; goto done;
+        }
     }
 #ifdef HYBRID_COMPOSITE
     else {
@@ -596,7 +616,7 @@ int main(void)
               hybrid_kem_table[i].component[0].group);
     }
     for (i = 0; i < HYBRID_SIG_ALG_COUNT; i++)
-        check(ctx, hybrid_sig_table[i].hybrid_name, HYBRID,
+        check(ctx, hybrid_sig_table[i].hybrid_name, HYBRID_SIG,
               hybrid_sig_table[i].alg2_name, hybrid_sig_table[i].alg1_name,
               hybrid_sig_table[i].alg1_group);
 #ifdef HYBRID_COMPOSITE

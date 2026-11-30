@@ -8,7 +8,8 @@
  * the hybrid provider loaded, exercising the untrusted-key-material decode paths
  * hybrid_decode() (SubjectPublicKeyInfo) and hybrid_decode_p8() (PKCS#8
  * PrivateKeyInfo) in hybrid_decoder.c, plus the component sub-key loading they
- * drive (hybrid_key_load_pub_components / hybrid_key_load_prv_components).
+ * drive (hybrid_key_load_pub_blob, hybrid_key_load_prv_blob_sig,
+ * hybrid_key_load_prv_components_kem).
  *
  * This is the key-import attack surface: any application that decodes an
  * untrusted public key or PKCS#8 private key (PKI enrollment, key upload, CMS
