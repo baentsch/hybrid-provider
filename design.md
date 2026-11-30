@@ -1127,6 +1127,9 @@ for every peer) or a peer-side change such as a renamed directory or an older
 draft (it then fails for that peer only, and the fix is the script's default
 peer list). A peer FAIL reading "embeds [X] instead of its filename OID Y" is a
 mislabelled peer artifact, also peer-side: our tables are not at fault. A
+peer artifact that breaks a spec rule we enforce is reported as **peer
+non-conformance**, not FAIL, and does not open the issue; a new one is recorded
+in docs/pqc-corpus-interop.md. A FAIL is a failure the tool cannot explain. A
 **newer round** is a prompt to evaluate bumping `ROUND` / `VER`.
 
 Rule of thumb: the committed tables and size constants track the **pinned

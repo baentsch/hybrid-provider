@@ -11,6 +11,8 @@
 #include "composite_prov.h"
 #include <openssl/core_dispatch.h>
 #include <openssl/core_names.h>
+#include <openssl/ec.h>          /* POINT_CONVERSION_UNCOMPRESSED */
+#include <openssl/err.h>
 #include <openssl/evp.h>
 #include <openssl/params.h>
 #include <openssl/param_build.h>
@@ -260,26 +262,42 @@ void composite_keymgmt_free(COMPOSITE_KEY *key)
     composite_key_free(key);
 }
 
+EVP_PKEY *composite_component_ec_pub(OSSL_LIB_CTX *libctx, const char *propq,
+                                     const char *group,
+                                     const unsigned char *pub, size_t len)
+{
+    EVP_PKEY_CTX *c;
+    EVP_PKEY *pk = NULL;
+    OSSL_PARAM p[3];
+
+    /* EC import would take any SEC 1 form (compressed 0x02/0x03, hybrid
+     * 0x06/0x07); the composite specs allow only the uncompressed one. */
+    if (len == 0 || pub[0] != POINT_CONVERSION_UNCOMPRESSED) {
+        ERR_raise_data(ERR_LIB_PROV, ERR_R_PASSED_INVALID_ARGUMENT,
+                       "component %s public key is not an uncompressed point",
+                       group);
+        return NULL;
+    }
+    c = EVP_PKEY_CTX_new_from_name(libctx, "EC", propq);
+    p[0] = OSSL_PARAM_construct_utf8_string(OSSL_PKEY_PARAM_GROUP_NAME,
+                                            (char *)group, 0);
+    p[1] = OSSL_PARAM_construct_octet_string(OSSL_PKEY_PARAM_PUB_KEY,
+                                             (void *)pub, len);
+    p[2] = OSSL_PARAM_construct_end();
+    if (c != NULL && EVP_PKEY_fromdata_init(c) > 0)
+        EVP_PKEY_fromdata(c, &pk, EVP_PKEY_PUBLIC_KEY, p);
+    EVP_PKEY_CTX_free(c);
+    return pk;
+}
+
 /* Rebuild one classical public component from its raw bytes. */
 static EVP_PKEY *load_trad_pub(OSSL_LIB_CTX *libctx, const char *propq,
                                const COMPOSITE_SIG_INFO *info,
                                const unsigned char *pub, size_t len)
 {
-    if (strcmp(info->trad_alg, "EC") == 0) {
-        EVP_PKEY_CTX *c = EVP_PKEY_CTX_new_from_name(libctx, "EC", propq);
-        EVP_PKEY *k = NULL;
-        OSSL_PARAM p[3];
-
-        p[0] = OSSL_PARAM_construct_utf8_string(OSSL_PKEY_PARAM_GROUP_NAME,
-                                                (char *)info->trad_group, 0);
-        p[1] = OSSL_PARAM_construct_octet_string(OSSL_PKEY_PARAM_PUB_KEY,
-                                                 (void *)pub, len);
-        p[2] = OSSL_PARAM_construct_end();
-        if (c != NULL && EVP_PKEY_fromdata_init(c) > 0)
-            EVP_PKEY_fromdata(c, &k, EVP_PKEY_PUBLIC_KEY, p);
-        EVP_PKEY_CTX_free(c);
-        return k;
-    }
+    if (strcmp(info->trad_alg, "EC") == 0)
+        return composite_component_ec_pub(libctx, propq, info->trad_group,
+                                          pub, len);
     if (strcmp(info->trad_alg, "ED25519") == 0
             || strcmp(info->trad_alg, "ED448") == 0)
         return EVP_PKEY_new_raw_public_key_ex(libctx, info->trad_alg,

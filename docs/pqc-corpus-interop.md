@@ -23,6 +23,15 @@ currently loaded handle this?* — which partitions each algorithm OID:
   **FAIL** (regression or drift). The LAMPS composite arc
   (`1.3.6.1.5.5.7.6.37`–`.66`) is must-pass too, so a brand-new composite OID the
   corpus ships is surfaced under `--strict` before `COMPOSITE_*_LIST` catches up.
+- **peer non-conformance (NONCONF)** — an artifact we must read but cannot,
+  because it breaks a spec rule our provider enforces. The tool finds the broken
+  rule in the artifact's own bytes and prints it; it does not fail the run, and we
+  do not relax the rule to read the artifact. Only a failure the tool can explain
+  this way is a NONCONF: any other unread must-read artifact stays a FAIL. The
+  detector (`explain_peer`) learns the component layout from a key of the same
+  OID that our provider generates, so it hard-codes no component size or curve.
+  Today it recognises one rule: an EC component public key that is not an
+  uncompressed point (both composite specs, §4).
 - **qualified** — not ours, but a loaded component provider handles it: interop
   with that component is confirmed. Loading `oqsprovider` thus qualifies its
   plain-PQ algorithms (Falcon, …) against the corpus for free — no arc to curate
@@ -85,7 +94,8 @@ contested algorithm to a provider), `--provider-param NAME:KEY=VAL`, `--csv PATH
 the corpus's own `compatMatrices` submission CSVs, `<peer>_<consumer>.csv`),
 `-v/--verbose` (per-artifact trail behind the summary — each line ends in
 `PASS (ours)`, `PASS (component: <provider>)` naming the component that served
-it, `FAIL (...)`, or `skip (not served: ...)`), `--workdir` / `--keep`,
+it, `FAIL (...)`, `NONCONF (...)` with the broken rule, or
+`skip (not served: ...)`), `--workdir` / `--keep`,
 `--round` / `--cms-version`.
 
 ## Results
@@ -104,6 +114,29 @@ Representative run — every default peer, 0 failures:
 - **`cms` — composite ML-KEM KEMRI** (RFC 9629, 3.6+, all recipient variants incl.
   authenticated and UKM): **12/12** OIDs decrypted from
   each of two independent draft-18 impls (`composite-crypto`, `bc`).
+
+### Peer non-conformance
+
+Full conformance of every peer is not something this project can achieve, and a
+release does not wait for it. Every peer failure must be explained instead: as a
+NONCONF naming the spec rule the peer's artifact breaks, or else it is a FAIL that
+blocks (see [release-checklist.md](release-checklist.md)). Current findings:
+
+- **carl-redhound, composite ML-DSA with ECDSA** (`.40`, `.45`, `.46`, `.49`,
+  `.54`, round r5): the ECDSA public key in each trust anchor is a compressed
+  point (leading byte `0x02`/`0x03`). RFC 10073 §4 requires it uncompressed
+  ("The public key MUST be encoded as an uncompressed X9.62 …, including the
+  leading byte 0x04"), as did every draft revision since `-08`, and our
+  provider refuses any other form.
+  The corpus's r5 compat matrices show the split among other consumers, as run
+  against carl-redhound's March 2026 zip (whose five certificates were also
+  compressed; the current zip is from 2026-10-31): entrust and cryptonext
+  record all five as not verified, composite-crypto and
+  openssl-composite-preliminary-impl as verified. Drafts `-05` to `-19` also
+  listed "Compressed vs uncompressed EC point" as a source of size variation
+  in their size-table appendix, a bullet older than the §4 MUST; RFC 10073
+  Appendix A drops it, and its Table 6 gives every ECDSA public key the fixed,
+  uncompressed length.
 
 Pure ML-DSA/ML-KEM/SLH-DSA artifacts from the same corpus come out as
 **qualified** (served by the default provider), demonstrating the plain-PQ

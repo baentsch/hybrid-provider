@@ -45,12 +45,16 @@
  *      refused; without that byte it decodes (control). Once per family: the
  *      check sits in the shared PKCS#8 path, before any per-row handling.
  *
+ *   8. Composite families: an EC component public point that is not
+ *      uncompressed (compressed, or hybrid form) is refused by the SPKI
+ *      decoder and by raw import, as both composite specs require.
+ *
  * All families share one SPKI parser (hybrid_spki_parse) and one read-all/OID
  * routing path; the composite families are additionally iterated when built
  * (-DHYBRID_COMPOSITE).
  *
  * Driven through the public OSSL_ENCODER / OSSL_DECODER / PEM APIs by name.
- * Cases 2-7 decode in a context where ours are the only decoders for our OIDs
+ * Cases 2-8 decode in a context where ours are the only decoders for our OIDs
  * (dctx, from make_dec_ctx), so a refusal is our decoders' on every OpenSSL
  * version.
  */
@@ -64,6 +68,7 @@
 #include <openssl/pem.h>
 #include <openssl/x509.h>
 #include <openssl/err.h>
+#include <openssl/ec.h>     /* POINT_CONVERSION_* (case 8) */
 #include "hybrid_prov.h"
 #include "hybrid_asn1_compat.h"
 #include "prov_util.h"   /* hybrid_test_load, hybrid_test_libctx_free */
@@ -996,6 +1001,99 @@ static void check_pin_composite(OSSL_LIB_CTX *ctx, OSSL_LIB_CTX *dctx,
     EVP_PKEY_free(sub);
     EVP_PKEY_free(k);
 }
+
+/* 1 iff `blob` imports as a raw public key of `name` (keymgmt import). */
+static int raw_pub_imports(OSSL_LIB_CTX *ctx, const char *name,
+                           unsigned char *blob, size_t len)
+{
+    EVP_PKEY_CTX *c = EVP_PKEY_CTX_new_from_name(ctx, name, "provider=hybrid");
+    EVP_PKEY *k = NULL;
+    OSSL_PARAM p[2];
+
+    p[0] = OSSL_PARAM_construct_octet_string(OSSL_PKEY_PARAM_PUB_KEY, blob,
+                                             len);
+    p[1] = OSSL_PARAM_construct_end();
+    if (c == NULL || EVP_PKEY_fromdata_init(c) <= 0
+            || EVP_PKEY_fromdata(c, &k, EVP_PKEY_PUBLIC_KEY, p) <= 0)
+        k = NULL;
+    ERR_clear_error();
+    EVP_PKEY_free(k);
+    EVP_PKEY_CTX_free(c);
+    return k != NULL;
+}
+
+/*
+ * 8. Composite EC point form. Both composite specs (sec. 4) require the EC
+ *    public key as an uncompressed point. For every composite row with an EC
+ *    component, the genuine public key (pq || 0x04 || X || Y) is rewritten with
+ *    the same point compressed ((0x02 | y parity) || X, shorter) and in hybrid
+ *    form ((0x06 | y parity) || X || Y, the same length); EC itself would take
+ *    either. Both must be refused by the SPKI decoder and by raw import; the
+ *    genuine key must pass both (control).
+ */
+static void check_ec_point_form(OSSL_LIB_CTX *ctx, OSSL_LIB_CTX *dctx,
+                                const char *name, const char *oid,
+                                const char *pq_alg, const char *trad_alg)
+{
+    EVP_PKEY *k = NULL;
+    unsigned char *blob = NULL, *form = NULL;
+    size_t bl = 0, pqn, tl, coord;
+    const char *bad = NULL;
+    int f;
+
+    if (oid == NULL || strcmp(trad_alg, "EC") != 0)
+        return;
+    printf("  %-28s non-uncompressed EC point -> refused ... ", name);
+    fflush(stdout);
+    tests++;
+    if ((k = keygen(ctx, name)) == NULL) {
+        printf("SKIP (components unavailable)\n");
+        skipped++; tests--; ERR_clear_error();
+        return;
+    }
+    pqn = pq_param_len(ctx, pq_alg, OSSL_PKEY_PARAM_PUB_KEY);
+    blob = key_blob(k, 1, 0, &bl);
+    if (blob == NULL || pqn == 0 || pqn >= bl
+            || (tl = bl - pqn) % 2 == 0
+            || blob[pqn] != POINT_CONVERSION_UNCOMPRESSED
+            || (form = OPENSSL_malloc(bl)) == NULL) {
+        bad = "setup: no uncompressed point after the PQ key";
+        goto end;
+    }
+    if (!blob_decodes(dctx, oid, 1, 0, blob, bl)
+            || !raw_pub_imports(ctx, name, blob, bl)) {
+        bad = "control: the genuine key was refused";
+        goto end;
+    }
+    coord = (tl - 1) / 2;
+    for (f = 0; f < 2 && bad == NULL; f++) {
+        /* f == 0: compressed, X only; f == 1: hybrid form, X and Y. */
+        size_t fl = pqn + 1 + coord + (f == 1 ? coord : 0);
+        unsigned char parity = blob[bl - 1] & 1;
+
+        memcpy(form, blob, fl);
+        form[pqn] = (unsigned char)((f == 0 ? POINT_CONVERSION_COMPRESSED
+                                            : POINT_CONVERSION_HYBRID)
+                                     | parity);
+        if (blob_decodes(dctx, oid, 1, 0, form, fl))
+            bad = f == 0 ? "compressed point decoded"
+                         : "hybrid-form point decoded";
+        else if (raw_pub_imports(ctx, name, form, fl))
+            bad = f == 0 ? "compressed point imported"
+                         : "hybrid-form point imported";
+    }
+end:
+    if (bad == NULL) {
+        printf("PASS\n");
+        passed++;
+    } else {
+        printf("FAIL (%s)\n", bad);
+        failed++;
+    }
+    OPENSSL_free(form);
+    OPENSSL_free(blob);
+    EVP_PKEY_free(k);
+}
 #endif
 
 /* 7. A byte after the inner OCTET STRING inside the privateKey octets (the
@@ -1175,6 +1273,16 @@ int main(void)
                             composite_kem_table[i].trad_alg,
                             composite_kem_table[i].trad_group,
                             composite_kem_table[i].trad_rsa_bits);
+    for (i = 0; i < COMPOSITE_SIG_ALG_COUNT; i++)
+        check_ec_point_form(ctx, dctx, composite_sig_table[i].name,
+                            composite_sig_table[i].oid,
+                            composite_sig_table[i].pq_alg,
+                            composite_sig_table[i].trad_alg);
+    for (i = 0; i < COMPOSITE_KEM_ALG_COUNT; i++)
+        check_ec_point_form(ctx, dctx, composite_kem_table[i].name,
+                            composite_kem_table[i].oid,
+                            composite_kem_table[i].pq_alg,
+                            composite_kem_table[i].trad_alg);
 #endif
 
     printf("\nResults: %d/%d passed, %d failed, %d skipped\n",

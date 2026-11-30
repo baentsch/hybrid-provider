@@ -191,7 +191,10 @@ SignerInfo modes, `digestAlgorithm` is the §3.4 Table 1 digest with absent
 parameters, the `messageDigest` attribute is `PH(content)` at `PH`'s length, a
 `-noattr` signature verifies over the raw content outside CMS, tampered content
 is rejected, and the other common digest (SHA-256 for SHA-512 combos, else
-SHA-512) is refused (`composite_cms_test`). *Not yet tested:*
+SHA-512) is refused (`composite_cms_test`). An ECDSA public key that is not an
+uncompressed point (§4: "MUST be encoded as an uncompressed X9.62"),
+compressed or in hybrid form, is refused by the SPKI decoder and by raw import
+(`hybrid_decode_neg_test` 8). *Not yet tested:*
 verification of a mismatched-digest SignerInfo produced by another
 implementation (the draft's SHOULD-reject); we refuse to produce one.
 
@@ -241,9 +244,10 @@ size is refused at import (`hybrid_decode_neg_test`), and a traditional
 ciphertext of another length at decapsulation (`hybrid_op_neg_test` K3). A
 traditional ciphertext that is not an uncompressed point is refused at
 decapsulation, compressed or in hybrid form (`hybrid_op_neg_test` K6). Corpus
-decapsulation and CMS KEMRI interop as above. *Not yet conformant:* an ECDH
-public key "MUST be encoded as an uncompressed elliptic curve point" (§4), but
-import still accepts a compressed or hybrid-form point (#183).
+decapsulation and CMS KEMRI interop as above. An ECDH public key that is not
+an uncompressed point (§4: "MUST be encoded as an uncompressed elliptic curve
+point"), compressed or in hybrid form, is refused by the SPKI decoder and by
+raw import (`hybrid_decode_neg_test` 8).
 
 ### 2.5 X-Wing — [`draft-connolly-cfrg-xwing-kem-11`](https://datatracker.ietf.org/doc/draft-connolly-cfrg-xwing-kem/) (CFRG)
 

@@ -41,6 +41,7 @@
 #include <openssl/core_dispatch.h>
 #include <openssl/core_names.h>   /* OSSL_PKEY_PARAM_* used in the master list */
 #include <stddef.h>
+#include "composite_common.h"
 #include "hybrid_prov.h"   /* composite is a capability OF the hybrid provider;
                             * it shares HYBRID_PROV_CTX (libctx + BIO up-calls). */
 

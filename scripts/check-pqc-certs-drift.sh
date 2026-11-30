@@ -152,6 +152,15 @@ if [ -n "$newer" ]; then
     printf '%s' "$newer"; echo
 fi
 
+# Informational: peer artifacts the tool explains as peer non-conformance (a
+# spec rule they break that we enforce). They do not set drift; a new one is
+# added to docs/pqc-corpus-interop.md "Peer non-conformance".
+if grep -qE '^ *NONCONF' "$tmp/verify.log"; then
+    echo "## Peer non-conformance (informational, explained):"
+    grep -E '^ *NONCONF' "$tmp/verify.log" | sed -E 's/^ *NONCONF +/  - /'
+    echo
+fi
+
 # Informational: each peer's coverage of our OIDs. It does not set drift. A
 # shipped OID we do not serve is already a check-3 FAIL above.
 echo "## Per-peer coverage of our OIDs (informational):"
