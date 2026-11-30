@@ -25,15 +25,19 @@
  * Because the expanded key is vendored, the test raw-imports it (no seed API)
  * and therefore runs wherever ML-KEM-768 resolves — oqsprovider on 3.0-3.4, the
  * default provider on 3.5+ — i.e. whenever X-Wing itself is available, not only
- * on 3.5+. When the default provider's ML-KEM seed API IS present (3.5+) the test
- * additionally re-derives each key from its seed and asserts it equals the
- * vendored blob, so xwing_kat_keys.txt cannot silently rot (XWING_HAVE_SEED_API).
+ * on 3.5+. Where the ML-KEM component imports a seed (3.5+, XWING_HAVE_SEED_API)
+ * the test also uses sk as the draft defines it, the 32-byte decapsulation key:
+ * imported as the provider's seed parameter it must derive the vector's pk and
+ * the vendored expanded key (so xwing_kat_keys.txt cannot silently rot), and
+ * check_seed / check_seed_handling test that parameter's import, export,
+ * derandomized keygen and refusals.
  *
  * If ML-KEM-768 cannot be resolved at all (neither default-native nor
  * oqsprovider), X-Wing is unavailable and the whole suite SKIPs rather than
  * fails — mirroring the other cross-provider blocks.
  *
- * Scope: this file is ONLY the draft KAT — decapsulate the published vectors.
+ * Scope: this file is ONLY the draft KAT — the published vectors and X-Wing's
+ * seed form.
  * That is X-Wing-specific by nature (vectors exist only for the one standardized
  * X25519+ML-KEM-768 instantiation), so its constants hardcode those components;
  * see the note at the #defines. The generic property that every served KEM —
@@ -71,17 +75,8 @@
 #define X25519_PRV       32
 #define XWING_PRV_BLOB (MLKEM768_PRV + X25519_PRV)
 #define MLKEM768_CT    1088
-#define XWING_SEED_LEN   32                                /* sk */
 /* X-Wing shared-secret length: HYBRID_XWING_SS_LEN from hybrid_prov.h (shared
  * with the combiner implementation), not re-defined here. */
-
-#ifdef XWING_HAVE_SEED_API
-/* X-Wing decapsulation-key expansion (draft §5.2, expandDecapsulationKey):
- * SHAKE-256(sk) -> ML-KEM-768 (d||z) seed, then the X25519 scalar. Used only for
- * the 3.5+ coherence self-check of the vendored xwing_kat_keys.txt. */
-# define MLKEM768_SEED_LEN  64                              /* d || z */
-# define XWING_EXPANDED_LEN (MLKEM768_SEED_LEN + X25519_PRV)/* = 96 */
-#endif
 
 static int tests, passed, failed, skipped;
 
@@ -105,74 +100,198 @@ static unsigned char *hexdec(const char *h, size_t *outlen)
     return b;
 }
 
+#define ALG   "X-Wing"
+#define PROPQ "provider=hybrid"
+
+/* An X-Wing key from params (fromdata, KEYPAIR selection), or NULL. */
+static EVP_PKEY *from_params(OSSL_LIB_CTX *ctx, const char *alg,
+                             OSSL_PARAM *params)
+{
+    EVP_PKEY_CTX *c = EVP_PKEY_CTX_new_from_name(ctx, alg, PROPQ);
+    EVP_PKEY *key = NULL;
+
+    if (c == NULL || EVP_PKEY_fromdata_init(c) <= 0
+            || EVP_PKEY_fromdata(c, &key, EVP_PKEY_KEYPAIR, params) <= 0) {
+        EVP_PKEY_free(key);
+        key = NULL;
+    }
+    EVP_PKEY_CTX_free(c);
+    return key;
+}
+
+/* An X-Wing key from one octet-string param `name`, or NULL. */
+static EVP_PKEY *from_octets(OSSL_LIB_CTX *ctx, const char *name,
+                             const unsigned char *v, size_t vlen)
+{
+    OSSL_PARAM p[2];
+
+    p[0] = OSSL_PARAM_construct_octet_string(name, (void *)v, vlen);
+    p[1] = OSSL_PARAM_construct_end();
+    return from_params(ctx, ALG, p);
+}
+
+/* 1 iff decapsulating ct under key gives exactly ss. */
+static int decaps_is(OSSL_LIB_CTX *ctx, EVP_PKEY *key,
+                     const unsigned char *ct, size_t ctlen,
+                     const unsigned char *ss, size_t sslen)
+{
+    EVP_PKEY_CTX *dc = EVP_PKEY_CTX_new_from_pkey(ctx, key, PROPQ);
+    unsigned char out[HYBRID_XWING_SS_LEN];
+    size_t outlen = sizeof(out);
+    int ok = dc != NULL
+        && EVP_PKEY_decapsulate_init(dc, NULL) > 0
+        && EVP_PKEY_decapsulate(dc, out, &outlen, ct, ctlen) > 0
+        && outlen == sslen && memcmp(out, ss, sslen) == 0;
+
+    OPENSSL_cleanse(out, sizeof(out));
+    EVP_PKEY_CTX_free(dc);
+    return ok;
+}
+
 #ifdef XWING_HAVE_SEED_API
-/* SHAKE-256(in, outlen) — the X-Wing decapsulation-key expansion XOF. */
-static int shake256(OSSL_LIB_CTX *ctx, const unsigned char *in, size_t inlen,
-                    unsigned char *out, size_t outlen)
+/* Free an exported param array, wiping every payload first (it holds the seed
+ * and the private key; OSSL_PARAM_clear_free is not in 3.5). */
+static void params_free_wiped(OSSL_PARAM *params)
 {
-    EVP_MD *md = EVP_MD_fetch(ctx, "SHAKE256", NULL);
-    EVP_MD_CTX *m = EVP_MD_CTX_new();
-    int ok = md != NULL && m != NULL
-             && EVP_DigestInit_ex(m, md, NULL) > 0
-             && EVP_DigestUpdate(m, in, inlen) > 0
-             && EVP_DigestFinalXOF(m, out, outlen) > 0;
+    OSSL_PARAM *p;
 
-    EVP_MD_CTX_free(m);
-    EVP_MD_free(md);
+    for (p = params; p != NULL && p->key != NULL; p++)
+        if (p->data != NULL)
+            OPENSSL_cleanse(p->data, p->data_size);
+    OSSL_PARAM_free(params);
+}
+
+/* 1 iff the key's export (EVP_PKEY_todata) carries `name` = want exactly. */
+static int exports(const EVP_PKEY *key, const char *name,
+                   const unsigned char *want, size_t wantlen)
+{
+    OSSL_PARAM *params = NULL;
+    const OSSL_PARAM *p;
+    const void *v = NULL;
+    size_t vlen = 0;
+    int ok = EVP_PKEY_todata(key, EVP_PKEY_KEYPAIR, &params) > 0
+        && (p = OSSL_PARAM_locate_const(params, name)) != NULL
+        && OSSL_PARAM_get_octet_string_ptr(p, &v, &vlen) > 0
+        && vlen == wantlen && memcmp(v, want, wantlen) == 0;
+
+    params_free_wiped(params);
     return ok;
 }
 
-/* Build an ML-KEM-768 key from its 64-byte (d||z) seed via the default
- * provider, then export the 2400-byte decapsulation key. Returns 0 if seed
- * import is unsupported (leaves *out untouched). */
-static int mlkem768_dk_from_seed(OSSL_LIB_CTX *ctx, const unsigned char *seed64,
-                                 unsigned char *out, size_t outcap, size_t *outlen)
+/* 1 iff get_params reports the key's seed as exactly want. */
+static int reports_seed(const EVP_PKEY *key, const unsigned char *want)
 {
-    EVP_PKEY_CTX *pctx = EVP_PKEY_CTX_new_from_name(ctx, "ML-KEM-768",
-                                                    "provider=default");
-    EVP_PKEY *pk = NULL;
-    OSSL_PARAM params[2];
-    int ok = 0;
+    unsigned char got[HYBRID_XWING_SEED_LEN];
+    size_t len = 0;
+    int ok = EVP_PKEY_get_octet_string_param(key, HYBRID_PKEY_PARAM_SEED, got,
+                                             sizeof(got), &len) > 0
+        && len == sizeof(got) && memcmp(got, want, sizeof(got)) == 0;
 
-    params[0] = OSSL_PARAM_construct_octet_string(OSSL_PKEY_PARAM_ML_KEM_SEED,
-                                                  (void *)seed64, MLKEM768_SEED_LEN);
-    params[1] = OSSL_PARAM_construct_end();
-    if (pctx == NULL
-            || EVP_PKEY_fromdata_init(pctx) <= 0
-            || EVP_PKEY_fromdata(pctx, &pk, EVP_PKEY_KEYPAIR, params) <= 0)
+    OPENSSL_cleanse(got, sizeof(got));
+    return ok;
+}
+
+/* An X-Wing-family key generated with the seed param (derandomized keygen), or
+ * NULL when generation or the param is refused. */
+static EVP_PKEY *keygen_seeded(OSSL_LIB_CTX *ctx, const char *alg,
+                               const unsigned char *seed, size_t seedlen)
+{
+    EVP_PKEY_CTX *c = EVP_PKEY_CTX_new_from_name(ctx, alg, PROPQ);
+    EVP_PKEY *key = NULL;
+    OSSL_PARAM p[2];
+
+    p[0] = OSSL_PARAM_construct_octet_string(HYBRID_PKEY_PARAM_SEED,
+                                             (void *)seed, seedlen);
+    p[1] = OSSL_PARAM_construct_end();
+    if (c == NULL || EVP_PKEY_keygen_init(c) <= 0
+            || EVP_PKEY_CTX_set_params(c, p) <= 0
+            || EVP_PKEY_generate(c, &key) <= 0) {
+        EVP_PKEY_free(key);
+        key = NULL;
+    }
+    EVP_PKEY_CTX_free(c);
+    return key;
+}
+
+/*
+ * The draft's own decapsulation key, used as the draft defines it (3.5+, where
+ * the ML-KEM component imports a seed):
+ *   S1. sk imports as the seed; the derived encapsulation key is the vector's
+ *       pk byte for byte, the derived expanded key is the one vendored in
+ *       xwing_kat_keys.txt (derived independently, by regen_xwing_kat_keys.py),
+ *       export and get_params return sk, and c decapsulates to ss.
+ *   S2. keygen from sk (GenerateKeyPairDerand) gives the same pk.
+ *   S3. sk with the matching expanded and public keys imports; with either one
+ *       altered in its last byte, the import is refused.
+ * Returns NULL on success, else what failed.
+ */
+static const char *check_seed(OSSL_LIB_CTX *ctx,
+                              const unsigned char *sk, size_t sklen,
+                              const unsigned char *pk, size_t pklen,
+                              unsigned char *blob, size_t bloblen,
+                              const unsigned char *ct, size_t ctlen,
+                              const unsigned char *ss, size_t sslen)
+{
+    EVP_PKEY *key = NULL, *gen = NULL, *k3 = NULL;
+    unsigned char *pkx = NULL;
+    OSSL_PARAM p[4];
+    const char *bad = NULL;
+
+    key = from_octets(ctx, HYBRID_PKEY_PARAM_SEED, sk, sklen);
+    if (key == NULL)
+        bad = "S1: import sk as the seed";
+    else if (!exports(key, OSSL_PKEY_PARAM_PUB_KEY, pk, pklen))
+        bad = "S1: pk derived from sk differs from the vector";
+    else if (!exports(key, OSSL_PKEY_PARAM_PRIV_KEY, blob, bloblen))
+        bad = "S1: expanded key derived from sk differs from "
+              "xwing_kat_keys.txt";
+    else if (!exports(key, HYBRID_PKEY_PARAM_SEED, sk, sklen))
+        bad = "S1: export does not return sk";
+    else if (!reports_seed(key, sk))
+        bad = "S1: get_params does not return sk";
+    else if (!decaps_is(ctx, key, ct, ctlen, ss, sslen))
+        bad = "S1: decapsulating c under sk does not give ss";
+    else if ((gen = keygen_seeded(ctx, ALG, sk, sklen)) == NULL
+             || !exports(gen, OSSL_PKEY_PARAM_PUB_KEY, pk, pklen))
+        bad = "S2: keygen from sk does not give pk";
+    if (bad != NULL)
         goto end;
-    ok = EVP_PKEY_get_octet_string_param(pk, OSSL_PKEY_PARAM_PRIV_KEY,
-                                         out, outcap, outlen) > 0;
+
+    p[0] = OSSL_PARAM_construct_octet_string(HYBRID_PKEY_PARAM_SEED,
+                                             (void *)sk, sklen);
+    p[1] = OSSL_PARAM_construct_octet_string(OSSL_PKEY_PARAM_PRIV_KEY,
+                                             blob, bloblen);
+    p[2] = OSSL_PARAM_construct_octet_string(OSSL_PKEY_PARAM_PUB_KEY,
+                                             (void *)pk, pklen);
+    p[3] = OSSL_PARAM_construct_end();
+    if ((k3 = from_params(ctx, ALG, p)) == NULL || EVP_PKEY_eq(k3, key) != 1) {
+        bad = "S3: sk with its own expanded and public keys";
+        goto end;
+    }
+    EVP_PKEY_free(k3);
+    blob[bloblen - 1] ^= 1;
+    k3 = from_params(ctx, ALG, p);
+    blob[bloblen - 1] ^= 1;
+    if (k3 != NULL) {
+        bad = "S3: sk with another expanded key was accepted";
+        goto end;
+    }
+    if ((pkx = OPENSSL_memdup(pk, pklen)) == NULL) {
+        bad = "S3: setup";
+        goto end;
+    }
+    pkx[pklen - 1] ^= 1;
+    p[2] = OSSL_PARAM_construct_octet_string(OSSL_PKEY_PARAM_PUB_KEY,
+                                             pkx, pklen);
+    if ((k3 = from_params(ctx, ALG, p)) != NULL)
+        bad = "S3: sk with another public key was accepted";
 end:
-    EVP_PKEY_free(pk);
-    EVP_PKEY_CTX_free(pctx);
-    ERR_clear_error();
-    return ok;
-}
-
-/* 3.5+ self-check: re-derive the expanded blob from the seed and confirm the
- * vendored xwing_kat_keys.txt entry matches, so it cannot silently go stale.
- * Returns 1 ok, 0 mismatch; skips quietly if seed import is unavailable. */
-static int coherence_ok(OSSL_LIB_CTX *ctx, const unsigned char *sk, size_t sklen,
-                        const unsigned char *blob, size_t bloblen)
-{
-    unsigned char expanded[XWING_EXPANDED_LEN], dk[MLKEM768_PRV];
-    size_t dklen = 0;
-    int ok = 1;
-
-    if (sklen != XWING_SEED_LEN || bloblen != XWING_PRV_BLOB)
-        return 0;
-    if (!shake256(ctx, sk, sklen, expanded, sizeof(expanded)))
-        return 0;
-    if (!mlkem768_dk_from_seed(ctx, expanded, dk, sizeof(dk), &dklen)
-            || dklen != MLKEM768_PRV)
-        return 1;   /* no seed import here — trust the vendored blob */
-    ok = memcmp(dk, blob, MLKEM768_PRV) == 0
-         && memcmp(expanded + MLKEM768_SEED_LEN, blob + MLKEM768_PRV,
-                   X25519_PRV) == 0;
-    OPENSSL_cleanse(expanded, sizeof(expanded));
-    OPENSSL_cleanse(dk, sizeof(dk));
-    return ok;
+    ERR_clear_error();          /* the refusals above raise, by design */
+    OPENSSL_free(pkx);
+    EVP_PKEY_free(k3);
+    EVP_PKEY_free(gen);
+    EVP_PKEY_free(key);
+    return bad;
 }
 #endif /* XWING_HAVE_SEED_API */
 
@@ -180,11 +299,11 @@ static void check(OSSL_LIB_CTX *ctx, const char *skh, const char *pkh,
                   const char *cth, const char *ssh, const char *blobh)
 {
     unsigned char *sk = NULL, *pk = NULL, *ct = NULL, *ss = NULL, *blob = NULL;
-    unsigned char *out = NULL;
-    size_t sklen = 0, pklen = 0, ctlen = 0, sslen = 0, bloblen = 0, outlen = 0;
-    EVP_PKEY_CTX *fc = NULL, *dc = NULL;
+    size_t sklen = 0, pklen = 0, ctlen = 0, sslen = 0, bloblen = 0;
     EVP_PKEY *key = NULL;
-    OSSL_PARAM params[2];
+#ifdef XWING_HAVE_SEED_API
+    const char *bad;
+#endif
 
     tests++;
     printf("X-Wing vector ... ");
@@ -195,7 +314,7 @@ static void check(OSSL_LIB_CTX *ctx, const char *skh, const char *pkh,
     ss = hexdec(ssh, &sslen);
     blob = blobh != NULL ? hexdec(blobh, &bloblen) : NULL;
     if (sk == NULL || pk == NULL || ct == NULL || ss == NULL || blob == NULL
-            || sklen != XWING_SEED_LEN || sslen != HYBRID_XWING_SS_LEN
+            || sklen != HYBRID_XWING_SEED_LEN || sslen != HYBRID_XWING_SS_LEN
             || ctlen != MLKEM768_CT + X25519_PRV || bloblen != XWING_PRV_BLOB) {
         printf("FAIL (bad vector or missing expanded key — "
                "regenerate test/xwing_kat_keys.txt)\n");
@@ -203,48 +322,30 @@ static void check(OSSL_LIB_CTX *ctx, const char *skh, const char *pkh,
         goto done;
     }
 
-#ifdef XWING_HAVE_SEED_API
-    if (!coherence_ok(ctx, sk, sklen, blob, bloblen)) {
-        printf("FAIL (xwing_kat_keys.txt disagrees with the seed — "
-               "regenerate test/xwing_kat_keys.txt)\n");
-        failed++;
-        goto done;
-    }
-#endif
-
-    /* Import the draft's decapsulation key directly: hybrid X-Wing private blob,
-     * slot order [ML-KEM dk | X25519 scalar]. Raw import, so no seed API. */
-    fc = EVP_PKEY_CTX_new_from_name(ctx, "X-Wing", "provider=hybrid");
-    params[0] = OSSL_PARAM_construct_octet_string(OSSL_PKEY_PARAM_PRIV_KEY,
-                                                  blob, bloblen);
-    params[1] = OSSL_PARAM_construct_end();
-    if (fc == NULL
-            || EVP_PKEY_fromdata_init(fc) <= 0
-            || EVP_PKEY_fromdata(fc, &key, EVP_PKEY_KEYPAIR, params) <= 0) {
+    /* The draft's decapsulation key in its expanded form: the hybrid X-Wing
+     * private key, slot order [ML-KEM dk | X25519 scalar]. Raw import, so no
+     * seed API: this runs wherever X-Wing does. */
+    if ((key = from_octets(ctx, OSSL_PKEY_PARAM_PRIV_KEY, blob, bloblen)) == NULL) {
         printf("FAIL (import X-Wing key)\n");
         ERR_print_errors_fp(stdout);
         failed++;
         goto done;
     }
-
-    dc = EVP_PKEY_CTX_new_from_pkey(ctx, key, "provider=hybrid");
-    if (dc == NULL
-            || EVP_PKEY_decapsulate_init(dc, NULL) <= 0
-            || EVP_PKEY_decapsulate(dc, NULL, &outlen, ct, ctlen) <= 0
-            || outlen != HYBRID_XWING_SS_LEN
-            || (out = OPENSSL_malloc(outlen)) == NULL
-            || EVP_PKEY_decapsulate(dc, out, &outlen, ct, ctlen) <= 0) {
-        printf("FAIL (decapsulate)\n");
+    if (!decaps_is(ctx, key, ct, ctlen, ss, sslen)) {
+        printf("FAIL (decapsulate: shared secret differs from the vector)\n");
         ERR_print_errors_fp(stdout);
         failed++;
         goto done;
     }
 
-    if (outlen != sslen || memcmp(out, ss, sslen) != 0) {
-        printf("FAIL (shared secret mismatch vs reference)\n");
+#ifdef XWING_HAVE_SEED_API
+    if ((bad = check_seed(ctx, sk, sklen, pk, pklen, blob, bloblen,
+                          ct, ctlen, ss, sslen)) != NULL) {
+        printf("FAIL (%s)\n", bad);
         failed++;
         goto done;
     }
+#endif
 
     /*
      * Also import the reference public (encapsulation) key and confirm the
@@ -254,8 +355,7 @@ static void check(OSSL_LIB_CTX *ctx, const char *skh, const char *pkh,
      * from the draft, not ones we produced.
      */
     {
-        EVP_PKEY_CTX *pfc = EVP_PKEY_CTX_new_from_name(ctx, "X-Wing",
-                                                       "provider=hybrid");
+        EVP_PKEY_CTX *pfc = EVP_PKEY_CTX_new_from_name(ctx, ALG, PROPQ);
         EVP_PKEY *pub = NULL;
         EVP_PKEY_CTX *ec = NULL;
         OSSL_PARAM pp[2];
@@ -268,7 +368,7 @@ static void check(OSSL_LIB_CTX *ctx, const char *skh, const char *pkh,
         ok = pfc != NULL
              && EVP_PKEY_fromdata_init(pfc) > 0
              && EVP_PKEY_fromdata(pfc, &pub, EVP_PKEY_PUBLIC_KEY, pp) > 0
-             && (ec = EVP_PKEY_CTX_new_from_pkey(ctx, pub, "provider=hybrid")) != NULL
+             && (ec = EVP_PKEY_CTX_new_from_pkey(ctx, pub, PROPQ)) != NULL
              && EVP_PKEY_encapsulate_init(ec, NULL) > 0
              && EVP_PKEY_encapsulate(ec, NULL, &qct, NULL, &qss) > 0
              && qct == ctlen && qss == HYBRID_XWING_SS_LEN;
@@ -287,23 +387,101 @@ static void check(OSSL_LIB_CTX *ctx, const char *skh, const char *pkh,
     passed++;
 
 done:
-    OPENSSL_clear_free(out, outlen);
     OPENSSL_free(sk);
     OPENSSL_free(pk);
     OPENSSL_free(ct);
     OPENSSL_free(ss);
     OPENSSL_clear_free(blob, bloblen);
     EVP_PKEY_free(key);
-    EVP_PKEY_CTX_free(fc);
-    EVP_PKEY_CTX_free(dc);
 }
+
+#ifdef XWING_HAVE_SEED_API
+/*
+ * Seed handling beyond the vectors (once, 3.5+):
+ *   N1. a seed of 31 or 33 bytes is refused, at import and at keygen;
+ *   N2. a seed is refused by an X-Wing-style row (same combiner, no seed form),
+ *       at import and at keygen;
+ *   N3. a random keygen is seed-based (GenerateKeyPair): the key reports its
+ *       seed, and that seed re-imports to an equal key;
+ *   N4. the exported seed and keys re-import to an equal key.
+ */
+static void check_seed_handling(OSSL_LIB_CTX *ctx)
+{
+    static const char *const unseeded = "xwing_x25519_mlkem1024";
+    unsigned char seed[HYBRID_XWING_SEED_LEN + 1] = { 0 }, got[sizeof(seed)];
+    EVP_PKEY_CTX *c = NULL;
+    EVP_PKEY *k = NULL, *k2 = NULL;
+    OSSL_PARAM *params = NULL;
+    size_t len = 0;
+    const char *bad = NULL;
+
+    tests++;
+    printf("X-Wing seed handling ... ");
+    if ((k = from_octets(ctx, HYBRID_PKEY_PARAM_SEED, seed,
+                         HYBRID_XWING_SEED_LEN - 1)) != NULL
+            || (k = from_octets(ctx, HYBRID_PKEY_PARAM_SEED, seed,
+                                HYBRID_XWING_SEED_LEN + 1)) != NULL
+            || (k = keygen_seeded(ctx, ALG, seed,
+                                  HYBRID_XWING_SEED_LEN - 1)) != NULL
+            || (k = keygen_seeded(ctx, ALG, seed,
+                                  HYBRID_XWING_SEED_LEN + 1)) != NULL) {
+        bad = "N1: a seed of the wrong length was accepted";
+        goto end;
+    }
+    {
+        OSSL_PARAM p[2];
+
+        p[0] = OSSL_PARAM_construct_octet_string(HYBRID_PKEY_PARAM_SEED, seed,
+                                                 HYBRID_XWING_SEED_LEN);
+        p[1] = OSSL_PARAM_construct_end();
+        if ((k = from_params(ctx, unseeded, p)) != NULL
+                || (k = keygen_seeded(ctx, unseeded, seed,
+                                      HYBRID_XWING_SEED_LEN)) != NULL) {
+            bad = "N2: a row without a seed form accepted a seed";
+            goto end;
+        }
+    }
+
+    c = EVP_PKEY_CTX_new_from_name(ctx, ALG, PROPQ);
+    if (c == NULL || EVP_PKEY_keygen_init(c) <= 0
+            || EVP_PKEY_generate(c, &k) <= 0
+            || EVP_PKEY_get_octet_string_param(k, HYBRID_PKEY_PARAM_SEED, got,
+                                               sizeof(got), &len) <= 0
+            || len != HYBRID_XWING_SEED_LEN
+            || (k2 = from_octets(ctx, HYBRID_PKEY_PARAM_SEED, got, len)) == NULL
+            || EVP_PKEY_eq(k, k2) != 1) {
+        bad = "N3: a generated key is not its seed's key";
+        goto end;
+    }
+    EVP_PKEY_free(k2);
+    k2 = NULL;
+    if (EVP_PKEY_todata(k, EVP_PKEY_KEYPAIR, &params) <= 0
+            || (k2 = from_params(ctx, ALG, params)) == NULL
+            || EVP_PKEY_eq(k, k2) != 1)
+        bad = "N4: export does not re-import";
+end:
+    ERR_clear_error();          /* the refusals above raise, by design */
+    OPENSSL_cleanse(got, sizeof(got));
+    params_free_wiped(params);
+    EVP_PKEY_free(k2);
+    EVP_PKEY_free(k);
+    EVP_PKEY_CTX_free(c);
+    if (bad == NULL) {
+        printf("PASS\n");
+        passed++;
+    } else {
+        printf("FAIL (%s)\n", bad);
+        failed++;
+    }
+}
+#endif /* XWING_HAVE_SEED_API */
 
 /* Can X-Wing resolve its ML-KEM-768 component here? Probe with a keygen through
  * the hybrid provider: success proves both halves resolve (default-native or
  * oqsprovider). If not, X-Wing is unavailable and the KAT SKIPs. */
 static int xwing_available(OSSL_LIB_CTX *ctx)
 {
-    EVP_PKEY_CTX *c = EVP_PKEY_CTX_new_from_name(ctx, "X-Wing", "provider=hybrid");
+    EVP_PKEY_CTX *c = EVP_PKEY_CTX_new_from_name(ctx, ALG, PROPQ);
     EVP_PKEY *k = NULL;
     int ok = c != NULL
              && EVP_PKEY_keygen_init(c) > 0
@@ -377,10 +555,14 @@ int main(int argc, char **argv)
         hybrid_test_libctx_free(ctx);
         return 1;
     }
-    /* oqsprovider is optional: it supplies ML-KEM-768 below 3.5. Ignore load
-     * failure (default-native ML-KEM covers 3.5+). */
+    /* oqsprovider supplies ML-KEM-768 below 3.5 only. From 3.5 the default
+     * provider's ML-KEM serves (and imports seeds); a co-loaded oqsprovider
+     * could win the unpinned component fetch and leave keys seedless, so it is
+     * not loaded there. */
+#ifndef XWING_HAVE_SEED_API
     hybrid_test_load(ctx, "oqsprovider");
     ERR_clear_error();
+#endif
 
     printf("X-Wing KAT interop vs draft-connolly-cfrg-xwing-kem-11 reference vectors\n");
     printf("======================================================================\n");
@@ -437,6 +619,9 @@ int main(int argc, char **argv)
     }
     free(line);
     fclose(f);
+#ifdef XWING_HAVE_SEED_API
+    check_seed_handling(ctx);
+#endif
 
     for (i = 0; i < nkeys; i++) {
         OPENSSL_free(sks[i]);

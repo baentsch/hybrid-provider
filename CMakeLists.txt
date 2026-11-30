@@ -647,8 +647,9 @@ set_tests_properties(hybrid_coverage_test PROPERTIES
 # by test/regen_xwing_kat_keys.py), so it needs NO seed API and runs wherever
 # ML-KEM-768 resolves — oqsprovider on 3.0-3.4, default on 3.5+ — i.e. whenever
 # X-Wing is available; it SKIPs (does not fail) if ML-KEM-768 is absent. On 3.5+
-# (SEED_API) it additionally re-derives the keys from their seeds and asserts
-# they match the vendored copy, so xwing_kat_keys.txt cannot silently rot.
+# (SEED_API) it also imports the draft's 32-byte keys as seeds, checks the pk and
+# expanded key they derive against the vectors and the vendored copy (so
+# xwing_kat_keys.txt cannot silently rot), and tests the seed parameter.
 add_executable(xwing_kat_test test/xwing_kat_test.c)
 target_include_directories(xwing_kat_test PRIVATE ${OPENSSL_INCLUDE_DIR} ${CMAKE_SOURCE_DIR})
 target_link_libraries(xwing_kat_test PRIVATE OpenSSL::Crypto)

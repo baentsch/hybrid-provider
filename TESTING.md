@@ -104,7 +104,8 @@ decapsulates the `draft-connolly-cfrg-xwing-kem` reference ciphertexts and
 matches the draft's shared secret (`xwing_kat_test`, vectors vendored in
 `test/xwing_kat.txt` with the draft's expanded decapsulation keys in
 `test/xwing_kat_keys.txt` — raw-imported with no seed API, so the check runs
-wherever ML-KEM-768 resolves, not only on 3.5+), the drop-in replacement test
+wherever ML-KEM-768 resolves, not only on 3.5+; on 3.5+ it also imports the
+draft's 32-byte keys as the `seed` parameter and checks the derived `pk`), the drop-in replacement test
 over a
 PQ-only [oqsprovider](https://github.com/open-quantum-safe/oqs-provider)
 (`hybrid_replace_test`, below), and — with `-DHYBRID_COMPOSITE` — the composite
