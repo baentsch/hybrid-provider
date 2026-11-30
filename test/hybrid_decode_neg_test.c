@@ -17,7 +17,7 @@
  *
  *   3. A structurally valid PKCS#8 whose *inner* hybrid blob is malformed must
  *      fail cleanly in the slot-symmetric private loader
- *      (hybrid_key_load_prv_components_sym). DER truncation (case 2) fails at the
+ *      (hybrid_key_load_prv_blob_sig). DER truncation (case 2) fails at the
  *      ASN.1 layer and never reaches that code, so this crafts the inner blob
  *      directly to hit the UINT32 slot-1 length bound and the per-slot size
  *      checks (empty slot 1, empty slot 2, garbage components).
@@ -134,7 +134,7 @@ static EVP_PKEY *decode_p8_der(OSSL_LIB_CTX *ctx, const unsigned char *der,
 /* Wrap `inner` (innerlen bytes) as the privateKey OCTET STRING of a well-formed
  * PKCS#8 with algorithm `oidstr` -- i.e. a structurally valid PKCS#8 whose inner
  * hybrid blob we control. DER truncation alone fails at the ASN.1 layer and never
- * reaches hybrid_key_load_prv_components_sym; this routes by OID and drives that
+ * reaches hybrid_key_load_prv_blob_sig; this routes by OID and drives that
  * slot-symmetric loader directly. Returns i2d DER (caller OPENSSL_free). */
 static unsigned char *make_p8_wrap(const char *oidstr, int octet_wrap,
                                    const unsigned char *inner, size_t innerlen,

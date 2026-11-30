@@ -63,8 +63,9 @@ static int tests, passed, failed, skipped;
 
 /* One algorithm under test: its name, its components (name, EC group, and
  * the property query the provider fetches it with absent config), whether its
- * private key travels as the hybrid "prv1 || prv2" raw concat, and whether its
- * keymgmt dups by dup'ing each component. Both hold for the hybrid families.
+ * private key travels as the hybrid "prv1 || prv2" raw concat (hybrid KEMs;
+ * hybrid signatures use the key-file blob), and whether its keymgmt dups by
+ * dup'ing each component (both hybrid families).
  * Composite has its own blob format and no OSSL_FUNC_KEYMGMT_DUP, so libcrypto
  * copies its keys by export + import, which must always be faithful. */
 typedef struct {
@@ -280,10 +281,10 @@ static int check_keymgmt(OSSL_LIB_CTX *ctx, const ROW *row, EVP_PKEY *k)
            "EVP_PKEY_dup(public-only) disagrees with the components' own dup");
     rt = hybrid_test_reimport(ctx, alg, k, EVP_PKEY_KEYPAIR);
     if (row->raw_priv_concat && row_cap(ctx, row, CAP_OCTET_PRIV) == 0) {
-        /* Known gap, issue #162: the "prv1 || prv2" raw private export only
-         * handles octet-string private components (not EC/RSA BIGNUMs). Assert
-         * the failure so a fix shows up here as a reminder to drop this
-         * branch. */
+        /* Known gap, issue #162: the KEMs' "prv1 || prv2" raw private form
+         * has no encoding for EC/RSA private keys (BIGNUMs, not octets); the
+         * default provider's hybrid KEMs fail the same way. Assert the
+         * failure so a fix shows up here as a reminder to drop this branch. */
         EXPECT(rt == NULL,
                "keypair round-trip now works: drop the #162 branch");
     } else {
@@ -631,7 +632,7 @@ int main(void)
     }
     for (i = 0; i < HYBRID_SIG_ALG_COUNT; i++) {
         const HYBRID_SIG_INFO *in = &hybrid_sig_table[i];
-        ROW r = { in->hybrid_name, 1, 1, 2,
+        ROW r = { in->hybrid_name, 0, 1, 2,   /* raw private: the blob */
                   { { in->alg1_name, in->alg1_group, NULL },
                     { in->alg2_name, in->alg2_group, NULL } } };
 

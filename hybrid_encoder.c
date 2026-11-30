@@ -204,10 +204,13 @@ static int encode_component_priv(EVP_PKEY *pkey, const char *alg,
 
     if ((b = OPENSSL_malloc(prv + pub)) == NULL)
         return 0;
+    /* pub == 0: the private key alone (the raw keymgmt form) */
     if (EVP_PKEY_get_octet_string_param(pkey, OSSL_PKEY_PARAM_PRIV_KEY,
                                         b, prv, &got) <= 0 || got != prv
-        || EVP_PKEY_get_octet_string_param(pkey, OSSL_PKEY_PARAM_PUB_KEY,
-                                           b + prv, pub, &got) <= 0 || got != pub) {
+        || (pub > 0
+            && (EVP_PKEY_get_octet_string_param(pkey, OSSL_PKEY_PARAM_PUB_KEY,
+                                                b + prv, pub, &got) <= 0
+                || got != pub))) {
         OPENSSL_clear_free(b, prv + pub);
         return 0;
     }
@@ -227,7 +230,34 @@ static int encode_component_priv(EVP_PKEY *pkey, const char *alg,
  * keep their trailing-PQ-public layout below. Regular-heap, wiped on free;
  * caller frees *out with OPENSSL_clear_free.
  */
-static int encode_priv_blob_sig(HYBRID_KEY *key, unsigned char **out,
+/*
+ * oqsprovider's raw private length for an RSA component, whose DER varies in
+ * length: oqsprovider sizes its raw private blob for the longest encoding,
+ * zero-fills the rest, and imports only that exact size. Values from its
+ * classical-key table (oqsprovider oqsprov/oqsprov_keys.c); they are its own
+ * choice, not derivable. EC and X25519/X448 encode at a fixed length. Checked
+ * against live oqsprovider exports by hybrid_encode_test (check_raw).
+ */
+static const struct { int bits; size_t len; } oqs_rsa_raw_priv[] = {
+    { 2048, 1193 }, { 3072, 1770 },
+};
+
+/* Room for classical component i in the raw private form (at least have). */
+static size_t raw_priv_room(const HYBRID_KEY *key, unsigned i, size_t have)
+{
+    int bits = hybrid_key_comp_rsa_bits(key, i);
+    size_t j;
+
+    for (j = 0; j < sizeof(oqs_rsa_raw_priv) / sizeof(oqs_rsa_raw_priv[0]); j++)
+        if (oqs_rsa_raw_priv[j].bits == bits && oqs_rsa_raw_priv[j].len > have)
+            return oqs_rsa_raw_priv[j].len;
+    return have;
+}
+
+/* raw == 0: the key-file blob (PQ components carry their public key).
+ * raw == 1: the raw keymgmt form, oqsprovider's: PQ private keys only, zero
+ * fill to oqsprovider's size (raw_priv_room) after the last component. */
+static int encode_priv_blob_sig(HYBRID_KEY *key, int raw, unsigned char **out,
                                 size_t *outlen)
 {
     unsigned n = HYBRID_KEY_NCOMP(key), i, w;
@@ -238,16 +268,19 @@ static int encode_priv_blob_sig(HYBRID_KEY *key, unsigned char **out,
 
     total = sizeof(uint32_t);
     for (i = 0; i < n; i++) {
+        int classical = hybrid_component_is_classical(hybrid_key_comp_name(key, i),
+                                                      hybrid_key_comp_group(key, i));
+
         if (!encode_component_priv(HYBRID_KEY_COMP(key, i),
                                    hybrid_key_comp_name(key, i),
                                    hybrid_key_comp_group(key, i),
                                    hybrid_key_comp_prv_bytes(key, i),
-                                   hybrid_key_comp_pub_bytes(key, i),
+                                   raw ? 0 : hybrid_key_comp_pub_bytes(key, i),
                                    &cb[i], &cl[i]))
             goto err;
-        total += cl[i];
+        total += raw && classical ? raw_priv_room(key, i, cl[i]) : cl[i];
     }
-    if ((buf = OPENSSL_malloc(total)) == NULL)
+    if ((buf = OPENSSL_zalloc(total)) == NULL)
         goto err;
     enc_uint32_be(buf, (uint32_t)cl[HYBRID_COMP_ALG1]);
 
@@ -285,6 +318,14 @@ err:
  * the public blob uses. Regular-heap, wiped on free (see encode_component_priv
  * for why not the secure heap); caller frees *out with OPENSSL_clear_free.
  */
+/* A signature key's raw private form (keymgmt export), oqsprovider's. */
+int hybrid_encode_priv_raw(HYBRID_KEY *key, unsigned char **out, size_t *outlen)
+{
+    if (key->is_kem || !hybrid_have_prvkey(key))
+        return 0;
+    return encode_priv_blob_sig(key, 1, out, outlen);
+}
+
 int hybrid_encode_priv_blob(HYBRID_KEY *key, unsigned char **out, size_t *outlen)
 {
     unsigned n = HYBRID_KEY_NCOMP(key), w, i, pqc = 0;
@@ -295,7 +336,7 @@ int hybrid_encode_priv_blob(HYBRID_KEY *key, unsigned char **out, size_t *outlen
     if (!hybrid_have_prvkey(key))
         return 0;
     if (!key->is_kem)                  /* signatures: slot-symmetric by kind */
-        return encode_priv_blob_sig(key, out, outlen);
+        return encode_priv_blob_sig(key, 0, out, outlen);
 
     /*
      * Split the components by kind, not by slot: the classical share serializes

@@ -418,11 +418,30 @@ This pattern is identical to what OpenSSL's MLX keymgmt uses internally.
 
 ### Key Import (`keymgmt_import`)
 
-Receives concatenated raw key bytes via `OSSL_PARAM`:
-- `OSSL_PKEY_PARAM_PUB_KEY`: `pub1 || pub2` (slot-ordered)
-- `OSSL_PKEY_PARAM_PRIV_KEY`: `prv1 || prv2` (slot-ordered)
+Receives raw key bytes via `OSSL_PARAM`. The layout depends on the family:
 
-Splits by known sizes and loads each component via `EVP_PKEY_fromdata()`:
+- **Hybrid KEMs:** the components' raw keys concatenated in slot order, as the
+  default provider's hybrid KEMs (MLX) take them:
+  - `OSSL_PKEY_PARAM_PUB_KEY`: `pub1 || pub2`
+  - `OSSL_PKEY_PARAM_PRIV_KEY`: `prv1 || prv2`
+
+  EC and RSA components have no raw private key (they export a BIGNUM), so the
+  private key of an EC-based hybrid KEM cannot be imported or exported this way.
+  The default provider's own EC hybrid KEMs (`SecP256r1MLKEM768`,
+  `SecP384r1MLKEM1024`) fail the same way in OpenSSL 3.5, 4.1 and master (#162).
+- **Hybrid signatures:** the blobs the key files carry, which are also
+  oqsprovider's raw form, so a key can move between the two providers (as
+  libcrypto does when one provider's key meets the other's operation):
+  - `OSSL_PKEY_PARAM_PUB_KEY`: `UINT32(len1) || pub1 || pub2`, the SPKI blob.
+  - `OSSL_PKEY_PARAM_PRIV_KEY`: `UINT32(len1) || prv1 || prv2`, where a
+    classical component is its private-key DER and a PQ one its raw private
+    key. Export zero-fills to oqsprovider's fixed size (RSA's DER length
+    varies). Import takes a PQ component's public key from `PUB_KEY` when given:
+    research keytypes cannot re-derive it from the private key.
+
+  `len1` is the length of component 1 (`hybrid_key_split_blob`).
+
+KEM keys split by known sizes and load each component via `EVP_PKEY_fromdata()`:
 
 ```c
 EVP_PKEY_CTX *ctx = EVP_PKEY_CTX_new_from_name(libctx, alg_name, propq);
@@ -433,8 +452,11 @@ EVP_PKEY_fromdata(ctx, &pkey, selection, params);
 
 ### Key Export (`keymgmt_export`)
 
-Extracts raw bytes from each component via `EVP_PKEY_export()`, concatenates
-in slot order, and delivers via the export callback.
+The inverse of import. For KEMs, extracts raw bytes from each component via
+`EVP_PKEY_export()` and concatenates them in slot order. For signatures, writes
+the blobs above (`hybrid_encode_pub_blob`, `hybrid_encode_priv_raw`).
+`get_params` and `set_params` (`PUB_KEY`, `ENCODED_PUBLIC_KEY`) use the same
+per-family public layout.
 
 ### Component extraction and composition
 

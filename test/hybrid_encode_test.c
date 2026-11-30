@@ -10,7 +10,9 @@
  * the resulting oqsprovider key to verify the hybrid provider's signature.
  *
  * Success proves the SPKI byte format AND the signature wire format both match
- * oqsprovider. Fails when oqsprovider is unavailable.
+ * oqsprovider. Private keys are crossed both ways as PKCS#8, and as raw
+ * keymgmt PUB_KEY / PRIV_KEY blobs, which must be byte-identical to
+ * oqsprovider's (check_raw). Fails when oqsprovider is unavailable.
  */
 #include <stdio.h>
 #include <string.h>
@@ -282,6 +284,107 @@ static void check_priv(OSSL_LIB_CTX *ctx, const char *alg)
     EVP_PKEY_CTX_free(g);
 }
 
+/* One raw key part of pk via keymgmt export (EVP_PKEY_todata KEYPAIR). */
+static unsigned char *raw_part(EVP_PKEY *pk, const char *name, size_t *len)
+{
+    OSSL_PARAM *params = NULL, *p;
+    unsigned char *out = NULL;
+
+    *len = 0;
+    if (EVP_PKEY_todata(pk, EVP_PKEY_KEYPAIR, &params) <= 0
+            || (p = OSSL_PARAM_locate(params, name)) == NULL
+            || !OSSL_PARAM_get_octet_string(p, (void **)&out, 0, len)) {
+        OPENSSL_free(out);
+        out = NULL;
+    }
+    if (params != NULL && (p = OSSL_PARAM_locate(params,
+                                OSSL_PKEY_PARAM_PRIV_KEY)) != NULL
+            && p->data != NULL)
+        OPENSSL_cleanse(p->data, p->data_size);
+    OSSL_PARAM_free(params);
+    return out;
+}
+
+/* pk's raw keypair (keymgmt export) imported as alg into provider `prop`. */
+static EVP_PKEY *raw_transfer(OSSL_LIB_CTX *ctx, EVP_PKEY *pk, const char *alg,
+                              const char *prop)
+{
+    OSSL_PARAM *params = NULL, *p;
+    EVP_PKEY_CTX *c = NULL;
+    EVP_PKEY *out = NULL;
+
+    if (EVP_PKEY_todata(pk, EVP_PKEY_KEYPAIR, &params) > 0
+            && (c = EVP_PKEY_CTX_new_from_name(ctx, alg, prop)) != NULL
+            && EVP_PKEY_fromdata_init(c) > 0
+            && EVP_PKEY_fromdata(c, &out, EVP_PKEY_KEYPAIR, params) <= 0) {
+        EVP_PKEY_free(out);
+        out = NULL;
+    }
+    if (params != NULL && (p = OSSL_PARAM_locate(params,
+                                OSSL_PKEY_PARAM_PRIV_KEY)) != NULL
+            && p->data != NULL)
+        OPENSSL_cleanse(p->data, p->data_size);
+    OSSL_PARAM_free(params);
+    EVP_PKEY_CTX_free(c);
+    return out;
+}
+
+static int same_part(EVP_PKEY *a, EVP_PKEY *b, const char *name)
+{
+    size_t al, bl;
+    unsigned char *x = raw_part(a, name, &al), *y = raw_part(b, name, &bl);
+    int ok = x != NULL && y != NULL && al == bl && memcmp(x, y, al) == 0;
+
+    OPENSSL_clear_free(x, al);
+    OPENSSL_clear_free(y, bl);
+    return ok;
+}
+
+/* Raw key material (keymgmt export/import, the OSSL_PARAM PUB_KEY / PRIV_KEY
+ * blobs) matches oqsprovider's, both ways. This is also what libcrypto does
+ * when a key of one provider is used with the other's operation, e.g. an
+ * unpinned fetch that resolves to the other provider. */
+static void check_raw(OSSL_LIB_CTX *ctx, const char *alg)
+{
+    static const char *const prov[2] = { "provider=oqsprovider",
+                                         "provider=hybrid" };
+    static const char *const dir[2] = { "oqs->hybrid", "hybrid->oqs" };
+    int i;
+
+    for (i = 0; i < 2; i++) {
+        const char *from = prov[i], *to = prov[1 - i];
+        EVP_PKEY *a = NULL, *b = NULL;
+        const char *stage = "keygen";
+        int ok;
+
+        tests++;
+        printf("  %-26s raw keypair %s ... ", alg, dir[i]);
+        fflush(stdout);
+        ok = (a = EVP_PKEY_Q_keygen(ctx, from, alg)) != NULL
+            && (stage = "export/import",
+                (b = raw_transfer(ctx, a, alg, to)) != NULL)
+            /* the receiving provider signs with the transferred key */
+            && (stage = "sign there, verify here",
+                sign_verify(ctx, b, to, a, from))
+            && (stage = "PUB_KEY bytes", same_part(a, b, OSSL_PKEY_PARAM_PUB_KEY))
+            && (stage = "PRIV_KEY bytes", same_part(a, b, OSSL_PKEY_PARAM_PRIV_KEY))
+            /* libcrypto moves the key: other provider's operation, this key */
+            && (stage = "key used by the other provider's operation",
+                sign_verify(ctx, a, to, a, from));
+        if (ok) {
+            printf("PASS\n");
+            passed++;
+        } else {
+            printf("FAIL (%s)\n", stage);
+            ERR_print_errors_fp(stdout);
+            failed++;
+        }
+        ERR_clear_error();
+        EVP_PKEY_free(a);
+        EVP_PKEY_free(b);
+    }
+}
+
 int main(void)
 {
     OSSL_LIB_CTX *ctx = OSSL_LIB_CTX_new();
@@ -318,6 +421,7 @@ int main(void)
         check(ctx, alg);
         check_decode(ctx, alg);
         check_priv(ctx, alg);
+        check_raw(ctx, alg);
     }
     printf("\nResults: %d/%d passed, %d failed, %d skipped\n",
            passed, tests, failed, skipped);

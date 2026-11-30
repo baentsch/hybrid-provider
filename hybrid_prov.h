@@ -1262,6 +1262,10 @@ int hybrid_encode_pub_blob(HYBRID_KEY *key, unsigned char **out,
                            size_t *outlen);
 int hybrid_encode_priv_blob(HYBRID_KEY *key, unsigned char **out,
                             size_t *outlen);
+/* Signature keys only: the raw private form keymgmt export hands out (as
+ * oqsprovider's: no PQ public key, zero fill to its fixed size). */
+int hybrid_encode_priv_raw(HYBRID_KEY *key, unsigned char **out,
+                           size_t *outlen);
 
 /* Decoders (hybrid_decoder.c) */
 extern const OSSL_DISPATCH hybrid_spki_der_decoder_functions[];
@@ -1304,9 +1308,18 @@ int hybrid_key_load_prv_components(HYBRID_KEY *key,
                                    const unsigned char *cder, size_t cderlen,
                                    const unsigned char *pqv, size_t pqvlen,
                                    const unsigned char *pqpub, size_t pqpublen);
-int hybrid_key_load_prv_components_sym(HYBRID_KEY *key,
-                                       const unsigned char *s1, size_t l1,
-                                       const unsigned char *s2, size_t l2);
+/* The two-component serialized blob (key files, signature raw keys,
+ * oqsprovider): UINT32(len of ALG1) || components in wire order. */
+int hybrid_key_split_blob(const HYBRID_KEY *key, const unsigned char *blob,
+                          size_t len, const unsigned char *ptr[HYBRID_MAX_COMP],
+                          size_t plen[HYBRID_MAX_COMP]);
+int hybrid_key_load_pub_blob(HYBRID_KEY *key, const unsigned char *blob,
+                             size_t len);
+int hybrid_key_load_prv_blob_sig(HYBRID_KEY *key, const unsigned char *prv,
+                                 size_t prvlen, const unsigned char *pub,
+                                 size_t publen);
+/* Modulus width of RSA component i, 0 if it is not RSA. */
+int hybrid_key_comp_rsa_bits(const HYBRID_KEY *key, unsigned i);
 
 /* TLS-GROUP capability advertising (hybrid_caps.c) */
 int hybrid_get_capabilities(void *provctx, const char *capability,

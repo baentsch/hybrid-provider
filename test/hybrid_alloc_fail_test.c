@@ -22,8 +22,8 @@
  *
  * Per algorithm, two phases are injected separately: keygen, then (on a key
  * generated once, outside any injection, so slow keygens are not repeated) the
- * operation round-trip, public-key param round-trip and key-file round-trip
- * where encodable. A recording run lists the phase's provider allocations by
+ * operation round-trip, public-key param round-trip (for signatures the raw
+ * keypair too) and key-file round-trip where encodable. A recording run lists the phase's provider allocations by
  * call site; each selected one is then failed in its own run (see
  * select_indices). Provider load itself (hybrid_prov.c init + first keygen) is
  * injected the same way in a fresh libctx, every allocation.
@@ -278,7 +278,7 @@ end:
 
 static int run_sig(OSSL_LIB_CTX *ctx, SCEN *s, int baseline)
 {
-    EVP_PKEY *k = s->key, *pub = NULL;
+    EVP_PKEY *k = s->key, *pub = NULL, *kp = NULL;
     EVP_MD_CTX *m = NULL;
     unsigned char *sig = NULL;
     size_t siglen = 0;
@@ -302,6 +302,11 @@ static int run_sig(OSSL_LIB_CTX *ctx, SCEN *s, int baseline)
                                            EVP_PKEY_PUBLIC_KEY)) == NULL
             || !hybrid_test_verify(ctx, pub, sig, siglen, msg, sizeof(msg),
                                    NULL)
+            /* the raw keypair too: private export and import */
+            || (kp = hybrid_test_reimport(ctx, s->alg, k,
+                                          EVP_PKEY_KEYPAIR)) == NULL
+            || !hybrid_test_verify(ctx, kp, sig, siglen, msg, sizeof(msg),
+                                   NULL)
             || !keyfile_step(ctx, s, baseline))
         goto end;
 #ifdef OSSL_SIGNATURE_PARAM_CONTEXT_STRING
@@ -313,6 +318,7 @@ end:
     OPENSSL_free(sig);
     EVP_MD_CTX_free(m);
     EVP_PKEY_free(pub);
+    EVP_PKEY_free(kp);
     return r;
 }
 
