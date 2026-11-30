@@ -18,6 +18,14 @@ These hold the first release and do not repeat afterwards.
       vectors, the unused composite ML-KEM vector fields, the validation
       requirements tested through our hybrids, and recorded revision pins with
       drift checks.
+- [ ] File and function names are orthogonal across the families, so a name
+      says which family it belongs to. Today the composite signature family
+      goes unqualified while the KEM family is qualified: `composite_prov.h`,
+      `composite_keymgmt.c` and `composite_key_load_pub` stand beside
+      `composite_kem_prov.h`, `composite_kem_keymgmt.c` and
+      `composite_kem_key_load_pub`. Rename to one scheme (e.g.
+      `composite_sig_*`) in a single change before the first release, while no
+      downstream code depends on the names.
 - [ ] IETF Hackathon corpus, both directions. *We read them* is in place
       ([pqc-corpus-interop.md](pqc-corpus-interop.md)). *They read us* is not
       yet: our `generate` artifacts have to be submitted to
