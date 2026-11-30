@@ -242,6 +242,17 @@ typedef struct {
 #define HYBRID_SIG_NCOMP 2u
 
 /*
+ * Component count of the serialized blob (hybrid_key_split_blob): the key files'
+ * public and private blobs, and a signature's raw keys. No spec defines the
+ * layout; it is oqsprovider's, which is why it is used: keys move between the
+ * two providers. Its single UINT32 length prefix splits it into exactly two
+ * components. A hybrid with more components needs a layout with more lengths,
+ * which no implementation defines yet: the 3-component KEMs have no OID (no key
+ * file) and their raw keys are the plain concatenation.
+ */
+#define HYBRID_BLOB_NCOMP 2u
+
+/*
  * Per-component sizes for a hybrid. These are fixed per algorithm (pinned by the
  * component names, which the hybrid name selects), so they are compile-time
  * CONSTANTS held in hybrid_kem_sizes[] / hybrid_sig_sizes[] below; each key just
@@ -1262,10 +1273,10 @@ int hybrid_encode_pub_blob(HYBRID_KEY *key, unsigned char **out,
                            size_t *outlen);
 int hybrid_encode_priv_blob(HYBRID_KEY *key, unsigned char **out,
                             size_t *outlen);
-/* Signature keys only: the raw private form keymgmt export hands out (as
- * oqsprovider's: no PQ public key, zero fill to its fixed size). */
-int hybrid_encode_priv_raw(HYBRID_KEY *key, unsigned char **out,
-                           size_t *outlen);
+/* The raw private form keymgmt export hands out for a signature key
+ * (oqsprovider's: no PQ public key, zero fill to its fixed size). */
+int hybrid_encode_priv_raw_sig(HYBRID_KEY *key, unsigned char **out,
+                               size_t *outlen);
 
 /* Decoders (hybrid_decoder.c) */
 extern const OSSL_DISPATCH hybrid_spki_der_decoder_functions[];
@@ -1304,12 +1315,17 @@ void *hybrid_keymgmt_new_by_variant(void *provctx, int is_kem,
 int hybrid_key_load_pub_components(HYBRID_KEY *key,
                                    const unsigned char *classic, size_t clen,
                                    const unsigned char *pq, size_t plen);
-int hybrid_key_load_prv_components(HYBRID_KEY *key,
-                                   const unsigned char *cder, size_t cderlen,
-                                   const unsigned char *pqv, size_t pqvlen,
-                                   const unsigned char *pqpub, size_t pqpublen);
-/* The two-component serialized blob (key files, signature raw keys,
- * oqsprovider): UINT32(len of ALG1) || components in wire order. */
+/* A KEM's private key-file blob, split by the decoder (the PQ public key
+ * trails, see hybrid_encode_priv_blob). */
+int hybrid_key_load_prv_components_kem(HYBRID_KEY *key,
+                                       const unsigned char *cder, size_t cderlen,
+                                       const unsigned char *pqv, size_t pqvlen,
+                                       const unsigned char *pqpub,
+                                       size_t pqpublen);
+/* The serialized blob (HYBRID_BLOB_NCOMP): UINT32(len of ALG1) || components
+ * in wire order. Both families: split_blob and load_pub_blob serve the public
+ * key files of KEMs and signatures and a signature's raw public key;
+ * load_prv_blob_sig a signature's private key file and raw private key. */
 int hybrid_key_split_blob(const HYBRID_KEY *key, const unsigned char *blob,
                           size_t len, const unsigned char *ptr[HYBRID_MAX_COMP],
                           size_t plen[HYBRID_MAX_COMP]);

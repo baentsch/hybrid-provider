@@ -223,9 +223,6 @@ static int hybrid_decode(void *vctx, OSSL_CORE_BIO *cin, int selection,
     int pklen = 0, variant, is_kem = 0, ret = 1; /* default: not ours, continue */
     char oidbuf[128];
     HYBRID_KEY *key = NULL;
-    /* Fixed-capacity (HYBRID_MAX_COMP) scratch, filled by hybrid_key_split_blob */
-    const unsigned char *compptr[HYBRID_MAX_COMP];
-    size_t complen[HYBRID_MAX_COMP];
 
     if (!HYBRID_ARG(ctx) || !HYBRID_ARG(cin) || !HYBRID_ARG(data_cb))
         return 0;
@@ -253,20 +250,11 @@ static int hybrid_decode(void *vctx, OSSL_CORE_BIO *cin, int selection,
         ret = 0;
         goto end;
     }
-    /* Per-component byte ranges of the shared blob (hybrid_key_split_blob:
-     * UINT32 length of ALG1, components in wire order; bounds checked). */
-    if (pklen < 0 || !hybrid_key_split_blob(key, pk, (size_t)pklen,
-                                            compptr, complen)) {
+    /* The shared blob (hybrid_key_split_blob: UINT32 length of ALG1,
+     * components in wire order; bounds checked), both families. */
+    if (pklen < 0 || !hybrid_key_load_pub_blob(key, pk, (size_t)pklen)) {
         ERR_raise_data(ERR_LIB_PROV, ERR_R_PASSED_INVALID_ARGUMENT,
                        "hybrid decode: malformed %s public key", oidbuf);
-        ret = 0;
-        goto end;
-    }
-    if (!hybrid_key_load_pub_components(key,
-            compptr[HYBRID_COMP_ALG1], complen[HYBRID_COMP_ALG1],
-            compptr[HYBRID_COMP_ALG2], complen[HYBRID_COMP_ALG2])) {
-        ERR_raise_data(ERR_LIB_PROV, ERR_R_PASSED_INVALID_ARGUMENT,
-                       "hybrid decode: cannot load %s components", oidbuf);
         ret = 0;
         goto end;
     }
@@ -416,8 +404,8 @@ static int hybrid_decode_p8(void *vctx, OSSL_CORE_BIO *cin, int selection,
         pqpub = octdata + off;
     else
         pqpublen = 0;
-    if (!hybrid_key_load_prv_components(key, cder, clen, pqv, pqvlen,
-                                        pqpub, pqpublen)) {
+    if (!hybrid_key_load_prv_components_kem(key, cder, clen, pqv, pqvlen,
+                                            pqpub, pqpublen)) {
         ret = 0;
         goto end;
     }

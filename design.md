@@ -439,7 +439,15 @@ Receives raw key bytes via `OSSL_PARAM`. The layout depends on the family:
     varies). Import takes a PQ component's public key from `PUB_KEY` when given:
     research keytypes cannot re-derive it from the private key.
 
-  `len1` is the length of component 1 (`hybrid_key_split_blob`).
+  `len1` is the length of component 1 (`hybrid_key_split_blob`). Its one
+  length prefix fits two components (`HYBRID_BLOB_NCOMP`); a hybrid with more
+  would need a layout with more lengths.
+
+Sources: a KEM public key is the TLS key share of RFC 10024 (ex
+draft-ietf-tls-ecdhe-mlkem). No spec defines a KEM private key or the signature
+blobs: they follow OpenSSL's MLX keymgmt and oqsprovider, the implementations
+these keys move between. The specified key formats for hybrids are the LAMPS
+composite drafts, served by the composite family.
 
 KEM keys split by known sizes and load each component via `EVP_PKEY_fromdata()`:
 
@@ -454,7 +462,7 @@ EVP_PKEY_fromdata(ctx, &pkey, selection, params);
 
 The inverse of import. For KEMs, extracts raw bytes from each component via
 `EVP_PKEY_export()` and concatenates them in slot order. For signatures, writes
-the blobs above (`hybrid_encode_pub_blob`, `hybrid_encode_priv_raw`).
+the blobs above (`hybrid_encode_pub_blob`, `hybrid_encode_priv_raw_sig`).
 `get_params` and `set_params` (`PUB_KEY`, `ENCODED_PUBLIC_KEY`) use the same
 per-family public layout.
 

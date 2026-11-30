@@ -262,11 +262,12 @@ int hybrid_key_load_pub_components(HYBRID_KEY *key,
     return 1;
 }
 
-/* Load the classical (DER) + PQ (raw) private components (decoders). */
-int hybrid_key_load_prv_components(HYBRID_KEY *key,
-                                  const unsigned char *cder, size_t cderlen,
-                                  const unsigned char *pqv, size_t pqvlen,
-                                  const unsigned char *pqpub, size_t pqpublen)
+/* Load a KEM's classical (DER or raw) + PQ (raw) private components (decoder). */
+int hybrid_key_load_prv_components_kem(HYBRID_KEY *key,
+                                       const unsigned char *cder, size_t cderlen,
+                                       const unsigned char *pqv, size_t pqvlen,
+                                       const unsigned char *pqpub,
+                                       size_t pqpublen)
 {
     int sel = OSSL_KEYMGMT_SELECT_DOMAIN_PARAMETERS
             | OSSL_KEYMGMT_SELECT_PRIVATE_KEY;
@@ -320,7 +321,7 @@ int hybrid_key_load_prv_components(HYBRID_KEY *key,
  * component from DER (d2i_AutoPrivateKey, or raw for X25519/X448); a PQ component
  * from raw private || raw public, split by the fixed sizes (the public handed to
  * the provider so a research keytype that cannot re-derive it still loads). This
- * is the slot-symmetric analogue of hybrid_key_load_prv_components, which fixes
+ * is the slot-symmetric analogue of hybrid_key_load_prv_components_kem, which fixes
  * classical = slot 1 for the KEM wire format.
  */
 static int load_prv_bykind(HYBRID_KEY *key, int which,
@@ -375,10 +376,11 @@ static void clear_components(HYBRID_KEY *key)
 }
 
 /*
- * The serialized two-component blob, shared by the key files (SPKI bit string,
- * PKCS#8 inner OCTET STRING), raw keymgmt import/export of signature keys, and
- * oqsprovider: UINT32 big-endian length of component ALG1, then the components
- * in wire order. Splits blob into per-component ranges (indexed by component).
+ * The serialized blob (HYBRID_BLOB_NCOMP components), shared by the key files
+ * (SPKI bit string, PKCS#8 inner OCTET STRING), raw keymgmt import/export of
+ * signature keys, and oqsprovider: UINT32 big-endian length of component ALG1,
+ * then the components in wire order. Splits blob into per-component ranges
+ * (indexed by component).
  * The prefix is ALG1's length, not the classical one: in signature rows ALG1 may
  * itself be PQ.
  */
@@ -389,7 +391,7 @@ int hybrid_key_split_blob(const HYBRID_KEY *key, const unsigned char *blob,
     size_t l1, off = sizeof(uint32_t);
     unsigned w;
 
-    if (HYBRID_KEY_NCOMP(key) != 2 || len < sizeof(uint32_t))
+    if (HYBRID_KEY_NCOMP(key) != HYBRID_BLOB_NCOMP || len < sizeof(uint32_t))
         return 0;
     l1 = ((size_t)blob[0] << 24) | ((size_t)blob[1] << 16)
        | ((size_t)blob[2] << 8) | (size_t)blob[3];
@@ -397,7 +399,7 @@ int hybrid_key_split_blob(const HYBRID_KEY *key, const unsigned char *blob,
         return 0;
     plen[HYBRID_COMP_ALG1] = l1;
     plen[HYBRID_COMP_ALG2] = len - sizeof(uint32_t) - l1;
-    for (w = 0; w < 2; w++) {
+    for (w = 0; w < HYBRID_BLOB_NCOMP; w++) {
         unsigned ci = hybrid_wire_to_comp(key, w);
 
         ptr[ci] = blob + off;
@@ -425,7 +427,7 @@ int hybrid_key_load_pub_blob(HYBRID_KEY *key, const unsigned char *blob,
  * A signature key from its private blob, slot-symmetric: each slot rebuilt by
  * its component's kind, so either slot may be classical or PQ (classical DER,
  * or raw for X25519/X448; PQ raw private, optionally followed by its raw
- * public, as the key files carry it). KEMs use hybrid_key_load_prv_components
+ * public, as the key files carry it). KEMs use hybrid_key_load_prv_components_kem
  * (fixed classical slot). A PQ slot may be
  * followed by zero fill, as in oqsprovider's raw form. When the public blob is
  * given too (raw keypair import), the PQ public keys come from it: research
@@ -442,7 +444,7 @@ int hybrid_key_load_prv_blob_sig(HYBRID_KEY *key, const unsigned char *prv,
     if (key->is_kem || !hybrid_key_split_blob(key, prv, prvlen, sp, sl)
             || (publen > 0 && !hybrid_key_split_blob(key, pub, publen, pp, pl)))
         return 0;
-    for (i = 0; i < 2; i++) {
+    for (i = 0; i < HYBRID_KEY_NCOMP(key); i++) {    /* split_blob checked it */
         size_t pv = hybrid_key_comp_prv_bytes(key, i);
         int ok;
 
@@ -599,14 +601,17 @@ static int hybrid_import(void *vkey, int selection,
         return 0;
 
     /* Signature keys: the key-file blobs, which are oqsprovider's raw form
-     * too, so keys move between the two providers (hybrid_key_split_blob). */
+     * too, so keys move between the two providers. No spec defines them
+     * (HYBRID_BLOB_NCOMP). */
     if (!key->is_kem)
         return prvlen != 0
             ? hybrid_key_load_prv_blob_sig(key, prvenc, prvlen, pubenc, publen)
             : hybrid_key_load_pub_blob(key, pubenc, publen);
 
     /* KEMs: the components' raw keys concatenated, as the default provider's
-     * hybrid KEMs (MLX) import them. */
+     * hybrid KEMs (MLX) import them. The public key is the TLS key share of
+     * RFC 10024 (ex draft-ietf-tls-ecdhe-mlkem); no spec defines the private
+     * key, so this is OpenSSL's MLX layout. */
     if (publen != 0 && publen != hybrid_key_pubkey_bytes(key))
         return 0;
     if (prvlen != 0 && prvlen != hybrid_key_prvkey_bytes(key))
@@ -719,10 +724,10 @@ static int hybrid_export(void *vkey, int selection,
             goto err;
     }
 
-    /* Signature private keys: oqsprovider's raw form (hybrid_encode_priv_raw) */
+    /* Signature private keys: oqsprovider's raw form (hybrid_encode_priv_raw_sig) */
     if (!key->is_kem && hybrid_have_prvkey(key)
         && (selection & OSSL_KEYMGMT_SELECT_PRIVATE_KEY)) {
-        if (!hybrid_encode_priv_raw(key, &sigprv, &sigprvlen)
+        if (!hybrid_encode_priv_raw_sig(key, &sigprv, &sigprvlen)
             || !OSSL_PARAM_BLD_push_octet_string(bld, OSSL_PKEY_PARAM_PRIV_KEY,
                                                  sigprv, sigprvlen))
             goto err;

@@ -140,7 +140,7 @@ int hybrid_encode_pub_blob(HYBRID_KEY *key, unsigned char **out, size_t *outlen)
     size_t cplen[HYBRID_MAX_COMP] = { 0 }, total, off;
     int ret = 0;
 
-    if (!hybrid_have_pubkey(key))
+    if (!hybrid_have_pubkey(key) || n != HYBRID_BLOB_NCOMP)
         return 0;
 
     /* Gather every component's public key, then lay them down in wire order
@@ -266,6 +266,8 @@ static int encode_priv_blob_sig(HYBRID_KEY *key, int raw, unsigned char **out,
     size_t cl[HYBRID_MAX_COMP] = { 0 }, total = 0, off;
     int ret = 0;
 
+    if (n != HYBRID_BLOB_NCOMP)
+        return 0;
     total = sizeof(uint32_t);
     for (i = 0; i < n; i++) {
         int classical = hybrid_component_is_classical(hybrid_key_comp_name(key, i),
@@ -319,7 +321,7 @@ err:
  * for why not the secure heap); caller frees *out with OPENSSL_clear_free.
  */
 /* A signature key's raw private form (keymgmt export), oqsprovider's. */
-int hybrid_encode_priv_raw(HYBRID_KEY *key, unsigned char **out, size_t *outlen)
+int hybrid_encode_priv_raw_sig(HYBRID_KEY *key, unsigned char **out, size_t *outlen)
 {
     if (key->is_kem || !hybrid_have_prvkey(key))
         return 0;
