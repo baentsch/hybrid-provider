@@ -23,11 +23,12 @@
  *     S5. streaming verify-final without the SIGNATURE ctx-param (3.4+)
  *     S6. digest sign/verify-init with an explicit digest name
  *     S7. streaming message buffer (3.5+): after a failed update, final
- *         refuses (no signature over a prefix) until a re-init; a message
- *         streamed one byte at a time signs as the one-shot does; once per
- *         family, a message
- *         of exactly HYBRID_MSG_ACCUM_MAX bytes is taken and one byte more
- *         refused
+ *         refuses until a re-init, both signing (no signature over a prefix)
+ *         and verifying (a genuine signature over the bytes that did arrive
+ *         must not verify), on the message-signature and the streaming
+ *         digest-verify paths; a message streamed one byte at a time signs
+ *         as the one-shot does; once per family, a message of exactly
+ *         HYBRID_MSG_ACCUM_MAX bytes is taken and one byte more refused
  *
  *   KEMs (hybrid + composite):
  *     K1. encaps-init on a key with no material, decaps-init on a public-only
@@ -588,6 +589,40 @@ static void check_sig(OSSL_LIB_CTX *ctx, const char *alg, SIG_FAMILY fam)
         EXPECT(r && EVP_PKEY_sign_message_final(mpc, sig, &len) > 0
                && VERIFIES(pub, sig, len),
                "re-init, then byte-at-a-time streamed signature verifies");
+
+        /* Verify side: sig is genuine over msg, and after the failed update
+         * the buffer would still hold exactly msg, so only the poison stops
+         * it verifying. The control (no failed update) shows that. */
+        EXPECT(EVP_PKEY_verify_message_init(mpc, ms, NULL) > 0
+               && EVP_PKEY_CTX_set_signature(mpc, sig, len) > 0
+               && EVP_PKEY_verify_message_update(mpc, msg, sizeof(msg)) > 0
+               && EVP_PKEY_verify_message_final(mpc) == 1,
+               "streamed verify of the genuine signature (control)");
+        EXPECT(EVP_PKEY_verify_message_init(mpc, ms, NULL) > 0
+               && EVP_PKEY_CTX_set_signature(mpc, sig, len) > 0
+               && EVP_PKEY_verify_message_update(mpc, msg, sizeof(msg)) > 0
+               && EVP_PKEY_verify_message_update(mpc, NULL, 5) <= 0
+               && EVP_PKEY_verify_message_final(mpc) <= 0,
+               "verify-message-final after a failed update");
+        ERR_clear_error();
+        /* The same on streaming digest-verify, which a composite serves from
+         * the buffer too (a hybrid refuses it without a caller digest). */
+        EVP_MD_CTX_reset(m);
+        EXPECT(EVP_DigestVerifyInit_ex(m, NULL, NULL, ctx, PROPQ, pub,
+                                       NULL) > 0
+               && (fam != SIG_FAMILY_COMPOSITE
+                   || (EVP_DigestVerifyUpdate(m, msg, sizeof(msg)) > 0
+                       && EVP_DigestVerifyFinal(m, sig, len) == 1)),
+               "streamed digest-verify of the genuine signature (control)");
+        EVP_MD_CTX_reset(m);
+        EXPECT(EVP_DigestVerifyInit_ex(m, NULL, NULL, ctx, PROPQ, pub,
+                                       NULL) > 0
+               && (fam != SIG_FAMILY_COMPOSITE
+                   || EVP_DigestVerifyUpdate(m, msg, sizeof(msg)) > 0)
+               && EVP_DigestVerifyUpdate(m, NULL, 5) <= 0
+               && EVP_DigestVerifyFinal(m, sig, len) <= 0,
+               "digest-verify-final after a failed update");
+        ERR_clear_error();
 
         /* The cap, once per family (it is shared code). calloc, not
          * OPENSSL_zalloc (which memsets): its zero pages stay unbacked, so
