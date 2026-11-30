@@ -205,9 +205,10 @@ err:
 
 /* --- Decoder support: build a public key from oqs blob components --- */
 
-/* Expected modulus size of RSA component i (0 if not RSA): the size table
- * records an RSA component's private size as its modulus width. */
-int hybrid_key_comp_rsa_bits(const HYBRID_KEY *key, unsigned i)
+/* Modulus width of component i, 0 if it has none (an EC size comes from its
+ * group): the constraint component_conforms checks beside the group. The size
+ * table records an RSA component's private size as its modulus width. */
+int hybrid_key_comp_modulus_bits(const HYBRID_KEY *key, unsigned i)
 {
     return strcmp(hybrid_key_comp_name(key, i), "RSA") == 0
         ? (int)(8 * hybrid_key_comp_prv_bytes(key, i)) : 0;
@@ -245,7 +246,7 @@ int hybrid_key_load_pub_components(HYBRID_KEY *key,
         HYBRID_KEY_COMP(key, HYBRID_COMP_ALG1) =
             hybrid_component_d2i_rsa_pub(key->libctx, HYBRID_KEY_ALG1_PROPQ(key),
                                          classic, clen,
-                                         hybrid_key_comp_rsa_bits(key, HYBRID_COMP_ALG1));
+                                         hybrid_key_comp_modulus_bits(key, HYBRID_COMP_ALG1));
         if (HYBRID_KEY_COMP(key, HYBRID_COMP_ALG1) == NULL)
             return 0;
     } else if (!load_component(key->libctx, HYBRID_KEY_ALG1_PROPQ(key),
@@ -287,7 +288,7 @@ int hybrid_key_load_prv_components_kem(HYBRID_KEY *key,
             hybrid_component_d2i_priv(key->libctx, HYBRID_KEY_ALG1_PROPQ(key),
                                       cder, cderlen, a1,
                                       HYBRID_KEY_ALG1_GROUP(key),
-                                      hybrid_key_comp_rsa_bits(key, HYBRID_COMP_ALG1));
+                                      hybrid_key_comp_modulus_bits(key, HYBRID_COMP_ALG1));
     }
     if (HYBRID_KEY_COMP(key, HYBRID_COMP_ALG1) == NULL)
         return 0;
@@ -342,7 +343,7 @@ static int load_prv_bykind(HYBRID_KEY *key, int which,
         } else {
             *out = hybrid_component_d2i_priv(key->libctx, propq, data, len,
                                              alg, group,
-                                             hybrid_key_comp_rsa_bits(key,
+                                             hybrid_key_comp_modulus_bits(key,
                                                            (unsigned)(which - 1)));
         }
         return *out != NULL;
@@ -539,7 +540,7 @@ load_keys(HYBRID_KEY *key,
             HYBRID_KEY_COMP(key, i) =
                 hybrid_component_d2i_rsa_pub(key->libctx,
                                              hybrid_key_comp_propq(key, i),
-                                             data, len[i], hybrid_key_comp_rsa_bits(key, i));
+                                             data, len[i], hybrid_key_comp_modulus_bits(key, i));
             if (HYBRID_KEY_COMP(key, i) == NULL)
                 goto err;
         } else if (!load_component(key->libctx, hybrid_key_comp_propq(key, i),

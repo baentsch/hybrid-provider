@@ -245,7 +245,7 @@ static const struct { int bits; size_t len; } oqs_rsa_raw_priv[] = {
 /* Room for classical component i in the raw private form (at least have). */
 static size_t raw_priv_room(const HYBRID_KEY *key, unsigned i, size_t have)
 {
-    int bits = hybrid_key_comp_rsa_bits(key, i);
+    int bits = hybrid_key_comp_modulus_bits(key, i);
     size_t j;
 
     for (j = 0; j < sizeof(oqs_rsa_raw_priv) / sizeof(oqs_rsa_raw_priv[0]); j++)

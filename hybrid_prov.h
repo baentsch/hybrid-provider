@@ -1334,8 +1334,9 @@ int hybrid_key_load_pub_blob(HYBRID_KEY *key, const unsigned char *blob,
 int hybrid_key_load_prv_blob_sig(HYBRID_KEY *key, const unsigned char *prv,
                                  size_t prvlen, const unsigned char *pub,
                                  size_t publen);
-/* Modulus width of RSA component i, 0 if it is not RSA. */
-int hybrid_key_comp_rsa_bits(const HYBRID_KEY *key, unsigned i);
+/* Modulus width of component i, 0 if it has none (the RSA counterpart of
+ * hybrid_key_comp_group). */
+int hybrid_key_comp_modulus_bits(const HYBRID_KEY *key, unsigned i);
 
 /* TLS-GROUP capability advertising (hybrid_caps.c) */
 int hybrid_get_capabilities(void *provctx, const char *capability,
