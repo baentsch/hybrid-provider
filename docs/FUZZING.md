@@ -18,12 +18,18 @@ so is the provider module it loads (an OOB access inside uninstrumented provider
 code would otherwise go unreported).
 
 In a libFuzzer build the provider module also gets coverage instrumentation
-(`-fsanitize=fuzzer-no-link`), and both harnesses load the providers in
-`LLVMFuzzerInitialize`, before fuzzing starts. libFuzzer is guided by coverage
-it can see: without either step it sees only the harness's own few dozen
-branches, keeps almost none of the corpus, and does not steer into provider
-code. Check for it in the session's first lines: `Loaded 2 modules` (harness and
-provider), with thousands of counters.
+(`-fsanitize=fuzzer-no-link`). libFuzzer is guided by coverage it can see:
+without it, it sees only the harness's own few dozen branches, keeps almost
+none of the corpus, and does not steer into provider code. Both harnesses load
+the providers in `LLVMFuzzerInitialize`, before fuzzing starts, so the session's
+first lines show it: `Loaded 2 modules` (harness and provider), with thousands
+of counters.
+
+With clang 15 on a Linux 6.8 kernel, the ASan runtime crashes at random during
+process start (no output, exit 139; about one run in four). With address
+randomization off
+(`setarch "$(uname -m)" -R`) it does not. This is the ASan runtime's problem
+with high mmap randomization, not the provider's.
 
 OpenSSL itself is not instrumented, so an out-of-bounds access inside libcrypto
 (a component's own parsing) is reported only if it crashes. The harnesses find

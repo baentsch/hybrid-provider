@@ -272,9 +272,11 @@ static int run_one(const uint8_t *data, size_t size)
 }
 
 #ifdef HYBRID_FUZZ_LIBFUZZER
-/* Load the providers before fuzzing starts, so libFuzzer registers the
- * provider module's coverage counters with its own (a module loaded during the
- * fuzzing loop is not tracked). */
+/* Load the providers before fuzzing starts: libFuzzer's startup line then
+ * lists the provider module's coverage counters too ("Loaded 2 modules"),
+ * which shows the provider is instrumented, and provider init stays out of the
+ * first input. (A module loaded later is tracked as well; it just isn't
+ * listed.) */
 int LLVMFuzzerInitialize(int *argc, char ***argv)
 {
     (void)argc;
