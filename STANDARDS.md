@@ -191,10 +191,10 @@ SHA-512) is refused (`composite_cms_test`). *Not yet tested:*
 verification of a mismatched-digest SignerInfo produced by another
 implementation (the draft's SHOULD-reject); we refuse to produce one.
 
-### 2.4 Composite ML-KEM — `draft-ietf-lamps-pq-composite-kem-18`
+### 2.4 Composite ML-KEM — `draft-ietf-lamps-pq-composite-kem-23`
 
-LAMPS standards-track (combiner stable since -14; the latest revision, `-23`,
-changes only editorial text and has byte-identical reference vectors). Full
+LAMPS standards-track (combiner stable since -14; reference vectors and
+combiner examples byte-identical since -18). Full
 **12-combo standardized matrix**, OIDs `1.3.6.1.5.5.7.6.55 … .66`, decapsulating
 the draft's reference vectors (`composite_kem_kat_test`) and interop-tested against independent
 implementations in both PKI roles: as X.509 recipients (raw composite-KEM decaps)
@@ -223,13 +223,23 @@ opt-in. Beyond the static corpus, the CMS KEMRI wire format is also checked
 
 Underlying: FIPS 203 (ML-KEM), RFC 8017 (RSA-OAEP), RFC 7748, RFC 5480.
 
-**Conformance evidence.** *Tested:* for all 12 combos, decapsulation of the
-reference ciphertext `c` with the reference `dk_pkcs8` recovers `k`; the X25519
-worked combiner example byte-for-byte; corpus decapsulation and CMS KEMRI interop
-as above. *Not yet tested:* the vectors' `ek`, raw `dk`, `x5c` and `cacert`
-fields; the P-256 and P-384 worked combiner examples; and the encoding and
-validation requirements (uncompressed-only ECDH points, RSA modulus size at
-decapsulation).
+**Conformance evidence.** *Tested:* for all 12 combos, every field of the
+reference vectors (`composite_kem_kat_test`): `ek` and raw `dk` import, and
+`dk`'s public key is `ek`; `dk_pkcs8` decodes to the same key, its raw private
+export equal to `dk`; decapsulating `c` with either key recovers `k`; a fresh
+encapsulation to `ek` and to `x5c`'s key decapsulates under `dk` (the draft's
+two tests); `x5c` carries `ek` and verifies under `cacert`, which verifies
+itself. All three worked combiner examples the draft includes (X25519, P-256,
+P-384) byte for byte, each label checked against our table
+(`composite_kem_test`). The vendoring script refuses any vector field, test id
+or combiner input it does not vendor. The RSA modulus size: a key of another
+size is refused at import (`hybrid_decode_neg_test`), and a traditional
+ciphertext of another length at decapsulation (`hybrid_op_neg_test` K3). A
+traditional ciphertext that is not an uncompressed point is refused at
+decapsulation, compressed or in hybrid form (`hybrid_op_neg_test` K6). Corpus
+decapsulation and CMS KEMRI interop as above. *Not yet conformant:* an ECDH
+public key "MUST be encoded as an uncompressed elliptic curve point" (§4), but
+import still accepts a compressed or hybrid-form point (#183).
 
 ### 2.5 X-Wing — [`draft-connolly-cfrg-xwing-kem-11`](https://datatracker.ietf.org/doc/draft-connolly-cfrg-xwing-kem/) (CFRG)
 
@@ -549,7 +559,7 @@ above, not here.
 **Internet-Drafts (work in progress)**
 
 - [draft-ietf-lamps-pq-composite-sigs](https://datatracker.ietf.org/doc/draft-ietf-lamps-pq-composite-sigs/) (v19) — composite ML-DSA signatures
-- [draft-ietf-lamps-pq-composite-kem](https://datatracker.ietf.org/doc/draft-ietf-lamps-pq-composite-kem/) (v18) — composite ML-KEM
+- [draft-ietf-lamps-pq-composite-kem](https://datatracker.ietf.org/doc/draft-ietf-lamps-pq-composite-kem/) (v23) — composite ML-KEM
 - [draft-connolly-cfrg-xwing-kem](https://datatracker.ietf.org/doc/draft-connolly-cfrg-xwing-kem/) — X-Wing strongly-binding KEM combiner
 - [draft-preussmattsson-tls-hqckem](https://datatracker.ietf.org/doc/draft-preussmattsson-tls-hqckem/) — HQC-KEM hybrid TLS groups
 - [draft-rosomakho-tls-ecdhe-mlkem512](https://datatracker.ietf.org/doc/draft-rosomakho-tls-ecdhe-mlkem512/) — ML-KEM-512 TLS groups

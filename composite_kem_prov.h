@@ -6,7 +6,7 @@
  * analogue of composite_prov.h; a build-flag-gated capability *inside* this
  * provider (-DHYBRID_COMPOSITE), NOT a separate module.
  *
- * Construction (draft-ietf-lamps-pq-composite-kem-18, combiner stable since -14):
+ * Construction (draft-ietf-lamps-pq-composite-kem-23, combiner stable since -14):
  *     ss = SHA3-256( mlkemSS || tradSS || tradCT || tradPK || Label )
  * One fixed KDF for every combo (always SHA3-256, always a 256-bit output); no
  * length-prefixing because each component is fixed-size per OID. This is markedly
@@ -51,11 +51,11 @@
 # define OSSL_PKEY_PARAM_ML_KEM_SEED "seed"
 #endif
 
-/* Composite ss and the ML-KEM component ss are both 256-bit (draft-18 §3.2/§3.4);
+/* Composite ss and the ML-KEM component ss are both 256-bit (draft-23 §3.2/§3.4);
  * RSA-OAEP also carries a 32-byte tradSS "at all security levels". */
 #define COMPOSITE_KEM_SS_BYTES  32
 
-/* RSA-OAEP parameters for the RSA combos (draft-18 §6.1 Table 2): SHA-256 hash,
+/* RSA-OAEP parameters for the RSA combos (draft-23 §6.1 Table 2): SHA-256 hash,
  * MGF1-SHA-256, empty pSource. Shared by all three RSA levels. */
 #define COMPOSITE_KEM_RSA_OAEP_MD  "SHA2-256"
 
@@ -103,7 +103,7 @@ typedef struct {
     const char *trad_alg;    /* "EC" | "X25519" | "X448" | "RSA-OAEP"            */
     const char *trad_group;  /* EC curve group (e.g. "P-256"), else NULL         */
     int         trad_rsa_bits;/* RSA modulus size (2048/3072/4096); 0 if not RSA */
-    const char *oid;         /* composite OID (draft-18)                         */
+    const char *oid;         /* composite OID (draft-23)                         */
     const char *label;       /* combiner domain-separator bytes (no embedded NUL,*/
                              /* so strlen() gives the length — true even for the */
                              /* X25519 raw-byte label 5c 2e 2f 2f 5e 5c)         */
@@ -144,7 +144,7 @@ typedef struct composite_kem_key_st {
  *   pq_priv_param, tier)
  *
  * Two tiers, mirroring the composite-signature family:
- *   - standardized: the FULL draft-18 matrix (12 combos, OIDs 1.3.6.1.5.5.7.6.55
+ *   - standardized: the FULL draft-23 matrix (12 combos, OIDs 1.3.6.1.5.5.7.6.55
  *     .. .66), each field taken from lamps-wg/draft-composite-kem src/algParams.md
  *     and the draft §6.1 parameter table. ML-KEM only; PQ private = ML-KEM seed
  *     (OSSL_PKEY_PARAM_ML_KEM_SEED), so 3.5+. Labels are verbatim; the X25519
@@ -321,7 +321,7 @@ int composite_kem_decaps(const COMPOSITE_KEM_INFO *info,
 extern const OSSL_DISPATCH composite_kem_functions[];
 
 /* --- keymgmt (composite_kem_keymgmt.c) --- */
-/* Build the raw-concat public blob mlkemPK||tradPK (draft-18 order). Caller frees. */
+/* Build the raw-concat public blob mlkemPK||tradPK (draft-23 order). Caller frees. */
 int composite_kem_encode_pub_blob(COMPOSITE_KEM_KEY *key, unsigned char **out,
                                   size_t *outlen);
 /* Build the raw-concat private blob mlkemSeed||tradSK. Caller frees (clear). */
