@@ -92,7 +92,7 @@ it, `FAIL (...)`, or `skip (not served: ...)`), `--workdir` / `--keep`,
 
 Representative run — every default peer, 0 failures:
 
-- **`sig` — composite ML-DSA** (`draft-ietf-lamps-pq-composite-sigs`, OIDs
+- **`sig` — composite ML-DSA** (RFC 10073, OIDs
   `.37`–`.54`, 18 combos): **18/18 distinct OIDs** verified from all 12 draft-19
   composite providers (`bc`, `cht`, `composite-crypto`, `composite-sigs-ref-impl`,
   `crypto4a`, `cryptonext`, `entrust`, `openssl-composite-preliminary-impl`,

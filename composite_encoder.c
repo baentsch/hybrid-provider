@@ -5,7 +5,7 @@
  * Composite (LAMPS) key encoders (issue #6). First slice: SubjectPublicKeyInfo
  * in DER and PEM.
  *
- * Per draft-19 the composite public key is the raw CONCATENATION pqPub || tradPub
+ * Per RFC 10073 the composite public key is the raw CONCATENATION pqPub || tradPub
  * (no length prefix — component sizes are fixed per OID), carried in the SPKI
  * BIT STRING under the single composite OID:
  *   SPKI = SEQUENCE { AlgorithmIdentifier{ compositeOID }, BIT STRING(pqPub||tradPub) }
@@ -414,7 +414,7 @@ static int composite_encode_text(void *vctx, OSSL_CORE_BIO *cout,
     priv = (selection & OSSL_KEYMGMT_SELECT_PRIVATE_KEY) != 0
            && ckey->state >= COMPOSITE_HAVE_PRVKEY;
 
-    /* Component material, PQ then classical (the draft-19 concatenation order). */
+    /* Component material, PQ then classical (the RFC 10073 concatenation order). */
     if (priv) {
         if (!component_priv(ckey->pq_key, &pqbuf, &pqlen)
             || !component_priv(ckey->trad_key, &trbuf, &trlen))

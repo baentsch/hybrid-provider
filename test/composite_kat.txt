@@ -1,5 +1,5 @@
-# Composite ML-DSA KAT vectors from draft-ietf-lamps-pq-composite-sigs
-# source: lamps-wg/draft-composite-sigs draft-ietf-lamps-pq-composite-sigs-19 src/testvectors.json
+# Composite ML-DSA KAT vectors from RFC 10073
+# source: RFC 10073 Appendix E (https://www.rfc-editor.org/rfc/rfc10073.xml)
 # regenerate: python3 test/regen_composite_kat.py > test/composite_kat.txt
 # format: m <msg_hex> | ctx <ctx_hex> | <name> <pk_hex> <s_hex> <sWithContext_hex> <sk_hex> <sk_pkcs8_hex> <x5c_hex>
 #! columns: name pk s sWithContext sk sk_pkcs8 x5c

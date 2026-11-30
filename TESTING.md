@@ -108,7 +108,7 @@ wherever ML-KEM-768 resolves, not only on 3.5+), the drop-in replacement test
 over a
 PQ-only [oqsprovider](https://github.com/open-quantum-safe/oqs-provider)
 (`hybrid_replace_test`, below), and — with `-DHYBRID_COMPOSITE` — the composite
-combiner, provider and draft-19 KAT tests (`composite_sig_test`,
+combiner, provider and RFC 10073 KAT tests (`composite_sig_test`,
 `composite_test`, `composite_kat_test`) plus composite CMS `SignedData`
 (`composite_cms_test`, below). Each self-skips cleanly when its prerequisites are
 absent.

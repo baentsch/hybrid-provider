@@ -127,11 +127,15 @@ interop with oqsprovider at these code points. *Not yet tested:* the same
 validation checks as §2.1 (encapsulation key check, ECDHE point validity, X25519
 all-zero shared secret).
 
-### 2.3 Composite signatures — `draft-ietf-lamps-pq-composite-sigs-19`
+### 2.3 Composite signatures — **RFC 10073** (Composite ML-DSA)
 
-LAMPS standards-track (Active I-D, v19). Full **18-combo standardized matrix**,
+Formerly `draft-ietf-lamps-pq-composite-sigs`; published as **RFC 10073**
+(Proposed Standard, November 2026). Its test vectors, worked M' examples and
+§6 algorithm parameters are byte-identical to draft-19's, and its normative
+text differs only editorially; it drops a size-table bullet that listed
+compressed EC points. Full **18-combo standardized matrix**,
 OIDs `1.3.6.1.5.5.7.6.37 … .54`, each verified against **every field** of the
-draft's reference test vectors (`composite_kat_test`). ML-DSA (FIPS 204) only.
+RFC's test vectors (Appendix E, `composite_kat_test`). ML-DSA (FIPS 204) only.
 Message-representative construction `M' = prefix || label || len(ctx) || ctx ||
 PH(M)` with a caller context string of up to 255 bytes (longer is refused),
 raw-concat serialization. **Normative** (byte-exact vs. BouncyCastle /
@@ -146,7 +150,7 @@ draft's §3.4 Table 1: SHA-256 for the three `*-SHA256` combos, SHAKE256 at 64 b
 for `mldsa87_ed448`, SHA-512 otherwise) and refuses any other digest. With
 signed attributes CMS hands the composite the encoded attributes; with
 `-noattr` it hashes the content with `PH` and the composite signs that hash —
-draft-19's "External Pre-hashing", which yields the same signature as signing
+RFC 10073's "External Pre-hashing", which yields the same signature as signing
 the content. Both modes work from OpenSSL 3.5.
 
 This family *can* take part in the IETF Hackathon
@@ -171,7 +175,7 @@ provider assigns **private-use** points `0xFFE0…` (RFC 8446 §4.2.3) instead. 
 `design.md` §get_capabilities.
 
 **Conformance evidence.** *Tested:* for all 18 combos, every field of the
-draft-19 reference vectors: `s` and `sWithContext` verify (the latter under the
+RFC 10073 reference vectors: `s` and `sWithContext` verify (the latter under the
 draft's `ctx`, which must also be bound), `sk` imports to `pk` and signs, the
 `sk_pkcs8` decode matches `sk` byte-for-byte, and the self-signed `x5c` carries
 `pk` and verifies. M' matches the draft's two worked samples byte-for-byte
@@ -181,7 +185,7 @@ init, a copied operation context, the streaming message-signature API;
 `hybrid_op_neg_test` S4). External prehashing: `s` and `sWithContext` verify
 over `PH(m)`, a signature made over `PH(m)` verifies over `m`, and a wrong-length
 prehash or a digest other than `PH` is refused (`composite_kat_test` K8).
-CMS (`-05`): the draft's Appendix B SignedData verifies under the draft-19
+CMS (`-05`): the draft's Appendix B SignedData verifies under the RFC 10073
 `x5c`, and fails with a flipped signature byte (K9). For every combo, in both
 SignerInfo modes, `digestAlgorithm` is the §3.4 Table 1 digest with absent
 parameters, the `messageDigest` attribute is `PH(content)` at `PH`'s length, a
@@ -528,7 +532,7 @@ README links to this section.
 This is a **bibliography, not a list of implemented algorithms** — inclusion here
 means the provider *touches* a reference in one of several roles, and being listed
 is **not** a claim that we implement it: some are **implemented** constructions
-(e.g. RFC 10024, the composite drafts, X-Wing, the HQC draft), some are
+(e.g. RFC 10024, RFC 10073, the composite ML-KEM draft, X-Wing, the HQC draft), some are
 **consumed** component primitives supplied by other providers (FIPS 203/204/202,
 RFC 7748/8017/8998/8446), and some are **terminology, conformance or future-work
 anchors** (RFC 9794/9955, NIST SP 800-227/800-56C, `draft-irtf-cfrg-hybrid-kems`).
@@ -555,10 +559,10 @@ above, not here.
 - [RFC 9954](https://datatracker.ietf.org/doc/rfc9954/) — Hybrid Key Exchange in TLS 1.3 (shared-secret concatenation; ex `draft-ietf-tls-hybrid-design`)
 - [RFC 9955](https://datatracker.ietf.org/doc/rfc9955/) — Hybrid Signature Spectrums (taxonomy; ex `draft-ietf-pquip-hybrid-signature-spectrums`)
 - [RFC 10024](https://datatracker.ietf.org/doc/rfc10024/) — PQ/T Hybrid Key Agreement for TLS 1.3 (ex `draft-ietf-tls-ecdhe-mlkem`)
+- [RFC 10073](https://datatracker.ietf.org/doc/rfc10073/) — Composite ML-DSA for use in X.509 PKI (ex `draft-ietf-lamps-pq-composite-sigs`)
 
 **Internet-Drafts (work in progress)**
 
-- [draft-ietf-lamps-pq-composite-sigs](https://datatracker.ietf.org/doc/draft-ietf-lamps-pq-composite-sigs/) (v19) — composite ML-DSA signatures
 - [draft-ietf-lamps-pq-composite-kem](https://datatracker.ietf.org/doc/draft-ietf-lamps-pq-composite-kem/) (v23) — composite ML-KEM
 - [draft-connolly-cfrg-xwing-kem](https://datatracker.ietf.org/doc/draft-connolly-cfrg-xwing-kem/) — X-Wing strongly-binding KEM combiner
 - [draft-preussmattsson-tls-hqckem](https://datatracker.ietf.org/doc/draft-preussmattsson-tls-hqckem/) — HQC-KEM hybrid TLS groups

@@ -11,7 +11,7 @@
  * pass), then tampers a byte and verifies again (must fail). A signature made
  * under a context string verifies only under that same context string (it is
  * bound into M'), and an over-long one is refused. M' itself is checked
- * byte-for-byte against the draft's two worked samples (with and without ctx).
+ * byte-for-byte against RFC 10073's two worked examples (with and without ctx).
  * Combos whose
  * components are unavailable (e.g. ML-DSA on 3.4, or mayo2 without oqsprovider)
  * self-skip.
@@ -167,9 +167,9 @@ done:
 }
 
 /*
- * The draft's worked M' samples, verbatim (draft-ietf-lamps-pq-composite-
- * sigs-19 src/messageFormatSample_noctx.md and _ctx.md, included in its
- * appendix): id-MLDSA65-ECDSA-P256-SHA512, M = 00..09.
+ * The worked M' examples, verbatim (RFC 10073 Appendix D, byte-identical to
+ * draft-19's src/messageFormatSample_noctx.md and _ctx.md):
+ * id-MLDSA65-ECDSA-P256-SHA512, M = 00..09.
  */
 #define MPRIME_SAMPLE_ALG "mldsa65_ecdsa_p256"
 #define MPRIME_PH "0f89ee1fcb7b0a4f7809d1267a029719004c5a5e5ec323a7c3523a20974f" \
@@ -194,7 +194,7 @@ static void check_mprime_samples(OSSL_LIB_CTX *ctx)
     for (i = 0; i < COMPOSITE_SIG_ALG_COUNT; i++)
         if (strcmp(composite_sig_table[i].name, MPRIME_SAMPLE_ALG) == 0)
             info = &composite_sig_table[i];
-    if (info == NULL) {         /* the draft's sample combo left our table */
+    if (info == NULL) {         /* the RFC's sample combo left our table */
         tests++;
         failed++;
         printf("  %-22s draft M' samples ... FAIL (not in "
@@ -218,7 +218,7 @@ static void check_mprime_samples(OSSL_LIB_CTX *ctx)
             && composite_build_mprime(info, ctx, m, sizeof(m), cs,
                                       (size_t)cslen, &mp, &mplen)
             && mplen == (size_t)wantlen && memcmp(mp, want, mplen) == 0;
-        printf(ok ? "PASS\n" : "FAIL (M' differs from the draft sample)\n");
+        printf(ok ? "PASS\n" : "FAIL (M' differs from the RFC 10073 example)\n");
         if (ok)
             passed++;
         else

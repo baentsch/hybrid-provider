@@ -22,7 +22,7 @@
  *       the concatenated OSSL_PKEY_PARAM_PUB_KEY is exactly the two components'
  *       raw public keys; for hybrid signatures it is UINT32(len of component 1)
  *       || both (the key-file blob, oqsprovider's raw form); for the composite
- *       family the SPKI BIT STRING is exactly pqPub || tradPub (draft-19).
+ *       family the SPKI BIT STRING is exactly pqPub || tradPub (RFC 10073).
  *
  *   (3) COMPOSITION. Rebuild the container's public blob from the two extracted
  *       components' raw public keys and re-import it (EVP_PKEY_fromdata); the
@@ -405,7 +405,7 @@ static void check(OSSL_LIB_CTX *ctx, const char *alg, enum family fam,
     }
 #ifdef HYBRID_COMPOSITE
     else {
-        /* composite SPKI BIT STRING must be exactly pqPub || tradPub (draft-19) */
+        /* composite SPKI BIT STRING must be exactly pqPub || tradPub (RFC 10073) */
         if (!composite_spki_bits(key, &blob, &blen)) {
             printf("FAIL (composite SPKI decode)\n");
             ERR_print_errors_fp(stdout); failed++; goto done;
