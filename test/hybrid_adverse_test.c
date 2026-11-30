@@ -34,7 +34,9 @@
  *   F. No code-point / OID / name overlap with the default provider for anything
  *      NOT deliberately ceded (ceding on).
  *   G. Cede only when the default provider actually serves it — never withdraw
- *      an identifier the default does not provide (both directions).
+ *      an identifier the default does not provide (both directions). "Serves"
+ *      means under any identifier the provider cedes by: name, TLS code point,
+ *      or (signatures) OID, as in F.
  *   H. Coexistence: a foreign provider's generic key I/O still works with hybrid
  *      loaded (we do not shadow foreign encoders/decoders).
  *   I. Repeated load failure never hangs or loops unboundedly — it returns.
@@ -275,7 +277,8 @@ static void phase_colliding_oid(void)
 /* ------------------------------------------------------------------ */
 
 /* Collect the default provider's advertised TLS code points (groups + sigalgs)
- * into a flat set, so we can assert no retained hybrid alg collides by value. */
+ * into a flat set: no retained hybrid alg may collide with one (F), and a
+ * ceded one may be served under one (G). */
 #define MAX_CP 256
 static unsigned int g_def_cp[MAX_CP];
 static int g_def_cp_n;
@@ -363,8 +366,11 @@ static void phase_no_overlap_and_cede_soundness(void)
                        "serves it\n", r->hybrid_name, cp);
             }
         } else {
-            /* Ceded: the default provider must actually serve it. */
-            if (!def) {
+            /* Ceded: the default provider must actually serve it, under any
+             * identifier the provider cedes by: the name, or a TLS group at
+             * the same code point (OpenSSL master spells x25519_mlkem512's
+             * 0x11EA group "MLKEM512X25519"). */
+            if (!def && !(cp != 0 && default_has_cp(cp))) {
                 cede_unsound++;
                 printf("    UNSOUND cede: KEM %s withdrawn but default does not "
                        "serve it\n", r->hybrid_name);
@@ -391,7 +397,12 @@ static void phase_no_overlap_and_cede_soundness(void)
                        r->oid ? r->oid : "-");
             }
         } else {
-            if (!def) {
+            /* Ceded: served by default under the name, the OID or the TLS
+             * code point, as for KEMs above. */
+            int def_oid = r->oid != NULL
+                && sig_resolves(off, r->oid, "provider=default");
+
+            if (!def && !def_oid && !(cp != 0 && default_has_cp(cp))) {
                 cede_unsound++;
                 printf("    UNSOUND cede: SIG %s withdrawn but default does not "
                        "serve it\n", r->hybrid_name);
