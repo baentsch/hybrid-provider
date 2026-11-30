@@ -319,7 +319,7 @@ int hybrid_key_load_prv_components_kem(HYBRID_KEY *key,
 /*
  * Reconstruct one private component (which = 1 or 2) from its on-wire bytes,
  * dispatched by kind (mirror of the encoder's encode_component_priv): a classical
- * component from DER (d2i_AutoPrivateKey, or raw for X25519/X448); a PQ component
+ * component from DER (signature tables have no X25519/X448); a PQ component
  * from raw private || raw public, split by the fixed sizes (the public handed to
  * the provider so a research keytype that cannot re-derive it still loads). This
  * is the slot-symmetric analogue of hybrid_key_load_prv_components_kem, which fixes
@@ -337,15 +337,10 @@ static int load_prv_bykind(HYBRID_KEY *key, int which,
                                    : HYBRID_KEY_ALG2_PROPQ(key);
 
     if (hybrid_component_is_classical(alg, group)) {
-        if (strcmp(alg, "X25519") == 0 || strcmp(alg, "X448") == 0) {
-            *out = EVP_PKEY_new_raw_private_key_ex(key->libctx, alg, propq,
-                                                   data, len);
-        } else {
-            *out = hybrid_component_d2i_priv(key->libctx, propq, data, len,
-                                             alg, group,
-                                             hybrid_key_comp_modulus_bits(key,
-                                                           (unsigned)(which - 1)));
-        }
+        *out = hybrid_component_d2i_priv(key->libctx, propq, data, len,
+                                         alg, group,
+                                         hybrid_key_comp_modulus_bits(key,
+                                                       (unsigned)(which - 1)));
         return *out != NULL;
     } else {
         /* PQ: raw private (prv bytes) then raw public (pub bytes). */
@@ -426,8 +421,8 @@ int hybrid_key_load_pub_blob(HYBRID_KEY *key, const unsigned char *blob,
 
 /*
  * A signature key from its private blob, slot-symmetric: each slot rebuilt by
- * its component's kind, so either slot may be classical or PQ (classical DER,
- * or raw for X25519/X448; PQ raw private, optionally followed by its raw
+ * its component's kind, so either slot may be classical or PQ (classical DER;
+ * PQ raw private, optionally followed by its raw
  * public, as the key files carry it). KEMs use hybrid_key_load_prv_components_kem
  * (fixed classical slot). A PQ slot may be
  * followed by zero fill, as in oqsprovider's raw form. When the public blob is
@@ -501,66 +496,33 @@ key_slot_offsets(const HYBRID_KEY *key, int is_pub,
     }
 }
 
-static int
-load_keys(HYBRID_KEY *key,
-          const uint8_t *pubenc, size_t publen,
-          const uint8_t *prvenc, size_t prvlen)
+/*
+ * A KEM key from its raw keys (MLX layout; callers checked the length): the
+ * private key, or the public key when is_pub. Signature keys take the blob
+ * paths.
+ */
+static int load_keys(HYBRID_KEY *key, const uint8_t *enc, int is_pub)
 {
-    int selection, is_pub;
-    const uint8_t *enc;
+    int selection = OSSL_KEYMGMT_SELECT_DOMAIN_PARAMETERS
+                  | (is_pub ? OSSL_KEYMGMT_SELECT_PUBLIC_KEY
+                            : OSSL_KEYMGMT_SELECT_PRIVATE_KEY);
+    const char *pname = is_pub ? OSSL_PKEY_PARAM_PUB_KEY
+                               : OSSL_PKEY_PARAM_PRIV_KEY;
     size_t off[HYBRID_MAX_COMP], len[HYBRID_MAX_COMP];
-    const char *pname;
-    unsigned i, n = HYBRID_KEY_NCOMP(key);
-
-    if (prvlen > 0) {
-        pname = OSSL_PKEY_PARAM_PRIV_KEY;
-        selection = OSSL_KEYMGMT_SELECT_DOMAIN_PARAMETERS
-                  | OSSL_KEYMGMT_SELECT_PRIVATE_KEY;
-        enc = prvenc;
-        is_pub = 0;
-    } else if (publen > 0) {
-        pname = OSSL_PKEY_PARAM_PUB_KEY;
-        selection = OSSL_KEYMGMT_SELECT_DOMAIN_PARAMETERS
-                  | OSSL_KEYMGMT_SELECT_PUBLIC_KEY;
-        enc = pubenc;
-        is_pub = 1;
-    } else {
-        return 0;
-    }
+    unsigned i;
 
     key_slot_offsets(key, is_pub, off, len);
-
-    for (i = 0; i < n; i++) {
-        const uint8_t *data = enc + off[i];
-
-        if (is_pub && strcmp(hybrid_key_comp_name(key, i), "RSA") == 0) {
-            /* RSA public key is i2d_PublicKey DER (no PUB_KEY octet); parse the
-             * classical slot the same way the decoder does. Symmetric with
-             * extract_component_pub()'s i2d_PublicKey export. */
-            HYBRID_KEY_COMP(key, i) =
-                hybrid_component_d2i_rsa_pub(key->libctx,
-                                             hybrid_key_comp_propq(key, i),
-                                             data, len[i], hybrid_key_comp_modulus_bits(key, i));
-            if (HYBRID_KEY_COMP(key, i) == NULL)
-                goto err;
-        } else if (!load_component(key->libctx, hybrid_key_comp_propq(key, i),
+    for (i = 0; i < HYBRID_KEY_NCOMP(key); i++)
+        if (!load_component(key->libctx, hybrid_key_comp_propq(key, i),
                             hybrid_key_comp_name(key, i),
                             hybrid_key_comp_group(key, i),
                             pname, selection,
-                            data, len[i], &HYBRID_KEY_COMP(key, i)))
-            goto err;
-    }
-
-    key->state = (prvlen > 0) ? HYBRID_HAVE_PRVKEY : HYBRID_HAVE_PUBKEY;
+                            enc + off[i], len[i], &HYBRID_KEY_COMP(key, i))) {
+            clear_components(key);
+            return 0;
+        }
+    key->state = is_pub ? HYBRID_HAVE_PUBKEY : HYBRID_HAVE_PRVKEY;
     return 1;
-
-err:
-    for (i = 0; i < n; i++) {
-        EVP_PKEY_free(HYBRID_KEY_COMP(key, i));
-        HYBRID_KEY_COMP(key, i) = NULL;
-    }
-    key->state = HYBRID_HAVE_NOKEYS;
-    return 0;
 }
 
 static int hybrid_import(void *vkey, int selection,
@@ -618,7 +580,7 @@ static int hybrid_import(void *vkey, int selection,
     if (prvlen != 0 && prvlen != hybrid_key_prvkey_bytes(key))
         return 0;
 
-    return load_keys(key, pubenc, publen, prvenc, prvlen);
+    return prvlen != 0 ? load_keys(key, prvenc, 0) : load_keys(key, pubenc, 1);
 }
 
 /*
@@ -1032,7 +994,7 @@ static int hybrid_set_params_fn(void *vkey, const OSSL_PARAM params[])
     if (publen != hybrid_key_pubkey_bytes(key))
         return 0;
 
-    return load_keys(key, pubenc, publen, NULL, 0);
+    return load_keys(key, pubenc, 1);
 }
 
 /* --- Key Generation --- */
