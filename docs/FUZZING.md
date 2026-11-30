@@ -17,6 +17,18 @@ decoders — is offered the input. It is always built with AddressSanitizer, and
 so is the provider module it loads (an OOB access inside uninstrumented provider
 code would otherwise go unreported).
 
+In a libFuzzer build the provider module also gets coverage instrumentation
+(`-fsanitize=fuzzer-no-link`), and both harnesses load the providers in
+`LLVMFuzzerInitialize`, before fuzzing starts. libFuzzer is guided by coverage
+it can see: without either step it sees only the harness's own few dozen
+branches, keeps almost none of the corpus, and does not steer into provider
+code. Check for it in the session's first lines: `Loaded 2 modules` (harness and
+provider), with thousands of counters.
+
+OpenSSL itself is not instrumented, so an out-of-bounds access inside libcrypto
+(a component's own parsing) is reported only if it crashes. The harnesses find
+bugs in our code: the splits, length checks and copies around those calls.
+
 ## Build
 
 Enable with `-DHYBRID_FUZZ=ON`. The shape depends on the compiler:
@@ -28,7 +40,7 @@ Enable with `-DHYBRID_FUZZ=ON`. The shape depends on the compiler:
 ```sh
 mkdir build && cd build
 CC=clang cmake .. -DOPENSSL_ROOT_DIR=/path/to/openssl-3.5+ -DHYBRID_FUZZ=ON
-make hybrid-provider hybrid_decode_fuzz
+make hybrid-provider hybrid_decode_fuzz hybrid_op_fuzz hybrid_op_fuzz_seed
 ```
 
 OpenSSL 3.5+ lets the PQ components come from the default provider, so no
@@ -59,6 +71,45 @@ signature algorithms, exercising the success path) plus malformed/truncated
 inputs. Regenerate the valid seeds with `test/corpus/gen_decode_corpus.sh`
 against a built provider.
 
+## Operation harness
+
+`test/hybrid_op_fuzz.c` covers what an application takes from a peer once a key
+is loaded, plus raw key import, for every family (hybrid and composite
+signatures and KEMs):
+
+| Target | Input | Reaches |
+|---|---|---|
+| `verify` | public key + signature over a fixed message | the hybrid UINT32 length-prefix split and the composite fixed-PQ-length split, then each component's verify |
+| `decaps` | private key + ciphertext | the hybrid and composite ciphertext splits, each component's decapsulation, the composite combiner |
+| `import_pub`, `import_prv` | raw key | keymgmt `import` (`EVP_PKEY_fromdata`, `PUB_KEY` / `PRIV_KEY`) |
+| `encpub` | encoded public key | keymgmt `set_params(ENCODED_PUBLIC_KEY)` on an empty key, the path a TLS key share takes (hybrid keymgmt only) |
+
+Input layout, integers big-endian: byte 0 picks the target, bytes 1–2 the
+algorithm (an index into the provider's tables, so it is stable), and the rest is
+the payload. `verify` and `decaps` payloads are a UINT32 key length, the raw key,
+then the signature or ciphertext. Because every input carries its own key, an
+input means the same in every process: a crash file reproduces anywhere.
+
+The seeds are **generated, not committed**: they embed keys whose sizes follow
+the component providers' releases. `hybrid_op_fuzz -gen <dir>` (standalone build;
+`hybrid_op_fuzz_seed -gen <dir>` next to a libFuzzer build) writes one seed per
+target for every algorithm available, after checking that each runs as a
+successful operation (a signature verifies, a decapsulation recovers the
+encapsulated secret). In a gcc build the ctest `hybrid_op_fuzz` is that run.
+Hybrid keys with an EC or RSA component have no raw private-key export, so they
+get no `decaps` / `import_prv` seed; the split code they share is reached
+through the other algorithms.
+
+```sh
+export OPENSSL_MODULES=$PWD
+./hybrid_op_fuzz_seed -gen corpus-op                     # seeds
+./hybrid_op_fuzz -max_len=131072 corpus-op               # coverage-guided
+./hybrid_op_fuzz path/to/crash-XXXX                      # reproduce
+```
+
+The harness turns off cede-to-default itself (`HYBRID_CEDE_TO_DEFAULT=0` unless
+already set), so the algorithm index always names an algorithm we serve.
+
 ## CI
 
 The weekly exhaustive job (`.github/workflows/ci.yml`, `schedule` tier — never
@@ -71,14 +122,16 @@ run) seeded from `test/corpus/decode`. The corpus is persisted across runs via
 uploads the crashing input as the `fuzz-crashes` artifact, and opens (or bumps) a
 `fuzz`-labelled tracking issue in this repo — so a weekly failure is actionable
 rather than left unseen in the Actions history (the same convention as the
-`OQS hybrid drift` and `Deprecation tripwire` workflows). The fast
-push/PR tier already ASan-replays the committed seed corpus on every `ctest` run
-(the standalone shape above), so this leg adds the coverage-guided exploration
-that a real fuzzing session provides.
+`OQS hybrid drift` and `Deprecation tripwire` workflows). The job is a matrix
+with one entry per harness (`decode`, `op`), run in parallel, each with its own
+persisted corpus, crash artifact (`fuzz-crashes-<harness>`) and tracking issue.
+No push/PR leg builds with `-DHYBRID_FUZZ=ON`, so the standalone ctest shape
+above runs only in local gcc builds that enable it.
 
 ## OSS-Fuzz
 
-The libFuzzer entry point (`LLVMFuzzerTestOneInput`) is OSS-Fuzz-ready: a project
-`build.sh` need only compile `test/hybrid_decode_fuzz.c` with
-`-DHYBRID_FUZZ_LIBFUZZER` and `$LIB_FUZZING_ENGINE`, link the provider, and ship
-`test/corpus/decode` as the seed corpus.
+The libFuzzer entry points (`LLVMFuzzerTestOneInput`) are OSS-Fuzz-ready: a
+project `build.sh` need only compile `test/hybrid_decode_fuzz.c` and
+`test/hybrid_op_fuzz.c` with `-DHYBRID_FUZZ_LIBFUZZER` and `$LIB_FUZZING_ENGINE`,
+link the provider, and ship `test/corpus/decode` and the output of
+`hybrid_op_fuzz_seed -gen` as the seed corpora.

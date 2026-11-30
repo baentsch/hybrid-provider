@@ -934,13 +934,16 @@ jobs:
           fi
 
   # -------------------------------------------------------------------- fuzz ---
-  # Coverage-guided decoder fuzzing (issue #41): a bounded libFuzzer session over
-  # the untrusted-key-material decode surface — hybrid_decode() (SPKI) /
-  # hybrid_decode_p8() (PKCS#8) plus the component sub-key loading they drive
-  # (test/hybrid_decode_fuzz.c, -DHYBRID_FUZZ=ON). PR #40 added the harness and
-  # wired its STANDALONE seed-replay into ctest for the fast tier; this leg runs
-  # the coverage-GUIDED clang/libFuzzer shape, which needs a real fuzzing session
-  # and so does not belong on the fast push/PR path.
+  # Coverage-guided fuzzing: a bounded libFuzzer session per harness
+  # (-DHYBRID_FUZZ=ON). decode (issue #41, test/hybrid_decode_fuzz.c) covers the
+  # untrusted-key-material decode surface — hybrid_decode() (SPKI) /
+  # hybrid_decode_p8() (PKCS#8) plus the component sub-key loading they drive.
+  # op (issue #178, test/hybrid_op_fuzz.c) covers signature verify (the
+  # length-prefix split), decapsulate (the ciphertext split), raw keymgmt import
+  # and set_params(ENCODED_PUBLIC_KEY), for every family. A gcc build wires the
+  # STANDALONE shapes into ctest; this leg runs the coverage-GUIDED
+  # clang/libFuzzer shape, which needs a real fuzzing session and so does not
+  # belong on the fast push/PR path.
   #
   # Built with CC=clang against the latest (>=3.5) OpenSSL so the PQ components
   # come from the default provider — no liboqs/oqsprovider needed. The corpus is
@@ -959,8 +962,32 @@ jobs:
   # docs/FUZZING.md); this leg gives regular coverage in the meantime.
   fuzz:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-    name: libFuzzer decode (latest OpenSSL, clang)
+    name: libFuzzer ${{ matrix.harness }} (latest OpenSSL, clang)
     runs-on: ubuntu-latest
+    # One job per harness, in parallel. decode replays the committed key-file
+    # seeds (test/corpus/decode); op generates its seeds (one valid operation
+    # per algorithm, keys embedded) with hybrid_op_fuzz_seed, so they follow the
+    # component providers' key sizes. op's max_len holds every key plus its
+    # signature or ciphertext except the largest research keys.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - harness: decode
+            targets: hybrid_decode_fuzz
+            max_len: 65536
+            title: "Fuzzer: decoder crash in hybrid_decode_fuzz"
+            surface: >-
+              hybrid_decode()/hybrid_decode_p8() or the component sub-key
+              loading they drive (the untrusted-key-material decode surface)
+          - harness: op
+            targets: hybrid_op_fuzz hybrid_op_fuzz_seed
+            max_len: 131072
+            title: "Fuzzer: operation crash in hybrid_op_fuzz"
+            surface: >-
+              signature verify, decapsulate, raw key import or
+              set_params(ENCODED_PUBLIC_KEY), which take peer-supplied
+              signatures, ciphertexts and keys
     # issues: write lets a crash open/refresh a tracking issue (see the final
     # step) — the same convention as oqs-hybrid-drift.yml / deprecation-tripwire.yml,
     # so a weekly failure produces an actionable issue rather than a red run that
@@ -1018,7 +1045,7 @@ jobs:
         run: CC=clang cmake -S . -B build -DOPENSSL_ROOT_DIR="$PREFIX" -DHYBRID_FUZZ=ON
 
       - name: Build provider + fuzz harness
-        run: cmake --build build --target hybrid-provider hybrid_decode_fuzz -j"$(nproc)"
+        run: cmake --build build --target hybrid-provider ${{ matrix.targets }} -j"$(nproc)"
 
       # Persist the corpus across weekly runs so coverage accumulates. The unique
       # run-id key never restore-hits; the restore-keys prefix pulls the most
@@ -1027,42 +1054,47 @@ jobs:
       - name: Restore/seed fuzz corpus
         uses: actions/cache@v4
         with:
-          path: ${{ github.workspace }}/.fuzz-corpus/decode
-          key: fuzz-corpus-decode-${{ github.run_id }}
+          path: ${{ github.workspace }}/.fuzz-corpus/${{ matrix.harness }}
+          key: fuzz-corpus-${{ matrix.harness }}-${{ github.run_id }}
           restore-keys: |
-            fuzz-corpus-decode-
+            fuzz-corpus-${{ matrix.harness }}-
 
-      - name: Fuzz — bounded libFuzzer decode session
+      - name: Fuzz — bounded libFuzzer session
         id: fuzz
         working-directory: build
         env:
           # Manual override via workflow_dispatch input; 1800s (30 min) otherwise
           # (schedule runs carry no inputs, so the fallback applies there).
           FUZZ_SECONDS: ${{ github.event.inputs.fuzz_seconds || '1800' }}
+          HARNESS: ${{ matrix.harness }}
+          MAX_LEN: ${{ matrix.max_len }}
         run: |
           set -euo pipefail
           export LD_LIBRARY_PATH="$PREFIX/lib64"
           export OPENSSL_MODULES="$PWD"          # directory holding hybrid.so
-          export HYBRID_CEDE_TO_DEFAULT=0        # keep the hybrid decoders offered
-          mkdir -p "$GITHUB_WORKSPACE/.fuzz-corpus/decode" \
-                   "$GITHUB_WORKSPACE/fuzz-artifacts"
-          # Seed the persisted corpus with the committed seeds (first run / new
-          # seeds); -n keeps any coverage-increasing inputs added by prior runs.
-          cp -n "$GITHUB_WORKSPACE"/test/corpus/decode/* \
-                "$GITHUB_WORKSPACE/.fuzz-corpus/decode/" 2>/dev/null || true
+          export HYBRID_CEDE_TO_DEFAULT=0        # keep every hybrid algorithm offered
+          CORPUS="$GITHUB_WORKSPACE/.fuzz-corpus/$HARNESS"
+          mkdir -p "$CORPUS" "$GITHUB_WORKSPACE/fuzz-artifacts"
+          # Seed the persisted corpus (first run / new seeds); inputs that
+          # prior runs added are kept.
+          if [ "$HARNESS" = op ]; then
+            ./hybrid_op_fuzz_seed -gen "$CORPUS"
+          else
+            cp -n "$GITHUB_WORKSPACE"/test/corpus/decode/* "$CORPUS"/ 2>/dev/null || true
+          fi
           echo "fuzzing for ${FUZZ_SECONDS}s"
           # libFuzzer writes crash-*/leak-*/oom-* to -artifact_prefix and exits
           # non-zero on the first finding, which fails the step.
-          ./hybrid_decode_fuzz \
-            -max_total_time="$FUZZ_SECONDS" -max_len=65536 -print_final_stats=1 \
+          ./hybrid_${HARNESS}_fuzz \
+            -max_total_time="$FUZZ_SECONDS" -max_len="$MAX_LEN" -print_final_stats=1 \
             -artifact_prefix="$GITHUB_WORKSPACE/fuzz-artifacts/" \
-            "$GITHUB_WORKSPACE/.fuzz-corpus/decode"
+            "$CORPUS"
 
       - name: Upload crash artifacts
         if: always() && steps.fuzz.conclusion == 'failure'
         uses: actions/upload-artifact@v4
         with:
-          name: fuzz-crashes
+          name: fuzz-crashes-${{ matrix.harness }}
           path: ${{ github.workspace }}/fuzz-artifacts
           if-no-files-found: ignore
 
@@ -1075,26 +1107,27 @@ jobs:
         if: always() && steps.fuzz.conclusion == 'failure'
         env:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          TITLE: ${{ matrix.title }}
+          HARNESS: ${{ matrix.harness }}
+          SURFACE: ${{ matrix.surface }}
         run: |
           set -euo pipefail
-          TITLE="Fuzzer: decoder crash in hybrid_decode_fuzz"
           cat > "$RUNNER_TEMP/fuzz-body.md" <<EOF
-          The weekly libFuzzer decode leg crashed: a mutated input drove
-          hybrid_decode()/hybrid_decode_p8() (or the component sub-key loading they
-          drive) into an ASan-detected fault. This is the untrusted-key-material
-          decode surface, so treat it as a memory-safety bug until triaged.
+          The weekly libFuzzer ${HARNESS} leg crashed: a mutated input hit an
+          ASan-detected fault in ${SURFACE}. Treat it as a memory-safety bug
+          until triaged.
 
           - Run: ${RUN_URL}
           - Commit: ${GITHUB_SHA}
-          - Crashing input: the \`fuzz-crashes\` artifact on the run above
-            (crash-*/leak-*/oom-*).
+          - Crashing input: the \`fuzz-crashes-${HARNESS}\` artifact on the run
+            above (crash-*/leak-*/oom-*).
 
           **Reproduce** (from a \`-DHYBRID_FUZZ=ON\` build, standalone shape is
           enough — it replays a single file under ASan):
 
           \`\`\`sh
           OPENSSL_MODULES=\$PWD HYBRID_CEDE_TO_DEFAULT=0 \\
-            ./hybrid_decode_fuzz path/to/crash-XXXX
+            ./hybrid_${HARNESS}_fuzz path/to/crash-XXXX
           \`\`\`
 
           _Filed by the weekly fuzz leg (.github/workflows/ci.yml). It dedupes by

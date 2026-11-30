@@ -108,6 +108,8 @@ hybrid-provider/
     ├── hybrid_text_test.c         ← `pkey -text` encoder output for all families
     ├── hybrid_decode_neg_test.c   ← decoder robustness: multi-object PEM, malformed DER
     ├── hybrid_decode_fuzz.c       ← OSSL_DECODER fuzz harness (SPKI/PKCS8 import surface)
+    ├── hybrid_op_fuzz.c           ← verify/decaps/import/set_params fuzz harness (generates its seeds)
+    ├── fuzz_driver.h              ← standalone (no-libFuzzer) driver shared by the fuzz harnesses
     ├── corpus/                    ← decoder fuzz seed corpus (gen_decode_corpus.sh)
     ├── xwing_kat_test.c           ← X-Wing KEM KAT vs draft-connolly-cfrg-xwing-kem
     ├── hybrid_config_test.c       ← cnf-driven component selection

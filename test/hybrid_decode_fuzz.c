@@ -27,7 +27,6 @@
  *     fuzzing-capable compiler.
  */
 
-#include <dirent.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -105,6 +104,19 @@ static void decode_once(const uint8_t *data, size_t size)
     ERR_clear_error();
 }
 
+#ifdef HYBRID_FUZZ_LIBFUZZER
+/* Load the providers before fuzzing starts, so libFuzzer registers the
+ * provider module's coverage counters with its own (a module loaded during the
+ * fuzzing loop is not tracked). */
+int LLVMFuzzerInitialize(int *argc, char ***argv)
+{
+    (void)argc;
+    (void)argv;
+    ensure_init();
+    return 0;
+}
+#endif
+
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 {
     /* An oversized input only makes each iteration slower without reaching new
@@ -118,62 +130,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 }
 
 #ifndef HYBRID_FUZZ_LIBFUZZER
-/*
- * Standalone driver (no libFuzzer): run the entry point once per input file
- * named on the command line. A directory argument is expanded to its regular
- * file entries, so `hybrid_decode_fuzz corpus/` replays a whole seed corpus.
- * Exit status is 0 as long as the process survives every input — an ASAN abort
- * is the failure signal, which is exactly what CI checks for.
- */
-static int run_file(const char *path)
-{
-    FILE *f = fopen(path, "rb");
-    long n;
-    unsigned char *buf;
-
-    if (f == NULL) {
-        fprintf(stderr, "cannot open %s\n", path);
-        return 0; /* skip unreadable entries rather than fail the run */
-    }
-    if (fseek(f, 0, SEEK_END) != 0 || (n = ftell(f)) < 0) {
-        fclose(f);
-        return 0;
-    }
-    rewind(f);
-    buf = OPENSSL_malloc((size_t)n + 1);
-    if (buf == NULL) {
-        fclose(f);
-        return 0;
-    }
-    if (fread(buf, 1, (size_t)n, f) != (size_t)n) {
-        OPENSSL_free(buf);
-        fclose(f);
-        return 0;
-    }
-    fclose(f);
-    LLVMFuzzerTestOneInput(buf, (size_t)n);
-    OPENSSL_free(buf);
-    return 1;
-}
-
-static void run_path(const char *path)
-{
-    DIR *d = opendir(path);
-    struct dirent *ent;
-    char child[4096];
-
-    if (d == NULL) {          /* not a directory: treat as a single file */
-        run_file(path);
-        return;
-    }
-    while ((ent = readdir(d)) != NULL) {
-        if (ent->d_name[0] == '.')
-            continue;
-        snprintf(child, sizeof(child), "%s/%s", path, ent->d_name);
-        run_file(child);
-    }
-    closedir(d);
-}
+#include "fuzz_driver.h"
 
 int main(int argc, char **argv)
 {
@@ -191,7 +148,7 @@ int main(int argc, char **argv)
         return 0;
     }
     for (i = 1; i < argc; i++)
-        run_path(argv[i]);
+        fuzz_run_path(argv[i]);
     printf("survived all inputs\n");
     return 0;
 }

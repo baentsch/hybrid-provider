@@ -107,7 +107,8 @@ The guide is the reference; the concrete expectations that already hold here are
 - **No secrets in diagnostics.** `ERR_raise*` strings and logs carry algorithm
   names and public lengths only — never key or secret bytes.
 - **Test the failure paths**, not just the happy path — negative decode tests and
-  the decoder fuzz harness (`-DHYBRID_FUZZ`) are part of that contract.
+  the fuzz harnesses (`-DHYBRID_FUZZ`: decode, and verify/decapsulate/import) are
+  part of that contract.
 - Dynamic analysis (ASan/UBSan/TSan, libFuzzer) is the primary safety net; CI also
   builds hardened (`-DHYBRID_HARDEN=ON`) as a static complement.
 

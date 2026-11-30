@@ -961,22 +961,25 @@ endif()
 add_dependencies(provider_matrix hybrid-provider)
 
 # ---------------------------------------------------------------------------
-# Decoder fuzz harness (test/hybrid_decode_fuzz.c)
+# Fuzz harnesses (test/hybrid_decode_fuzz.c, test/hybrid_op_fuzz.c)
 #
-# Fuzzes the untrusted-key-material decode surface — hybrid_decode() (SPKI) and
-# hybrid_decode_p8() (PKCS#8) plus the component sub-key loading they drive —
-# for out-of-bounds accesses in DER key parsing (e.g. a serialization write that
-# precedes its size check, or an unbounded length taken from the input). Enable
-# with -DHYBRID_FUZZ=ON. Two shapes depending on compiler support for
+# hybrid_decode_fuzz fuzzes the untrusted-key-material decode surface —
+# hybrid_decode() (SPKI) and hybrid_decode_p8() (PKCS#8) plus the component
+# sub-key loading they drive — for out-of-bounds accesses in DER key parsing
+# (e.g. a serialization write that precedes its size check, or an unbounded
+# length taken from the input). hybrid_op_fuzz fuzzes what follows key load:
+# signature verify and decapsulate (the length-prefix and ciphertext splits),
+# raw keymgmt import and set_params(ENCODED_PUBLIC_KEY), for every family.
+# Enable with -DHYBRID_FUZZ=ON. Two shapes depending on compiler support for
 # -fsanitize=fuzzer:
 #   - libFuzzer present -> coverage-guided binary (run manually / under OSS-Fuzz)
-#   - otherwise         -> standalone corpus runner, wired into ctest so the
-#                          seed corpus is replayed on every `ctest` run.
-# ASAN is forced on for BOTH the harness and the provider module it loads —
+#   - otherwise         -> standalone runners, wired into ctest so the seeds
+#                          are run on every `ctest` run.
+# ASAN is forced on for BOTH the harnesses and the provider module they load —
 # without instrumenting the provider itself, an out-of-bounds access inside the
-# decode path would go unreported.
+# provider would go unreported.
 # ---------------------------------------------------------------------------
-option(HYBRID_FUZZ "Build the decoder fuzz harness (ASAN)" OFF)
+option(HYBRID_FUZZ "Build the fuzz harnesses (ASAN)" OFF)
 if(HYBRID_FUZZ)
     set(CMAKE_REQUIRED_FLAGS "-fsanitize=fuzzer")
     check_c_source_compiles(
@@ -984,29 +987,58 @@ if(HYBRID_FUZZ)
         HYBRID_HAVE_LIBFUZZER)
     unset(CMAKE_REQUIRED_FLAGS)
 
-    # Instrument the provider module too, so bugs in its decode code are caught.
+    # Instrument the provider module too, so bugs in its code are caught. With
+    # libFuzzer, also give it coverage instrumentation: the fuzzing is guided by
+    # coverage of the provider, which libFuzzer only sees in instrumented code.
     target_compile_options(hybrid-provider PRIVATE -fsanitize=address -g)
     target_link_options(hybrid-provider PRIVATE -fsanitize=address)
-
-    add_executable(hybrid_decode_fuzz test/hybrid_decode_fuzz.c)
-    target_include_directories(hybrid_decode_fuzz
-        PRIVATE ${OPENSSL_INCLUDE_DIR} ${CMAKE_SOURCE_DIR})
-    target_link_libraries(hybrid_decode_fuzz PRIVATE OpenSSL::Crypto)
-    target_compile_options(hybrid_decode_fuzz PRIVATE -fsanitize=address -g)
-    target_link_options(hybrid_decode_fuzz PRIVATE -fsanitize=address)
-
     if(HYBRID_HAVE_LIBFUZZER)
-        target_compile_definitions(hybrid_decode_fuzz PRIVATE HYBRID_FUZZ_LIBFUZZER)
-        target_compile_options(hybrid_decode_fuzz PRIVATE -fsanitize=fuzzer)
-        target_link_options(hybrid_decode_fuzz PRIVATE -fsanitize=fuzzer)
+        target_compile_options(hybrid-provider PRIVATE -fsanitize=fuzzer-no-link)
+        target_link_options(hybrid-provider PRIVATE -fsanitize=fuzzer-no-link)
+    endif()
+
+    # One fuzz executable from test/<src>.c; libfuzzer selects the
+    # coverage-guided shape (else the standalone driver, test/fuzz_driver.h).
+    function(hybrid_fuzz_target name src libfuzzer)
+        add_executable(${name} test/${src}.c)
+        target_include_directories(${name}
+            PRIVATE ${OPENSSL_INCLUDE_DIR} ${CMAKE_SOURCE_DIR})
+        target_link_libraries(${name} PRIVATE OpenSSL::Crypto)
+        target_compile_options(${name} PRIVATE -fsanitize=address -g)
+        target_link_options(${name} PRIVATE -fsanitize=address)
+        if(HYBRID_COMPOSITE)
+            target_compile_definitions(${name} PRIVATE HYBRID_COMPOSITE)
+        endif()
+        if(libfuzzer)
+            target_compile_definitions(${name} PRIVATE HYBRID_FUZZ_LIBFUZZER)
+            target_compile_options(${name} PRIVATE -fsanitize=fuzzer)
+            target_link_options(${name} PRIVATE -fsanitize=fuzzer)
+        endif()
+    endfunction()
+
+    # One harness per attack surface: decode (SPKI/PKCS#8 key files, seeds in
+    # test/corpus/decode) and op (verify, decapsulate, keymgmt import,
+    # set_params(ENCODED_PUBLIC_KEY)).
+    hybrid_fuzz_target(hybrid_decode_fuzz hybrid_decode_fuzz "${HYBRID_HAVE_LIBFUZZER}")
+    hybrid_fuzz_target(hybrid_op_fuzz hybrid_op_fuzz "${HYBRID_HAVE_LIBFUZZER}")
+    if(HYBRID_HAVE_LIBFUZZER)
+        # hybrid_op_fuzz seeds are generated, not committed: they embed keys
+        # whose sizes follow the component providers' releases. The standalone
+        # shape writes them (-gen); next to a libFuzzer build it is this target.
+        hybrid_fuzz_target(hybrid_op_fuzz_seed hybrid_op_fuzz FALSE)
         message(STATUS "HYBRID_FUZZ: libFuzzer build (coverage-guided)")
     else()
-        # No libFuzzer: replay the committed seed corpus under ASAN on each run.
+        # No libFuzzer: under ASAN on each run, replay the committed decoder
+        # corpus, and write every operation seed (each is checked to run as a
+        # successful operation before it is written).
         add_test(NAME hybrid_decode_fuzz
                  COMMAND hybrid_decode_fuzz ${CMAKE_SOURCE_DIR}/test/corpus/decode)
-        set_tests_properties(hybrid_decode_fuzz PROPERTIES
+        file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/corpus-op)
+        add_test(NAME hybrid_op_fuzz
+                 COMMAND hybrid_op_fuzz -gen ${CMAKE_BINARY_DIR}/corpus-op)
+        set_tests_properties(hybrid_decode_fuzz hybrid_op_fuzz PROPERTIES
             ENVIRONMENT "OPENSSL_MODULES=${CMAKE_BINARY_DIR}")
-        message(STATUS "HYBRID_FUZZ: no libFuzzer; standalone corpus runner wired into ctest")
+        message(STATUS "HYBRID_FUZZ: no libFuzzer; standalone runners wired into ctest")
     endif()
 endif()
 

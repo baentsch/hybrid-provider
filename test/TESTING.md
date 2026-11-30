@@ -235,6 +235,11 @@ the functional suite without them (the fast inner loop). See design.md
   matrix vs wolfProvider/mldsa-native-provider/OpenSSL-master; needs sibling modules symlinked.
 - **hybrid_decode_fuzz** (`-DHYBRID_FUZZ`) — libFuzzer / corpus-replay harness for the
   untrusted SPKI/PKCS8 decode surface under ASan (becomes a ctest only in corpus mode).
+- **hybrid_op_fuzz** (`-DHYBRID_FUZZ`) — libFuzzer harness for signature verify,
+  decapsulate, raw key import and `set_params(ENCODED_PUBLIC_KEY)`, every family;
+  writes its own seeds (`-gen`, one valid operation per algorithm). Becomes a ctest
+  (the seed run) without libFuzzer; `hybrid_op_fuzz_seed` is that shape next to a
+  libFuzzer build. `fuzz_driver.h` is the shared standalone driver.
 - **probe_oqs_hybrid.c** — Small helper that probes which hybrids a given oqsprovider serves.
 - **pqc_*_interop.sh** (4 scripts) + **setup_oqs_interop.sh** — External-corpus / oqs
   build-and-link harnesses used by CI and by hand, not registered as ctests.
