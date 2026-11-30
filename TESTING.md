@@ -6,7 +6,8 @@ benchmark. Build the provider first as described in the
 
 All currently supported algorithms and their per-test coverage (which tests run,
 pass or skip each algorithm, and why) are documented in
-[test/TESTING.md](test/TESTING.md).
+[test/TESTING.md](test/TESTING.md). What has to be re-run or re-checked for
+each release is listed in [docs/release-checklist.md](docs/release-checklist.md).
 
 ## Test
 
