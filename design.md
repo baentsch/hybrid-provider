@@ -1201,16 +1201,21 @@ artifact (see [TESTING.md](TESTING.md#code-coverage)). It is informational and
 has no threshold. It runs post-merge, like the other instrumented legs, and on
 `workflow_dispatch` to measure a branch before merging.
 
-A **fuzz** leg exercises the decoder attack surface (issue #41): a bounded,
-coverage-guided libFuzzer session (`CC=clang`, `-DHYBRID_FUZZ=ON`) drives raw
-bytes through the untrusted-key-material decode paths — `hybrid_decode()` (SPKI),
-`hybrid_decode_p8()` (PKCS#8) and the component sub-key loading they drive — with
-the provider itself built under AddressSanitizer so an out-of-bounds access
-anywhere in that path is caught. PR #40 added the harness
-(`test/hybrid_decode_fuzz.c`) and wired its *standalone* seed-corpus replay into
-`ctest`, so the fast tier already ASan-replays the committed corpus every run;
-this leg runs the *coverage-guided* clang shape, which needs a real fuzzing
-session. It builds against the latest (≥3.5) OpenSSL so the PQ halves come from
+A **fuzz** leg exercises the untrusted-input surfaces: bounded,
+coverage-guided libFuzzer sessions (`CC=clang`, `-DHYBRID_FUZZ=ON`), one per
+harness, with the provider itself built under AddressSanitizer so an
+out-of-bounds access in provider code is caught. The decode harness (issue #41,
+`test/hybrid_decode_fuzz.c`) drives raw bytes through the key-file decode paths —
+`hybrid_decode()` (SPKI), `hybrid_decode_p8()` (PKCS#8) and the component sub-key
+loading they drive. The operation harness (issue #178, `test/hybrid_op_fuzz.c`)
+drives signature verify (the length-prefix split), decapsulate (the ciphertext
+split), raw keymgmt import and `set_params(ENCODED_PUBLIC_KEY)` for every family,
+each input carrying its own key so a crash reproduces anywhere. Both harnesses
+generate their valid seeds rather than commit them (`-gen`): an SPKI and a PKCS#8
+file per algorithm for decode, one valid operation per algorithm and target for
+op, so the seeds follow the component providers' key sizes. A gcc build
+wires both *standalone* shapes into `ctest`; this leg runs the *coverage-guided*
+clang shape, which needs a real fuzzing session. It builds against the latest (≥3.5) OpenSSL so the PQ halves come from
 the default provider (no oqsprovider), persists the corpus across runs via
 `actions/cache` so coverage accumulates, and uploads any crashing input as an
 artifact. On a crash it also opens (or bumps) a `fuzz`-labelled tracking issue in
