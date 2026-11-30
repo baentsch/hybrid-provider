@@ -968,7 +968,9 @@ jobs:
     # seeds (test/corpus/decode); op generates its seeds (one valid operation
     # per algorithm, keys embedded) with hybrid_op_fuzz_seed, so they follow the
     # component providers' key sizes. op's max_len holds every key plus its
-    # signature or ciphertext except the largest research keys.
+    # signature or ciphertext except the largest research keys. The
+    # crash_issue_* values are used only if a session crashes: they fill the
+    # tracking issue the last step opens.
     strategy:
       fail-fast: false
       matrix:
@@ -976,15 +978,15 @@ jobs:
           - harness: decode
             targets: hybrid_decode_fuzz
             max_len: 65536
-            title: "Fuzzer: decoder crash in hybrid_decode_fuzz"
-            surface: >-
+            crash_issue_title: "Fuzzer: decoder crash in hybrid_decode_fuzz"
+            crash_issue_surface: >-
               hybrid_decode()/hybrid_decode_p8() or the component sub-key
               loading they drive (the untrusted-key-material decode surface)
           - harness: op
             targets: hybrid_op_fuzz hybrid_op_fuzz_seed
             max_len: 131072
-            title: "Fuzzer: operation crash in hybrid_op_fuzz"
-            surface: >-
+            crash_issue_title: "Fuzzer: operation crash in hybrid_op_fuzz"
+            crash_issue_surface: >-
               signature verify, decapsulate, raw key import or
               set_params(ENCODED_PUBLIC_KEY), which take peer-supplied
               signatures, ciphertexts and keys
@@ -1107,9 +1109,9 @@ jobs:
         if: always() && steps.fuzz.conclusion == 'failure'
         env:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          TITLE: ${{ matrix.title }}
+          TITLE: ${{ matrix.crash_issue_title }}
           HARNESS: ${{ matrix.harness }}
-          SURFACE: ${{ matrix.surface }}
+          SURFACE: ${{ matrix.crash_issue_surface }}
         run: |
           set -euo pipefail
           cat > "$RUNNER_TEMP/fuzz-body.md" <<EOF
