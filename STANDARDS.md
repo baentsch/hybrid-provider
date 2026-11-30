@@ -289,20 +289,21 @@ KEM in *both* slots (`alg1_is_kem`), the first such row (see §3.4).
 
 Underlying: FIPS 203 (ML-KEM), RFC 7748 (X25519), FIPS 202 (SHA-3).
 
-**Conformance evidence.** *Tested:* decapsulation of all three reference
-vectors recovers `ss`, which checks the combiner byte-for-byte, under the
-expanded key (any OpenSSL) and under the draft's 32-byte decapsulation key
-(3.5+). That key is the `seed` key parameter: it imports, exports and is
-reported by `get_params`, and as a keygen parameter it is the draft's
-`GenerateKeyPairDerand`. From each vector's `sk` the provider derives the
-vector's `pk` byte for byte, and the expanded key vendored independently in
-`test/xwing_kat_keys.txt`. A seed imported with an expanded or public key it
-does not derive is refused, as is a seed of the wrong length or on a row without
-a seed form (`xwing_kat_test`). Keygen draws the 32-byte seed and expands it
-(`GenerateKeyPair`) where the ML-KEM component can import a seed (the default
-provider, 3.5+). Below that, ML-KEM comes from oqsprovider, which cannot, so
-keys are generated per component and have no seed. As with OpenSSL's ML-KEM,
-the expanded private key is still exported beside the seed. *Not yet
+**Conformance evidence.** *Tested:* each reference vector's 32-byte `sk`
+(the draft's decapsulation key, the `seed` key parameter) derives the vector's
+`pk` byte for byte, which checks both halves of the SHAKE-256 expansion, and
+decapsulating `ct` under it recovers `ss`, which checks the combiner
+byte-for-byte. The seed imports, exports and is reported by `get_params`; as a
+keygen parameter it is the draft's `GenerateKeyPairDerand`, and a random keygen
+draws and expands a seed (`GenerateKeyPair`). A seed imported with a public key
+it does not derive is refused, as is a seed of the wrong length or on a row
+without a seed form. The key is the seed only, as the draft requires
+("Keeping expanded decapsulation key around": an expanded key MUST NOT be
+transmitted between implementations): an expanded private key is refused at
+import, alone or beside the seed, is not exported, its components cannot be
+extracted, and the text dump shows the seed and the public key
+(`xwing_kat_test`, `hybrid_extract_test`, `hybrid_text_test`). X-Wing is served
+from 3.5, where the default provider's ML-KEM imports a seed. *Not yet
 supported:* the draft's SPKI/PKCS#8 encoding (§5.8), so X-Wing keys cannot be
 written to or read from key files. *Not yet tested:* derandomized encapsulation
 against the vectors' `eseed`.

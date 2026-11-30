@@ -539,55 +539,21 @@ static int extract_pubkey(const HYBRID_KEY *key, uint8_t *buf, size_t buflen);
 static int extract_prvkey(const HYBRID_KEY *key, uint8_t *buf, size_t buflen);
 
 /*
- * A fromdata context for the PQ component whose keymgmt imports an ML-KEM seed,
- * or NULL when the provider it resolves to cannot (oqsprovider, so OpenSSL below
- * 3.5, or a co-loaded oqsprovider chosen for the component). Asked of that
- * keymgmt's import types, and the same context then does the import, so the
- * check and the import cannot reach different providers.
- */
-static EVP_PKEY_CTX *pq_seed_ctx(const HYBRID_KEY *key)
-{
-    EVP_PKEY_CTX *c;
-    const OSSL_PARAM *types = NULL;
-
-    ERR_set_mark();
-    c = EVP_PKEY_CTX_new_from_name(key->libctx, HYBRID_KEY_ALG2_NAME(key),
-                                   HYBRID_KEY_ALG2_PROPQ(key));
-    /* EVP_PKEY_fromdata_settable resets the context's operation, so the
-     * fromdata init comes after it. */
-    if (c != NULL)
-        types = EVP_PKEY_fromdata_settable(c, EVP_PKEY_KEYPAIR);
-    if (types == NULL
-            || OSSL_PARAM_locate_const(types, OSSL_PKEY_PARAM_ML_KEM_SEED) == NULL
-            || EVP_PKEY_fromdata_init(c) <= 0) {
-        EVP_PKEY_CTX_free(c);
-        c = NULL;
-    }
-    ERR_pop_to_mark();
-    return c;
-}
-
-static void raise_no_seed_import(const HYBRID_KEY *key)
-{
-    ERR_raise_data(ERR_LIB_PROV, ERR_R_UNSUPPORTED,
-                   "%s cannot be built from a seed here (needs ML-KEM seed "
-                   "import: the OpenSSL 3.5+ default provider)",
-                   HYBRID_KEY_ALG2_NAME(key));
-}
-
-/*
  * expandDecapsulationKey: fill the empty key's components from its seed and keep
- * the seed. SHAKE-256(seed) gives the ML-KEM seed d||z, imported through pc (from
- * pq_seed_ctx), then the X25519 scalar; the components derive their public keys
- * themselves. SHAKE-256 is fetched with a NULL property query, as the combiner
- * fetches SHA3-256 (hybrid_kem.c).
+ * the seed. SHAKE-256(seed) gives the ML-KEM seed d||z, then the X25519 scalar;
+ * the components derive their public keys themselves. The ML-KEM seed is
+ * imported into whichever provider the component's property query resolves to;
+ * one without ML-KEM seed import (oqsprovider) fails here, by design, rather
+ * than yield a key that is not its seed's (pin alg2-propquery). SHAKE-256 is
+ * fetched with a NULL property query, as the combiner fetches SHA3-256
+ * (hybrid_kem.c).
  */
-static int seed_expand(HYBRID_KEY *key, const unsigned char *seed,
-                       EVP_PKEY_CTX *pc)
+static int seed_expand(HYBRID_KEY *key, const unsigned char *seed)
 {
     unsigned char x[HYBRID_XWING_PQ_SEED_LEN + HYBRID_XWING_CL_PRV_LEN];
     EVP_MD *shake = NULL;
     EVP_MD_CTX *md = NULL;
+    EVP_PKEY_CTX *pc = NULL;
     OSSL_PARAM p[2];
     int ok = 0;
 
@@ -606,8 +572,11 @@ static int seed_expand(HYBRID_KEY *key, const unsigned char *seed,
     p[0] = OSSL_PARAM_construct_octet_string(OSSL_PKEY_PARAM_ML_KEM_SEED, x,
                                              HYBRID_XWING_PQ_SEED_LEN);
     p[1] = OSSL_PARAM_construct_end();
-    if (EVP_PKEY_fromdata(pc, &HYBRID_KEY_COMP(key, HYBRID_COMP_ALG2),
-                          EVP_PKEY_KEYPAIR, p) <= 0)
+    pc = EVP_PKEY_CTX_new_from_name(key->libctx, HYBRID_KEY_ALG2_NAME(key),
+                                    HYBRID_KEY_ALG2_PROPQ(key));
+    if (pc == NULL || EVP_PKEY_fromdata_init(pc) <= 0
+            || EVP_PKEY_fromdata(pc, &HYBRID_KEY_COMP(key, HYBRID_COMP_ALG2),
+                                 EVP_PKEY_KEYPAIR, p) <= 0)
         goto end;
     HYBRID_KEY_COMP(key, HYBRID_COMP_ALG1) =
         EVP_PKEY_new_raw_private_key_ex(key->libctx, HYBRID_KEY_ALG1_NAME(key),
@@ -624,48 +593,49 @@ end:
     if (!ok)
         clear_components(key);
     OPENSSL_cleanse(x, sizeof(x));
+    EVP_PKEY_CTX_free(pc);
     EVP_MD_CTX_free(md);
     EVP_MD_free(shake);
     return ok;
 }
 
 /*
- * Import a seeded key. A private or public key given beside the seed must be the
- * one the seed derives (lengths already checked by the caller); a mismatch is
- * refused, as OpenSSL's ML-KEM import refuses an inconsistent seed and key.
+ * Import a seeded key. A public key given beside the seed must be the one the
+ * seed derives (length already checked by the caller); a mismatch is refused.
  */
 static int import_seed(HYBRID_KEY *key, const unsigned char *seed,
-                       const unsigned char *prv, size_t prvlen,
                        const unsigned char *pub, size_t publen)
 {
     unsigned char *buf = NULL;
-    size_t len = prvlen > publen ? prvlen : publen;
-    EVP_PKEY_CTX *pc = pq_seed_ctx(key);
     int ok;
 
-    if (pc == NULL) {
-        raise_no_seed_import(key);
+    if (!seed_expand(key, seed))
         return 0;
-    }
-    ok = seed_expand(key, seed, pc);
-    EVP_PKEY_CTX_free(pc);
-    if (!ok)
-        return 0;
-    if (len != 0 && (buf = OPENSSL_secure_malloc(len)) == NULL) {
+    if (publen != 0 && (buf = OPENSSL_malloc(publen)) == NULL) {
         clear_components(key);
         return 0;
     }
-    ok = (publen == 0 || (extract_pubkey(key, buf, publen)
-                          && memcmp(buf, pub, publen) == 0))
-        && (prvlen == 0 || (extract_prvkey(key, buf, prvlen)
-                            && CRYPTO_memcmp(buf, prv, prvlen) == 0));
-    OPENSSL_secure_clear_free(buf, len);
+    ok = publen == 0 || (extract_pubkey(key, buf, publen)
+                         && memcmp(buf, pub, publen) == 0);
+    OPENSSL_free(buf);
     if (!ok) {
         clear_components(key);
         ERR_raise_data(ERR_LIB_PROV, ERR_R_PASSED_INVALID_ARGUMENT,
-                       "seed does not derive the key given with it");
+                       "seed does not derive the public key given with it");
     }
     return ok;
+}
+
+/*
+ * A seeded row's private key is its seed alone. The expanded key stays inside
+ * the provider: draft-connolly-cfrg-xwing-kem-11, "Keeping expanded
+ * decapsulation key around": it MUST NOT be transmitted between
+ * implementations (MAL-BIND-K-PK/K-CT do not hold for it).
+ */
+static void raise_seed_only(void)
+{
+    ERR_raise_data(ERR_LIB_PROV, ERR_R_PASSED_INVALID_ARGUMENT,
+                   "the private key of this algorithm is its seed only");
 }
 
 static int hybrid_import(void *vkey, int selection,
@@ -698,6 +668,10 @@ static int hybrid_import(void *vkey, int selection,
 
     if (include_private) {
         p = OSSL_PARAM_locate_const(params, OSSL_PKEY_PARAM_PRIV_KEY);
+        if (p != NULL && key->seed_form != HYBRID_SEED_NONE) {
+            raise_seed_only();
+            return 0;
+        }
         if (p != NULL
                 && OSSL_PARAM_get_octet_string_ptr(p, &prvenc, &prvlen) != 1)
             return 0;
@@ -740,7 +714,7 @@ static int hybrid_import(void *vkey, int selection,
         return 0;
 
     if (seedlen != 0)
-        return import_seed(key, seedenc, prvenc, prvlen, pubenc, publen);
+        return import_seed(key, seedenc, pubenc, publen);
     return prvlen != 0 ? load_keys(key, prvenc, 0) : load_keys(key, pubenc, 1);
 }
 
@@ -883,20 +857,25 @@ static int hybrid_export(void *vkey, int selection,
             goto err;
     }
 
-    /* KEM private keys: the components' own exports, concatenated; a seeded
-     * key's seed beside them, as OpenSSL's ML-KEM exports seed and key. */
+    /* KEM private keys: a seeded key's seed alone (raise_seed_only), else the
+     * components' own exports, concatenated. */
     if (key->is_kem && hybrid_have_prvkey(key)
         && (selection & OSSL_KEYMGMT_SELECT_PRIVATE_KEY)) {
-        prvbuf = OPENSSL_secure_zalloc(prvlen);
-        if (prvbuf == NULL
-            || !extract_prvkey(key, prvbuf, prvlen)
-            || !OSSL_PARAM_BLD_push_octet_string(bld, OSSL_PKEY_PARAM_PRIV_KEY,
-                                                 prvbuf, prvlen))
-            goto err;
-        if (key->have_seed
-            && !OSSL_PARAM_BLD_push_octet_string(bld, HYBRID_PKEY_PARAM_SEED,
-                                                 key->seed, sizeof(key->seed)))
-            goto err;
+        if (key->seed_form != HYBRID_SEED_NONE) {
+            if (!key->have_seed
+                || !OSSL_PARAM_BLD_push_octet_string(bld, HYBRID_PKEY_PARAM_SEED,
+                                                     key->seed,
+                                                     sizeof(key->seed)))
+                goto err;
+        } else {
+            prvbuf = OPENSSL_secure_zalloc(prvlen);
+            if (prvbuf == NULL
+                || !extract_prvkey(key, prvbuf, prvlen)
+                || !OSSL_PARAM_BLD_push_octet_string(bld,
+                                                     OSSL_PKEY_PARAM_PRIV_KEY,
+                                                     prvbuf, prvlen))
+                goto err;
+        }
     }
 
     params = OSSL_PARAM_BLD_to_param(bld);
@@ -1118,6 +1097,20 @@ static int hybrid_get_params_fn(void *vkey, OSSL_PARAM params[])
                 && !OSSL_PARAM_set_octet_string(p, key->seed, sizeof(key->seed)))
             return 0;
 
+        /* A seeded key's private halves are expanded key: refused. */
+        if (key->seed_form != HYBRID_SEED_NONE) {
+            int asked = OSSL_PARAM_locate(params, HYBRID_PKEY_PARAM_CLASSIC_PRIV) != NULL
+                || OSSL_PARAM_locate(params, HYBRID_PKEY_PARAM_PQ_PRIV) != NULL;
+
+            for (i = 0; !asked && i < HYBRID_KEY_NCOMP(key); i++)
+                asked = OSSL_PARAM_locate(params, hybrid_comp_priv_param[i]) != NULL;
+            if (asked) {
+                raise_seed_only();
+                return 0;
+            }
+            return 1;
+        }
+
         p = OSSL_PARAM_locate(params, HYBRID_PKEY_PARAM_CLASSIC_PRIV);
         if (p != NULL && !hybrid_component_pkcs8_param(p, HYBRID_KEY_COMP(key, HYBRID_COMP_ALG1)))
             return 0;
@@ -1253,7 +1246,6 @@ static void *hybrid_gen(void *vgctx, OSSL_CALLBACK *cb, void *cbarg)
 {
     HYBRID_GEN_CTX *gctx = vgctx;
     HYBRID_KEY *key;
-    EVP_PKEY_CTX *pc = NULL;
     char *propq;
     unsigned i;
 
@@ -1270,24 +1262,16 @@ static void *hybrid_gen(void *vgctx, OSSL_CALLBACK *cb, void *cbarg)
     if ((gctx->selection & OSSL_KEYMGMT_SELECT_KEYPAIR) == 0)
         return key;
 
-    /* A seeded row generates its seed and expands it (the draft's
-     * GenerateKeyPair), or expands the one given (GenerateKeyPairDerand). Where
-     * the PQ component cannot import a seed, a random key generates its
-     * components directly, as other rows do; such a key has no seed. */
-    if (key->seed_form != HYBRID_SEED_NONE
-            && ((pc = pq_seed_ctx(key)) != NULL || gctx->have_seed)) {
+    /* A seeded row's key is its seed: generated and expanded (the draft's
+     * GenerateKeyPair), or the one given expanded (GenerateKeyPairDerand). */
+    if (key->seed_form != HYBRID_SEED_NONE) {
         unsigned char seed[HYBRID_XWING_SEED_LEN];
-        int ok;
+        int ok = gctx->have_seed
+            ? seed_expand(key, gctx->seed)
+            : RAND_priv_bytes_ex(key->libctx, seed, sizeof(seed), 0) > 0
+              && seed_expand(key, seed);
 
-        if (pc == NULL)
-            raise_no_seed_import(key);
-        ok = pc != NULL
-            && (gctx->have_seed
-                ? seed_expand(key, gctx->seed, pc)
-                : RAND_priv_bytes_ex(key->libctx, seed, sizeof(seed), 0) > 0
-                  && seed_expand(key, seed, pc));
         OPENSSL_cleanse(seed, sizeof(seed));
-        EVP_PKEY_CTX_free(pc);
         if (!ok) {
             hybrid_key_free(key);
             return NULL;

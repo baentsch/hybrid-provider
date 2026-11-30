@@ -691,7 +691,7 @@ static int hybrid_encode_text(void *vctx, OSSL_CORE_BIO *cout, const void *key,
     unsigned char *slot1buf = NULL, *slot2buf = NULL;
     size_t slot1len = 0, slot2len = 0, got = 0;
     const char *slot1name, *slot2name;
-    int priv, ret = 0;
+    int priv, seeded, ret = 0;
     char *data = NULL;
     long datalen;
     size_t written = 0;
@@ -701,6 +701,13 @@ static int hybrid_encode_text(void *vctx, OSSL_CORE_BIO *cout, const void *key,
         return 0;
     priv = (selection & OSSL_KEYMGMT_SELECT_PRIVATE_KEY) != 0
            && hybrid_have_prvkey(hkey);
+    /* A seeded key's private key is its seed; its expanded halves never leave
+     * the provider (hybrid_kem_seed_form[]), so the dump is seed + public. */
+    seeded = priv && hkey->seed_form != HYBRID_SEED_NONE;
+    if (seeded && !hkey->have_seed)
+        return 0;
+    if (seeded)
+        priv = 0;
 
     /*
      * Gather component 1 and component 2 material (private or public). Each half
@@ -764,7 +771,8 @@ static int hybrid_encode_text(void *vctx, OSSL_CORE_BIO *cout, const void *key,
         slot2name = hybrid_key_comp_name(hkey, HYBRID_COMP_ALG2);
     if ((mem = BIO_new(BIO_s_mem())) == NULL
         || BIO_printf(mem, "%s hybrid %s key:\n", hybrid_key_name(hkey),
-                      priv ? "private" : "public") <= 0
+                      priv || seeded ? "private" : "public") <= 0
+        || (seeded && !text_block(mem, "seed", hkey->seed, sizeof(hkey->seed)))
         || !text_block(mem, slot1name, slot1buf, slot1len)
         || !text_block(mem, slot2name, slot2buf, slot2len))
         goto end;

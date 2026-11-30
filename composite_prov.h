@@ -53,7 +53,7 @@
 
 /* True when the ML-DSA/ML-KEM seed API is available (>=3.5); gates the
  * standardized composite tiers at build (tests) and at registration time. */
-#define COMPOSITE_SEED_AVAILABLE (OPENSSL_VERSION_NUMBER >= 0x30500000L)
+#define COMPOSITE_SEED_AVAILABLE HYBRID_SEED_AVAILABLE
 
 /* Whole-scheme domain separator (fixed ASCII, RFC 10073). Shared by every combo,
  * standardized and experimental; the per-combo `label` differentiates them. */

@@ -643,23 +643,16 @@ set_tests_properties(hybrid_coverage_test PROPERTIES
 # X-Wing KAT interop: decapsulate the draft's reference ciphertexts under the
 # draft's own decapsulation keys and check the shared secret (real cross-impl
 # check of the strongly-binding combiner against draft-connolly-cfrg-xwing-kem).
-# It raw-imports the EXPANDED keys vendored in xwing_kat_keys.txt (derived offline
-# by test/regen_xwing_kat_keys.py), so it needs NO seed API and runs wherever
-# ML-KEM-768 resolves — oqsprovider on 3.0-3.4, default on 3.5+ — i.e. whenever
-# X-Wing is available; it SKIPs (does not fail) if ML-KEM-768 is absent. On 3.5+
-# (SEED_API) it also imports the draft's 32-byte keys as seeds, checks the pk and
-# expanded key they derive against the vectors and the vendored copy (so
-# xwing_kat_keys.txt cannot silently rot), and tests the seed parameter.
+# X-Wing's key is its seed, so it is served from 3.5 only; below that the test
+# SKIPs. Each vector's 32-byte sk imports as the seed and must derive pk and
+# decapsulate ct to ss; the key is its seed only (no expanded private key in or
+# out), and the seed parameter is tested too.
 add_executable(xwing_kat_test test/xwing_kat_test.c)
 target_include_directories(xwing_kat_test PRIVATE ${OPENSSL_INCLUDE_DIR} ${CMAKE_SOURCE_DIR})
 target_link_libraries(xwing_kat_test PRIVATE OpenSSL::Crypto)
 add_dependencies(xwing_kat_test hybrid-provider)
-if(SEED_API)
-    target_compile_definitions(xwing_kat_test PRIVATE XWING_HAVE_SEED_API)
-endif()
 add_test(NAME xwing_kat_test
-    COMMAND xwing_kat_test ${CMAKE_SOURCE_DIR}/test/xwing_kat.txt
-                           ${CMAKE_SOURCE_DIR}/test/xwing_kat_keys.txt)
+    COMMAND xwing_kat_test ${CMAKE_SOURCE_DIR}/test/xwing_kat.txt)
 set_tests_properties(xwing_kat_test PROPERTIES
     ENVIRONMENT "OPENSSL_MODULES=${CMAKE_BINARY_DIR}"
 )

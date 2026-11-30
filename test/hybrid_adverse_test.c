@@ -149,7 +149,7 @@ static void phase_load_before_default(void)
 {
     OSSL_LIB_CTX *ctx = fresh_ctx(1);   /* ceding ON — the real-world default */
     OSSL_PROVIDER *provs[2] = { NULL, NULL };
-    size_t i, retained = 0;
+    size_t i, retained = 0, servable = 0;
 
     if (ctx == NULL) {
         OK(0, "phase B: libctx");
@@ -163,12 +163,14 @@ static void phase_load_before_default(void)
 
     /* With no default present at init, nothing standardized was ceded, so the
      * whole inventory is served — check every group resolves. */
-    for (i = 0; i < HYBRID_KEM_ALG_COUNT; i++)
+    for (i = 0; i < HYBRID_KEM_ALG_COUNT; i++) {
+        servable += HYBRID_KEM_ROW_SERVABLE(i);
         if (kem_resolves(ctx, hybrid_kem_table[i].hybrid_name, "provider=hybrid"))
             retained++;
-    OK(retained == HYBRID_KEM_ALG_COUNT,
-       "phase B: hybrid serves its whole KEM inventory when loaded first "
-       "(%zu/%zu)", retained, (size_t)HYBRID_KEM_ALG_COUNT);
+    }
+    OK(retained == servable,
+       "phase B: hybrid serves its whole servable KEM inventory when loaded "
+       "first (%zu/%zu)", retained, servable);
 
     /* Now load default afterwards; the two coexist without disturbing hybrid. */
     provs[1] = OSSL_PROVIDER_load(ctx, "default");
@@ -356,6 +358,9 @@ static void phase_no_overlap_and_cede_soundness(void)
         int def = kem_resolves(off, r->hybrid_name, "provider=default");
         unsigned int cp = (unsigned int)r->tls_codepoint;
 
+        /* Withdrawn because this build cannot serve it, not ceded. */
+        if (!HYBRID_KEM_ROW_SERVABLE(i))
+            continue;
         if (hyb) {
             /* Retained: default must NOT serve the same name, nor advertise the
              * same TLS code point. */

@@ -11,6 +11,8 @@
  *   - prints BOTH component sections (two "key material:" blocks), and
  *   - for the private key, is strictly larger than the public print (the private
  *     component material is really there, not silently dropped).
+ * A seeded row (hybrid_kem_seed_form[]: X-Wing) prints its seed and then exactly
+ * the public print's components: its expanded private halves never leave.
  *
  * Driven through OSSL_ENCODER by name (provider=hybrid). Each algorithm self-
  * skips when its components are unavailable, and when the family's TEXT encoder
@@ -121,7 +123,7 @@ static int tail_has_hex(const char *text, int min)
     return nib >= min;
 }
 
-static void check_text(OSSL_LIB_CTX *ctx, const char *alg)
+static void check_text(OSSL_LIB_CTX *ctx, const char *alg, int seed_only)
 {
     EVP_PKEY *k = NULL;
     char *pub = NULL, *priv = NULL;
@@ -168,6 +170,20 @@ static void check_text(OSSL_LIB_CTX *ctx, const char *alg)
         failed++;
         goto end;
     }
+    /* Seed only: the seed section, then the public components verbatim (the
+     * public print minus its header line), and nothing else. */
+    if (seed_only) {
+        const char *pubbody = strchr(pub, '\n');
+        const char *seed = strstr(priv, "seed key material:");
+
+        if (pubbody == NULL || seed == NULL
+                || count_occ(priv, "key material:") != count_occ(pub, "key material:") + 1
+                || strstr(seed, pubbody + 1) == NULL) {
+            printf("FAIL: seed-only key's private print is not seed + public\n");
+            failed++;
+            goto end;
+        }
+    }
     printf("PASS (named, 2 sections, material intact: pub=%zu priv=%zu)\n",
            publen, privlen);
     passed++;
@@ -199,14 +215,15 @@ int main(void)
     printf("pkey -text (TEXT) encoder coverage\n");
     printf("==================================\n");
     for (i = 0; i < HYBRID_SIG_ALG_COUNT; i++)
-        check_text(ctx, hybrid_sig_table[i].hybrid_name);
+        check_text(ctx, hybrid_sig_table[i].hybrid_name, 0);
     for (i = 0; i < HYBRID_KEM_ALG_COUNT; i++)
-        check_text(ctx, hybrid_kem_table[i].hybrid_name);
+        check_text(ctx, hybrid_kem_table[i].hybrid_name,
+                   hybrid_kem_seed_form[i] != HYBRID_SEED_NONE);
 #ifdef HYBRID_COMPOSITE
     for (i = 0; i < COMPOSITE_SIG_ALG_COUNT; i++)
-        check_text(ctx, composite_sig_table[i].name);
+        check_text(ctx, composite_sig_table[i].name, 0);
     for (i = 0; i < COMPOSITE_KEM_ALG_COUNT; i++)
-        check_text(ctx, composite_kem_table[i].name);
+        check_text(ctx, composite_kem_table[i].name, 0);
 #endif
 
     printf("\nResults: %d/%d passed, %d failed, %d skipped\n",

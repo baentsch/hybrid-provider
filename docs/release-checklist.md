@@ -76,8 +76,6 @@ issue left untriaged.
       ```sh
       python3 test/regen_composite_kat.py     | diff - test/composite_kat.txt
       python3 test/regen_composite_kem_kat.py | diff - test/composite_kem_kat.txt
-      OPENSSL_BIN=<3.5+ openssl> python3 test/regen_xwing_kat_keys.py \
-          | diff - test/xwing_kat_keys.txt
       ```
 
       `test/cms_composite_sigs_appb.pem` (the CMS composite signatures draft's

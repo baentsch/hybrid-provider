@@ -16,6 +16,8 @@
  *       d2i_PKCS8_PRIV_KEY_INFO -> EVP_PKCS82PKEY). We reconstruct standalone
  *       EVP_PKEYs and check pub/priv are consistent (EVP_PKEY_eq of the extracted
  *       private against the extracted public), which also proves they are usable.
+ *       A seeded row (hybrid_kem_seed_form[]: X-Wing) is the exception: its
+ *       private key is its seed only, so private extraction must be refused.
  *
  *   (2) INNER == STANDALONE parity. The bytes a component contributes to the
  *       container equal that component's standalone encoding. For hybrid KEMs
@@ -270,7 +272,7 @@ static EVP_PKEY *import_pub(OSSL_LIB_CTX *ctx, const char *alg,
 
 static void check(OSSL_LIB_CTX *ctx, const char *alg, enum family fam,
                   const char *pq_alg, const char *classic_alg,
-                  const char *classic_group)
+                  const char *classic_group, int seed_only)
 {
     EVP_PKEY *key = NULL, *cpub = NULL, *qpub = NULL;
     EVP_PKEY *cpriv = NULL, *qpriv = NULL, *composed_key = NULL;
@@ -287,8 +289,12 @@ static void check(OSSL_LIB_CTX *ctx, const char *alg, enum family fam,
          * wolfprovider, the default provider on 3.5+, ...) or the classical half
          * (curveSM2, which needs the default provider of OpenSSL 4.0+ and is
          * absent under FIPS). If BOTH components can be generated here, hybrid
-         * keygen must not fail. */
-        if (!component_available(ctx, pq_alg, NULL)
+         * keygen must not fail -- except for a seed-only row below
+         * HYBRID_SEED_AVAILABLE, which the provider does not serve. */
+        if (seed_only && !HYBRID_SEED_AVAILABLE) {
+            printf("SKIP (seed-only key, not served below OpenSSL 3.5)\n");
+            skipped++; tests--; ERR_clear_error();
+        } else if (!component_available(ctx, pq_alg, NULL)
                 || (classic_alg != NULL
                     && !component_available(ctx, classic_alg, classic_group))) {
             printf("SKIP (component provider absent)\n");
@@ -313,7 +319,21 @@ static void check(OSSL_LIB_CTX *ctx, const char *alg, enum family fam,
      * serialized standalone — otherwise a failed extraction is a real FAIL. */
     cpub = extract_pub(ctx, key, HYBRID_PKEY_PARAM_CLASSIC_PUB);
     cpriv = extract_priv(ctx, key, HYBRID_PKEY_PARAM_CLASSIC_PRIV);
-    if (cpub == NULL || cpriv == NULL) {
+    qpub = extract_pub(ctx, key, HYBRID_PKEY_PARAM_PQ_PUB);
+    qpriv = extract_priv(ctx, key, HYBRID_PKEY_PARAM_PQ_PRIV);
+    /* A seeded row's private key is its seed only: no private half may leave. */
+    if (seed_only) {
+        if (cpriv != NULL || qpriv != NULL) {
+            printf("FAIL (private component of a seed-only key extracted)\n");
+            failed++; goto done;
+        }
+        if (cpub == NULL || qpub == NULL) {
+            printf("FAIL (public extraction: classic=%d pq=%d)\n",
+                   cpub != NULL, qpub != NULL);
+            ERR_print_errors_fp(stdout); failed++; goto done;
+        }
+        ERR_clear_error();      /* the private refusals raise, by design */
+    } else if (cpub == NULL || cpriv == NULL) {
         /* The classical half is standalone-serializable for every family except
          * curveSM2 (the default provider keygens it but ships no encoder), which
          * self-skips here just as the research-KEM PQ halves do below — but only
@@ -330,13 +350,11 @@ static void check(OSSL_LIB_CTX *ctx, const char *alg, enum family fam,
         }
         goto done;
     }
-    if (EVP_PKEY_eq(cpriv, cpub) != 1) {
+    if (!seed_only && EVP_PKEY_eq(cpriv, cpub) != 1) {
         printf("FAIL (classical priv/pub inconsistent)\n");
         failed++; goto done;
     }
-    qpub = extract_pub(ctx, key, HYBRID_PKEY_PARAM_PQ_PUB);
-    qpriv = extract_priv(ctx, key, HYBRID_PKEY_PARAM_PQ_PRIV);
-    if (qpub == NULL || qpriv == NULL) {
+    if (!seed_only && (qpub == NULL || qpriv == NULL)) {
         /* Only a genuine "component cannot be serialized standalone" is a skip;
          * if the component IS serializable, the hybrid must extract it too. */
         if (component_serializable(ctx, pq_alg, NULL)) {
@@ -349,7 +367,7 @@ static void check(OSSL_LIB_CTX *ctx, const char *alg, enum family fam,
         }
         goto done;
     }
-    if (EVP_PKEY_eq(qpriv, qpub) != 1) {
+    if (!seed_only && EVP_PKEY_eq(qpriv, qpub) != 1) {
         printf("FAIL (PQ priv/pub inconsistent)\n");
         failed++; goto done;
     }
@@ -613,17 +631,18 @@ int main(void)
         check(ctx, hybrid_kem_table[i].hybrid_name, HYBRID,
               hybrid_kem_table[i].component[1].name,
               hybrid_kem_table[i].component[0].name,
-              hybrid_kem_table[i].component[0].group);
+              hybrid_kem_table[i].component[0].group,
+              hybrid_kem_seed_form[i] != HYBRID_SEED_NONE);
     }
     for (i = 0; i < HYBRID_SIG_ALG_COUNT; i++)
         check(ctx, hybrid_sig_table[i].hybrid_name, HYBRID_SIG,
               hybrid_sig_table[i].alg2_name, hybrid_sig_table[i].alg1_name,
-              hybrid_sig_table[i].alg1_group);
+              hybrid_sig_table[i].alg1_group, 0);
 #ifdef HYBRID_COMPOSITE
     for (i = 0; i < COMPOSITE_SIG_ALG_COUNT; i++)
         check(ctx, composite_sig_table[i].name, COMPOSITE,
               composite_sig_table[i].pq_alg, composite_sig_table[i].trad_alg,
-              composite_sig_table[i].trad_group);
+              composite_sig_table[i].trad_group, 0);
 #endif
 
     printf("\nResults: %d/%d passed, %d failed, %d skipped\n",

@@ -92,18 +92,20 @@ EVP_PKEY_sign(pctx, sig, &siglen, ph, phlen);
   the path against the RFC 10073 vectors.
 
 **X-Wing keys.** An X-Wing private key is the draft's 32-byte decapsulation
-key, the `seed` key parameter, as for OpenSSL's ML-KEM. Import it with
+key and nothing else: the `seed` key parameter. Import it with
 `EVP_PKEY_fromdata`, read it with `EVP_PKEY_get_octet_string_param` or
 `EVP_PKEY_todata`, or pass it at keygen (`-pkeyopt hexseed:…`) for the draft's
-`GenerateKeyPairDerand`. `priv` remains the expanded key (ML-KEM-768 dk ||
-X25519 scalar). A seed given with `priv` or `pub` must derive them, or the
-import fails. The seed needs an ML-KEM component that imports seeds (the default
-provider, 3.5+). With oqsprovider's ML-KEM (below 3.5, or co-loaded and chosen
-for the component), keys are generated per component and have no seed, and
-importing a seed fails. If X-Wing keys must have seeds, pin the component
-(`alg2-propquery = provider=default`, which pins the second component of every
-hybrid, so rows whose second component only oqsprovider serves are no longer
-offered).
+`GenerateKeyPairDerand`. A `pub` given with the seed must be the one it derives.
+The expanded key (ML-KEM-768 dk || X25519 scalar) never crosses the API: `priv`
+is refused at import (alone or beside the seed) and is not exported, private
+components cannot be extracted (public ones can), and `pkey -text` prints the
+seed and the public key. The draft requires this ("Keeping expanded
+decapsulation key around": an expanded key MUST NOT be transmitted between
+implementations). X-Wing needs an ML-KEM component that imports seeds, so it is
+served from OpenSSL 3.5. If oqsprovider is co-loaded and chosen for ML-KEM, X-Wing
+key generation fails; pin the component (`alg2-propquery = provider=default`,
+which pins the second component of every hybrid, so rows whose second component
+only oqsprovider serves are no longer offered).
 
 ## Mixing sub-algorithms from different providers
 
