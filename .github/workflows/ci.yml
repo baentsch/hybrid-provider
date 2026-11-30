@@ -964,11 +964,12 @@ jobs:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     name: libFuzzer ${{ matrix.harness }} (latest OpenSSL, clang)
     runs-on: ubuntu-latest
-    # One job per harness, in parallel. decode replays the committed key-file
-    # seeds (test/corpus/decode); op generates its seeds (one valid operation
-    # per algorithm, keys embedded) with hybrid_op_fuzz_seed, so they follow the
-    # component providers' key sizes. op's max_len holds every key plus its
-    # signature or ciphertext except the largest research keys. The
+    # One job per harness, in parallel. Each generates its valid seeds with
+    # hybrid_<harness>_fuzz_seed -gen, for every algorithm, so they follow the
+    # component providers' key sizes: decode an SPKI and a PKCS#8 file each, op
+    # one valid operation per target. decode also replays the committed
+    # malformed inputs (test/corpus/decode). op's max_len holds every key plus
+    # its signature or ciphertext except the largest research keys. The
     # crash_issue_* values are used only if a session crashes: they fill the
     # tracking issue the last step opens.
     strategy:
@@ -976,14 +977,12 @@ jobs:
       matrix:
         include:
           - harness: decode
-            targets: hybrid_decode_fuzz
             max_len: 65536
             crash_issue_title: "Fuzzer: decoder crash in hybrid_decode_fuzz"
             crash_issue_surface: >-
               hybrid_decode()/hybrid_decode_p8() or the component sub-key
               loading they drive (the untrusted-key-material decode surface)
           - harness: op
-            targets: hybrid_op_fuzz hybrid_op_fuzz_seed
             max_len: 131072
             crash_issue_title: "Fuzzer: operation crash in hybrid_op_fuzz"
             crash_issue_surface: >-
@@ -1047,19 +1046,40 @@ jobs:
         run: CC=clang cmake -S . -B build -DOPENSSL_ROOT_DIR="$PREFIX" -DHYBRID_FUZZ=ON
 
       - name: Build provider + fuzz harness
-        run: cmake --build build --target hybrid-provider ${{ matrix.targets }} -j"$(nproc)"
+        run: >-
+          cmake --build build --target hybrid-provider
+          hybrid_${{ matrix.harness }}_fuzz hybrid_${{ matrix.harness }}_fuzz_seed
+          -j"$(nproc)"
 
       # Persist the corpus across weekly runs so coverage accumulates. The unique
       # run-id key never restore-hits; the restore-keys prefix pulls the most
       # recent prior corpus, and the fresh key saves the grown corpus in the
       # cache post-step (which runs even if the fuzz step fails).
-      - name: Restore/seed fuzz corpus
+      - name: Restore the fuzz corpus
         uses: actions/cache@v4
         with:
           path: ${{ github.workspace }}/.fuzz-corpus/${{ matrix.harness }}
           key: fuzz-corpus-${{ matrix.harness }}-${{ github.run_id }}
           restore-keys: |
             fuzz-corpus-${{ matrix.harness }}-
+
+      # Seed the persisted corpus: committed inputs (if any) and generated ones;
+      # inputs that prior runs added are kept. Its own step: a seed that fails
+      # its check (does not decode back, or does not run as a valid operation)
+      # fails the job but is not reported as a fuzzer crash.
+      - name: Seed the fuzz corpus
+        working-directory: build
+        env:
+          HARNESS: ${{ matrix.harness }}
+        run: |
+          set -euo pipefail
+          export LD_LIBRARY_PATH="$PREFIX/lib64"
+          export OPENSSL_MODULES="$PWD"          # directory holding hybrid.so
+          export HYBRID_CEDE_TO_DEFAULT=0        # keep every hybrid algorithm offered
+          CORPUS="$GITHUB_WORKSPACE/.fuzz-corpus/$HARNESS"
+          mkdir -p "$CORPUS"
+          cp -n "$GITHUB_WORKSPACE/test/corpus/$HARNESS"/* "$CORPUS"/ 2>/dev/null || true
+          ./hybrid_${HARNESS}_fuzz_seed -gen "$CORPUS"
 
       - name: Fuzz — bounded libFuzzer session
         id: fuzz
@@ -1076,14 +1096,7 @@ jobs:
           export OPENSSL_MODULES="$PWD"          # directory holding hybrid.so
           export HYBRID_CEDE_TO_DEFAULT=0        # keep every hybrid algorithm offered
           CORPUS="$GITHUB_WORKSPACE/.fuzz-corpus/$HARNESS"
-          mkdir -p "$CORPUS" "$GITHUB_WORKSPACE/fuzz-artifacts"
-          # Seed the persisted corpus (first run / new seeds); inputs that
-          # prior runs added are kept.
-          if [ "$HARNESS" = op ]; then
-            ./hybrid_op_fuzz_seed -gen "$CORPUS"
-          else
-            cp -n "$GITHUB_WORKSPACE"/test/corpus/decode/* "$CORPUS"/ 2>/dev/null || true
-          fi
+          mkdir -p "$GITHUB_WORKSPACE/fuzz-artifacts"
           echo "fuzzing for ${FUZZ_SECONDS}s"
           # libFuzzer writes crash-*/leak-*/oom-* to -artifact_prefix and exits
           # non-zero on the first finding, which fails the step.

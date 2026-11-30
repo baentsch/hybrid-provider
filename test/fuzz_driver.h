@@ -4,7 +4,7 @@
  *
  * Standalone driver shared by the fuzz harnesses (hybrid_decode_fuzz.c,
  * hybrid_op_fuzz.c) when built without libFuzzer: run the harness entry point
- * once per input file. A directory argument expands to its regular entries, so
+ * once per input file, and write the seeds the harnesses generate (-gen). A directory argument expands to its regular entries, so
  * `harness corpus/` replays a whole seed corpus. Surviving every input is the
  * pass signal; an ASan abort is the failure, which is what CI checks for.
  */
@@ -70,6 +70,23 @@ static void fuzz_run_path(const char *path)
         fuzz_run_file(child);
     }
     closedir(d);
+}
+
+/* Write a seed file: len bytes of buf to dir/name. 1 on success. */
+static int fuzz_write_seed(const char *dir, const char *name,
+                           const void *buf, size_t len)
+{
+    char path[4096];
+    FILE *f;
+    int ok;
+
+    snprintf(path, sizeof(path), "%s/%s", dir, name);
+    if ((f = fopen(path, "wb")) == NULL) {
+        fprintf(stderr, "cannot write %s\n", path);
+        return 0;
+    }
+    ok = fwrite(buf, 1, len, f) == len;
+    return fclose(f) == 0 && ok;
 }
 
 #endif /* HYBRID_FUZZ_DRIVER_H */

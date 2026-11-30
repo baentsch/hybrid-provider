@@ -1016,27 +1016,34 @@ if(HYBRID_FUZZ)
         endif()
     endfunction()
 
-    # One harness per attack surface: decode (SPKI/PKCS#8 key files, seeds in
-    # test/corpus/decode) and op (verify, decapsulate, keymgmt import,
-    # set_params(ENCODED_PUBLIC_KEY)).
-    hybrid_fuzz_target(hybrid_decode_fuzz hybrid_decode_fuzz "${HYBRID_HAVE_LIBFUZZER}")
-    hybrid_fuzz_target(hybrid_op_fuzz hybrid_op_fuzz "${HYBRID_HAVE_LIBFUZZER}")
+    # One harness per attack surface: decode (SPKI/PKCS#8 key files) and op
+    # (verify, decapsulate, keymgmt import, set_params(ENCODED_PUBLIC_KEY)).
+    # Their valid seeds are generated, not committed (-gen in the standalone
+    # shape): they embed keys whose sizes follow the component providers'
+    # releases, for every algorithm. test/corpus/decode holds malformed inputs.
+    foreach(_f decode op)
+        hybrid_fuzz_target(hybrid_${_f}_fuzz hybrid_${_f}_fuzz "${HYBRID_HAVE_LIBFUZZER}")
+        if(HYBRID_HAVE_LIBFUZZER)
+            # the standalone shape next to the libFuzzer one, to write seeds
+            hybrid_fuzz_target(hybrid_${_f}_fuzz_seed hybrid_${_f}_fuzz FALSE)
+        else()
+            # No libFuzzer: under ASAN on each run, write every seed (each is
+            # checked first: it decodes to the same key, or runs as a
+            # successful operation).
+            file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/corpus-${_f})
+            add_test(NAME hybrid_${_f}_fuzz
+                     COMMAND hybrid_${_f}_fuzz -gen ${CMAKE_BINARY_DIR}/corpus-${_f})
+            set_tests_properties(hybrid_${_f}_fuzz PROPERTIES
+                ENVIRONMENT "OPENSSL_MODULES=${CMAKE_BINARY_DIR}")
+        endif()
+    endforeach()
     if(HYBRID_HAVE_LIBFUZZER)
-        # hybrid_op_fuzz seeds are generated, not committed: they embed keys
-        # whose sizes follow the component providers' releases. The standalone
-        # shape writes them (-gen); next to a libFuzzer build it is this target.
-        hybrid_fuzz_target(hybrid_op_fuzz_seed hybrid_op_fuzz FALSE)
         message(STATUS "HYBRID_FUZZ: libFuzzer build (coverage-guided)")
     else()
-        # No libFuzzer: under ASAN on each run, replay the committed decoder
-        # corpus, and write every operation seed (each is checked to run as a
-        # successful operation before it is written).
-        add_test(NAME hybrid_decode_fuzz
+        # and replay the committed malformed decoder inputs
+        add_test(NAME hybrid_decode_fuzz_corpus
                  COMMAND hybrid_decode_fuzz ${CMAKE_SOURCE_DIR}/test/corpus/decode)
-        file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/corpus-op)
-        add_test(NAME hybrid_op_fuzz
-                 COMMAND hybrid_op_fuzz -gen ${CMAKE_BINARY_DIR}/corpus-op)
-        set_tests_properties(hybrid_decode_fuzz hybrid_op_fuzz PROPERTIES
+        set_tests_properties(hybrid_decode_fuzz_corpus PROPERTIES
             ENVIRONMENT "OPENSSL_MODULES=${CMAKE_BINARY_DIR}")
         message(STATUS "HYBRID_FUZZ: no libFuzzer; standalone runners wired into ctest")
     endif()

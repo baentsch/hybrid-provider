@@ -40,13 +40,16 @@ bugs in our code: the splits, length checks and copies around those calls.
 Enable with `-DHYBRID_FUZZ=ON`. The shape depends on the compiler:
 
 - **clang** (has `-fsanitize=fuzzer`) → a coverage-guided libFuzzer binary.
-- **gcc** (no libFuzzer) → a standalone corpus runner, wired into `ctest` so the
-  committed seed corpus is replayed under ASAN on every `ctest` run.
+- **gcc** (no libFuzzer) → standalone runners, wired into `ctest`: on every
+  `ctest` run under ASAN, each harness writes its seeds (`-gen`, which runs
+  every one of them), and the committed malformed decoder inputs are replayed
+  (`hybrid_decode_fuzz_corpus`).
 
 ```sh
 mkdir build && cd build
 CC=clang cmake .. -DOPENSSL_ROOT_DIR=/path/to/openssl-3.5+ -DHYBRID_FUZZ=ON
-make hybrid-provider hybrid_decode_fuzz hybrid_op_fuzz hybrid_op_fuzz_seed
+make hybrid-provider hybrid_decode_fuzz hybrid_decode_fuzz_seed \
+     hybrid_op_fuzz hybrid_op_fuzz_seed
 ```
 
 OpenSSL 3.5+ lets the PQ components come from the default provider, so no
@@ -55,27 +58,34 @@ present). `OPENSSL_MODULES` must point at the directory holding `hybrid.so`.
 
 ## Run
 
-Coverage-guided (clang build), seeded from the corpus:
+Coverage-guided (clang build), seeded with generated and committed inputs:
 
 ```sh
-export OPENSSL_MODULES=$PWD HYBRID_CEDE_TO_DEFAULT=0
-./hybrid_decode_fuzz -max_len=65536 ../test/corpus/decode
+export OPENSSL_MODULES=$PWD
+mkdir corpus-decode && cp ../test/corpus/decode/* corpus-decode/
+./hybrid_decode_fuzz_seed -gen corpus-decode
+./hybrid_decode_fuzz -max_len=65536 corpus-decode
 ```
 
 Standalone (gcc build) — replay a corpus or individual files once each; a
 non-zero exit / ASAN abort is the failure signal:
 
 ```sh
-export OPENSSL_MODULES=$PWD HYBRID_CEDE_TO_DEFAULT=0
+export OPENSSL_MODULES=$PWD
 ./hybrid_decode_fuzz ../test/corpus/decode        # or: ctest -R hybrid_decode_fuzz
 ```
 
+Both harnesses turn off cede-to-default themselves (`HYBRID_CEDE_TO_DEFAULT=0`
+unless already set), so every hybrid algorithm stays served.
+
 ## Seed corpus
 
-`test/corpus/decode/` holds valid hybrid keys (PKCS#8 + SPKI DER for a few
-signature algorithms, exercising the success path) plus malformed/truncated
-inputs. Regenerate the valid seeds with `test/corpus/gen_decode_corpus.sh`
-against a built provider.
+The valid seeds are generated, not committed: `hybrid_decode_fuzz -gen <dir>`
+(`hybrid_decode_fuzz_seed` next to a libFuzzer build) writes an SPKI and a
+PKCS#8 file for every algorithm with an OID that is available, each checked to
+decode back to the same key. Files over the harness's 64 KiB input cap, and key
+types without encoders (hybrid KEMs unless `-DHYBRID_KEM_ENCODERS=ON`), are
+skipped. `test/corpus/decode/` holds only malformed/truncated inputs.
 
 ## Operation harness
 
@@ -123,7 +133,8 @@ blocks a PR) runs a **bounded, coverage-guided** libFuzzer session on this
 harness: it builds with `CC=clang -DHYBRID_FUZZ=ON` against the latest ≥3.5
 OpenSSL (PQ from the default provider, no oqsprovider), then fuzzes for 30 minutes
 (the `fuzz_seconds` `workflow_dispatch` input overrides this for a deeper manual
-run) seeded from `test/corpus/decode`. The corpus is persisted across runs via
+run), seeded with the generated seeds (and, for decode, `test/corpus/decode`).
+The corpus is persisted across runs via
 `actions/cache` so coverage accumulates week over week; any crash fails the job,
 uploads the crashing input as the `fuzz-crashes` artifact, and opens (or bumps) a
 `fuzz`-labelled tracking issue in this repo — so a weekly failure is actionable
@@ -139,5 +150,5 @@ above runs only in local gcc builds that enable it.
 The libFuzzer entry points (`LLVMFuzzerTestOneInput`) are OSS-Fuzz-ready: a
 project `build.sh` need only compile `test/hybrid_decode_fuzz.c` and
 `test/hybrid_op_fuzz.c` with `-DHYBRID_FUZZ_LIBFUZZER` and `$LIB_FUZZING_ENGINE`,
-link the provider, and ship `test/corpus/decode` and the output of
-`hybrid_op_fuzz_seed -gen` as the seed corpora.
+link the provider, and ship the output of each harness's `-gen` (plus
+`test/corpus/decode` for decode) as the seed corpora.

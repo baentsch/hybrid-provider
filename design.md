@@ -1180,8 +1180,10 @@ out-of-bounds access in provider code is caught. The decode harness (issue #41,
 loading they drive. The operation harness (issue #178, `test/hybrid_op_fuzz.c`)
 drives signature verify (the length-prefix split), decapsulate (the ciphertext
 split), raw keymgmt import and `set_params(ENCODED_PUBLIC_KEY)` for every family,
-each input carrying its own key so a crash reproduces anywhere; its seeds are
-generated, one valid operation per algorithm, rather than committed. A gcc build
+each input carrying its own key so a crash reproduces anywhere. Both harnesses
+generate their valid seeds rather than commit them (`-gen`): an SPKI and a PKCS#8
+file per algorithm for decode, one valid operation per algorithm and target for
+op, so the seeds follow the component providers' key sizes. A gcc build
 wires both *standalone* shapes into `ctest`; this leg runs the *coverage-guided*
 clang shape, which needs a real fuzzing session. It builds against the latest (≥3.5) OpenSSL so the PQ halves come from
 the default provider (no oqsprovider), persists the corpus across runs via

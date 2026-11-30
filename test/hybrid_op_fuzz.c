@@ -351,9 +351,7 @@ static int seed_add_key(const void *k, size_t klen)
 /* Write the seed, after checking it runs as a successful operation. */
 static int seed_write(const char *dir, const char *alg)
 {
-    char path[4096];
-    FILE *f;
-    int ok;
+    char name[256];
 
     if (!run_one(seed_buf, seed_len)) {
         fprintf(stderr, "seed %s/%s does not run cleanly\n",
@@ -361,11 +359,8 @@ static int seed_write(const char *dir, const char *alg)
         ERR_print_errors_fp(stderr);
         return 0;
     }
-    snprintf(path, sizeof(path), "%s/%s-%s", dir, target_name[seed_buf[0]], alg);
-    if ((f = fopen(path, "wb")) == NULL)
-        return 0;
-    ok = fwrite(seed_buf, 1, seed_len, f) == seed_len;
-    return fclose(f) == 0 && ok;
+    snprintf(name, sizeof(name), "%s-%s", target_name[seed_buf[0]], alg);
+    return fuzz_write_seed(dir, name, seed_buf, seed_len);
 }
 
 /* One raw key of pk via keymgmt export (EVP_PKEY_todata): selection names the
