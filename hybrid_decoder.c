@@ -68,7 +68,8 @@ int hybrid_dec_read_all(OSSL_FUNC_BIO_read_ex_fn *bio_read_ex,
                         OSSL_CORE_BIO *cin, unsigned char **out,
                         size_t *outlen)
 {
-    size_t cap = HYBRID_DEC_READ_CHUNK, len = 0, n = 0;
+    const size_t max = HYBRID_MAX_KEY_DER;
+    size_t cap = HYBRID_DEC_READ_CHUNK, len = 0, n = 0, grow;
     unsigned char *buf = OPENSSL_malloc(cap), *tmp;
 
     if (buf == NULL || bio_read_ex == NULL) {
@@ -77,19 +78,21 @@ int hybrid_dec_read_all(OSSL_FUNC_BIO_read_ex_fn *bio_read_ex,
     }
     for (;;) {
         if (len == cap) {
-            if (cap > HYBRID_MAX_KEY_DER) {
+            /* Grow to at most max + 1 bytes: one byte past the cap is how an
+             * input of exactly max bytes is told from a longer one. */
+            if (len > max) {
                 ERR_raise_data(ERR_LIB_PROV, ERR_R_PASSED_INVALID_ARGUMENT,
-                               "decode: input exceeds %d bytes",
-                               HYBRID_MAX_KEY_DER);
+                               "decode: input exceeds %zu bytes", max);
                 OPENSSL_clear_free(buf, len);
                 return 0;
             }
-            if ((tmp = OPENSSL_clear_realloc(buf, len, cap * 2)) == NULL) {
+            grow = cap > max / 2 ? max + 1 : cap * 2;
+            if ((tmp = OPENSSL_clear_realloc(buf, len, grow)) == NULL) {
                 OPENSSL_clear_free(buf, len);
                 return 0;
             }
             buf = tmp;
-            cap *= 2;
+            cap = grow;
         }
         if (!bio_read_ex(cin, buf + len, cap - len, &n) || n == 0)
             break;
@@ -343,7 +346,11 @@ static int hybrid_decode_p8(void *vctx, OSSL_CORE_BIO *cin, int selection,
     /* Inner OCTET STRING wraps the raw blob. Use ASN1_STRING accessors: the
      * struct is opaque under OpenSSL 4.x, and hybrid_asn1_string_length() also
      * shields the 4.1 int->size_t deprecation (see hybrid_asn1_compat.h). */
-    if ((oct = d2i_ASN1_OCTET_STRING(NULL, &inner, innerlen)) == NULL)
+    /* The privateKey octets are exactly this OCTET STRING: unlike bytes after
+     * the outer object, nothing may follow it inside the PKCS#8. */
+    p = inner;
+    if ((oct = d2i_ASN1_OCTET_STRING(NULL, &p, innerlen)) == NULL
+            || p != inner + innerlen)
         goto end;
     octdata = ASN1_STRING_get0_data(oct);
     octlen = hybrid_asn1_string_length(oct);

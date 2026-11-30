@@ -30,9 +30,19 @@
  *
  *   5. Input over the decoder size cap (HYBRID_MAX_KEY_DER) is refused, and a
  *      well-formed SPKI with a FOREIGN OID is declined (not ours, no key).
+ *      The cap is exact: a genuine PKCS#8 padded to HYBRID_MAX_KEY_DER bytes
+ *      decodes (bytes after the first object are ignored, as OpenSSL's own
+ *      decoders ignore them), padded one byte further it does not. Over the
+ *      cap our decoders decline rather than fail, so a genuine EC PKCS#8
+ *      padded past the cap still decodes through the default provider.
  *
  *   6. A genuine key whose DER-encoded classical component is swapped for a
  *      well-formed key of the wrong curve or RSA size is refused (type pinning).
+ *
+ *   7. Hybrid families: a genuine private key whose inner OCTET STRING (the
+ *      private blob) is followed by one byte inside the privateKey octets is
+ *      refused; without that byte it decodes (control). Once per family: the
+ *      check sits in the shared PKCS#8 path, before any per-row handling.
  *
  * All families share one SPKI parser (hybrid_spki_parse) and one read-all/OID
  * routing path; the composite families are additionally iterated when built
@@ -323,39 +333,111 @@ static void check_malformed_spki_oid(OSSL_LIB_CTX *ctx, const char *oid)
     }
 }
 
-/* Input past the decoder size cap must be refused on both the SPKI and the
- * PKCS#8 path. hybrid_dec_read_all() doubles its buffer from 4 KiB and gives
- * up once a full buffer already exceeds HYBRID_MAX_KEY_DER, i.e. at 2 * the
- * cap. */
+/* Input past the decoder size cap must be refused, and the cap must be exact.
+ * A genuine PKCS#8 (of the first signature row available here) is padded
+ * with zero bytes: HYBRID_MAX_KEY_DER bytes in all still decode, one byte
+ * more and the cap refuses the read (before the cap fix, reads ran to twice
+ * the cap). Garbage of that size on the SPKI path yields no key either. */
 static void check_oversize(OSSL_LIB_CTX *ctx)
 {
-    const size_t n = 2 * (size_t)HYBRID_MAX_KEY_DER + 1;
-    unsigned char *big = OPENSSL_malloc(n);
-    EVP_PKEY *a = NULL, *b = NULL;
+    const size_t n = (size_t)HYBRID_MAX_KEY_DER + 1;
+    unsigned char *big = NULL, *p8 = NULL;
+    size_t p8len = 0, i;
+    EVP_PKEY *k = NULL, *at = NULL, *past = NULL, *spki = NULL;
 
-    printf("  %-28s input > decoder cap -> refused ... ", "oversize");
+    printf("  %-28s decoder cap is exact ... ", "oversize");
     fflush(stdout);
     tests++;
-    if (big == NULL) {
+    for (i = 0; p8 == NULL && i < HYBRID_SIG_ALG_COUNT; i++) {
+        EVP_PKEY_free(k);
+        if (hybrid_sig_table[i].oid != NULL
+                && (k = keygen(ctx, hybrid_sig_table[i].hybrid_name)) != NULL)
+            p8 = encode(k, EVP_PKEY_KEYPAIR, "DER", "PrivateKeyInfo",
+                        "provider=hybrid", &p8len);
+    }
+    ERR_clear_error();
+    if (p8 == NULL) {
+        printf("SKIP (no encodable signature key here)\n");
+        skipped++; tests--; ERR_clear_error();
+        goto end;
+    }
+    if ((big = OPENSSL_zalloc(n)) == NULL || p8len >= n - 1) {
         printf("FAIL: alloc\n");
         failed++;
-        return;
+        goto end;
     }
+    memcpy(big, p8, p8len);
+    at = decode_p8_der(ctx, big, n - 1);
+    past = decode_p8_der(ctx, big, n);
     memset(big, 0xAB, n);
     big[0] = 0x30;                       /* looks like the start of a SEQUENCE */
-    a = decode_spki_der(ctx, big, n);
-    b = decode_p8_der(ctx, big, n);
+    spki = decode_spki_der(ctx, big, n);
     ERR_clear_error();
-    if (a == NULL && b == NULL) {
-        printf("PASS (no key, no crash)\n");
-        passed++;
-    } else {
-        printf("FAIL: oversize input decoded to a key\n");
+    if (at == NULL) {
+        printf("FAIL: %zu bytes (at the cap) did not decode\n", n - 1);
         failed++;
+    } else if (past != NULL || spki != NULL) {
+        printf("FAIL: %zu bytes (past the cap) decoded to a key\n", n);
+        failed++;
+    } else {
+        printf("PASS\n");
+        passed++;
     }
-    EVP_PKEY_free(a);
-    EVP_PKEY_free(b);
-    OPENSSL_free(big);
+end:
+    EVP_PKEY_free(k);
+    EVP_PKEY_free(at);
+    EVP_PKEY_free(past);
+    EVP_PKEY_free(spki);
+    OPENSSL_clear_free(p8, p8len);
+    OPENSSL_clear_free(big, n);
+}
+
+/* Over the cap, our decoders decline input they cannot yet tell is theirs
+ * rather than fail, because OpenSSL stops the decoder chain at the first
+ * decoder that fails: another provider's large key must still decode. With
+ * every provider eligible, a genuine EC PKCS#8 padded past the cap decodes (the
+ * default provider reads the first object only). */
+static void check_oversize_foreign(OSSL_LIB_CTX *ctx)
+{
+    const size_t n = (size_t)HYBRID_MAX_KEY_DER + 1;
+    EVP_PKEY *ec = EVP_PKEY_Q_keygen(ctx, NULL, "EC", "P-256"), *got = NULL;
+    OSSL_DECODER_CTX *d = NULL;
+    unsigned char *p8 = NULL, *big = NULL;
+    const unsigned char *p;
+    size_t p8len = 0, l = n;
+
+    printf("  %-28s padded past the cap -> still decodes ... ", "id-ecPublicKey");
+    fflush(stdout);
+    tests++;
+    if (ec == NULL
+            || (p8 = encode(ec, EVP_PKEY_KEYPAIR, "DER", "PrivateKeyInfo",
+                            NULL, &p8len)) == NULL
+            || (big = OPENSSL_zalloc(n)) == NULL || p8len >= n) {
+        printf("FAIL: setup (EC keygen / PKCS#8 encode)\n");
+        ERR_print_errors_fp(stdout);
+        failed++;
+        goto end;
+    }
+    memcpy(big, p8, p8len);
+    p = big;
+    d = OSSL_DECODER_CTX_new_for_pkey(&got, "DER", "PrivateKeyInfo", NULL,
+                                      EVP_PKEY_KEYPAIR, ctx, NULL);
+    if (d == NULL || OSSL_DECODER_from_data(d, &p, &l) <= 0
+            || got == NULL || !EVP_PKEY_is_a(got, "EC")) {
+        printf("FAIL: our decoders stopped the chain\n");
+        ERR_print_errors_fp(stdout);
+        failed++;
+    } else {
+        printf("PASS\n");
+        passed++;
+    }
+end:
+    ERR_clear_error();
+    OSSL_DECODER_CTX_free(d);
+    EVP_PKEY_free(got);
+    EVP_PKEY_free(ec);
+    OPENSSL_clear_free(p8, p8len);
+    OPENSSL_clear_free(big, n);
 }
 
 /* A well-formed SPKI with an OID none of our families claims (a real P-256
@@ -803,6 +885,91 @@ static void check_pin_composite(OSSL_LIB_CTX *ctx, const char *name,
 }
 #endif
 
+/* 7. A byte after the inner OCTET STRING inside the privateKey octets (the
+ * hybrid families' double wrap). Returns 0 if `alg` cannot be checked here (no
+ * key, or no PKCS#8 encoder: hybrid KEMs without HYBRID_KEM_ENCODERS), so the
+ * caller can try the family's next row; 1 once it was checked. */
+static int check_inner_trailing(OSSL_LIB_CTX *ctx, const char *alg,
+                                const char *oid)
+{
+    int checked = 0;
+
+    EVP_PKEY *k = NULL, *got = NULL;
+    unsigned char *blob = NULL, *inner = NULL, *wrap = NULL;
+    ASN1_OCTET_STRING *oct = NULL;
+    size_t bloblen = 0, wraplen = 0, innerlen = 0;
+    int n;
+
+    if ((k = keygen(ctx, alg)) == NULL
+            || (blob = key_blob(k, 0, 1, &bloblen)) == NULL) {
+        ERR_clear_error();
+        goto end;
+    }
+    checked = 1;
+    printf("  %-28s byte after inner blob -> refused ... ", alg);
+    fflush(stdout);
+    tests++;
+    /* OCTET STRING(blob), with one spare byte allocated for the extra byte. */
+    if ((oct = ASN1_OCTET_STRING_new()) == NULL
+            || !hybrid_asn1_octet_set(oct, blob, bloblen)
+            || (n = i2d_ASN1_OCTET_STRING(oct, NULL)) <= 0
+            || (inner = OPENSSL_zalloc((size_t)n + 1)) == NULL) {
+        printf("FAIL: could not rebuild the inner blob\n");
+        failed++;
+        goto end;
+    }
+    {
+        unsigned char *q = inner;
+
+        innerlen = (size_t)i2d_ASN1_OCTET_STRING(oct, &q);
+    }
+    if ((wrap = make_p8_wrap(oid, 0, inner, innerlen, &wraplen)) == NULL
+            || (got = decode_p8_der(ctx, wrap, wraplen)) == NULL) {
+        printf("FAIL: rebuilt PKCS#8 does not decode (control)\n");
+        ERR_print_errors_fp(stdout);
+        failed++;
+        goto end;
+    }
+    EVP_PKEY_free(got);
+    OPENSSL_free(wrap);
+    wrap = make_p8_wrap(oid, 0, inner, innerlen + 1, &wraplen); /* + 0x00 */
+    got = wrap != NULL ? decode_p8_der(ctx, wrap, wraplen) : NULL;
+    ERR_clear_error();
+    if (wrap == NULL) {
+        printf("FAIL: could not build PKCS#8\n");
+        failed++;
+    } else if (got != NULL) {
+        printf("FAIL: decoded despite the extra byte\n");
+        failed++;
+    } else {
+        printf("PASS\n");
+        passed++;
+    }
+end:
+    EVP_PKEY_free(got);
+    EVP_PKEY_free(k);
+    OPENSSL_clear_free(blob, bloblen);
+    OPENSSL_clear_free(inner, innerlen + 1);
+    OPENSSL_free(wrap);
+    ASN1_STRING_clear_free(oct);
+    return checked;
+}
+
+/* check_inner_trailing on the first row of a family that can be checked. */
+static void check_inner_trailing_family(OSSL_LIB_CTX *ctx, const char *family,
+                                        const char *const names[],
+                                        const char *const oids[], size_t n)
+{
+    size_t i;
+
+    for (i = 0; i < n; i++)
+        if (oids[i] != NULL && check_inner_trailing(ctx, names[i], oids[i]))
+            return;
+    printf("  %-28s byte after inner blob -> refused ... SKIP (no row has a "
+           "key and a PKCS#8 encoder here)\n", family);
+    skipped++;
+}
+
 int main(void)
 {
     OSSL_LIB_CTX *ctx = OSSL_LIB_CTX_new();
@@ -835,6 +1002,23 @@ int main(void)
     }
     for (i = 0; i < HYBRID_KEM_ALG_COUNT; i++)
         check_oid(ctx, hybrid_kem_table[i].oid);
+    {
+        static const char *sn[HYBRID_SIG_ALG_COUNT], *so[HYBRID_SIG_ALG_COUNT];
+        static const char *kn[HYBRID_KEM_ALG_COUNT], *ko[HYBRID_KEM_ALG_COUNT];
+
+        for (i = 0; i < HYBRID_SIG_ALG_COUNT; i++) {
+            sn[i] = hybrid_sig_table[i].hybrid_name;
+            so[i] = hybrid_sig_table[i].oid;
+        }
+        for (i = 0; i < HYBRID_KEM_ALG_COUNT; i++) {
+            kn[i] = hybrid_kem_table[i].hybrid_name;
+            ko[i] = hybrid_kem_table[i].oid;
+        }
+        check_inner_trailing_family(ctx, "hybrid signatures", sn, so,
+                                    HYBRID_SIG_ALG_COUNT);
+        check_inner_trailing_family(ctx, "hybrid KEMs", kn, ko,
+                                    HYBRID_KEM_ALG_COUNT);
+    }
 #ifdef HYBRID_COMPOSITE
     for (i = 0; i < COMPOSITE_SIG_ALG_COUNT; i++) {
         check_multiobj(ctx, composite_sig_table[i].name);
@@ -845,6 +1029,7 @@ int main(void)
         check_oid(ctx, composite_kem_table[i].oid);
 #endif
     check_oversize(ctx);
+    check_oversize_foreign(ctx);
     check_foreign_oid(ctx);
 
     for (i = 0; i < HYBRID_SIG_ALG_COUNT; i++)

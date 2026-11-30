@@ -38,6 +38,9 @@
  *     K4. decaps into a too-small secret buffer
  *     K5. decaps a garbage ciphertext of the right length: either a clean fail
  *         or (implicit rejection) a secret different from the real one
+ *     K6. composite, EC traditional component: tradCT must be the uncompressed
+ *         point; the same point compressed (shorter) or in hybrid form
+ *         (0x06/0x07, same length) is refused, though EC would decode either
  *
  * Every family is iterated from its info table; a row whose components are not
  * available in this build self-skips. Driven through the public EVP API only.
@@ -55,6 +58,7 @@
 #include "prov_util.h"   /* hybrid_test_load, hybrid_test_libctx_free */
 #include "key_util.h"    /* keygen/reimport/empty-key/verify/decaps helpers */
 #include "hybrid_msg_accum.h" /* HYBRID_MSG_ACCUM_MAX */
+#include <openssl/ec.h>          /* POINT_CONVERSION_* (K6) */
 #ifdef HYBRID_COMPOSITE
 # include "composite_prov.h"
 # include "composite_kem_prov.h"
@@ -771,6 +775,73 @@ end:
     EVP_PKEY_free(empty);
 }
 
+#ifdef HYBRID_COMPOSITE
+/* K6 for one composite KEM row; rows without an EC component are skipped. */
+static void check_kem_point_form(OSSL_LIB_CTX *ctx,
+                                 const COMPOSITE_KEM_INFO *row)
+{
+    const size_t pq = row->sizes->pq_ct, tr = row->sizes->trad_ct;
+    const size_t coord = (tr - 1) / 2;   /* uncompressed: 0x04 || X || Y */
+    EVP_PKEY *k = NULL;
+    EVP_PKEY_CTX *c = NULL;
+    unsigned char *ct = NULL, *bad = NULL, ss[64], ss2[64];
+    size_t ctlen = 0, sslen = sizeof(ss), l;
+    int ok = 1, yodd;
+
+    if (strcmp(row->trad_alg, "EC") != 0)
+        return;
+    printf("  %-34s tradCT point form ... ", row->name);
+    fflush(stdout);
+    tests++;
+    if ((k = hybrid_test_keygen(ctx, row->name)) == NULL) {
+        printf("SKIP (components unavailable)\n");
+        skipped++; tests--;
+        return;
+    }
+    EXPECT((c = EVP_PKEY_CTX_new_from_pkey(ctx, k, PROPQ)) != NULL
+           && EVP_PKEY_encapsulate_init(c, NULL) > 0
+           && EVP_PKEY_encapsulate(c, NULL, &ctlen, NULL, &sslen) > 0
+           && sslen <= sizeof(ss) && ctlen == pq + tr
+           && (ct = OPENSSL_malloc(ctlen)) != NULL
+           && (bad = OPENSSL_malloc(ctlen)) != NULL
+           && EVP_PKEY_encapsulate(c, ct, &ctlen, ss, &sslen) > 0,
+           "encaps");
+    EXPECT(ct[pq] == POINT_CONVERSION_UNCOMPRESSED,
+           "encaps writes an uncompressed tradCT");
+    yodd = ct[pq + tr - 1] & 1;
+
+    /* Compressed: (0x02 | y parity) || X. */
+    memcpy(bad, ct, pq + 1 + coord);
+    bad[pq] = (unsigned char)(POINT_CONVERSION_COMPRESSED | yodd);
+    l = sizeof(ss2);
+    EXPECT(!hybrid_test_decaps(ctx, k, bad, pq + 1 + coord, ss2, &l),
+           "compressed tradCT");
+    /* Hybrid form: (0x06 | y parity) || X || Y, the uncompressed length. */
+    memcpy(bad, ct, ctlen);
+    bad[pq] = (unsigned char)(POINT_CONVERSION_HYBRID | yodd);
+    l = sizeof(ss2);
+    EXPECT(!hybrid_test_decaps(ctx, k, bad, ctlen, ss2, &l),
+           "hybrid-form tradCT");
+    ERR_clear_error();
+    l = sizeof(ss2);
+    EXPECT(hybrid_test_decaps(ctx, k, ct, ctlen, ss2, &l) && l == sslen
+           && memcmp(ss, ss2, sslen) == 0, "genuine decaps");
+end:
+    if (ok) {
+        printf("PASS\n");
+        passed++;
+    } else {
+        failed++;
+    }
+    OPENSSL_cleanse(ss, sizeof(ss));
+    OPENSSL_cleanse(ss2, sizeof(ss2));
+    OPENSSL_free(ct);
+    OPENSSL_free(bad);
+    EVP_PKEY_CTX_free(c);
+    EVP_PKEY_free(k);
+}
+#endif
+
 int main(void)
 {
     OSSL_LIB_CTX *ctx = OSSL_LIB_CTX_new();
@@ -797,8 +868,10 @@ int main(void)
 #ifdef HYBRID_COMPOSITE
     for (i = 0; i < COMPOSITE_SIG_ALG_COUNT; i++)
         check_sig(ctx, composite_sig_table[i].name, SIG_FAMILY_COMPOSITE);
-    for (i = 0; i < COMPOSITE_KEM_ALG_COUNT; i++)
+    for (i = 0; i < COMPOSITE_KEM_ALG_COUNT; i++) {
         check_kem(ctx, composite_kem_table[i].name);
+        check_kem_point_form(ctx, &composite_kem_table[i]);
+    }
 #endif
 
     printf("\nResults: %d/%d passed, %d failed, %d skipped\n",

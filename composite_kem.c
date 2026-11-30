@@ -28,6 +28,7 @@
 #include <openssl/rsa.h>
 #include <openssl/x509.h>
 #include <openssl/err.h>
+#include <openssl/ec.h>       /* POINT_CONVERSION_UNCOMPRESSED */
 #include <string.h>
 #include <stdint.h>
 
@@ -40,13 +41,19 @@
  * honest as the table grows. Returns 1 and sets *is_dh; 0 (with an error) if the
  * trad_alg is not one this combiner knows how to drive.
  */
+/* An EC (not X25519/X448 or RSA) traditional component. */
+static int trad_is_ec(const COMPOSITE_KEM_INFO *info)
+{
+    return strcmp(info->trad_alg, "EC") == 0;
+}
+
 static int trad_classify(const COMPOSITE_KEM_INFO *info, int *is_dh)
 {
     if (strcmp(info->trad_alg, "RSA-OAEP") == 0) {
         *is_dh = 0;
         return 1;
     }
-    if (strcmp(info->trad_alg, "EC") == 0
+    if (trad_is_ec(info)
             || strcmp(info->trad_alg, "X25519") == 0
             || strcmp(info->trad_alg, "X448") == 0) {
         *is_dh = 1;
@@ -361,8 +368,19 @@ int composite_kem_decaps(const COMPOSITE_KEM_INFO *info,
     int ret = 0;
 
     *ss = NULL;
-    if (mlctlen == 0 || mlctlen >= ctlen)   /* need both components present */
+    /* The ciphertext is mlkemCT || tradCT at their fixed lengths; tradCT has
+     * the trad public key's encoding (an EC point uncompressed, RFC 5480).
+     * Length alone cannot refuse a hybrid-form EC point (0x06/0x07, the same
+     * size), hence the leading-byte check; a compressed one is shorter. */
+    if (mlctlen == 0 || mlctlen >= ctlen
+            || ctlen - mlctlen != info->sizes->trad_ct
+            || (trad_is_ec(info)
+                && ct[mlctlen] != POINT_CONVERSION_UNCOMPRESSED)) {
+        ERR_raise_data(ERR_LIB_PROV, PROV_R_INVALID_DATA,
+                       "composite-KEM: ciphertext is not %zu-byte mlkemCT || "
+                       "%zu-byte tradCT", mlctlen, info->sizes->trad_ct);
         goto end;
+    }
     /* PQ KEM decapsulation of the leading pqCT. The PQ shared-secret length is
      * queried (NULL-buffer size call) rather than assumed to be 32, so non-ML-KEM
      * PQ components (e.g. HQC's 64-byte SS) work. */
