@@ -890,7 +890,7 @@ static OSSL_ALGORITHM *hybrid_filter_algs(const HYBRID_CEDE_SET *set,
  */
 static void hybrid_withdraw_seedless_composites(HYBRID_CEDE_SET *set)
 {
-#if !COMPOSITE_SEED_AVAILABLE
+#if !OPENSSL_SEED_API_AVAILABLE
     size_t i;
 
     for (i = 0; i < COMPOSITE_SIG_ALG_COUNT; i++)
@@ -906,9 +906,25 @@ static void hybrid_withdraw_seedless_composites(HYBRID_CEDE_SET *set)
 #endif /* HYBRID_COMPOSITE */
 
 /*
+ * Withdraw the seeded hybrid KEMs (X-Wing) below 3.5: their private key is the
+ * seed, and no ML-KEM there imports one (OPENSSL_SEED_API_AVAILABLE). Withdraws
+ * nothing on >=3.5 (HYBRID_KEM_ROW_SERVABLE). Like the seed-less composites,
+ * withdrawn because we cannot honor them, independent of cede-to-default.
+ */
+static void hybrid_withdraw_seedless_kems(HYBRID_CEDE_SET *set)
+{
+    size_t i;
+
+    for (i = 0; i < HYBRID_KEM_ALG_COUNT; i++)
+        if (!HYBRID_KEM_ROW_SERVABLE(i))
+            cede_set_add(set, hybrid_kem_table[i].hybrid_name);
+}
+
+/*
  * Compute the withdrawal set for this init into `set`, on the stack. Two
  * independent sources:
- *   1. seed-less composites — always withdrawn below 3.5 (we cannot honor them);
+ *   1. seed-keyed algorithms — always withdrawn below 3.5 (we cannot honor
+ *      them): X-Wing and the standardized composites;
  *   2. cede-to-default — when `cede`, withdraw everything the default provider
  *      already serves in `libctx`, matched by any shared identifier (name, TLS
  *      code point or OID), tracking whatever it offers now (the hybrid KEM
@@ -923,6 +939,7 @@ static void hybrid_probe_cede(OSSL_LIB_CTX *libctx, int cede,
 {
     set->n = 0;
 
+    hybrid_withdraw_seedless_kems(set);
 #ifdef HYBRID_COMPOSITE
     hybrid_withdraw_seedless_composites(set);
 #endif
@@ -1198,7 +1215,7 @@ int OSSL_provider_init(const OSSL_CORE_HANDLE *handle,
 
                 if (cin->oid == NULL)
                     continue;
-                if (!COMPOSITE_SEED_AVAILABLE
+                if (!OPENSSL_SEED_API_AVAILABLE
                         && cin->tier == COMPOSITE_TIER_STANDARD)
                     continue;
                 (void)c_obj_create(handle, cin->oid, cin->name, cin->name);
@@ -1216,7 +1233,7 @@ int OSSL_provider_init(const OSSL_CORE_HANDLE *handle,
             for (ki = 0; ki < COMPOSITE_KEM_ALG_COUNT; ki++) {
                 const COMPOSITE_KEM_INFO *kin = &composite_kem_table[ki];
 
-                if (!COMPOSITE_SEED_AVAILABLE
+                if (!OPENSSL_SEED_API_AVAILABLE
                         && kin->tier == COMPOSITE_KEM_TIER_STANDARD)
                     continue;
                 (void)c_obj_create(handle, kin->oid, kin->name, kin->name);

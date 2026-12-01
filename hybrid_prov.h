@@ -280,6 +280,25 @@ typedef struct {
     HYBRID_COMP_SIZES comp[HYBRID_MAX_COMP];
 } HYBRID_SIZES;
 
+/*
+ * X-Wing's decapsulation key is a 32-byte seed sk (draft-connolly-cfrg-xwing-kem-11
+ * §5.1); expandDecapsulationKey (§5.2) stretches it with SHAKE-256 to the
+ * ML-KEM-768 seed d||z (64 bytes, the same for every ML-KEM parameter set: FIPS
+ * 203 §7.1, KeyGen_internal(d, z)) followed by the X25519 scalar (32 bytes, the
+ * classical component's private size in hybrid_kem_sizes[], checked at use).
+ */
+/*
+ * OpenSSL's ML-KEM / ML-DSA seed API (OSSL_PKEY_PARAM_ML_KEM_SEED and friends)
+ * is 3.5+; below that no ML-KEM imports a seed. Gates every seed-keyed
+ * algorithm: X-Wing (hybrid_kem_seed_form[]) and the standardized composite
+ * tiers.
+ */
+#define OPENSSL_SEED_API_AVAILABLE (OPENSSL_VERSION_NUMBER >= 0x30500000L)
+
+#define HYBRID_XWING_SEED_LEN     32
+#define HYBRID_XWING_PQ_SEED_LEN  64
+#define HYBRID_XWING_CL_PRV_LEN   32
+
 /* Hybrid key — used for both KEM and SIG hybrids */
 typedef struct hybrid_key_st {
     OSSL_LIB_CTX *libctx;
@@ -309,6 +328,14 @@ typedef struct hybrid_key_st {
      * accessor (hybrid_key_comp_propq) falls back to the generic propq.
      */
     const char *comp_propq[HYBRID_MAX_COMP];
+    /*
+     * Seed form (HYBRID_SEED_*, from hybrid_kem_seed_form[]) and, when the key
+     * was generated or imported from it, the seed itself (secret: wiped on
+     * free). A key imported from its expanded private key has no seed.
+     */
+    int seed_form;
+    int have_seed;
+    unsigned char seed[HYBRID_XWING_SEED_LEN];
 } HYBRID_KEY;
 
 /* Per-component property query by slot, falling back to the key's generic propq.
@@ -751,6 +778,28 @@ enum { HYBRID_COMBINER_CONCAT = 0, HYBRID_COMBINER_XWING };
  * components combined. Single source for the implementation (hybrid_kem.c) and
  * the KAT test (test/xwing_kat_test.c). */
 #define HYBRID_XWING_SS_LEN 32
+
+/*
+ * Per-variant private-key seed form (HYBRID_KEY.seed_form), indexed like
+ * hybrid_kem_combiner. Only X-Wing defines one: its expansion is specified for
+ * ML-KEM-768 + X25519 alone, so the X-Wing-style experimental rows (same
+ * combiner, other components) keep plain component keys. A seeded key imports,
+ * exports and generates from its seed (HYBRID_PKEY_PARAM_SEED).
+ */
+enum { HYBRID_SEED_NONE = 0, HYBRID_SEED_XWING };
+
+static const int hybrid_kem_seed_form[HYBRID_KEM_ALG_COUNT] = {
+    [HYBRID_KEM_IDX_xwing] = HYBRID_SEED_XWING,
+};
+
+/* 1 iff KEM row i's private key is a seed. */
+#define HYBRID_KEM_ROW_SEEDED(i) (hybrid_kem_seed_form[(i)] != HYBRID_SEED_NONE)
+
+/* 1 iff KEM row i can be served by this build: a seeded row needs OpenSSL's
+ * seed API, else it is withdrawn at init. The provider and the inventory tests
+ * both ask this. */
+#define HYBRID_KEM_ROW_SERVABLE(i) \
+    (OPENSSL_SEED_API_AVAILABLE || !HYBRID_KEM_ROW_SEEDED(i))
 
 static const int hybrid_kem_combiner[HYBRID_KEM_ALG_COUNT] = {
     [HYBRID_KEM_IDX_xwing]                     = HYBRID_COMBINER_XWING,
@@ -1422,6 +1471,17 @@ void hybrid_log_op(unsigned int log_mask, const HYBRID_KEY *key,
 #define HYBRID_PKEY_PARAM_COMP3_PRIV   "hybrid-comp3-priv-pkcs8"
 #if HYBRID_MAX_COMP != 4
 # error "indexed component param names (HYBRID_PKEY_PARAM_COMP*) must track HYBRID_MAX_COMP"
+#endif
+
+/*
+ * A seeded key's private seed (HYBRID_KEY.seed_form != HYBRID_SEED_NONE): import,
+ * export, get_params and the keygen param (derandomized keygen). The name is the
+ * one OpenSSL gives the ML-KEM and ML-DSA seeds; OSSL_PKEY_PARAM_ML_KEM_SEED is
+ * 3.5+, so its stable value is supplied below that for the ML-KEM component.
+ */
+#define HYBRID_PKEY_PARAM_SEED "seed"
+#ifndef OSSL_PKEY_PARAM_ML_KEM_SEED
+# define OSSL_PKEY_PARAM_ML_KEM_SEED "seed"
 #endif
 
 /*

@@ -22,8 +22,8 @@
  *
  * Per algorithm, two phases are injected separately: keygen, then (on a key
  * generated once, outside any injection, so slow keygens are not repeated) the
- * operation round-trip, public-key param round-trip (for signatures the raw
- * keypair too) and key-file round-trip where encodable. A recording run lists the phase's provider allocations by
+ * operation round-trip, public-key param round-trip (for signatures and seeded
+ * KEMs the raw keypair too) and key-file round-trip where encodable. A recording run lists the phase's provider allocations by
  * call site; each selected one is then failed in its own run (see
  * select_indices). Provider load itself (hybrid_prov.c init + first keygen) is
  * injected the same way in a fresh libctx, every allocation.
@@ -179,6 +179,7 @@ typedef struct {
     EVP_PKEY *key;   /* PH_OPS: generated once, outside any injection */
     int encodable;   /* the baseline key-file round-trip succeeded */
     int binds_ctx;   /* the baseline signed under a context string */
+    int seeded;      /* a seeded KEM row (HYBRID_KEM_ROW_SEEDED) */
 } SCEN;
 
 /* A DER PrivateKeyInfo of `k` decoded back into a key; 1 on success. */
@@ -324,7 +325,7 @@ end:
 
 static int run_kem(OSSL_LIB_CTX *ctx, SCEN *s, int baseline)
 {
-    EVP_PKEY *pub = NULL;
+    EVP_PKEY *pub = NULL, *prv = NULL;
     EVP_PKEY_CTX *c = NULL;
     unsigned char *ct = NULL, *ss = NULL, *ss2 = NULL;
     size_t ctlen = 0, sslen = 0, ss2len;
@@ -340,9 +341,16 @@ static int run_kem(OSSL_LIB_CTX *ctx, SCEN *s, int baseline)
             || (ss2 = OPENSSL_malloc(sslen)) == NULL
             || EVP_PKEY_encapsulate(c, ct, &ctlen, ss, &sslen) <= 0)
         goto end;
+    /* A seeded key is re-imported whole (seed and public key, which the
+     * provider checks against each other) and decapsulates as itself. */
+    if (s->seeded
+            && (prv = hybrid_test_reimport(ctx, s->alg, s->key,
+                                           EVP_PKEY_KEYPAIR)) == NULL)
+        goto end;
     /* Fail closed: a decaps that reports success yields the real secret. */
     ss2len = sslen;
-    if (!hybrid_test_decaps(ctx, s->key, ct, ctlen, ss2, &ss2len))
+    if (!hybrid_test_decaps(ctx, prv != NULL ? prv : s->key, ct, ctlen, ss2,
+                            &ss2len))
         goto end;
     if (ss2len != sslen || CRYPTO_memcmp(ss, ss2, sslen) != 0) {
         r = RUN_UNSOUND;
@@ -358,6 +366,7 @@ end:
         OPENSSL_clear_free(ss2, sslen);
     OPENSSL_free(ct);
     EVP_PKEY_CTX_free(c);
+    EVP_PKEY_free(prv);
     EVP_PKEY_free(pub);
     return r;
 }
@@ -481,9 +490,9 @@ static int inject_phase(OSSL_LIB_CTX *ctx, SCEN *s, const char *what,
 }
 
 static void check_alg(OSSL_LIB_CTX *ctx, const char *alg, int is_sig,
-                      int exhaustive)
+                      int seeded, int exhaustive)
 {
-    SCEN s = { alg, is_sig, PH_KEYGEN, NULL, 0 };
+    SCEN s = { alg, is_sig, PH_KEYGEN, NULL, 0, 0, seeded };
     long ninj = 0, nfail = 0;
     int ok;
 
@@ -573,6 +582,30 @@ static void check_load(const char *mods, const char *alg)
     passed++;
 }
 
+/*
+ * The seeded rows (X-Wing), in a libctx with the default provider only: their
+ * ML-KEM component must import the seed, which the oqsprovider loaded in the
+ * main libctx cannot. Served from 3.5 (HYBRID_KEM_ROW_SERVABLE).
+ */
+static void check_seeded(const char *mods, int exhaustive)
+{
+    OSSL_LIB_CTX *sctx = OSSL_LIB_CTX_new();
+    unsigned i;
+
+    if (sctx == NULL)
+        return;
+    if (mods != NULL)
+        OSSL_PROVIDER_set_default_search_path(sctx, mods);
+    if (hybrid_test_load(sctx, "default") != NULL
+            && hybrid_test_load(sctx, "hybrid") != NULL)
+        for (i = 0; i < HYBRID_KEM_ALG_COUNT; i++)
+            if (HYBRID_KEM_ROW_SEEDED(i) && HYBRID_KEM_ROW_SERVABLE(i))
+                check_alg(sctx, hybrid_kem_table[i].hybrid_name, 0, 1,
+                          exhaustive);
+    ERR_clear_error();
+    hybrid_test_libctx_free(sctx);
+}
+
 int main(void)
 {
     OSSL_LIB_CTX *ctx;
@@ -612,14 +645,16 @@ int main(void)
         printf("  (exhaustive: every provider allocation is failed)\n");
     check_load(mods, hybrid_kem_table[0].hybrid_name);
     for (i = 0; i < HYBRID_SIG_ALG_COUNT; i++)
-        check_alg(ctx, hybrid_sig_table[i].hybrid_name, 1, exhaustive);
+        check_alg(ctx, hybrid_sig_table[i].hybrid_name, 1, 0, exhaustive);
     for (i = 0; i < HYBRID_KEM_ALG_COUNT; i++)
-        check_alg(ctx, hybrid_kem_table[i].hybrid_name, 0, exhaustive);
+        if (!HYBRID_KEM_ROW_SEEDED(i))      /* see check_seeded */
+            check_alg(ctx, hybrid_kem_table[i].hybrid_name, 0, 0, exhaustive);
+    check_seeded(mods, exhaustive);
 #ifdef HYBRID_COMPOSITE
     for (i = 0; i < COMPOSITE_SIG_ALG_COUNT; i++)
-        check_alg(ctx, composite_sig_table[i].name, 1, exhaustive);
+        check_alg(ctx, composite_sig_table[i].name, 1, 0, exhaustive);
     for (i = 0; i < COMPOSITE_KEM_ALG_COUNT; i++)
-        check_alg(ctx, composite_kem_table[i].name, 0, exhaustive);
+        check_alg(ctx, composite_kem_table[i].name, 0, 0, exhaustive);
 #endif
 
     printf("\nResults: %d/%d passed, %d failed, %d skipped\n",

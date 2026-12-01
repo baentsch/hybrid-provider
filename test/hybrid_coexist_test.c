@@ -113,6 +113,10 @@ int main(void)
         const char *h = kem_prov(ctx, nm, "provider=hybrid");
         const char *d = kem_prov(ctx, nm, "provider=default");
 
+        if (!HYBRID_KEM_ROW_SERVABLE(i)) {
+            OK(h == NULL, "KEM %s: seed-only, must not be served below 3.5", nm);
+            continue;
+        }
         OK(name_is(h, "hybrid"), "KEM %s: ?provider=hybrid -> %s (want hybrid)",
            nm, h ? h : "(none)");
         if (d != NULL) {

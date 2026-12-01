@@ -19,7 +19,7 @@ static void hybrid_key_free(void *vkey)
     OPENSSL_free(key->propq);
     for (i = 0; i < HYBRID_KEY_NCOMP(key); i++)
         EVP_PKEY_free(HYBRID_KEY_COMP(key, i));
-    OPENSSL_free(key);
+    OPENSSL_clear_free(key, sizeof(*key));   /* the seed, if any */
 }
 
 /*
@@ -68,6 +68,7 @@ hybrid_key_new(int is_kem, unsigned int variant,
      * signatures have none. Stored as a value so the KEM op need not re-derive
      * the variant index from the (possibly cross-TU) info pointer. */
     key->combiner = is_kem ? hybrid_kem_combiner[variant] : HYBRID_COMBINER_CONCAT;
+    key->seed_form = is_kem ? hybrid_kem_seed_form[variant] : HYBRID_SEED_NONE;
     /* Component handles are already NULL (OPENSSL_zalloc above). The count is
      * per-variant: KEMs read it from the wire-ordered descriptor; signatures
      * are always 2-component. The component/scratch arrays are sized to the
@@ -134,6 +135,7 @@ static void *hybrid_kem_dup(const void *vkey, int selection)
     ret->info = key->info;
     ret->sizes = key->sizes;
     ret->combiner = key->combiner;
+    ret->seed_form = key->seed_form;
     ret->n_comp = key->n_comp;
     ret->state = HYBRID_HAVE_NOKEYS;
     ret->propq = NULL;
@@ -165,6 +167,10 @@ static void *hybrid_kem_dup(const void *vkey, int selection)
             return NULL;
         }
     ret->state = pub_only ? HYBRID_HAVE_PUBKEY : key->state;
+    if (!pub_only && key->have_seed) {
+        memcpy(ret->seed, key->seed, sizeof(ret->seed));
+        ret->have_seed = 1;
+    }
     return ret;
 }
 
@@ -368,6 +374,8 @@ static void clear_components(HYBRID_KEY *key)
         EVP_PKEY_free(HYBRID_KEY_COMP(key, i));
         HYBRID_KEY_COMP(key, i) = NULL;
     }
+    OPENSSL_cleanse(key->seed, sizeof(key->seed));
+    key->have_seed = 0;
     key->state = HYBRID_HAVE_NOKEYS;
 }
 
@@ -525,13 +533,118 @@ static int load_keys(HYBRID_KEY *key, const uint8_t *enc, int is_pub)
     return 1;
 }
 
+/* --- Seeded keys (X-Wing, draft-connolly-cfrg-xwing-kem-11 §5.2) --- */
+
+static int extract_pubkey(const HYBRID_KEY *key, uint8_t *buf, size_t buflen);
+static int extract_prvkey(const HYBRID_KEY *key, uint8_t *buf, size_t buflen);
+
+/*
+ * expandDecapsulationKey: fill the empty key's components from its seed and keep
+ * the seed. SHAKE-256(seed) gives the ML-KEM seed d||z, then the X25519 scalar;
+ * the components derive their public keys themselves. The ML-KEM seed is
+ * imported into whichever provider the component's property query resolves to;
+ * one without ML-KEM seed import (oqsprovider) fails here, by design, rather
+ * than yield a key that is not its seed's (pin alg2-propquery). SHAKE-256 is
+ * fetched with a NULL property query, as the combiner fetches SHA3-256
+ * (hybrid_kem.c).
+ */
+static int seed_expand(HYBRID_KEY *key, const unsigned char *seed)
+{
+    unsigned char x[HYBRID_XWING_PQ_SEED_LEN + HYBRID_XWING_CL_PRV_LEN];
+    EVP_MD *shake = NULL;
+    EVP_MD_CTX *md = NULL;
+    EVP_PKEY_CTX *pc = NULL;
+    OSSL_PARAM p[2];
+    int ok = 0;
+
+    if (key->seed_form != HYBRID_SEED_XWING
+            || hybrid_key_comp_prv_bytes(key, HYBRID_COMP_ALG1)
+               != HYBRID_XWING_CL_PRV_LEN)
+        return 0;
+    shake = EVP_MD_fetch(key->libctx, "SHAKE256", NULL);
+    md = EVP_MD_CTX_new();
+    if (shake == NULL || md == NULL
+            || EVP_DigestInit_ex(md, shake, NULL) <= 0
+            || EVP_DigestUpdate(md, seed, HYBRID_XWING_SEED_LEN) <= 0
+            || EVP_DigestFinalXOF(md, x, sizeof(x)) <= 0)
+        goto end;
+
+    p[0] = OSSL_PARAM_construct_octet_string(OSSL_PKEY_PARAM_ML_KEM_SEED, x,
+                                             HYBRID_XWING_PQ_SEED_LEN);
+    p[1] = OSSL_PARAM_construct_end();
+    pc = EVP_PKEY_CTX_new_from_name(key->libctx, HYBRID_KEY_ALG2_NAME(key),
+                                    HYBRID_KEY_ALG2_PROPQ(key));
+    if (pc == NULL || EVP_PKEY_fromdata_init(pc) <= 0
+            || EVP_PKEY_fromdata(pc, &HYBRID_KEY_COMP(key, HYBRID_COMP_ALG2),
+                                 EVP_PKEY_KEYPAIR, p) <= 0)
+        goto end;
+    HYBRID_KEY_COMP(key, HYBRID_COMP_ALG1) =
+        EVP_PKEY_new_raw_private_key_ex(key->libctx, HYBRID_KEY_ALG1_NAME(key),
+                                        HYBRID_KEY_ALG1_PROPQ(key),
+                                        x + HYBRID_XWING_PQ_SEED_LEN,
+                                        HYBRID_XWING_CL_PRV_LEN);
+    if (HYBRID_KEY_COMP(key, HYBRID_COMP_ALG1) == NULL)
+        goto end;
+    memcpy(key->seed, seed, HYBRID_XWING_SEED_LEN);
+    key->have_seed = 1;
+    key->state = HYBRID_HAVE_PRVKEY;
+    ok = 1;
+end:
+    if (!ok)
+        clear_components(key);
+    OPENSSL_cleanse(x, sizeof(x));
+    EVP_PKEY_CTX_free(pc);
+    EVP_MD_CTX_free(md);
+    EVP_MD_free(shake);
+    return ok;
+}
+
+/*
+ * Import a seeded key. A public key given beside the seed must be the one the
+ * seed derives (length already checked by the caller); a mismatch is refused.
+ */
+static int import_seed(HYBRID_KEY *key, const unsigned char *seed,
+                       const unsigned char *pub, size_t publen)
+{
+    unsigned char *buf = NULL;
+    int ok;
+
+    if (!seed_expand(key, seed))
+        return 0;
+    if (publen != 0 && (buf = OPENSSL_malloc(publen)) == NULL) {
+        clear_components(key);
+        return 0;
+    }
+    ok = publen == 0 || (extract_pubkey(key, buf, publen)
+                         && memcmp(buf, pub, publen) == 0);
+    OPENSSL_free(buf);
+    if (!ok) {
+        clear_components(key);
+        ERR_raise_data(ERR_LIB_PROV, ERR_R_PASSED_INVALID_ARGUMENT,
+                       "seed does not derive the public key given with it");
+    }
+    return ok;
+}
+
+/*
+ * A seeded row's private key is its seed alone. The expanded key stays inside
+ * the provider: draft-connolly-cfrg-xwing-kem-11, "Keeping expanded
+ * decapsulation key around": it MUST NOT be transmitted between
+ * implementations (MAL-BIND-K-PK/K-CT do not hold for it).
+ */
+static void raise_seed_only(void)
+{
+    ERR_raise_data(ERR_LIB_PROV, ERR_R_PASSED_INVALID_ARGUMENT,
+                   "the private key of this algorithm is its seed only");
+}
+
 static int hybrid_import(void *vkey, int selection,
                           const OSSL_PARAM params[])
 {
     HYBRID_KEY *key = vkey;
     const OSSL_PARAM *p;
-    const void *pubenc = NULL, *prvenc = NULL;
-    size_t publen = 0, prvlen = 0;
+    const void *pubenc = NULL, *prvenc = NULL, *seedenc = NULL;
+    size_t publen = 0, prvlen = 0, seedlen = 0;
     int include_private;
 
     if (!HYBRID_ARG(key) || !HYBRID_ARG(params)
@@ -555,12 +668,32 @@ static int hybrid_import(void *vkey, int selection,
 
     if (include_private) {
         p = OSSL_PARAM_locate_const(params, OSSL_PKEY_PARAM_PRIV_KEY);
+        if (p != NULL && key->seed_form != HYBRID_SEED_NONE) {
+            raise_seed_only();
+            return 0;
+        }
         if (p != NULL
                 && OSSL_PARAM_get_octet_string_ptr(p, &prvenc, &prvlen) != 1)
             return 0;
+        /* A seed is the whole private key of a seeded row; no other row has
+         * one, and a seed it cannot use is refused, not dropped. */
+        p = OSSL_PARAM_locate_const(params, HYBRID_PKEY_PARAM_SEED);
+        if (p != NULL) {
+            if (OSSL_PARAM_get_octet_string_ptr(p, &seedenc, &seedlen) != 1)
+                return 0;
+            if (key->seed_form == HYBRID_SEED_NONE
+                    || seedlen != HYBRID_XWING_SEED_LEN) {
+                ERR_raise_data(ERR_LIB_PROV, ERR_R_PASSED_INVALID_ARGUMENT,
+                               key->seed_form == HYBRID_SEED_NONE
+                               ? "this algorithm has no seed form"
+                               : "seed must be %d bytes",
+                               HYBRID_XWING_SEED_LEN);
+                return 0;
+            }
+        }
     }
 
-    if (publen == 0 && prvlen == 0)
+    if (publen == 0 && prvlen == 0 && seedlen == 0)
         return 0;
 
     /* Signature keys: the key-file blobs, which are oqsprovider's raw form
@@ -580,6 +713,8 @@ static int hybrid_import(void *vkey, int selection,
     if (prvlen != 0 && prvlen != hybrid_key_prvkey_bytes(key))
         return 0;
 
+    if (seedlen != 0)
+        return import_seed(key, seedenc, pubenc, publen);
     return prvlen != 0 ? load_keys(key, prvenc, 0) : load_keys(key, pubenc, 1);
 }
 
@@ -649,6 +784,33 @@ static int export_prv_cb(const OSSL_PARAM *params, void *varg)
     return 1;
 }
 
+/* A KEM's concatenated private keys (MLX layout) into buf, which holds exactly
+ * hybrid_key_prvkey_bytes(key); each component exports its own. */
+static int
+extract_prvkey(const HYBRID_KEY *key, uint8_t *buf, size_t buflen)
+{
+    EXPORT_PRV_ARG sub;
+    int prv_sel = OSSL_KEYMGMT_SELECT_PRIVATE_KEY
+                | OSSL_KEYMGMT_SELECT_DOMAIN_PARAMETERS;
+    size_t off[HYBRID_MAX_COMP], len[HYBRID_MAX_COMP];
+    unsigned i;
+
+    if (buflen != hybrid_key_prvkey_bytes(key))
+        return 0;
+    key_slot_offsets(key, 0, off, len);
+    sub.buf = buf;
+    for (i = 0; i < HYBRID_KEY_NCOMP(key); i++) {
+        sub.found = 0;
+        sub.off = off[i];
+        sub.len = len[i];
+        if (!EVP_PKEY_export(HYBRID_KEY_COMP(key, i), prv_sel,
+                             export_prv_cb, &sub)
+                || !sub.found)
+            return 0;
+    }
+    return 1;
+}
+
 static int hybrid_export(void *vkey, int selection,
                           OSSL_CALLBACK *param_cb, void *cbarg)
 {
@@ -657,7 +819,6 @@ static int hybrid_export(void *vkey, int selection,
     OSSL_PARAM *params = NULL;
     uint8_t *pubbuf = NULL, *prvbuf = NULL, *sigprv = NULL;
     size_t publen, prvlen, sigprvlen = 0;
-    size_t off[HYBRID_MAX_COMP], len[HYBRID_MAX_COMP];
     int ret = 0;
 
     if (!HYBRID_ARG(key) || !HYBRID_ARG(param_cb) || !hybrid_have_pubkey(key))
@@ -696,34 +857,25 @@ static int hybrid_export(void *vkey, int selection,
             goto err;
     }
 
-    /* KEM private keys via EVP_PKEY_export callback */
+    /* KEM private keys: a seeded key's seed alone (raise_seed_only), else the
+     * components' own exports, concatenated. */
     if (key->is_kem && hybrid_have_prvkey(key)
         && (selection & OSSL_KEYMGMT_SELECT_PRIVATE_KEY)) {
-        EXPORT_PRV_ARG sub;
-        int prv_sel = OSSL_KEYMGMT_SELECT_PRIVATE_KEY
-                    | OSSL_KEYMGMT_SELECT_DOMAIN_PARAMETERS;
-        unsigned i, n = HYBRID_KEY_NCOMP(key);
-
-        prvbuf = OPENSSL_secure_zalloc(prvlen);
-        if (prvbuf == NULL)
-            goto err;
-
-        key_slot_offsets(key, 0, off, len);
-
-        sub.buf = prvbuf;
-        for (i = 0; i < n; i++) {
-            sub.found = 0;
-            sub.off = off[i];
-            sub.len = len[i];
-            if (!EVP_PKEY_export(HYBRID_KEY_COMP(key, i), prv_sel,
-                                 export_prv_cb, &sub)
-                || !sub.found)
+        if (key->seed_form != HYBRID_SEED_NONE) {
+            if (!key->have_seed
+                || !OSSL_PARAM_BLD_push_octet_string(bld, HYBRID_PKEY_PARAM_SEED,
+                                                     key->seed,
+                                                     sizeof(key->seed)))
+                goto err;
+        } else {
+            prvbuf = OPENSSL_secure_zalloc(prvlen);
+            if (prvbuf == NULL
+                || !extract_prvkey(key, prvbuf, prvlen)
+                || !OSSL_PARAM_BLD_push_octet_string(bld,
+                                                     OSSL_PKEY_PARAM_PRIV_KEY,
+                                                     prvbuf, prvlen))
                 goto err;
         }
-
-        if (!OSSL_PARAM_BLD_push_octet_string(bld, OSSL_PKEY_PARAM_PRIV_KEY,
-                                               prvbuf, prvlen))
-            goto err;
     }
 
     params = OSSL_PARAM_BLD_to_param(bld);
@@ -734,14 +886,21 @@ static int hybrid_export(void *vkey, int selection,
 
 err:
     /*
-     * OSSL_PARAM_free() does not wipe payloads, so cleanse the private-key
-     * copy the param builder made before releasing it.
+     * OSSL_PARAM_free() does not wipe payloads, so cleanse the private-key and
+     * seed copies the param builder made before releasing it.
      */
     if (params != NULL) {
-        OSSL_PARAM *pp = OSSL_PARAM_locate(params, OSSL_PKEY_PARAM_PRIV_KEY);
+        static const char *const secret[] = {
+            OSSL_PKEY_PARAM_PRIV_KEY, HYBRID_PKEY_PARAM_SEED
+        };
+        size_t s;
 
-        if (pp != NULL && pp->data != NULL)
-            OPENSSL_cleanse(pp->data, pp->data_size);
+        for (s = 0; s < sizeof(secret) / sizeof(secret[0]); s++) {
+            OSSL_PARAM *pp = OSSL_PARAM_locate(params, secret[s]);
+
+            if (pp != NULL && pp->data != NULL)
+                OPENSSL_cleanse(pp->data, pp->data_size);
+        }
     }
     OSSL_PARAM_free(params);
     OSSL_PARAM_BLD_free(bld);
@@ -754,6 +913,7 @@ err:
 static const OSSL_PARAM hybrid_imexport_types[] = {
     OSSL_PARAM_octet_string(OSSL_PKEY_PARAM_PUB_KEY, NULL, 0),
     OSSL_PARAM_octet_string(OSSL_PKEY_PARAM_PRIV_KEY, NULL, 0),
+    OSSL_PARAM_octet_string(HYBRID_PKEY_PARAM_SEED, NULL, 0),   /* seeded rows */
     OSSL_PARAM_END
 };
 
@@ -787,6 +947,7 @@ static const OSSL_PARAM hybrid_gettable[] = {
     OSSL_PARAM_octet_string(OSSL_PKEY_PARAM_ENCODED_PUBLIC_KEY, NULL, 0),
     OSSL_PARAM_octet_string(OSSL_PKEY_PARAM_PUB_KEY, NULL, 0),
     OSSL_PARAM_octet_string(OSSL_PKEY_PARAM_PRIV_KEY, NULL, 0),
+    OSSL_PARAM_octet_string(HYBRID_PKEY_PARAM_SEED, NULL, 0),   /* seeded rows */
     /* Signature keys advertise an empty mandatory digest ("no prehash"), which
      * is how CMS/ASN1 detect a one-shot signer (cms_signature_nomd) and take the
      * EVP_DigestSign one-shot path instead of streaming Update/Final, which we
@@ -931,6 +1092,25 @@ static int hybrid_get_params_fn(void *vkey, OSSL_PARAM params[])
     if (hybrid_have_prvkey(key)) {
         unsigned i;
 
+        p = OSSL_PARAM_locate(params, HYBRID_PKEY_PARAM_SEED);
+        if (p != NULL && key->have_seed
+                && !OSSL_PARAM_set_octet_string(p, key->seed, sizeof(key->seed)))
+            return 0;
+
+        /* A seeded key's private halves are expanded key: refused. */
+        if (key->seed_form != HYBRID_SEED_NONE) {
+            int asked = OSSL_PARAM_locate(params, HYBRID_PKEY_PARAM_CLASSIC_PRIV) != NULL
+                || OSSL_PARAM_locate(params, HYBRID_PKEY_PARAM_PQ_PRIV) != NULL;
+
+            for (i = 0; !asked && i < HYBRID_KEY_NCOMP(key); i++)
+                asked = OSSL_PARAM_locate(params, hybrid_comp_priv_param[i]) != NULL;
+            if (asked) {
+                raise_seed_only();
+                return 0;
+            }
+            return 1;
+        }
+
         p = OSSL_PARAM_locate(params, HYBRID_PKEY_PARAM_CLASSIC_PRIV);
         if (p != NULL && !hybrid_component_pkcs8_param(p, HYBRID_KEY_COMP(key, HYBRID_COMP_ALG1)))
             return 0;
@@ -1058,6 +1238,8 @@ typedef struct {
     int is_kem;
     unsigned int algo_idx;
     unsigned int log_mask;      /* the provider instance's HYBRID_LOG */
+    int have_seed;              /* derandomized keygen of a seeded row */
+    unsigned char seed[HYBRID_XWING_SEED_LEN];
 } HYBRID_GEN_CTX;
 
 static void *hybrid_gen(void *vgctx, OSSL_CALLBACK *cb, void *cbarg)
@@ -1080,19 +1262,36 @@ static void *hybrid_gen(void *vgctx, OSSL_CALLBACK *cb, void *cbarg)
     if ((gctx->selection & OSSL_KEYMGMT_SELECT_KEYPAIR) == 0)
         return key;
 
-    for (i = 0; i < HYBRID_KEY_NCOMP(key); i++) {
-        HYBRID_KEY_COMP(key, i) =
-            hybrid_component_keygen(key->libctx, hybrid_key_comp_propq(key, i),
-                                    hybrid_key_comp_name(key, i),
-                                    hybrid_key_comp_group(key, i));
-        /* Any component failing leaves an unusable hybrid: free the whole
-         * (partially generated) key so no component leaks, and fail. */
-        if (HYBRID_KEY_COMP(key, i) == NULL) {
+    /* A seeded row's key is its seed: generated and expanded (the draft's
+     * GenerateKeyPair), or the one given expanded (GenerateKeyPairDerand). */
+    if (key->seed_form != HYBRID_SEED_NONE) {
+        unsigned char seed[HYBRID_XWING_SEED_LEN];
+        int ok = gctx->have_seed
+            ? seed_expand(key, gctx->seed)
+            : RAND_priv_bytes_ex(key->libctx, seed, sizeof(seed), 0) > 0
+              && seed_expand(key, seed);
+
+        OPENSSL_cleanse(seed, sizeof(seed));
+        if (!ok) {
             hybrid_key_free(key);
             return NULL;
         }
+    } else {
+        for (i = 0; i < HYBRID_KEY_NCOMP(key); i++) {
+            HYBRID_KEY_COMP(key, i) =
+                hybrid_component_keygen(key->libctx,
+                                        hybrid_key_comp_propq(key, i),
+                                        hybrid_key_comp_name(key, i),
+                                        hybrid_key_comp_group(key, i));
+            /* Any component failing leaves an unusable hybrid: free the whole
+             * (partially generated) key so no component leaks, and fail. */
+            if (HYBRID_KEY_COMP(key, i) == NULL) {
+                hybrid_key_free(key);
+                return NULL;
+            }
+        }
+        key->state = HYBRID_HAVE_PRVKEY;
     }
-    key->state = HYBRID_HAVE_PRVKEY;
     if ((gctx->log_mask & HYBRID_LOG_OPS) != 0) {
         const OSSL_PROVIDER *prov[HYBRID_MAX_COMP] = { NULL };
 
@@ -1110,11 +1309,12 @@ static void hybrid_gen_cleanup(void *vgctx)
     if (gctx == NULL)
         return;
     OPENSSL_free(gctx->propq);
-    OPENSSL_free(gctx);
+    OPENSSL_clear_free(gctx, sizeof(*gctx));   /* the seed, if any */
 }
 
 static const OSSL_PARAM gen_settable[] = {
     OSSL_PARAM_utf8_string(OSSL_PKEY_PARAM_PROPERTIES, NULL, 0),
+    OSSL_PARAM_octet_string(HYBRID_PKEY_PARAM_SEED, NULL, 0),   /* seeded rows */
     OSSL_PARAM_END
 };
 
@@ -1133,6 +1333,25 @@ static int hybrid_gen_set_params(void *vgctx, const OSSL_PARAM params[])
         gctx->propq = NULL;
         if (!OSSL_PARAM_get_utf8_string(p, &gctx->propq, 0))
             return 0;
+    }
+    p = OSSL_PARAM_locate_const(params, HYBRID_PKEY_PARAM_SEED);
+    if (p != NULL) {
+        void *seed = gctx->seed;
+        size_t len = 0;
+
+        if (!gctx->is_kem
+                || !HYBRID_KEM_ROW_SEEDED(gctx->algo_idx)) {
+            ERR_raise_data(ERR_LIB_PROV, ERR_R_PASSED_INVALID_ARGUMENT,
+                           "this algorithm has no seed form");
+            return 0;
+        }
+        if (OSSL_PARAM_get_octet_string(p, &seed, sizeof(gctx->seed), &len) != 1
+                || len != sizeof(gctx->seed)) {
+            ERR_raise_data(ERR_LIB_PROV, ERR_R_PASSED_INVALID_ARGUMENT,
+                           "seed must be %d bytes", HYBRID_XWING_SEED_LEN);
+            return 0;
+        }
+        gctx->have_seed = 1;
     }
     return 1;
 }

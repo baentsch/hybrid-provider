@@ -91,6 +91,22 @@ EVP_PKEY_sign(pctx, sig, &siglen, ph, phlen);
 - `openssl cms -sign -noattr` signs this way. `composite_kat_test` (K8) checks
   the path against the RFC 10073 vectors.
 
+**X-Wing keys.** An X-Wing private key is the draft's 32-byte decapsulation
+key and nothing else: the `seed` key parameter. Import it with
+`EVP_PKEY_fromdata`, read it with `EVP_PKEY_get_octet_string_param` or
+`EVP_PKEY_todata`, or pass it at keygen (`-pkeyopt hexseed:…`) for the draft's
+`GenerateKeyPairDerand`. A `pub` given with the seed must be the one it derives.
+The expanded key (ML-KEM-768 dk || X25519 scalar) never crosses the API: `priv`
+is refused at import (alone or beside the seed) and is not exported, private
+components cannot be extracted (public ones can), and `pkey -text` prints the
+seed and the public key. The draft requires this ("Keeping expanded
+decapsulation key around": an expanded key MUST NOT be transmitted between
+implementations). X-Wing needs an ML-KEM component that imports seeds, so it is
+served from OpenSSL 3.5. If oqsprovider is co-loaded and chosen for ML-KEM, X-Wing
+key generation fails; pin the component (`alg2-propquery = provider=default`,
+which pins the second component of every hybrid, so rows whose second component
+only oqsprovider serves are no longer offered).
+
 ## Mixing sub-algorithms from different providers
 
 The hybrid provider fetches sub-algorithms through the EVP layer, so they can
