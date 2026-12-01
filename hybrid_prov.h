@@ -288,12 +288,12 @@ typedef struct {
  * classical component's private size in hybrid_kem_sizes[], checked at use).
  */
 /*
- * The ML-KEM / ML-DSA seed API (OSSL_PKEY_PARAM_ML_KEM_SEED and friends) is
- * OpenSSL 3.5+; below that no ML-KEM imports a seed. Gates every seed-keyed
+ * OpenSSL's ML-KEM / ML-DSA seed API (OSSL_PKEY_PARAM_ML_KEM_SEED and friends)
+ * is 3.5+; below that no ML-KEM imports a seed. Gates every seed-keyed
  * algorithm: X-Wing (hybrid_kem_seed_form[]) and the standardized composite
- * tiers (COMPOSITE_SEED_AVAILABLE).
+ * tiers.
  */
-#define HYBRID_SEED_AVAILABLE (OPENSSL_VERSION_NUMBER >= 0x30500000L)
+#define OPENSSL_SEED_API_AVAILABLE (OPENSSL_VERSION_NUMBER >= 0x30500000L)
 
 #define HYBRID_XWING_SEED_LEN     32
 #define HYBRID_XWING_PQ_SEED_LEN  64
@@ -792,11 +792,14 @@ static const int hybrid_kem_seed_form[HYBRID_KEM_ALG_COUNT] = {
     [HYBRID_KEM_IDX_xwing] = HYBRID_SEED_XWING,
 };
 
-/* 1 iff KEM row i can be served by this build: a seeded row needs the seed API
- * (HYBRID_SEED_AVAILABLE), else it is withdrawn at init. The provider and the
- * inventory tests both ask this. */
+/* 1 iff KEM row i's private key is a seed. */
+#define HYBRID_KEM_ROW_SEEDED(i) (hybrid_kem_seed_form[(i)] != HYBRID_SEED_NONE)
+
+/* 1 iff KEM row i can be served by this build: a seeded row needs OpenSSL's
+ * seed API, else it is withdrawn at init. The provider and the inventory tests
+ * both ask this. */
 #define HYBRID_KEM_ROW_SERVABLE(i) \
-    (HYBRID_SEED_AVAILABLE || hybrid_kem_seed_form[(i)] == HYBRID_SEED_NONE)
+    (OPENSSL_SEED_API_AVAILABLE || !HYBRID_KEM_ROW_SEEDED(i))
 
 static const int hybrid_kem_combiner[HYBRID_KEM_ALG_COUNT] = {
     [HYBRID_KEM_IDX_xwing]                     = HYBRID_COMBINER_XWING,

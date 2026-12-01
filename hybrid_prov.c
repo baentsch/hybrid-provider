@@ -890,7 +890,7 @@ static OSSL_ALGORITHM *hybrid_filter_algs(const HYBRID_CEDE_SET *set,
  */
 static void hybrid_withdraw_seedless_composites(HYBRID_CEDE_SET *set)
 {
-#if !COMPOSITE_SEED_AVAILABLE
+#if !OPENSSL_SEED_API_AVAILABLE
     size_t i;
 
     for (i = 0; i < COMPOSITE_SIG_ALG_COUNT; i++)
@@ -907,9 +907,9 @@ static void hybrid_withdraw_seedless_composites(HYBRID_CEDE_SET *set)
 
 /*
  * Withdraw the seeded hybrid KEMs (X-Wing) below 3.5: their private key is the
- * seed, and no ML-KEM there imports one (HYBRID_SEED_AVAILABLE). Compiles to
- * nothing on >=3.5 (HYBRID_KEM_ROW_SERVABLE). Like the seed-less composites, withdrawn because we cannot
- * honor them, independent of cede-to-default.
+ * seed, and no ML-KEM there imports one (OPENSSL_SEED_API_AVAILABLE). Withdraws
+ * nothing on >=3.5 (HYBRID_KEM_ROW_SERVABLE). Like the seed-less composites,
+ * withdrawn because we cannot honor them, independent of cede-to-default.
  */
 static void hybrid_withdraw_seedless_kems(HYBRID_CEDE_SET *set)
 {
@@ -1215,7 +1215,7 @@ int OSSL_provider_init(const OSSL_CORE_HANDLE *handle,
 
                 if (cin->oid == NULL)
                     continue;
-                if (!COMPOSITE_SEED_AVAILABLE
+                if (!OPENSSL_SEED_API_AVAILABLE
                         && cin->tier == COMPOSITE_TIER_STANDARD)
                     continue;
                 (void)c_obj_create(handle, cin->oid, cin->name, cin->name);
@@ -1233,7 +1233,7 @@ int OSSL_provider_init(const OSSL_CORE_HANDLE *handle,
             for (ki = 0; ki < COMPOSITE_KEM_ALG_COUNT; ki++) {
                 const COMPOSITE_KEM_INFO *kin = &composite_kem_table[ki];
 
-                if (!COMPOSITE_SEED_AVAILABLE
+                if (!OPENSSL_SEED_API_AVAILABLE
                         && kin->tier == COMPOSITE_KEM_TIER_STANDARD)
                     continue;
                 (void)c_obj_create(handle, kin->oid, kin->name, kin->name);

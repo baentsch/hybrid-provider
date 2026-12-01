@@ -179,6 +179,7 @@ typedef struct {
     EVP_PKEY *key;   /* PH_OPS: generated once, outside any injection */
     int encodable;   /* the baseline key-file round-trip succeeded */
     int binds_ctx;   /* the baseline signed under a context string */
+    int seeded;      /* a seeded KEM row (HYBRID_KEM_ROW_SEEDED) */
 } SCEN;
 
 /* A DER PrivateKeyInfo of `k` decoded back into a key; 1 on success. */
@@ -322,17 +323,6 @@ end:
     return r;
 }
 
-/* 1 iff the key reports a private seed (a seeded row, e.g. X-Wing). */
-static int has_seed(const EVP_PKEY *k)
-{
-    size_t len = 0;
-    int r = EVP_PKEY_get_octet_string_param(k, HYBRID_PKEY_PARAM_SEED, NULL, 0,
-                                            &len) > 0 && len > 0;
-
-    ERR_clear_error();
-    return r;
-}
-
 static int run_kem(OSSL_LIB_CTX *ctx, SCEN *s, int baseline)
 {
     EVP_PKEY *pub = NULL, *prv = NULL;
@@ -351,9 +341,9 @@ static int run_kem(OSSL_LIB_CTX *ctx, SCEN *s, int baseline)
             || (ss2 = OPENSSL_malloc(sslen)) == NULL
             || EVP_PKEY_encapsulate(c, ct, &ctlen, ss, &sslen) <= 0)
         goto end;
-    /* A seeded key is re-imported whole (seed, private and public key, which
-     * the provider checks against each other) and decapsulates as itself. */
-    if (has_seed(s->key)
+    /* A seeded key is re-imported whole (seed and public key, which the
+     * provider checks against each other) and decapsulates as itself. */
+    if (s->seeded
             && (prv = hybrid_test_reimport(ctx, s->alg, s->key,
                                            EVP_PKEY_KEYPAIR)) == NULL)
         goto end;
@@ -500,9 +490,9 @@ static int inject_phase(OSSL_LIB_CTX *ctx, SCEN *s, const char *what,
 }
 
 static void check_alg(OSSL_LIB_CTX *ctx, const char *alg, int is_sig,
-                      int exhaustive)
+                      int seeded, int exhaustive)
 {
-    SCEN s = { alg, is_sig, PH_KEYGEN, NULL, 0 };
+    SCEN s = { alg, is_sig, PH_KEYGEN, NULL, 0, 0, seeded };
     long ninj = 0, nfail = 0;
     int ok;
 
@@ -593,11 +583,9 @@ static void check_load(const char *mods, const char *alg)
 }
 
 /*
- * The seeded rows (X-Wing) once more, in a libctx without oqsprovider: there the
- * PQ component comes from a provider that imports seeds where one exists (the
- * default provider, 3.5+), so the keys carry their seed and run_kem re-imports
- * it. In the main libctx a co-loaded oqsprovider may serve the component, and
- * its keys have no seed.
+ * The seeded rows (X-Wing), in a libctx with the default provider only: their
+ * ML-KEM component must import the seed, which the oqsprovider loaded in the
+ * main libctx cannot. Served from 3.5 (HYBRID_KEM_ROW_SERVABLE).
  */
 static void check_seeded(const char *mods, int exhaustive)
 {
@@ -611,8 +599,9 @@ static void check_seeded(const char *mods, int exhaustive)
     if (hybrid_test_load(sctx, "default") != NULL
             && hybrid_test_load(sctx, "hybrid") != NULL)
         for (i = 0; i < HYBRID_KEM_ALG_COUNT; i++)
-            if (hybrid_kem_seed_form[i] != HYBRID_SEED_NONE)
-                check_alg(sctx, hybrid_kem_table[i].hybrid_name, 0, exhaustive);
+            if (HYBRID_KEM_ROW_SEEDED(i) && HYBRID_KEM_ROW_SERVABLE(i))
+                check_alg(sctx, hybrid_kem_table[i].hybrid_name, 0, 1,
+                          exhaustive);
     ERR_clear_error();
     hybrid_test_libctx_free(sctx);
 }
@@ -656,15 +645,16 @@ int main(void)
         printf("  (exhaustive: every provider allocation is failed)\n");
     check_load(mods, hybrid_kem_table[0].hybrid_name);
     for (i = 0; i < HYBRID_SIG_ALG_COUNT; i++)
-        check_alg(ctx, hybrid_sig_table[i].hybrid_name, 1, exhaustive);
+        check_alg(ctx, hybrid_sig_table[i].hybrid_name, 1, 0, exhaustive);
     for (i = 0; i < HYBRID_KEM_ALG_COUNT; i++)
-        check_alg(ctx, hybrid_kem_table[i].hybrid_name, 0, exhaustive);
+        if (!HYBRID_KEM_ROW_SEEDED(i))      /* see check_seeded */
+            check_alg(ctx, hybrid_kem_table[i].hybrid_name, 0, 0, exhaustive);
     check_seeded(mods, exhaustive);
 #ifdef HYBRID_COMPOSITE
     for (i = 0; i < COMPOSITE_SIG_ALG_COUNT; i++)
-        check_alg(ctx, composite_sig_table[i].name, 1, exhaustive);
+        check_alg(ctx, composite_sig_table[i].name, 1, 0, exhaustive);
     for (i = 0; i < COMPOSITE_KEM_ALG_COUNT; i++)
-        check_alg(ctx, composite_kem_table[i].name, 0, exhaustive);
+        check_alg(ctx, composite_kem_table[i].name, 0, 0, exhaustive);
 #endif
 
     printf("\nResults: %d/%d passed, %d failed, %d skipped\n",

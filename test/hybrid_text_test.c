@@ -218,7 +218,7 @@ int main(void)
         check_text(ctx, hybrid_sig_table[i].hybrid_name, 0);
     for (i = 0; i < HYBRID_KEM_ALG_COUNT; i++)
         check_text(ctx, hybrid_kem_table[i].hybrid_name,
-                   hybrid_kem_seed_form[i] != HYBRID_SEED_NONE);
+                   HYBRID_KEM_ROW_SEEDED(i));
 #ifdef HYBRID_COMPOSITE
     for (i = 0; i < COMPOSITE_SIG_ALG_COUNT; i++)
         check_text(ctx, composite_sig_table[i].name, 0);

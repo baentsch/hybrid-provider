@@ -290,8 +290,8 @@ static void check(OSSL_LIB_CTX *ctx, const char *alg, enum family fam,
          * (curveSM2, which needs the default provider of OpenSSL 4.0+ and is
          * absent under FIPS). If BOTH components can be generated here, hybrid
          * keygen must not fail -- except for a seed-only row below
-         * HYBRID_SEED_AVAILABLE, which the provider does not serve. */
-        if (seed_only && !HYBRID_SEED_AVAILABLE) {
+         * OPENSSL_SEED_API_AVAILABLE, which the provider does not serve. */
+        if (seed_only && !OPENSSL_SEED_API_AVAILABLE) {
             printf("SKIP (seed-only key, not served below OpenSSL 3.5)\n");
             skipped++; tests--; ERR_clear_error();
         } else if (!component_available(ctx, pq_alg, NULL)
@@ -632,7 +632,7 @@ int main(void)
               hybrid_kem_table[i].component[1].name,
               hybrid_kem_table[i].component[0].name,
               hybrid_kem_table[i].component[0].group,
-              hybrid_kem_seed_form[i] != HYBRID_SEED_NONE);
+              HYBRID_KEM_ROW_SEEDED(i));
     }
     for (i = 0; i < HYBRID_SIG_ALG_COUNT; i++)
         check(ctx, hybrid_sig_table[i].hybrid_name, HYBRID_SIG,

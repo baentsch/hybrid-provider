@@ -211,7 +211,7 @@ option(HYBRID_COMPOSITE "Build the composite (LAMPS) signature family" ON)
 #     API (OSSL_PKEY_PARAM_ML_DSA_SEED / _ML_KEM_SEED), added in 3.5. The header
 #     names those macros, but composite_prov.h provides a compile fallback and the
 #     provider does not *register* the standardized tiers below 3.5 (see
-#     hybrid_prov.c / COMPOSITE_SEED_AVAILABLE).
+#     hybrid_prov.c / OPENSSL_SEED_API_AVAILABLE).
 #   - experimental (Falcon/MAYO/CROSS/UOV/SNOVA/MQOM2): serialize the RAW private
 #     key (OSSL_PKEY_PARAM_PRIV_KEY, present since 3.0) and take their PQ half from
 #     oqsprovider, so they run on the oqsprovider floor (3.2+) — no seed API needed.

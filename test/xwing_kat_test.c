@@ -18,7 +18,7 @@
  * scripts/check-xwing-kat-drift.sh.
  *
  * X-Wing's key is its 32-byte seed, so the provider serves it only from OpenSSL
- * 3.5 (HYBRID_SEED_AVAILABLE), where the default provider's ML-KEM imports a
+ * 3.5 (OPENSSL_SEED_API_AVAILABLE), where the default provider's ML-KEM imports a
  * seed; below that the test SKIPs. It runs against the default provider only.
  * Each vector's sk imports as the provider's seed parameter and must derive the
  * vector's pk and decapsulate its ct to ss; check_seed / check_seed_handling test
@@ -546,10 +546,10 @@ int main(int argc, char **argv)
     /* Below 3.5 X-Wing is not served (no ML-KEM seed import): skip. From 3.5
      * the default provider serves it, so its absence is a failure. */
     if (!xwing_available(ctx)) {
-        printf(HYBRID_SEED_AVAILABLE ? "FAIL (X-Wing not served)\n"
+        printf(OPENSSL_SEED_API_AVAILABLE ? "FAIL (X-Wing not served)\n"
                                      : "SKIP (X-Wing needs OpenSSL 3.5+)\n");
         hybrid_test_libctx_free(ctx);
-        return HYBRID_SEED_AVAILABLE ? 1 : 0;
+        return OPENSSL_SEED_API_AVAILABLE ? 1 : 0;
     }
 
     /* The reconstruction #defines above must be compile-time constants, so they

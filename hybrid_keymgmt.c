@@ -1340,7 +1340,7 @@ static int hybrid_gen_set_params(void *vgctx, const OSSL_PARAM params[])
         size_t len = 0;
 
         if (!gctx->is_kem
-                || hybrid_kem_seed_form[gctx->algo_idx] == HYBRID_SEED_NONE) {
+                || !HYBRID_KEM_ROW_SEEDED(gctx->algo_idx)) {
             ERR_raise_data(ERR_LIB_PROV, ERR_R_PASSED_INVALID_ARGUMENT,
                            "this algorithm has no seed form");
             return 0;
