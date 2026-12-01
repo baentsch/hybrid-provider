@@ -115,8 +115,8 @@ private keys as seeds only (OpenSSL 3.5+):
 
 | Algorithm | Components | Label |
 |---|---|---|
-| `xwing_x25519_mlkem1024` | ML-KEM-1024 + X25519 | `hybrid-provider/MLKEM1024-X25519` |
-| `xwing_x448_mlkem1024` | ML-KEM-1024 + X448 | `hybrid-provider/MLKEM1024-X448` |
+| `mlkem1024_x25519_cfrgxwing` | ML-KEM-1024 + X25519 | `hybrid-provider/MLKEM1024-X25519` |
+| `mlkem1024_x448_cfrgxwing` | ML-KEM-1024 + X448 | `hybrid-provider/MLKEM1024-X448` |
 
 Two more rows use the same combiner but are not framework instances yet: they
 still feed X-Wing's label into it and have no seed form
@@ -125,7 +125,7 @@ still feed X-Wing's label into it and have no seed form
 | Algorithm | Components |
 |---|---|
 | `xwing_p256_mlkem768` | ECDH P-256 + ML-KEM-768 (to be replaced by MLKEM768-P256) |
-| `xwing_mlkem768_hqc3` | ML-KEM-768 + HQC-3 — **PQ/PQ**, both post-quantum (needs oqsprovider) |
+| `hqc3_mlkem768_expxwing` | ML-KEM-768 + HQC-3 — **PQ/PQ**, both post-quantum (needs oqsprovider) |
 
 The last row is **PQ/PQ** ([RFC 9794](STANDARDS.md#references) terminology: both components post-quantum),
 the first hybrid here with a native KEM in *both* slots rather than a classical
@@ -200,7 +200,7 @@ families need [oqsprovider](https://github.com/open-quantum-safe/oqs-provider).
 
 Four further rows have no oqsprovider counterpart. Three
 are **PQ/PQ** ([RFC 9794](STANDARDS.md#references) terminology: both components post-quantum), the signature
-analogue of `xwing_mlkem768_hqc3` above — md-less in *both* slots rather than
+analogue of `hqc3_mlkem768_expxwing` above — md-less in *both* slots rather than
 classical + PQ; the fourth puts a classical **EC** half in slot 2 (PQ-first, the
 mirror of the standardized classical-first order):
 

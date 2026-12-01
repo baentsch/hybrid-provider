@@ -283,7 +283,7 @@ standards-backed; the rest is **non-normative experimentation** (see §3.4) unde
 private names, operation-only, with no TLS code point and no OID, and with no
 cross-implementation interop target:
 
-- `xwing_x25519_mlkem1024` and `xwing_x448_mlkem1024` are CG framework instances
+- `mlkem1024_x25519_cfrgxwing` and `mlkem1024_x448_cfrgxwing` are CG framework instances
   that no draft defines: ML-KEM-1024 with X25519 or X448, the private labels
   `hybrid-provider/MLKEM1024-X25519` and `hybrid-provider/MLKEM1024-X448` (the
   Hybrid KEM Labels registry, §7, has no private-use range, so the prefix keeps
@@ -293,7 +293,7 @@ cross-implementation interop target:
   §3.1.2); X448 takes the same by analogy with `Nseed` 56, which no draft
   specifies. The derandomized encapsulation takes the ML-KEM randomness and then
   the group's ephemeral scalar, as X-Wing's does.
-- `xwing_p256_mlkem768` and `xwing_mlkem768_hqc3` use the C2PRI combiner but are
+- `xwing_p256_mlkem768` and `hqc3_mlkem768_expxwing` use the C2PRI combiner but are
   not instances: they still feed X-Wing's label into it and have no seed form
   (#211). MLKEM768-P256 will replace the first. The second is a **PQ/PQ** pair
   with a native KEM in *both* slots (`alg1_is_kem`, see §3.4), parked until HQC
@@ -487,7 +487,7 @@ generic combiner drafts are explicitly PQ/T (Chempat and
 component), and for **signatures** RFC 9955 supplies only the taxonomy
 (concatenation / nesting / fusion, PQ/PQ permitted) with no concrete combiner.
 So PQ/PQ lives entirely on this experimentation surface. One is now realized *by
-construction*: `xwing_mlkem768_hqc3` (§2.5) runs the X-Wing SHA3-256 combiner over
+construction*: `hqc3_mlkem768_expxwing` (§2.5) runs the X-Wing SHA3-256 combiner over
 ML-KEM-768 + HQC-3 — a native KEM in both slots (`alg1_is_kem`) — operation-only,
 no interop peer, no KAT. It is **not** X-Wing (PQ/T) and **not** Chempat (PQ/T);
 it reuses their combiner shape off their scope, so the "security = weakest

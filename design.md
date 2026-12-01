@@ -210,9 +210,9 @@ research KEMs): advertised and serveable only where `curveSM2` is fetchable.
 Beyond these, the provider registers the full oqsprovider-compatible hybrid-KEM
 matrix — ML-KEM (incl. brainpool curves), FrodoKEM, BIKE and HQC combinations —
 matching oqsprovider's names, OIDs and TLS code points. The list also carries the
-`xwing_*` rows that run X-Wing's C2PRI combiner (`draft-irtf-cfrg-hybrid-kems`;
-two of them are framework instances with private labels and seed forms,
-`hybrid_kem_cfrg[]`), including `xwing_mlkem768_hqc3` — a **PQ/PQ** KEM with a native PQ KEM in *both*
+X-Wing-style rows that run X-Wing's C2PRI combiner
+(`draft-irtf-cfrg-hybrid-kems`; the two `*_cfrgxwing` rows are framework
+instances with private labels and seed forms, `hybrid_kem_cfrg[]`), including `hqc3_mlkem768_expxwing` — a **PQ/PQ** KEM with a native PQ KEM in *both*
 slots (`alg1_is_kem`), operation-only with no OID or code point, the KEM analogue
 of the PQ/PQ signature rows (§3.4). The authoritative list is `HYBRID_KEM_LIST`
 in `hybrid_prov.h`; the README enumerates them.
@@ -237,7 +237,7 @@ MQOM2. Because the sign/verify path is slot-symmetric (see *Operation:
 Signature*), the list also carries four provider-private rows that no other
 provider serves: three **PQ/PQ** pairs (`mldsa65_falcon1024`, `mldsa44_mayo1`,
 `falcon512_mayo1`) with a post-quantum algorithm in *both* slots — the signature
-analogue of `xwing_mlkem768_hqc3` — and `mldsa65_p256`, a PQ-first row with the
+analogue of `hqc3_mlkem768_expxwing` — and `mldsa65_p256`, a PQ-first row with the
 classical EC half in slot 2. Having no interop peer, these carry **private-use
 identifiers** (an OID in the `1.3.9999.99.*` arc + a `0xFFE5..` TLS code point) so
 they serialize and negotiate within this provider; their advertised TLS security
@@ -542,7 +542,7 @@ inverse of extraction.
 
 Component 1 (`alg1`) may be either — the mode is recorded per row by
 `alg1_is_kem`, not inferred from whether the component is classical or PQ (for a
-PQ/PQ KEM such as `xwing_mlkem768_hqc3`, `alg1` is itself a native PQ KEM):
+PQ/PQ KEM such as `hqc3_mlkem768_expxwing`, `alg1` is itself a native PQ KEM):
 
 1. **Native KEM** (has `EVP_PKEY_encapsulate`/`EVP_PKEY_decapsulate`) — used
    directly.

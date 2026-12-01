@@ -599,12 +599,13 @@ static inline int hybrid_arg_check(int ok, int reason, const char *fn,
    * a seed form (3.5+), no vectors. The P-256 row still has X-Wing's label and   \
    * no seed form (#211). Operation-only: private names, NO TLS code point and NO \
    * OID (not standardized; must not be mistaken for X-Wing or shadow any        \
-   * standard identifier). */                                                    \
-  X(xwing_x25519_mlkem1024,    "xwing_x25519_mlkem1024",    "X25519", NULL,  0,  \
+   * standard identifier). The instances are named as CFRG names them, PQ first,  \
+   * with the suffix "cfrgxwing": framework instances of our own, not X-Wing. */ \
+  X(mlkem1024_x25519_cfrgxwing, "mlkem1024_x25519_cfrgxwing", "X25519", NULL, 0, \
       "MLKEM1024",    0, 0x0000, 256, "CFRG CG ML-KEM-1024+X25519 (private label)", NULL)\
   X(xwing_p256_mlkem768,       "xwing_p256_mlkem768",       "EC",   "P-256", 0,  \
       "MLKEM768",     0, 0x0000, 192, "X-Wing-style P-256+ML-KEM-768", NULL)\
-  X(xwing_x448_mlkem1024,      "xwing_x448_mlkem1024",      "X448",   NULL,  0,  \
+  X(mlkem1024_x448_cfrgxwing,   "mlkem1024_x448_cfrgxwing",   "X448",   NULL, 0, \
       "MLKEM1024",    0, 0x0000, 256, "CFRG CG ML-KEM-1024+X448 (private label)", NULL)\
   /* First PQ/PQ row (RFC 9794 terminology): BOTH slots are native KEMs           \
    * (alg1_is_kem = 1), so this is the forcing case for the component-agnostic     \
@@ -620,8 +621,10 @@ static inline int hybrid_arg_check(int ok, int reason, const char *fn,
    * PARKED (#211): no seed form, so no binding guarantee (MAL-BIND-K-PK/K-CT):    \
    * the combiner leaves out HQC's ciphertext and public key and relies on its     \
    * C2PRI, which holds for honestly generated keys only. Revisit once a component \
-   * provider generates HQC keys from a seed. */                                   \
-  X(xwing_mlkem768_hqc3,       "xwing_mlkem768_hqc3",       "MLKEM768", NULL, 1,   \
+   * provider generates HQC keys from a seed. Named HQC first, as its PQ          \
+   * component in the combiner's sense, with the suffix "expxwing": experimental,  \
+   * X-Wing's combiner (not the concatenation row mlkem768_hqc3). */                \
+  X(hqc3_mlkem768_expxwing,     "hqc3_mlkem768_expxwing",     "MLKEM768", NULL, 1, \
       "hqc3",         1, 0x0000, 192, "X-Wing-style ML-KEM-768+HQC-3 (PQ/PQ)", NULL)\
   /* --- Experimental key-file-encodable hybrid KEM (issue #108 follow-up) ---    \
    * A plain CONCATENATION hybrid (NOT a LAMPS composite, NOT X-Wing) that, unlike \
@@ -654,8 +657,8 @@ static inline int hybrid_arg_check(int ok, int reason, const char *fn,
    * min of the component NIST categories (HQC-192 + its level-3 partner -> 192;     \
    * HQC-256 + its level-5 partner -> 256). PQ/T rows: alg1 = ECDHE key-exchange,    \
    * alg2 = HQC KEM. PQ/PQ rows: both slots native KEMs (alg1_is_kem = 1, the        \
-   * xwing_mlkem768_hqc3 both-KEM path) under plain concat; the 3-component rows mix \
-   * one key-exchange (ECDHE) with two native KEMs (ML-KEM + HQC). The draft's own \
+   * hqc3_mlkem768_expxwing both-KEM path) under plain concat; the 3-component     \
+   * rows mix one key-exchange (ECDHE) with two native KEMs (ML-KEM + HQC). The draft's own \
    * code points are still TBD (TBD1-9, un-assigned by IANA) and the draft is an     \
    * individual submission, so IANA has registered nothing. To exercise these groups \
    * in real TLS 1.3 handshakes we assign PRIVATE-USE code points in the TLS Supported \
@@ -776,11 +779,11 @@ static const HYBRID_SIZES hybrid_kem_sizes[HYBRID_KEM_ALG_COUNT] = {
                                                              * is what differs) */
     /* Experimental X-Wing-style rows — component sizes only; the 32-byte combined
      * secret is produced by the combiner, not recorded here (see HYBRID_SIZES). */
-    { { {32,32,32,32,0}, {1568,3168,32,1568,0} } },         /* xwing_x25519_mlkem1024 */
+    { { {32,32,32,32,0}, {1568,3168,32,1568,0} } },         /* mlkem1024_x25519_cfrgxwing */
     { { {65,32,32,65,0}, {1184,2400,32,1088,0} } },         /* xwing_p256_mlkem768 */
-    { { {56,56,56,56,0}, {1568,3168,32,1568,0} } },         /* xwing_x448_mlkem1024 */
+    { { {56,56,56,56,0}, {1568,3168,32,1568,0} } },         /* mlkem1024_x448_cfrgxwing */
     /* PQ/PQ: alg1 = ML-KEM-768 (pub/prv/ss/ct), alg2 = HQC-3 (pub/prv/ss/ct). */
-    { { {1184,2400,32,1088,0}, {4514,4602,32,8978,0} } },   /* xwing_mlkem768_hqc3 */
+    { { {1184,2400,32,1088,0}, {4514,4602,32,8978,0} } },   /* hqc3_mlkem768_expxwing */
     { { {65,32,32,65,0}, {9616,19888,16,9752,0} } },        /* exphyb_p256_frodo640aes
                                                              * (= p256_frodo640aes:
                                                              * same P-256 + FrodoKEM-640-
@@ -788,7 +791,7 @@ static const HYBRID_SIZES hybrid_kem_sizes[HYBRID_KEM_ALG_COUNT] = {
     /* draft-preussmattsson-tls-hqckem: alg1 then alg2 (HQC) — the HQC-first wire
      * order is the slot, not this table. Sizes reuse the ML-KEM/HQC/X25519/X448
      * component figures already proven above (e.g. the ML-KEM-768+HQC-3 row equals
-     * xwing_mlkem768_hqc3). Regenerate with `hybrid_sizes_test emit` after build. */
+     * hqc3_mlkem768_expxwing). Regenerate with `hybrid_sizes_test emit` after build. */
     { { {32,32,32,32,0}, {4514,4602,32,8978,0} } },         /* HQCKEM192X25519  (X25519 + HQC-3) */
     { { {56,56,56,56,0}, {7237,7333,32,14421,0} } },        /* HQCKEM256X448    (X448 + HQC-5) */
     { { {1184,2400,32,1088,0}, {4514,4602,32,8978,0} } },   /* HQCKEM192MLKEM768  (ML-KEM-768 + HQC-3) */
@@ -823,15 +826,15 @@ static const HYBRID_SIZES hybrid_kem_sizes[HYBRID_KEM_ALG_COUNT] = {
 
 static const HYBRID_CFRG hybrid_kem_cfrg[HYBRID_KEM_ALG_COUNT] = {
     [HYBRID_KEM_IDX_xwing] = { HYBRID_XWING_LABEL, HYBRID_X25519_NSEED },
-    [HYBRID_KEM_IDX_xwing_x25519_mlkem1024] = {
+    [HYBRID_KEM_IDX_mlkem1024_x25519_cfrgxwing] = {
         HYBRID_CFRG_LABEL("hybrid-provider/MLKEM1024-X25519"), HYBRID_X25519_NSEED },
-    [HYBRID_KEM_IDX_xwing_x448_mlkem1024] = {
+    [HYBRID_KEM_IDX_mlkem1024_x448_cfrgxwing] = {
         HYBRID_CFRG_LABEL("hybrid-provider/MLKEM1024-X448"), HYBRID_X448_NSEED },
     /* Not framework instances (no seed form) and, so far, X-Wing's label
      * (#211): P-256's RandomScalar is rejection sampling, still to come; the
      * PQ/PQ row is parked until HQC keys come from a seed. */
     [HYBRID_KEM_IDX_xwing_p256_mlkem768] = { HYBRID_XWING_LABEL, 0 },
-    [HYBRID_KEM_IDX_xwing_mlkem768_hqc3] = { HYBRID_XWING_LABEL, 0 },
+    [HYBRID_KEM_IDX_hqc3_mlkem768_expxwing] = { HYBRID_XWING_LABEL, 0 },
 };
 
 /* 1 iff KEM row i uses the C2PRI combiner; 1 iff its private key is a seed. */

@@ -237,8 +237,8 @@ so:
 - **Another instance** (ML-KEM with X25519 or X448) is **two table lines only**:
   a `HYBRID_KEM_LIST` row and a `hybrid_kem_cfrg[]` entry. Give it its own label;
   one this provider chooses starts with `hybrid-provider/`, since the labels
-  registry has no private-use range. `xwing_x25519_mlkem1024` and
-  `xwing_x448_mlkem1024` are the worked examples. `hybrid_cfrg_test` checks every
+  registry has no private-use range. `mlkem1024_x25519_cfrgxwing` and
+  `mlkem1024_x448_cfrgxwing` are the worked examples. `hybrid_cfrg_test` checks every
   seeded row against a reference written from the draft, and
   `hybrid_leakcheck_test` round-trips every KEM row, so a new row is covered
   automatically. A group whose `RandomScalar` is not the identity (P-256, P-384:
@@ -298,7 +298,8 @@ standardized identifier for it. Two levels, cheapest first:
   composite rows; KEMs the NamedGroup private-use space). **Never shadow a
   standardized identifier**; `hybrid_capability_test` enforces that every code
   point sits in a known IANA-assigned span or a provisional/private-use range.
-  The `xwing_*` KEM rows (operation-only) and the §3.4 signature rows
+  The X-Wing-style KEM rows (`*_cfrgxwing`, `*_expxwing`,
+  `xwing_p256_mlkem768`; operation-only) and the §3.4 signature rows
   `mldsa65_falcon1024` / `mldsa44_mayo1` / `falcon512_mayo1` / `mldsa65_p256`
   (private-use, issue #126) are the worked examples.
 
