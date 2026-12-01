@@ -514,9 +514,12 @@ runtime-declared form (arbitrary PQ/PQ pairs, no static row) arrives with
 
 ### 3.5 Experimental CFRG hybrid KEMs — [`draft-irtf-cfrg-hybrid-kems-12`](https://datatracker.ietf.org/doc/draft-irtf-cfrg-hybrid-kems/)
 
-KEMs built on the CFRG hybrid KEM framework, the generic construction that
-X-Wing (§2.5) instantiates, over component pairs no draft defines. They run
-X-Wing's code, driven by their table row (`hybrid_kem_cfrg[]`). Like everything
+KEMs built on the CG framework of the CFRG hybrid KEM draft (§5.5: a nominal
+group as the traditional component, the C2PRI combiner), the generic
+construction that X-Wing (§2.5) instantiates, over component pairs no draft
+defines. They run X-Wing's code, driven by their table row (`hybrid_kem_cfrg[]`).
+Only CG is served; the draft's other three frameworks (UG, UK, CK) are tracked
+in #215. Like everything
 in §3 they are **experimental**: non-normative, under names of this provider,
 operation-only (no OID, no TLS code point), with no test vectors and no
 cross-implementation interop target.
@@ -554,7 +557,8 @@ framework's pseudocode over the default provider's standalone components: the
 key generated from a seed has the encapsulation key of `expandDecapsKeyG(seed)`,
 a derandomized encapsulation gives `ct_PQ || ct_T` and the C2PRI combiner's
 secret under the row's label, and decapsulation recovers it. It also checks
-that the instances' labels are distinct (§6.5.1) and that ours carry the
+that the instances' labels, with those the concrete draft registers, are
+suffix-free (§7, §6.5.1), so also distinct, and that ours carry the
 `hybrid-provider/` prefix. X-Wing's vectors tie that reference to the
 specification. The seed-only rules are per row, so the two instances follow
 them too (`hybrid_extract_test`, `hybrid_text_test`).
@@ -589,6 +593,7 @@ Each future-work item above is tracked as an issue:
 |---|---|
 | [#111](https://github.com/baentsch/hybrid-provider/issues/111) Dual / parallel hybrid X.509 certificates | Scope decision + prototype for `subjectAltPublicKeyInfo` / catalyst-style dual-sig certs |
 | [#112](https://github.com/baentsch/hybrid-provider/issues/112) Runtime "define-a-hybrid" config mechanism | cnf-declared experimental hybrids for arbitrary component pairs (operation-only; private IDs optional; §3.4) |
+| [#215](https://github.com/baentsch/hybrid-provider/issues/215) CFRG hybrid KEM frameworks UG, UK, CK | Serve the draft's other three frameworks beside CG (§3.5), experimental, with the binding each row reaches stated; cnf-declared instances with #112 |
 
 ---
 

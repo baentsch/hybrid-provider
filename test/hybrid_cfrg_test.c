@@ -14,9 +14,11 @@
  *       scalar) gives ct_PQ || ct_T and the C2PRI combiner's
  *       SHA3-256(ss_PQ || ss_T || ct_T || ek_T || label), with the row's label;
  *   F3. Decaps of that ciphertext under the seeded key gives the same secret.
- * Across rows: the instances' labels are distinct (§6.5.1 domain separation),
- * and a label this provider chose carries the "hybrid-provider/" prefix, so it
- * cannot collide with a registered one (the registry, §7, has no private range).
+ * Across rows: no instance's label is a suffix of another's, nor of a label
+ * the concrete draft registers, and the reverse (§7: the label set MUST be
+ * suffix-free; §6.5.1); suffix-free implies distinct. A label this provider
+ * chose carries the "hybrid-provider/" prefix, so it cannot collide with a
+ * registered one (the registry, §7, has no private range).
  *
  * X-Wing (MLKEM768-X25519) is one of the rows, and xwing_kat_test checks it
  * against the draft's vectors; that ties this reference to the specification
@@ -291,7 +293,21 @@ static int label_is(const HYBRID_CFRG *cf, const char *s)
     return cf->label_len == strlen(s) && memcmp(cf->label, s, cf->label_len) == 0;
 }
 
-/* Labels: distinct across instances; ours prefixed. NULL on success. */
+/* 1 iff a (alen bytes) is a suffix of b (blen bytes); equal counts. */
+static int is_suffix(const char *a, size_t alen, const char *b, size_t blen)
+{
+    return alen <= blen && memcmp(b + (blen - alen), a, alen) == 0;
+}
+
+/* 1 iff either label is a suffix of the other (so also if they are equal). */
+static int suffix_related(const char *a, size_t alen, const char *b, size_t blen)
+{
+    return is_suffix(a, alen, b, blen) || is_suffix(b, blen, a, alen);
+}
+
+/* Labels: suffix-free across instances and against the registered ones (an
+ * instance may carry a registered label only as that instance); ours
+ * prefixed. NULL on success. */
 static const char *check_labels(void)
 {
     unsigned i, k;
@@ -305,16 +321,21 @@ static const char *check_labels(void)
             continue;
         if (cf->label == NULL || cf->label_len == 0)
             return "an instance has no label";
-        for (r = 0; r < sizeof(registered) / sizeof(registered[0]); r++)
-            reg |= label_is(cf, registered[r]);
+        for (r = 0; r < sizeof(registered) / sizeof(registered[0]); r++) {
+            if (label_is(cf, registered[r]))
+                reg = 1;
+            else if (suffix_related(cf->label, cf->label_len, registered[r],
+                                    strlen(registered[r])))
+                return "a label and a registered one: one is a suffix of the other";
+        }
         if (!reg && (cf->label_len <= pl || memcmp(cf->label, LABEL_PREFIX, pl) != 0))
             return "a label of ours lacks the \"" LABEL_PREFIX "\" prefix";
         for (k = i + 1; k < HYBRID_KEM_ALG_COUNT; k++)
             if (HYBRID_KEM_ROW_SEEDED(k)
-                    && hybrid_kem_cfrg[k].label_len == cf->label_len
-                    && memcmp(hybrid_kem_cfrg[k].label, cf->label,
-                              cf->label_len) == 0)
-                return "two instances share a label";
+                    && suffix_related(cf->label, cf->label_len,
+                                      hybrid_kem_cfrg[k].label,
+                                      hybrid_kem_cfrg[k].label_len))
+                return "two instances' labels: one is a suffix of the other";
     }
     return NULL;
 }
@@ -345,7 +366,7 @@ int main(void)
     }
 
     tests++;
-    printf("  labels (distinct, ours prefixed) ... ");
+    printf("  labels (suffix-free, ours prefixed) ... ");
     if ((bad = check_labels()) == NULL) {
         printf("PASS\n");
         passed++;

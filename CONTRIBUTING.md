@@ -235,9 +235,11 @@ in `hybrid_kem.c` and `hybrid_keymgmt.c` reads every length from the key's rows,
 so:
 
 - **Another instance** (ML-KEM with X25519 or X448) is **two table lines only**:
-  a `HYBRID_KEM_LIST` row and a `hybrid_kem_cfrg[]` entry. Give it its own label;
-  one this provider chooses starts with `hybrid-provider/`, since the labels
-  registry has no private-use range. `mlkem1024_x25519_cfrgxwing` and
+  a `HYBRID_KEM_LIST` row and a `hybrid_kem_cfrg[]` entry. Give it its own label,
+  neither a suffix of another label nor ending in one (the draft's §7 requires
+  the label set to be suffix-free; `hybrid_cfrg_test` checks); one this provider
+  chooses starts with `hybrid-provider/`, since the labels registry has no
+  private-use range. `mlkem1024_x25519_cfrgxwing` and
   `mlkem1024_x448_cfrgxwing` are the worked examples. `hybrid_cfrg_test` checks every
   seeded row against a reference written from the draft, and
   `hybrid_leakcheck_test` round-trips every KEM row, so a new row is covered

@@ -108,10 +108,10 @@ parameter and must derive `pk` and decapsulate `ct` to `ss`, each vector's
 cross the API; a copied key keeps its seed (SKIP on 3.5.x, whose ML-KEM cannot
 copy a key pair); it also decodes and re-encodes the draft's X.509 example keys,
 `test/xwing_x509.pem`, byte for byte; 3.5+, SKIP below), the CFRG framework
-check that tests every seeded row, X-Wing and the two private ML-KEM-1024
+check that tests every seeded row, X-Wing and the two experimental ML-KEM-1024
 instances, against a reference written from `draft-irtf-cfrg-hybrid-kems`
 (`hybrid_cfrg_test`: key from seed, derandomized encapsulation with the row's
-label, decapsulation; 3.5+, SKIP below), the drop-in replacement test
+label, decapsulation, suffix-free labels; 3.5+, SKIP below), the drop-in replacement test
 over a
 PQ-only [oqsprovider](https://github.com/open-quantum-safe/oqs-provider)
 (`hybrid_replace_test`, below), and — with `-DHYBRID_COMPOSITE` — the composite
