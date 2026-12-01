@@ -347,12 +347,11 @@ typedef struct hybrid_key_st {
      */
     const char *comp_propq[HYBRID_MAX_COMP];
     /*
-     * Seed form (HYBRID_SEED_*, from hybrid_kem_seed_form[]) and, when the key
-     * was generated or imported from it, the seed itself (secret: wiped on
-     * free). A key imported from its expanded private key has no seed.
+     * Seed form (HYBRID_SEED_*, from hybrid_kem_seed_form[]) and the seed
+     * (secret: wiped on free). A seeded row's private key is made only from its
+     * seed (seed_expand), so every such private key holds it.
      */
     int seed_form;
-    int have_seed;
     unsigned char seed[HYBRID_XWING_SEED_LEN];
 } HYBRID_KEY;
 

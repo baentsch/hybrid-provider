@@ -410,8 +410,7 @@ err:
 /*
  * X-Wing's PKCS#8 (draft §5.8): AlgId(id-XWing, parameters absent) and the
  * 32-byte decapsulation key itself as the privateKey octets; no publicKey.
- * Every X-Wing private key carries its seed (it is imported or generated only as
- * one); a key without it fails closed.
+ * Every X-Wing private key holds its seed (HYBRID_KEY.seed).
  */
 static PKCS8_PRIV_KEY_INFO *xwing_to_p8info(HYBRID_KEY *key, const char *oidstr)
 {
@@ -419,12 +418,6 @@ static PKCS8_PRIV_KEY_INFO *xwing_to_p8info(HYBRID_KEY *key, const char *oidstr)
     ASN1_OBJECT *oid = NULL;
     unsigned char *seed = NULL;
 
-    if (!key->have_seed) {
-        ERR_raise_data(ERR_LIB_PROV, ERR_R_PASSED_INVALID_ARGUMENT,
-                       "encoder: an X-Wing private key is written as its seed, "
-                       "and this key has none");
-        return NULL;
-    }
     if ((oid = OBJ_txt2obj(oidstr, 1)) == NULL
         || (seed = OPENSSL_memdup(key->seed, sizeof(key->seed))) == NULL
         || (p8 = PKCS8_PRIV_KEY_INFO_new()) == NULL)
@@ -743,8 +736,6 @@ static int hybrid_encode_text(void *vctx, OSSL_CORE_BIO *cout, const void *key,
     /* A seeded key's private key is its seed; its expanded halves never leave
      * the provider (hybrid_kem_seed_form[]), so the dump is seed + public. */
     seeded = priv && hkey->seed_form != HYBRID_SEED_NONE;
-    if (seeded && !hkey->have_seed)
-        return 0;
     if (seeded)
         priv = 0;
 

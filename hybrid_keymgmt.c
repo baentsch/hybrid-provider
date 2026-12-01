@@ -167,10 +167,8 @@ static void *hybrid_kem_dup(const void *vkey, int selection)
             return NULL;
         }
     ret->state = pub_only ? HYBRID_HAVE_PUBKEY : key->state;
-    if (!pub_only && key->have_seed) {
+    if (!pub_only)
         memcpy(ret->seed, key->seed, sizeof(ret->seed));
-        ret->have_seed = 1;
-    }
     return ret;
 }
 
@@ -375,7 +373,6 @@ static void clear_components(HYBRID_KEY *key)
         HYBRID_KEY_COMP(key, i) = NULL;
     }
     OPENSSL_cleanse(key->seed, sizeof(key->seed));
-    key->have_seed = 0;
     key->state = HYBRID_HAVE_NOKEYS;
 }
 
@@ -586,7 +583,6 @@ static int seed_expand(HYBRID_KEY *key, const unsigned char *seed)
     if (HYBRID_KEY_COMP(key, HYBRID_COMP_ALG1) == NULL)
         goto end;
     memcpy(key->seed, seed, HYBRID_XWING_SEED_LEN);
-    key->have_seed = 1;
     key->state = HYBRID_HAVE_PRVKEY;
     ok = 1;
 end:
@@ -899,10 +895,9 @@ static int hybrid_export(void *vkey, int selection,
     if (key->is_kem && hybrid_have_prvkey(key)
         && (selection & OSSL_KEYMGMT_SELECT_PRIVATE_KEY)) {
         if (key->seed_form != HYBRID_SEED_NONE) {
-            if (!key->have_seed
-                || !OSSL_PARAM_BLD_push_octet_string(bld, HYBRID_PKEY_PARAM_SEED,
-                                                     key->seed,
-                                                     sizeof(key->seed)))
+            if (!OSSL_PARAM_BLD_push_octet_string(bld, HYBRID_PKEY_PARAM_SEED,
+                                                  key->seed,
+                                                  sizeof(key->seed)))
                 goto err;
         } else {
             prvbuf = OPENSSL_secure_zalloc(prvlen);
@@ -1130,7 +1125,7 @@ static int hybrid_get_params_fn(void *vkey, OSSL_PARAM params[])
         unsigned i;
 
         p = OSSL_PARAM_locate(params, HYBRID_PKEY_PARAM_SEED);
-        if (p != NULL && key->have_seed
+        if (p != NULL && key->seed_form != HYBRID_SEED_NONE
                 && !OSSL_PARAM_set_octet_string(p, key->seed, sizeof(key->seed)))
             return 0;
 

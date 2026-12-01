@@ -300,9 +300,8 @@ keygen parameter it is the draft's `GenerateKeyPairDerand`, and keygen from the
 vector's `seed` gives its `sk` and `pk`; a random keygen draws and expands a
 seed (`GenerateKeyPair`). Derandomized encapsulation (`EncapsulateDerand`) takes
 the vector's `eseed` as the KEM parameter `ikme` and gives its `ct` and `ss`
-byte for byte; the eseed serves one encapsulation, one of the wrong length is
-refused, and where ML-KEM takes no `ikme` (oqsprovider) it is refused rather
-than ignored. Every vector field is vendored, and the vendoring script refuses
+byte for byte; the eseed serves one encapsulation, and one of the wrong length
+is refused. Every vector field is vendored, and the vendoring script refuses
 any it does not know. A seed imported with a public key it does not derive is
 refused, as is a seed of the wrong length or on a row without a seed form. The
 key is the seed only, as the draft requires ("Keeping expanded decapsulation
@@ -317,7 +316,10 @@ raw encapsulation key and the PKCS#8 the 32-byte decapsulation key, both under
 and `x509/xwing.pub`, vendored verbatim in `test/xwing_x509.pem`) decodes to the
 key of seed `00 01 … 1f` and re-encodes byte for byte, and SPKI and PKCS#8 with
 parameters present, or with a key of the wrong length, are refused. These
-encoders are built whether or not `HYBRID_KEM_ENCODERS` is on.
+encoders are built whether or not `HYBRID_KEM_ENCODERS` is on. *Not yet
+tested:* an eseed is refused, not ignored, where X-Wing's ML-KEM component takes
+no `ikme`; no provider tested here serves such an ML-KEM from 3.5
+(oqsprovider withdraws its ML-KEM there).
 
 ### 2.6 HQC-KEM hybrid TLS groups — [`draft-preussmattsson-tls-hqckem-03`](https://datatracker.ietf.org/doc/draft-preussmattsson-tls-hqckem/)
 
