@@ -197,6 +197,25 @@ void *hybrid_spki_parse(const unsigned char *der, size_t derlen,
     return spki;
 }
 
+int hybrid_spki_params_absent(const void *handle)
+{
+    int ptype = V_ASN1_UNDEF;
+
+    X509_ALGOR_get0(NULL, &ptype, NULL, ((const HYBRID_SPKI *)handle)->algor);
+    return ptype == V_ASN1_UNDEF;
+}
+
+/* X-Wing (draft §5.8): the parameters of its AlgorithmIdentifier "MUST be
+ * absent", in the SPKI and the PKCS#8 alike. */
+static int xwing_params_ok(int params_absent, const char *what)
+{
+    if (!params_absent)
+        ERR_raise_data(ERR_LIB_PROV, ERR_R_PASSED_INVALID_ARGUMENT,
+                       "hybrid decode: X-Wing %s has algorithm parameters",
+                       what);
+    return params_absent;
+}
+
 void hybrid_spki_free(void *handle)
 {
     ASN1_item_free((ASN1_VALUE *)handle, ASN1_ITEM_rptr(HYBRID_SPKI));
@@ -250,9 +269,21 @@ static int hybrid_decode(void *vctx, OSSL_CORE_BIO *cin, int selection,
         ret = 0;
         goto end;
     }
-    /* The shared blob (hybrid_key_split_blob: UINT32 length of ALG1,
-     * components in wire order; bounds checked), both families. */
-    if (pklen < 0 || !hybrid_key_load_pub_blob(key, pk, (size_t)pklen)) {
+    /* X-Wing (draft §5.8): the raw encapsulation key. Every other row: the
+     * shared blob (hybrid_key_split_blob: UINT32 length of ALG1, components in
+     * wire order; bounds checked), both families. */
+    if (key->seed_form == HYBRID_SEED_XWING) {
+        if (!xwing_params_ok(hybrid_spki_params_absent(spki), "public key")) {
+            ret = 0;
+            goto end;
+        }
+        if (pklen < 0 || !hybrid_key_load_raw_pub(key, pk, (size_t)pklen)) {
+            ERR_raise_data(ERR_LIB_PROV, ERR_R_PASSED_INVALID_ARGUMENT,
+                           "hybrid decode: malformed %s public key", oidbuf);
+            ret = 0;
+            goto end;
+        }
+    } else if (pklen < 0 || !hybrid_key_load_pub_blob(key, pk, (size_t)pklen)) {
         ERR_raise_data(ERR_LIB_PROV, ERR_R_PASSED_INVALID_ARGUMENT,
                        "hybrid decode: malformed %s public key", oidbuf);
         ret = 0;
@@ -306,6 +337,29 @@ static int hybrid_decode_p8(void *vctx, OSSL_CORE_BIO *cin, int selection,
     variant = variant_for_oid(oidbuf, &is_kem);
     if (variant < 0)
         goto end;
+
+    /* X-Wing (draft §5.8): the privateKey octets are the 32-byte decapsulation
+     * key itself, from which the key pair is derived; parameters absent. */
+    if (is_kem && hybrid_kem_seed_form[variant] == HYBRID_SEED_XWING) {
+        const X509_ALGOR *pa = NULL;
+        int ptype = V_ASN1_UNDEF;
+
+        (void)PKCS8_pkey_get0(NULL, NULL, NULL, &pa, p8);
+        X509_ALGOR_get0(NULL, &ptype, NULL, pa);
+        if (!xwing_params_ok(ptype == V_ASN1_UNDEF, "private key")
+                || (key = hybrid_keymgmt_new_by_variant(ctx->provctx, 1,
+                                                        (unsigned)variant)) == NULL
+                || innerlen < 0
+                || !hybrid_key_load_seed(key, inner, (size_t)innerlen)) {
+            ERR_raise_data(ERR_LIB_PROV, ERR_R_PASSED_INVALID_ARGUMENT,
+                           "hybrid decode: cannot load %s private key (malformed, "
+                           "or no seed import here)", oidbuf);
+            ret = 0;
+            goto end;
+        }
+        ret = handback(&key, variant, is_kem, data_cb, data_cbarg);
+        goto end;
+    }
 
     /* Inner OCTET STRING wraps the raw blob. Use ASN1_STRING accessors: the
      * struct is opaque under OpenSSL 4.x, and hybrid_asn1_string_length() also

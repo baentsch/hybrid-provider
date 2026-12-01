@@ -297,6 +297,11 @@ typedef struct {
 
 #define HYBRID_XWING_SEED_LEN     32
 #define HYBRID_XWING_PQ_SEED_LEN  64
+/* The X-Wing row's name, description and OID (id-XWing, draft §5.8), named so
+ * the always-on key-file registration in hybrid_prov.c uses the same strings. */
+#define HYBRID_XWING_NAME "X-Wing"
+#define HYBRID_XWING_DESC "X-Wing (X25519+ML-KEM-768)"
+#define HYBRID_XWING_OID  "1.3.6.1.4.1.62253.25722"
 #define HYBRID_XWING_CL_PRV_LEN   32
 
 /*
@@ -559,11 +564,11 @@ static inline int hybrid_arg_check(int ok, int reason, const char *fn,
    * (a general-purpose KEM, exposed via the KEM API only, like X448MLKEM1024).  \
    * The non-concat combiner is selected by hybrid_kem_combiner[] below, keyed on \
    * this row's index — the row itself is identical in shape to any MLX hybrid.   \
-   * oid is NULL: X-Wing keys are not cross-provider key-file encodable in this   \
-   * build (no counterpart in default/oqsprovider), matching the other           \
-   * non-encodable hybrids; the assigned OID is recorded above for when they are. */ \
-  X(xwing,             "X-Wing",             "X25519", NULL,            0,    \
-      "MLKEM768",  0, 0x0000, 192, "X-Wing (X25519+ML-KEM-768)", NULL)\
+   * Its key files are the draft's own (§5.8: raw public key, the 32-byte seed as \
+   * the private key, no parameters), not the hybrid blob, so its encoders and    \
+   * decoders are always registered (hybrid_prov.c), HYBRID_KEM_ENCODERS or not.  */ \
+  X(xwing,             HYBRID_XWING_NAME,    "X25519", NULL,            0,    \
+      "MLKEM768",  0, 0x0000, 192, HYBRID_XWING_DESC, HYBRID_XWING_OID)\
   /* --- Experimental X-Wing-style strongly-binding KEMs (NOT the X-Wing draft): \
    * the same SHA3-256 combiner (selected in hybrid_kem_combiner[]) over OTHER    \
    * component pairs, to exercise — and let users experiment with — the           \
@@ -1368,6 +1373,8 @@ int hybrid_dec_read_all(OSSL_FUNC_BIO_read_ex_fn *bio_read_ex,
 void *hybrid_spki_parse(const unsigned char *der, size_t derlen,
                         const ASN1_OBJECT **oid,
                         const unsigned char **pub, int *publen);
+/* 1 iff the parsed SPKI's AlgorithmIdentifier carries no parameters. */
+int hybrid_spki_params_absent(const void *handle);
 void hybrid_spki_free(void *handle);
 
 /* Decoder support (hybrid_keymgmt.c) */
@@ -1391,6 +1398,13 @@ int hybrid_key_load_prv_components_kem(HYBRID_KEY *key,
 int hybrid_key_split_blob(const HYBRID_KEY *key, const unsigned char *blob,
                           size_t len, const unsigned char *ptr[HYBRID_MAX_COMP],
                           size_t plen[HYBRID_MAX_COMP]);
+/* Raw-key rows (X-Wing's key files, draft §5.8): load the raw public key or the
+ * seed into an empty key, or get the raw public key (caller frees). */
+int hybrid_key_load_raw_pub(HYBRID_KEY *key, const unsigned char *pub,
+                            size_t len);
+int hybrid_key_load_seed(HYBRID_KEY *key, const unsigned char *seed, size_t len);
+int hybrid_key_raw_pub(const HYBRID_KEY *key, unsigned char **out,
+                       size_t *outlen);
 int hybrid_key_load_pub_blob(HYBRID_KEY *key, const unsigned char *blob,
                              size_t len);
 int hybrid_key_load_prv_blob_sig(HYBRID_KEY *key, const unsigned char *prv,

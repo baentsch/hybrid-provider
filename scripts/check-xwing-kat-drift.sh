@@ -4,7 +4,8 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Detect drift between the upstream X-Wing reference test vectors and this repo's
-# vendored copy (test/xwing_kat.txt, the oracle for xwing_kat_test). Two kinds:
+# vendored copies (test/xwing_kat.txt and the X.509 example keys in
+# test/xwing_x509.pem, the oracles for xwing_kat_test). Two kinds:
 #
 #   (a) coherence — the vendored file must still match what test/regen_xwing_kat.py
 #       produces from the pinned draft tag. Catches a hand-edit of the vectors, a
@@ -30,6 +31,7 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 REGEN="$REPO_ROOT/test/regen_xwing_kat.py"
 VENDORED="$REPO_ROOT/test/xwing_kat.txt"
+VENDORED_X509="$REPO_ROOT/test/xwing_x509.pem"
 
 # The upstream identity has a single home: the constants in regen_xwing_kat.py.
 # Read REPO and TAG back from there and derive everything else, so this script
@@ -50,10 +52,18 @@ drift=0
 
 # (a) coherence: regenerate from the pinned tag and diff against the vendored copy.
 fresh="$(mktemp)"
-trap 'rm -f "$fresh"' EXIT
-if ! python3 "$REGEN" > "$fresh" 2>/dev/null; then
+fresh_x509="$(mktemp)"
+trap 'rm -f "$fresh" "$fresh_x509"' EXIT
+if ! python3 "$REGEN" > "$fresh" 2>/dev/null \
+        || ! python3 "$REGEN" x509 > "$fresh_x509" 2>/dev/null; then
     echo "error: could not fetch/distill pinned vectors ($TAG) from upstream" >&2
     exit 2
+fi
+if ! diff_out="$(diff -u "$VENDORED_X509" "$fresh_x509")"; then
+    drift=1
+    report+="Vendored test/xwing_x509.pem no longer matches regen at ${TAG}:"$'\n'
+    report+="$diff_out"$'\n\n'
+    report+="Fix: python3 test/regen_xwing_kat.py x509 > test/xwing_x509.pem"$'\n\n'
 fi
 if ! diff_out="$(diff -u "$VENDORED" "$fresh")"; then
     drift=1
