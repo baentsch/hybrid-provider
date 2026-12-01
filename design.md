@@ -212,7 +212,7 @@ matrix — ML-KEM (incl. brainpool curves), FrodoKEM, BIKE and HQC combinations 
 matching oqsprovider's names, OIDs and TLS code points. The list also carries the
 X-Wing-style rows that run X-Wing's C2PRI combiner
 (`draft-irtf-cfrg-hybrid-kems`; the two `*_cfrgxwing` rows are framework
-instances with private labels and seed forms, `hybrid_kem_cfrg[]`), including `hqc3_mlkem768_expxwing` — a **PQ/PQ** KEM with a native PQ KEM in *both*
+instances with unregistered labels and seed forms, `hybrid_kem_cfrg[]`; STANDARDS §3.5), including `hqc3_mlkem768_expxwing` — a **PQ/PQ** KEM with a native PQ KEM in *both*
 slots (`alg1_is_kem`), operation-only with no OID or code point, the KEM analogue
 of the PQ/PQ signature rows (§3.4). The authoritative list is `HYBRID_KEM_LIST`
 in `hybrid_prov.h`; the README enumerates them.

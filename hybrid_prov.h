@@ -325,6 +325,10 @@ typedef struct {
 #define HYBRID_CFRG_ESEED_LEN(nseed) (HYBRID_MLKEM_ENC_RAND_LEN + (nseed))
 #define HYBRID_CFRG_MAX_ESEED_LEN    HYBRID_CFRG_ESEED_LEN(HYBRID_CFRG_MAX_NSEED)
 #define HYBRID_XWING_ESEED_LEN       HYBRID_CFRG_ESEED_LEN(HYBRID_X25519_NSEED)
+/* X-Wing's own names for the sizes of its instance (draft-connolly-cfrg-xwing-kem-11:
+ * 32-byte decapsulation key and shared secret), for X-Wing-specific code. */
+#define HYBRID_XWING_SEED_LEN        HYBRID_CFRG_SEED_LEN
+#define HYBRID_XWING_SS_LEN          HYBRID_CFRG_SS_LEN
 
 /*
  * A row with the C2PRI combiner (hybrid_kem_cfrg[]): its label, and the nominal
@@ -595,18 +599,18 @@ static inline int hybrid_arg_check(int ok, int reason, const char *fn,
       "MLKEM768",  0, 0x0000, 192, HYBRID_XWING_DESC, HYBRID_XWING_OID)\
   /* --- Experimental X-Wing-style KEMs (NOT the X-Wing draft): the same C2PRI \
    * combiner over other component pairs (hybrid_kem_cfrg[]). The two ML-KEM-1024 \
-   * rows are CFRG framework instances no draft defines: a private label each and \
-   * a seed form (3.5+), no vectors. The P-256 row still has X-Wing's label and   \
+   * rows are CFRG framework instances no draft defines: an unregistered label  \
+   * each and a seed form (3.5+), no vectors. The P-256 row still has X-Wing's label and   \
    * no seed form (#211). Operation-only: private names, NO TLS code point and NO \
    * OID (not standardized; must not be mistaken for X-Wing or shadow any        \
    * standard identifier). The instances are named as CFRG names them, PQ first,  \
    * with the suffix "cfrgxwing": framework instances of our own, not X-Wing. */ \
   X(mlkem1024_x25519_cfrgxwing, "mlkem1024_x25519_cfrgxwing", "X25519", NULL, 0, \
-      "MLKEM1024",    0, 0x0000, 256, "CFRG CG ML-KEM-1024+X25519 (private label)", NULL)\
+      "MLKEM1024",    0, 0x0000, 256, "CFRG CG ML-KEM-1024+X25519 (experimental)", NULL)\
   X(xwing_p256_mlkem768,       "xwing_p256_mlkem768",       "EC",   "P-256", 0,  \
       "MLKEM768",     0, 0x0000, 192, "X-Wing-style P-256+ML-KEM-768", NULL)\
   X(mlkem1024_x448_cfrgxwing,   "mlkem1024_x448_cfrgxwing",   "X448",   NULL, 0, \
-      "MLKEM1024",    0, 0x0000, 256, "CFRG CG ML-KEM-1024+X448 (private label)", NULL)\
+      "MLKEM1024",    0, 0x0000, 256, "CFRG CG ML-KEM-1024+X448 (experimental)", NULL)\
   /* First PQ/PQ row (RFC 9794 terminology): BOTH slots are native KEMs           \
    * (alg1_is_kem = 1), so this is the forcing case for the component-agnostic     \
    * alg1-is-KEM path in hybrid_kem.c — every other row has a key-exchange alg1,   \

@@ -270,34 +270,18 @@ instance MLKEM768-X25519 of `draft-irtf-cfrg-hybrid-kems-12`
 per row (`hybrid_kem_cfrg[]`: label and seed form), not as a code path per
 algorithm. X-Wing is verified byte-for-byte against the draft's reference vectors by
 `xwing_kat_test` (vendored `test/xwing_kat.txt`, pinned to the draft tag and
-kept coherent with upstream by a weekly drift check), decapsulation only (see
-the evidence block below). **Normative** (CFRG draft).
+kept coherent with upstream by a weekly drift check): key generation from the
+seed, derandomized encapsulation and decapsulation (see the evidence block
+below). **Normative** (CFRG draft).
 
 | Algorithm | Components | Combiner | Identifier |
 |---|---|---|---|
 | `X-Wing` | X25519 + ML-KEM-768 | SHA3-256 strongly-binding | OID `1.3.6.1.4.1.62253.25722`; no TLS code point |
 
-The implementation reads every segment length from the algorithm's table row,
-so nothing in the code is tied to X25519 or ML-KEM-768. Only `X-Wing` is
-standards-backed; the rest is **non-normative experimentation** (see §3.4) under
-private names, operation-only, with no TLS code point and no OID, and with no
-cross-implementation interop target:
-
-- `mlkem1024_x25519_cfrgxwing` and `mlkem1024_x448_cfrgxwing` are CG framework instances
-  that no draft defines: ML-KEM-1024 with X25519 or X448, the private labels
-  `hybrid-provider/MLKEM1024-X25519` and `hybrid-provider/MLKEM1024-X448` (the
-  Hybrid KEM Labels registry, §7, has no private-use range, so the prefix keeps
-  them clear of registered labels), and a seed form as X-Wing's (OpenSSL 3.5+).
-  The ML-KEM-1024 seed is `d || z` as for ML-KEM-768 (concrete draft §3.2.1).
-  X25519's `RandomScalar` is the identity with `Nseed` 32 (concrete draft
-  §3.1.2); X448 takes the same by analogy with `Nseed` 56, which no draft
-  specifies. The derandomized encapsulation takes the ML-KEM randomness and then
-  the group's ephemeral scalar, as X-Wing's does.
-- `xwing_p256_mlkem768` and `hqc3_mlkem768_expxwing` use the C2PRI combiner but are
-  not instances: they still feed X-Wing's label into it and have no seed form
-  (#211). MLKEM768-P256 will replace the first. The second is a **PQ/PQ** pair
-  with a native KEM in *both* slots (`alg1_is_kem`, see §3.4), parked until HQC
-  keys come from a seed.
+The implementation reads every segment length, the label and the seed form from
+the algorithm's table row, so nothing in the code is tied to X25519 or
+ML-KEM-768. Only `X-Wing` is standards-backed; the experimental rows built on
+the same code are in §3.5.
 
 Underlying: FIPS 203 (ML-KEM), RFC 7748 (X25519), FIPS 202 (SHA-3).
 
@@ -327,17 +311,6 @@ and `x509/xwing.pub`, vendored verbatim in `test/xwing_x509.pem`) decodes to the
 key of seed `00 01 … 1f` and re-encodes byte for byte, and SPKI and PKCS#8 with
 parameters present, or with a key of the wrong length, are refused. These
 encoders are built whether or not `HYBRID_KEM_ENCODERS` is on.
-
-The two private instances have no vectors. `hybrid_cfrg_test` checks every
-seeded row, X-Wing included, against a reference written from the framework's
-pseudocode over the default provider's standalone components: the key generated
-from a seed has the encapsulation key of `expandDecapsKeyG(seed)`, a
-derandomized encapsulation gives `ct_PQ || ct_T` and the C2PRI combiner's secret
-under the row's label, and decapsulation recovers it. It also checks that the
-instances' labels are distinct (§6.5.1) and that ours carry the
-`hybrid-provider/` prefix. X-Wing's vectors tie that reference to the
-specification. The seed-only rules above are per row, so the private instances
-follow them too (`hybrid_extract_test`, `hybrid_text_test`).
 
 ### 2.6 HQC-KEM hybrid TLS groups — [`draft-preussmattsson-tls-hqckem-03`](https://datatracker.ietf.org/doc/draft-preussmattsson-tls-hqckem/)
 
@@ -470,7 +443,7 @@ keep that honest:
   are non-normative and interoperate only with this provider.
 
 **What is available today** is the curated, level-matched set that §3.1–§3.3
-enumerate (following oqsprovider and the LAMPS experimental tiers) — **not** the
+and §3.5 enumerate (following oqsprovider and the LAMPS experimental tiers) — **not** the
 full classical×PQ cross-product. Pairings outside that set (e.g. X448 + ML-KEM-768
 as a *concatenation* KEM, Ed448 + ML-DSA-44 composite, RSA + ML-DSA concatenation)
 are not registered. Making **arbitrary** component pairs exercisable — without
@@ -487,7 +460,7 @@ generic combiner drafts are explicitly PQ/T (Chempat and
 component), and for **signatures** RFC 9955 supplies only the taxonomy
 (concatenation / nesting / fusion, PQ/PQ permitted) with no concrete combiner.
 So PQ/PQ lives entirely on this experimentation surface. One is now realized *by
-construction*: `hqc3_mlkem768_expxwing` (§2.5) runs the X-Wing SHA3-256 combiner over
+construction*: `hqc3_mlkem768_expxwing` (§3.5) runs the X-Wing SHA3-256 combiner over
 ML-KEM-768 + HQC-3 — a native KEM in both slots (`alg1_is_kem`) — operation-only,
 no interop peer, no KAT. It is **not** X-Wing (PQ/T) and **not** Chempat (PQ/T);
 it reuses their combiner shape off their scope, so the "security = weakest
@@ -538,6 +511,53 @@ pair); a component that does not support one ignores it (no hard failure), which
 is why `falcon512_mayo1` cannot enforce separation across both halves. The generic
 runtime-declared form (arbitrary PQ/PQ pairs, no static row) arrives with
 [#112](https://github.com/baentsch/hybrid-provider/issues/112).
+
+### 3.5 Experimental CFRG hybrid KEMs — [`draft-irtf-cfrg-hybrid-kems-12`](https://datatracker.ietf.org/doc/draft-irtf-cfrg-hybrid-kems/)
+
+KEMs built on the CFRG hybrid KEM framework, the generic construction that
+X-Wing (§2.5) instantiates, over component pairs no draft defines. They run
+X-Wing's code, driven by their table row (`hybrid_kem_cfrg[]`). Like everything
+in §3 they are **experimental**: non-normative, under names of this provider,
+operation-only (no OID, no TLS code point), with no test vectors and no
+cross-implementation interop target.
+
+| Algorithm | Components | Combiner label | Private key |
+|---|---|---|---|
+| `mlkem1024_x25519_cfrgxwing` | ML-KEM-1024 + X25519 | `hybrid-provider/MLKEM1024-X25519` | 32-byte seed (3.5+) |
+| `mlkem1024_x448_cfrgxwing` | ML-KEM-1024 + X448 | `hybrid-provider/MLKEM1024-X448` | 32-byte seed (3.5+) |
+| `xwing_p256_mlkem768` | P-256 + ML-KEM-768 | X-Wing's | components |
+| `hqc3_mlkem768_expxwing` | HQC-3 + ML-KEM-768 (**PQ/PQ**) | X-Wing's | components |
+
+**Instances.** A framework *instance* fixes the CG construction (§5.5: C2PRI
+combiner, a nominal group as the traditional component) to one PQ KEM, one
+group and one label. The two `*_cfrgxwing` rows are instances of this provider's
+own. The combiner hashes the label into every shared secret, and the framework
+requires distinct instances to have distinct labels (§6.5.1), so each has its
+own. Those labels are not registered: the Hybrid KEM Labels registry (§7) has
+no private-use range, so the `hybrid-provider/` prefix keeps them clear of any
+label it assigns. Their private keys are seeds only, under the same rules as
+X-Wing's (§2.5). The ML-KEM-1024 seed is `d || z` as for ML-KEM-768 (concrete
+draft §3.2.1). X25519's `RandomScalar` is the identity with `Nseed` 32
+(concrete draft §3.1.2); X448 takes the same by analogy with `Nseed` 56, which
+no draft specifies. The derandomized encapsulation takes the ML-KEM randomness
+and then the group's ephemeral scalar, as X-Wing's does.
+
+**Not instances.** `xwing_p256_mlkem768` and `hqc3_mlkem768_expxwing` use the
+C2PRI combiner but feed X-Wing's label into it and have no seed form (#211).
+MLKEM768-P256 will replace the first. The second is a **PQ/PQ** pair with a
+native KEM in *both* slots (`alg1_is_kem`, see §3.4), parked until HQC keys
+come from a seed.
+
+**Evidence.** The two instances have no test vectors. `hybrid_cfrg_test` checks
+every seeded row, X-Wing included, against a reference written from the
+framework's pseudocode over the default provider's standalone components: the
+key generated from a seed has the encapsulation key of `expandDecapsKeyG(seed)`,
+a derandomized encapsulation gives `ct_PQ || ct_T` and the C2PRI combiner's
+secret under the row's label, and decapsulation recovers it. It also checks
+that the instances' labels are distinct (§6.5.1) and that ours carry the
+`hybrid-provider/` prefix. X-Wing's vectors tie that reference to the
+specification. The seed-only rules are per row, so the two instances follow
+them too (`hybrid_extract_test`, `hybrid_text_test`).
 
 ---
 

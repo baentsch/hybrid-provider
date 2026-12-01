@@ -107,11 +107,16 @@ against the draft's reference vectors (`xwing_kat_test`). See
 
 X-Wing is the instance MLKEM768-X25519 of the CFRG hybrid KEM framework
 ([`draft-irtf-cfrg-hybrid-kems`](STANDARDS.md#references): C2PRI combiner,
-SHAKE-256 expands the 32-byte seed that is the private key). The framework is
-implemented per table row (a label and a seed form), and two instances no draft
-defines are offered for experimentation. They are **not** standardized:
-operation-only, no TLS code point, no OID, no test vectors, a private label each,
-private keys as seeds only (OpenSSL 3.5+):
+SHAKE-256 expands the 32-byte seed that is the private key).
+
+#### Experimental CFRG hybrid KEMs
+
+The framework is implemented per table row (a label and a seed form), and two
+instances no draft defines are offered for experimentation. They are **not**
+standardized: operation-only, no TLS code point, no OID, no test vectors,
+private keys as seeds only (OpenSSL 3.5+). Each has a combiner label of its own,
+unregistered, so prefixed `hybrid-provider/`. See
+[STANDARDS.md §3.5](STANDARDS.md).
 
 | Algorithm | Components | Label |
 |---|---|---|
