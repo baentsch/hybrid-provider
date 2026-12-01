@@ -10,12 +10,15 @@ across early revisions — so they only compare at a matched draft version.
     python3 test/regen_xwing_kat.py > test/xwing_kat.txt
 
 Source of truth: dconnolly/draft-connolly-cfrg-xwing-kem spec/test-vectors.json
-(hex already). We emit only the fields the decapsulation KAT needs:
+(hex already). EVERY field is vendored, so none can silently go unchecked: a
+field this script does not know stops it, as does one missing.
 
-    sk  the 32-byte X-Wing decapsulation (private) key seed
-    pk  the 1216-byte encapsulation (public) key
-    ct  the 1120-byte ciphertext
-    ss  the expected 32-byte shared secret
+    sk     the 32-byte X-Wing decapsulation (private) key
+    pk     the 1216-byte encapsulation (public) key
+    ct     the 1120-byte ciphertext
+    ss     the expected 32-byte shared secret
+    seed   the 32-byte GenerateKeyPairDerand input that gave (sk, pk)
+    eseed  the 64-byte EncapsulateDerand input that gave (ct, ss) under pk
 
 The scheduled coherence check (.github/workflows/xwing-kat-drift.yml via
 scripts/check-xwing-kat-drift.sh) re-runs this against the pinned tag and flags
@@ -36,7 +39,9 @@ TAG = "draft-connolly-cfrg-xwing-kem-11"           # pinned draft tag
 VECTORS_PATH = "spec/test-vectors.json"            # path within the repo
 URL = "https://raw.githubusercontent.com/%s/%s/%s" % (REPO, TAG, VECTORS_PATH)
 
-FIELDS = ("sk", "pk", "ct", "ss")
+# Column order: the first four are what decapsulation needs (and what
+# regen_xwing_kat_keys.py reads sk from); the derandomization inputs follow.
+FIELDS = ("sk", "pk", "ct", "ss", "seed", "eseed")
 
 
 def main():
@@ -46,13 +51,19 @@ def main():
         "# X-Wing KEM KAT vectors (reconstruct-from-seed decapsulation oracle)",
         "# source: %s  %s  %s" % (REPO, TAG, VECTORS_PATH),
         "# regenerate: python3 test/regen_xwing_kat.py > test/xwing_kat.txt",
-        "# format: <sk_hex> <pk_hex> <ct_hex> <ss_hex>",
-        "#   decapsulate(ct) under the key expanded from sk must yield ss.",
+        "# format: <sk_hex> <pk_hex> <ct_hex> <ss_hex> <seed_hex> <eseed_hex>",
+        "#   decapsulate(ct) under the key expanded from sk must yield ss;",
+        "#   keygen from seed gives (sk, pk); encapsulating to pk with eseed",
+        "#   gives (ct, ss).",
     ]
     for t in data:
         missing = [k for k in FIELDS if k not in t]
         if missing:
             sys.exit("vector missing fields: %s" % ", ".join(missing))
+        unknown = sorted(set(t) - set(FIELDS))
+        if unknown:
+            sys.exit("unvendored fields (add them to FIELDS and the test): %s"
+                     % ", ".join(unknown))
         lines.append(" ".join(t[k] for k in FIELDS))
     sys.stdout.write("\n".join(lines) + "\n")
 

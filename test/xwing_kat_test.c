@@ -13,8 +13,9 @@
  * decapsulation recomputes the secret from ciphertext bytes we did not produce.
  * Self-consistent encap/decap within one provider cannot establish that.
  *
- * The vectors are the draft's, verbatim (sk pk ct ss) in test/xwing_kat.txt,
- * distilled by test/regen_xwing_kat.py and guarded buildlessly by
+ * The vectors are the draft's, verbatim (sk pk ct ss seed eseed, every field
+ * the draft publishes) in test/xwing_kat.txt, distilled by
+ * test/regen_xwing_kat.py and guarded buildlessly by
  * scripts/check-xwing-kat-drift.sh.
  *
  * X-Wing's key is its 32-byte seed, so the provider serves it only from OpenSSL
@@ -22,8 +23,9 @@
  * seed; below that the test SKIPs. It runs against the default provider only.
  * Each vector's sk imports as the provider's seed parameter and must derive the
  * vector's pk and decapsulate its ct to ss; check_seed / check_seed_handling test
- * that parameter's import, export, derandomized keygen and refusals, and
- * check_seed_only that the expanded key never crosses the API.
+ * that parameter's import, export, derandomized keygen and refusals,
+ * check_seed_only that the expanded key never crosses the API, and check_eseed
+ * the derandomized encapsulation against each vector's eseed.
  *
  * Scope: this file is ONLY the draft KAT — the published vectors and X-Wing's
  * seed form.
@@ -285,12 +287,14 @@ end:
  *       pk byte for byte (so both halves of the SHAKE-256 expansion are right),
  *       export and get_params return sk and no expanded key, and c
  *       decapsulates to ss.
- *   S2. keygen from sk (GenerateKeyPairDerand) gives the same pk.
+ *   S2. keygen from the vector's seed (GenerateKeyPairDerand) gives its sk and
+ *       pk.
  *   S3. sk with its pk imports; with pk altered in its last byte, refused.
  *   S4. seed only: check_seed_only.
  * Returns NULL on success, else what failed.
  */
 static const char *check_seed(OSSL_LIB_CTX *ctx,
+                              const unsigned char *seed, size_t seedlen,
                               const unsigned char *sk, size_t sklen,
                               const unsigned char *pk, size_t pklen,
                               const unsigned char *ct, size_t ctlen,
@@ -314,9 +318,10 @@ static const char *check_seed(OSSL_LIB_CTX *ctx,
         bad = "S1: get_params does not return sk";
     else if (!decaps_is(ctx, key, ct, ctlen, ss, sslen))
         bad = "S1: decapsulating c under sk does not give ss";
-    else if ((gen = keygen_seeded(ctx, ALG, sk, sklen)) == NULL
-             || !exports(gen, OSSL_PKEY_PARAM_PUB_KEY, pk, pklen))
-        bad = "S2: keygen from sk does not give pk";
+    else if ((gen = keygen_seeded(ctx, ALG, seed, seedlen)) == NULL
+             || !exports(gen, OSSL_PKEY_PARAM_PUB_KEY, pk, pklen)
+             || !exports(gen, HYBRID_PKEY_PARAM_SEED, sk, sklen))
+        bad = "S2: keygen from seed does not give (sk, pk)";
     if (bad != NULL)
         goto end;
 
@@ -352,11 +357,67 @@ end:
     return bad;
 }
 
+/*
+ * The draft's derandomized encapsulation (EncapsulateDerand, 3.5+, where the
+ * ML-KEM component takes its encapsulation randomness as ikme):
+ *   E1. encapsulating to pk with eseed as OSSL_KEM_PARAM_IKME gives the
+ *       vector's c and ss byte for byte;
+ *   E2. the eseed serves that one encapsulation: the next one on the same
+ *       context is random again;
+ *   E3. an eseed of 63 bytes is refused.
+ * Returns NULL on success, else what failed.
+ */
+static const char *check_eseed(OSSL_LIB_CTX *ctx,
+                               const unsigned char *pk, size_t pklen,
+                               const unsigned char *eseed, size_t eseedlen,
+                               const unsigned char *ct, size_t ctlen,
+                               const unsigned char *ss, size_t sslen)
+{
+    EVP_PKEY *pub = from_octets(ctx, OSSL_PKEY_PARAM_PUB_KEY, pk, pklen);
+    EVP_PKEY_CTX *ec = NULL;
+    unsigned char gct[MLKEM768_CT + X25519_PRV], gss[HYBRID_XWING_SS_LEN];
+    size_t gctlen = sizeof(gct), gsslen = sizeof(gss);
+    OSSL_PARAM p[2];
+    const char *bad = NULL;
+
+    p[0] = OSSL_PARAM_construct_octet_string(OSSL_KEM_PARAM_IKME,
+                                             (void *)eseed, eseedlen);
+    p[1] = OSSL_PARAM_construct_end();
+    if (pub == NULL || (ec = EVP_PKEY_CTX_new_from_pkey(ctx, pub, PROPQ)) == NULL
+            || EVP_PKEY_encapsulate_init(ec, p) <= 0
+            || EVP_PKEY_encapsulate(ec, gct, &gctlen, gss, &gsslen) <= 0
+            || gctlen != ctlen || memcmp(gct, ct, ctlen) != 0
+            || gsslen != sslen || memcmp(gss, ss, sslen) != 0) {
+        bad = "E1: encapsulating to pk with eseed does not give (c, ss)";
+        goto end;
+    }
+    gctlen = sizeof(gct);
+    gsslen = sizeof(gss);
+    if (EVP_PKEY_encapsulate(ec, gct, &gctlen, gss, &gsslen) <= 0
+            || gctlen != ctlen || memcmp(gct, ct, ctlen) == 0) {
+        bad = "E2: the eseed served a second encapsulation";
+        goto end;
+    }
+    p[0] = OSSL_PARAM_construct_octet_string(OSSL_KEM_PARAM_IKME,
+                                             (void *)eseed, eseedlen - 1);
+    if (EVP_PKEY_CTX_set_params(ec, p) > 0)
+        bad = "E3: an eseed of the wrong length was accepted";
+end:
+    ERR_clear_error();          /* the refusal above raises, by design */
+    OPENSSL_cleanse(gss, sizeof(gss));
+    EVP_PKEY_CTX_free(ec);
+    EVP_PKEY_free(pub);
+    return bad;
+}
+
 static void check(OSSL_LIB_CTX *ctx, const char *skh, const char *pkh,
-                  const char *cth, const char *ssh)
+                  const char *cth, const char *ssh, const char *seedh,
+                  const char *eseedh)
 {
     unsigned char *sk = NULL, *pk = NULL, *ct = NULL, *ss = NULL;
+    unsigned char *seed = NULL, *eseed = NULL;
     size_t sklen = 0, pklen = 0, ctlen = 0, sslen = 0;
+    size_t seedlen = 0, eseedlen = 0;
     const char *bad;
 
     tests++;
@@ -366,7 +427,12 @@ static void check(OSSL_LIB_CTX *ctx, const char *skh, const char *pkh,
     pk = hexdec(pkh, &pklen);
     ct = hexdec(cth, &ctlen);
     ss = hexdec(ssh, &sslen);
+    seed = hexdec(seedh, &seedlen);
+    eseed = hexdec(eseedh, &eseedlen);
     if (sk == NULL || pk == NULL || ct == NULL || ss == NULL
+            || seed == NULL || eseed == NULL
+            || seedlen != HYBRID_XWING_SEED_LEN
+            || eseedlen != HYBRID_XWING_ESEED_LEN
             || sklen != HYBRID_XWING_SEED_LEN || sslen != HYBRID_XWING_SS_LEN
             || ctlen != MLKEM768_CT + X25519_PRV) {
         printf("FAIL (bad vector)\n");
@@ -374,8 +440,10 @@ static void check(OSSL_LIB_CTX *ctx, const char *skh, const char *pkh,
         goto done;
     }
 
-    if ((bad = check_seed(ctx, sk, sklen, pk, pklen,
-                          ct, ctlen, ss, sslen)) != NULL) {
+    if ((bad = check_seed(ctx, seed, seedlen, sk, sklen, pk, pklen,
+                          ct, ctlen, ss, sslen)) != NULL
+            || (bad = check_eseed(ctx, pk, pklen, eseed, eseedlen,
+                                  ct, ctlen, ss, sslen)) != NULL) {
         printf("FAIL (%s)\n", bad);
         failed++;
         goto done;
@@ -425,6 +493,8 @@ done:
     OPENSSL_free(pk);
     OPENSSL_free(ct);
     OPENSSL_free(ss);
+    OPENSSL_free(seed);
+    OPENSSL_free(eseed);
 }
 
 /*
@@ -434,7 +504,8 @@ done:
  *       at import and at keygen;
  *   N3. a random keygen is seed-based (GenerateKeyPair): the key reports its
  *       seed, and that seed re-imports to an equal key;
- *   N4. the exported seed and keys re-import to an equal key.
+ *   N4. the exported seed and keys re-import to an equal key;
+ *   N5. an eseed is refused by an X-Wing-style row (no derandomized form).
  */
 static void check_seed_handling(OSSL_LIB_CTX *ctx)
 {
@@ -488,8 +559,29 @@ static void check_seed_handling(OSSL_LIB_CTX *ctx)
     k2 = NULL;
     if (EVP_PKEY_todata(k, EVP_PKEY_KEYPAIR, &params) <= 0
             || (k2 = from_params(ctx, ALG, params)) == NULL
-            || EVP_PKEY_eq(k, k2) != 1)
+            || EVP_PKEY_eq(k, k2) != 1) {
         bad = "N4: export does not re-import";
+        goto end;
+    }
+    {
+        unsigned char eseed[HYBRID_XWING_ESEED_LEN] = { 0 };
+        EVP_PKEY_CTX *g = EVP_PKEY_CTX_new_from_name(ctx, unseeded, PROPQ);
+        EVP_PKEY *u = NULL;
+        EVP_PKEY_CTX *ec = NULL;
+        OSSL_PARAM p[2];
+
+        p[0] = OSSL_PARAM_construct_octet_string(OSSL_KEM_PARAM_IKME, eseed,
+                                                 sizeof(eseed));
+        p[1] = OSSL_PARAM_construct_end();
+        if (g == NULL || EVP_PKEY_keygen_init(g) <= 0
+                || EVP_PKEY_generate(g, &u) <= 0
+                || (ec = EVP_PKEY_CTX_new_from_pkey(ctx, u, PROPQ)) == NULL
+                || EVP_PKEY_encapsulate_init(ec, p) > 0)
+            bad = "N5: a row without derandomized encapsulation took an eseed";
+        EVP_PKEY_CTX_free(ec);
+        EVP_PKEY_free(u);
+        EVP_PKEY_CTX_free(g);
+    }
 end:
     ERR_clear_error();          /* the refusals above raise, by design */
     OPENSSL_cleanse(got, sizeof(got));
@@ -576,7 +668,7 @@ int main(int argc, char **argv)
         return 1;
     }
     while ((n = getline(&line, &cap, f)) > 0) {
-        char *save, *skh, *pkh, *cth, *ssh;
+        char *save, *skh, *pkh, *cth, *ssh, *seedh, *eseedh;
 
         if (line[0] == '#' || line[0] == '\n')
             continue;
@@ -584,8 +676,17 @@ int main(int argc, char **argv)
         pkh = strtok_r(NULL, " \t\r\n", &save);
         cth = strtok_r(NULL, " \t\r\n", &save);
         ssh = strtok_r(NULL, " \t\r\n", &save);
-        if (skh && pkh && cth && ssh)
-            check(ctx, skh, pkh, cth, ssh);
+        seedh = strtok_r(NULL, " \t\r\n", &save);
+        eseedh = strtok_r(NULL, " \t\r\n", &save);
+        if (skh == NULL || pkh == NULL || cth == NULL || ssh == NULL
+                || seedh == NULL || eseedh == NULL) {
+            /* every vendored field is tested; a short row is a broken file */
+            tests++;
+            failed++;
+            printf("FAIL (xwing_kat.txt row lacks a field — regenerate it)\n");
+            continue;
+        }
+        check(ctx, skh, pkh, cth, ssh, seedh, eseedh);
     }
     free(line);
     fclose(f);

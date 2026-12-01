@@ -294,19 +294,24 @@ Underlying: FIPS 203 (ML-KEM), RFC 7748 (X25519), FIPS 202 (SHA-3).
 `pk` byte for byte, which checks both halves of the SHAKE-256 expansion, and
 decapsulating `ct` under it recovers `ss`, which checks the combiner
 byte-for-byte. The seed imports, exports and is reported by `get_params`; as a
-keygen parameter it is the draft's `GenerateKeyPairDerand`, and a random keygen
-draws and expands a seed (`GenerateKeyPair`). A seed imported with a public key
-it does not derive is refused, as is a seed of the wrong length or on a row
-without a seed form. The key is the seed only, as the draft requires
-("Keeping expanded decapsulation key around": an expanded key MUST NOT be
-transmitted between implementations): an expanded private key is refused at
-import, alone or beside the seed, is not exported, its components cannot be
-extracted, and the text dump shows the seed and the public key
-(`xwing_kat_test`, `hybrid_extract_test`, `hybrid_text_test`). X-Wing is served
-from 3.5, where the default provider's ML-KEM imports a seed. *Not yet
+keygen parameter it is the draft's `GenerateKeyPairDerand`, and keygen from the
+vector's `seed` gives its `sk` and `pk`; a random keygen draws and expands a
+seed (`GenerateKeyPair`). Derandomized encapsulation (`EncapsulateDerand`) takes
+the vector's `eseed` as the KEM parameter `ikme` and gives its `ct` and `ss`
+byte for byte; the eseed serves one encapsulation, one of the wrong length is
+refused, and where ML-KEM takes no `ikme` (oqsprovider) it is refused rather
+than ignored. Every vector field is vendored, and the vendoring script refuses
+any it does not know. A seed imported with a public key it does not derive is
+refused, as is a seed of the wrong length or on a row without a seed form. The
+key is the seed only, as the draft requires ("Keeping expanded decapsulation
+key around": an expanded key MUST NOT be transmitted between implementations):
+an expanded private key is refused at import, alone or beside the seed, is not
+exported, its components cannot be extracted, and the text dump shows the seed
+and the public key (`xwing_kat_test`, `hybrid_extract_test`,
+`hybrid_text_test`). X-Wing is served from 3.5, where the default provider's
+ML-KEM imports a seed. *Not yet
 supported:* the draft's SPKI/PKCS#8 encoding (§5.8), so X-Wing keys cannot be
-written to or read from key files. *Not yet tested:* derandomized encapsulation
-against the vectors' `eseed`.
+written to or read from key files.
 
 ### 2.6 HQC-KEM hybrid TLS groups — [`draft-preussmattsson-tls-hqckem-03`](https://datatracker.ietf.org/doc/draft-preussmattsson-tls-hqckem/)
 

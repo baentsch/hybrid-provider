@@ -18,7 +18,19 @@ typedef struct {
     HYBRID_KEY *key;
     int op;
     unsigned int log_mask;      /* the provider instance's HYBRID_LOG */
+    /* X-Wing's eseed (OSSL_KEM_PARAM_IKME) for the next encapsulation only:
+     * consumed and wiped by it, as OpenSSL's ML-KEM treats its ikme. */
+    int have_ikme;
+    unsigned char ikme[HYBRID_XWING_ESEED_LEN];
 } HYBRID_KEM_CTX;
+
+static int hybrid_kem_set_ctx_params(void *vctx, const OSSL_PARAM params[]);
+
+static void clear_ikme(HYBRID_KEM_CTX *ctx)
+{
+    OPENSSL_cleanse(ctx->ikme, sizeof(ctx->ikme));
+    ctx->have_ikme = 0;
+}
 
 static void *hybrid_kem_newctx(void *provctx)
 {
@@ -32,7 +44,10 @@ static void *hybrid_kem_newctx(void *provctx)
 
 static void hybrid_kem_freectx(void *vctx)
 {
-    OPENSSL_free(vctx);
+    HYBRID_KEM_CTX *ctx = vctx;
+
+    if (ctx != NULL)
+        OPENSSL_clear_free(ctx, sizeof(*ctx));   /* the eseed, if any */
 }
 
 static int
@@ -44,10 +59,15 @@ hybrid_kem_encapsulate_init(void *vctx, void *vkey, const OSSL_PARAM params[])
     if (!HYBRID_ARG(ctx))
         return 0;
     ctx->key = NULL;            /* a failed init leaves nothing bound */
+    clear_ikme(ctx);
     if (!HYBRID_ARG(key) || !hybrid_have_pubkey(key))
         return 0;
     ctx->key = key;
     ctx->op = EVP_PKEY_OP_ENCAPSULATE;
+    if (!hybrid_kem_set_ctx_params(ctx, params)) {
+        ctx->key = NULL;
+        return 0;
+    }
     return 1;
 }
 
@@ -60,20 +80,28 @@ hybrid_kem_decapsulate_init(void *vctx, void *vkey, const OSSL_PARAM params[])
     if (!HYBRID_ARG(ctx))
         return 0;
     ctx->key = NULL;            /* a failed init leaves nothing bound */
+    clear_ikme(ctx);
     if (!HYBRID_ARG(key) || !hybrid_have_prvkey(key))
         return 0;
     ctx->key = key;
     ctx->op = EVP_PKEY_OP_DECAPSULATE;
+    if (!hybrid_kem_set_ctx_params(ctx, params)) {
+        ctx->key = NULL;
+        return 0;
+    }
     return 1;
 }
 
 /*
  * Encapsulate for a key-exchange component (X25519/ECDH):
  * Generate ephemeral keypair, put public key into ctext, derive shared secret.
+ * With rnd (X-Wing's derandomized encapsulation) the ephemeral key is instead
+ * the raw private key rnd of type alg, which only the raw-key curves (X25519,
+ * X448) take.
  */
 static int
-encap_keyexchange(OSSL_LIB_CTX *libctx, const char *propq,
-                  EVP_PKEY *peer_pub,
+encap_keyexchange(OSSL_LIB_CTX *libctx, const char *propq, const char *alg,
+                  EVP_PKEY *peer_pub, const uint8_t *rnd, size_t rndlen,
                   uint8_t *ctext, size_t *ctlen,
                   uint8_t *shsec, size_t *sslen,
                   const OSSL_PROVIDER **prov)
@@ -84,14 +112,21 @@ encap_keyexchange(OSSL_LIB_CTX *libctx, const char *propq,
     size_t publen, derlen;
     int ret = 0;
 
-    /* Generate ephemeral key from the peer's key parameters */
-    kctx = EVP_PKEY_CTX_new_from_pkey(libctx, peer_pub, propq);
-    if (kctx == NULL
-        || EVP_PKEY_keygen_init(kctx) <= 0
-        || EVP_PKEY_keygen(kctx, &ephemeral) <= 0)
-        goto end;
-    EVP_PKEY_CTX_free(kctx);
-    kctx = NULL;
+    if (rnd != NULL) {
+        ephemeral = EVP_PKEY_new_raw_private_key_ex(libctx, alg, propq,
+                                                    rnd, rndlen);
+        if (ephemeral == NULL)
+            goto end;
+    } else {
+        /* Generate ephemeral key from the peer's key parameters */
+        kctx = EVP_PKEY_CTX_new_from_pkey(libctx, peer_pub, propq);
+        if (kctx == NULL
+            || EVP_PKEY_keygen_init(kctx) <= 0
+            || EVP_PKEY_keygen(kctx, &ephemeral) <= 0)
+            goto end;
+        EVP_PKEY_CTX_free(kctx);
+        kctx = NULL;
+    }
 
     /* Extract ephemeral public key as "ciphertext" */
     publen = *ctlen;
@@ -185,23 +220,44 @@ static int comp_len_ok(const char *what, size_t got, size_t want)
 }
 
 /*
- * Encapsulate for a native KEM component (ML-KEM).
+ * Encapsulate for a native KEM component (ML-KEM). With rnd (X-Wing's
+ * derandomized encapsulation) the component encapsulates with that input as its
+ * OSSL_KEM_PARAM_IKME; a component that does not take one (oqsprovider) is
+ * refused rather than left to encapsulate at random.
  */
 static int
 encap_kem(OSSL_LIB_CTX *libctx, const char *propq,
-          EVP_PKEY *pub_key,
+          EVP_PKEY *pub_key, const uint8_t *rnd, size_t rndlen,
           uint8_t *ctext, size_t *ctlen,
           uint8_t *shsec, size_t *sslen,
           const OSSL_PROVIDER **prov)
 {
     EVP_PKEY_CTX *ctx;
     size_t want_ct = *ctlen, want_ss = *sslen;
+    OSSL_PARAM p[2];
     int ret = 0;
 
     ctx = EVP_PKEY_CTX_new_from_pkey(libctx, pub_key, propq);
-    if (ctx == NULL
-        || EVP_PKEY_encapsulate_init(ctx, NULL) <= 0
-        || EVP_PKEY_encapsulate(ctx, ctext, ctlen, shsec, sslen) <= 0
+    if (ctx == NULL || EVP_PKEY_encapsulate_init(ctx, NULL) <= 0)
+        goto end;
+    if (rnd != NULL) {
+        const OSSL_PARAM *st = EVP_PKEY_CTX_settable_params(ctx);
+
+        if (st == NULL
+                || OSSL_PARAM_locate_const(st, OSSL_KEM_PARAM_IKME) == NULL) {
+            ERR_raise_data(ERR_LIB_PROV, ERR_R_UNSUPPORTED,
+                           "%s cannot encapsulate derandomized here (needs "
+                           "ikme: the OpenSSL 3.5+ default provider)",
+                           EVP_PKEY_get0_type_name(pub_key));
+            goto end;
+        }
+        p[0] = OSSL_PARAM_construct_octet_string(OSSL_KEM_PARAM_IKME,
+                                                 (void *)rnd, rndlen);
+        p[1] = OSSL_PARAM_construct_end();
+        if (EVP_PKEY_CTX_set_params(ctx, p) <= 0)
+            goto end;
+    }
+    if (EVP_PKEY_encapsulate(ctx, ctext, ctlen, shsec, sslen) <= 0
         || !comp_len_ok("ciphertext", *ctlen, want_ct)
         || !comp_len_ok("shared secret", *sslen, want_ss))
         goto end;
@@ -331,6 +387,9 @@ static int hybrid_kem_encapsulate(void *vctx,
     uint8_t *ctp[HYBRID_MAX_COMP], *ssp[HYBRID_MAX_COMP];
     size_t ctl[HYBRID_MAX_COMP], ssl[HYBRID_MAX_COMP];
     const OSSL_PROVIDER *prov[HYBRID_MAX_COMP] = { NULL };   /* HYBRID_LOG ops */
+    /* Per-component fixed randomness (derandomized encapsulation), else NULL. */
+    const uint8_t *rnd[HYBRID_MAX_COMP] = { NULL };
+    size_t rndl[HYBRID_MAX_COMP] = { 0 };
 
     if (!HYBRID_INITED(ctx, EVP_PKEY_OP_ENCAPSULATE))
         return 0;
@@ -391,20 +450,31 @@ static int hybrid_kem_encapsulate(void *vctx,
         soff += ssl[ci];
     }
 
+    /* X-Wing's eseed (set only on an X-Wing key, hybrid_kem_set_ctx_params):
+     * the ML-KEM randomness first, then the X25519 ephemeral scalar. */
+    if (ctx->have_ikme) {
+        rnd[HYBRID_COMP_ALG2] = ctx->ikme;
+        rndl[HYBRID_COMP_ALG2] = HYBRID_XWING_PQ_ESEED_LEN;
+        rnd[HYBRID_COMP_ALG1] = ctx->ikme + HYBRID_XWING_PQ_ESEED_LEN;
+        rndl[HYBRID_COMP_ALG1] = HYBRID_XWING_CL_PRV_LEN;
+    }
+
     /* Encapsulate each component by kind: native KEM or key-exchange. */
     for (i = 0; i < n; i++) {
         if (hybrid_key_comp_is_kem(key, i)) {
             if (!encap_kem(key->libctx, hybrid_key_comp_propq(key, i),
-                           HYBRID_KEY_COMP(key, i),
+                           HYBRID_KEY_COMP(key, i), rnd[i], rndl[i],
                            ctp[i], &ctl[i], ssp[i], &ssl[i], &prov[i]))
                 goto err;
         } else {
             if (!encap_keyexchange(key->libctx, hybrid_key_comp_propq(key, i),
-                                   HYBRID_KEY_COMP(key, i),
+                                   hybrid_key_comp_name(key, i),
+                                   HYBRID_KEY_COMP(key, i), rnd[i], rndl[i],
                                    ctp[i], &ctl[i], ssp[i], &ssl[i], &prov[i]))
                 goto err;
         }
     }
+    clear_ikme(ctx);
 
     /* X-Wing combiner: derive the bound secret from the component outputs and
      * the recipient classical public key (read inside, per the key's row).
@@ -425,6 +495,7 @@ static int hybrid_kem_encapsulate(void *vctx,
 
 err:
     /* Don't leave a partial shared secret in the caller's buffer or scratch. */
+    clear_ikme(ctx);
     if (xwing)
         OPENSSL_cleanse(sscomp, sizeof(sscomp));
     OPENSSL_cleanse(shsec, comb_slen);
@@ -547,13 +618,47 @@ err:
 static const OSSL_PARAM *hybrid_kem_settable_ctx_params(void *vctx,
                                                          void *provctx)
 {
-    static const OSSL_PARAM params[] = { OSSL_PARAM_END };
+    static const OSSL_PARAM params[] = {
+        OSSL_PARAM_octet_string(OSSL_KEM_PARAM_IKME, NULL, 0),   /* X-Wing */
+        OSSL_PARAM_END
+    };
     return params;
 }
 
+/*
+ * OSSL_KEM_PARAM_IKME: X-Wing's eseed, for the next encapsulation (the draft's
+ * EncapsulateDerand, for testing). Like OpenSSL's ML-KEM it applies to
+ * encapsulation only; unlike it, a key without a derandomized form refuses it
+ * rather than encapsulating at random.
+ */
 static int hybrid_kem_set_ctx_params(void *vctx, const OSSL_PARAM params[])
 {
-    return HYBRID_ARG(vctx);    /* nothing settable */
+    HYBRID_KEM_CTX *ctx = vctx;
+    const OSSL_PARAM *p;
+    void *buf;
+    size_t len = 0;
+
+    if (!HYBRID_ARG(ctx))
+        return 0;
+    if (params == NULL
+            || (p = OSSL_PARAM_locate_const(params, OSSL_KEM_PARAM_IKME)) == NULL
+            || ctx->key == NULL || ctx->op != EVP_PKEY_OP_ENCAPSULATE)
+        return 1;
+    if (ctx->key->seed_form != HYBRID_SEED_XWING) {
+        ERR_raise_data(ERR_LIB_PROV, ERR_R_PASSED_INVALID_ARGUMENT,
+                       "this algorithm has no derandomized encapsulation");
+        return 0;
+    }
+    buf = ctx->ikme;
+    if (OSSL_PARAM_get_octet_string(p, &buf, sizeof(ctx->ikme), &len) != 1
+            || len != sizeof(ctx->ikme)) {
+        clear_ikme(ctx);
+        ERR_raise_data(ERR_LIB_PROV, ERR_R_PASSED_INVALID_ARGUMENT,
+                       "ikme must be %d bytes", HYBRID_XWING_ESEED_LEN);
+        return 0;
+    }
+    ctx->have_ikme = 1;
+    return 1;
 }
 
 const OSSL_DISPATCH hybrid_kem_functions[] = {
