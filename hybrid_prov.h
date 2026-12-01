@@ -576,16 +576,15 @@ static inline int hybrid_arg_check(int ok, int reason, const char *fn,
    * reads every length from the size row, nothing here is specific to a component.\
    * Operation-only: private component-pair names, NO TLS code point and NO OID   \
    * (not standardized; must not be mistaken for X-Wing or shadow any standard    \
-   * identifier). ML-KEM halves resolve from default (3.5+) or oqsprovider; the    \
-   * eFrodo half needs oqsprovider. */                                           \
+   * identifier). ML-KEM halves resolve from default (3.5+) or oqsprovider.       \
+   * No seed form and X-Wing's label: issue #211 turns them into CFRG hybrid KEM   \
+   * framework instances. */                                                     \
   X(xwing_x25519_mlkem1024,    "xwing_x25519_mlkem1024",    "X25519", NULL,  0,  \
       "MLKEM1024",    0, 0x0000, 256, "X-Wing-style X25519+ML-KEM-1024", NULL)\
   X(xwing_p256_mlkem768,       "xwing_p256_mlkem768",       "EC",   "P-256", 0,  \
       "MLKEM768",     0, 0x0000, 192, "X-Wing-style P-256+ML-KEM-768", NULL)\
   X(xwing_x448_mlkem1024,      "xwing_x448_mlkem1024",      "X448",   NULL,  0,  \
       "MLKEM1024",    0, 0x0000, 256, "X-Wing-style X448+ML-KEM-1024", NULL)\
-  X(xwing_x25519_efrodo640aes, "xwing_x25519_efrodo640aes", "X25519", NULL,  0,  \
-      "efrodo640aes", 0, 0x0000, 128, "X-Wing-style X25519+eFrodoKEM-640-AES", NULL)\
   /* First PQ/PQ row (RFC 9794 terminology): BOTH slots are native KEMs           \
    * (alg1_is_kem = 1), so this is the forcing case for the component-agnostic     \
    * alg1-is-KEM path in hybrid_kem.c — every other row has a key-exchange alg1,   \
@@ -596,7 +595,11 @@ static inline int hybrid_arg_check(int ok, int reason, const char *fn,
    * draft-irtf-cfrg-hybrid-kems are both PQ/T by construction — so this is        \
    * operation-only §3.4 experimentation: NO TLS code point, NO OID, no interop    \
    * peer and no KAT (unlike the real X-Wing row above). HQC needs oqsprovider;    \
-   * ML-KEM-768 resolves from default (3.5+) or oqsprovider. */                    \
+   * ML-KEM-768 resolves from default (3.5+) or oqsprovider.                       \
+   * PARKED (#211): no seed form, so no binding guarantee (MAL-BIND-K-PK/K-CT):    \
+   * the combiner leaves out HQC's ciphertext and public key and relies on its     \
+   * C2PRI, which holds for honestly generated keys only. Revisit once a component \
+   * provider generates HQC keys from a seed. */                                   \
   X(xwing_mlkem768_hqc3,       "xwing_mlkem768_hqc3",       "MLKEM768", NULL, 1,   \
       "hqc3",         1, 0x0000, 192, "X-Wing-style ML-KEM-768+HQC-3 (PQ/PQ)", NULL)\
   /* --- Experimental key-file-encodable hybrid KEM (issue #108 follow-up) ---    \
@@ -755,7 +758,6 @@ static const HYBRID_SIZES hybrid_kem_sizes[HYBRID_KEM_ALG_COUNT] = {
     { { {32,32,32,32,0}, {1568,3168,32,1568,0} } },         /* xwing_x25519_mlkem1024 */
     { { {65,32,32,65,0}, {1184,2400,32,1088,0} } },         /* xwing_p256_mlkem768 */
     { { {56,56,56,56,0}, {1568,3168,32,1568,0} } },         /* xwing_x448_mlkem1024 */
-    { { {32,32,32,32,0}, {9616,19888,16,9720,0} } },        /* xwing_x25519_efrodo640aes */
     /* PQ/PQ: alg1 = ML-KEM-768 (pub/prv/ss/ct), alg2 = HQC-3 (pub/prv/ss/ct). */
     { { {1184,2400,32,1088,0}, {4514,4602,32,8978,0} } },   /* xwing_mlkem768_hqc3 */
     { { {65,32,32,65,0}, {9616,19888,16,9752,0} } },        /* exphyb_p256_frodo640aes
@@ -825,7 +827,6 @@ static const int hybrid_kem_combiner[HYBRID_KEM_ALG_COUNT] = {
     [HYBRID_KEM_IDX_xwing_x25519_mlkem1024]    = HYBRID_COMBINER_XWING,
     [HYBRID_KEM_IDX_xwing_p256_mlkem768]       = HYBRID_COMBINER_XWING,
     [HYBRID_KEM_IDX_xwing_x448_mlkem1024]      = HYBRID_COMBINER_XWING,
-    [HYBRID_KEM_IDX_xwing_x25519_efrodo640aes] = HYBRID_COMBINER_XWING,
     [HYBRID_KEM_IDX_xwing_mlkem768_hqc3]       = HYBRID_COMBINER_XWING, /* PQ/PQ */
 };
 

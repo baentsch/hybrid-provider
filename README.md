@@ -26,9 +26,9 @@ relying on internal OpenSSL headers.
 
 ## Supported Algorithms
 
-**Algorithms served:** 56 hybrid KEMs + 30 hybrid signatures = 86 hybrid algorithms; with `-DHYBRID_COMPOSITE`, 31 composite signatures + 21 composite KEMs = 52 more, for 138 total. (This line is checked against the tables by `hybrid_count_test`; update it whenever a row is added.) On OpenSSL < 3.5 the standardized composite tiers self-deactivate (no seed API), so only the *experimental* composites — 13 signatures + 9 KEMs — are served alongside the 86 hybrids (108 total).
+**Algorithms served:** 55 hybrid KEMs + 30 hybrid signatures = 85 hybrid algorithms; with `-DHYBRID_COMPOSITE`, 31 composite signatures + 21 composite KEMs = 52 more, for 137 total. (This line is checked against the tables by `hybrid_count_test`; update it whenever a row is added.) On OpenSSL < 3.5 the standardized composite tiers self-deactivate (no seed API), so only the *experimental* composites — 13 signatures + 9 KEMs — are served alongside the 85 hybrids (107 total).
 
-**Usable in TLS:** 48 of the 56 hybrid KEMs have a TLS group code point (also checked by `hybrid_count_test`); the rest (X-Wing and the research-only rows) are KEM-API only, as are all composite KEMs. How many groups a given installation actually offers is lower and decided at run time: groups the OpenSSL default provider already serves are left to it (cede-to-default), and a group is offered only if every component is available, which depends on the loaded component providers and the OpenSSL version (e.g. `curveSM2MLKEM768` needs OpenSSL 4.0+).
+**Usable in TLS:** 48 of the 55 hybrid KEMs have a TLS group code point (also checked by `hybrid_count_test`); the rest (X-Wing and the research-only rows) are KEM-API only, as are all composite KEMs. How many groups a given installation actually offers is lower and decided at run time: groups the OpenSSL default provider already serves are left to it (cede-to-default), and a group is offered only if every component is available, which depends on the loaded component providers and the OpenSSL version (e.g. `curveSM2MLKEM768` needs OpenSSL 4.0+).
 
 The full inventory is table-driven (`HYBRID_KEM_LIST` / `HYBRID_SIG_LIST` in
 `hybrid_prov.h`, `COMPOSITE_SIG_LIST` in `composite_prov.h`, `COMPOSITE_KEM_LIST`
@@ -114,7 +114,6 @@ private component-pair names, no TLS code point and no OID:
 | `xwing_x25519_mlkem1024` | X25519 + ML-KEM-1024 |
 | `xwing_p256_mlkem768` | ECDH P-256 + ML-KEM-768 |
 | `xwing_x448_mlkem1024` | X448 + ML-KEM-1024 |
-| `xwing_x25519_efrodo640aes` | X25519 + eFrodoKEM-640-AES (needs oqsprovider) |
 | `xwing_mlkem768_hqc3` | ML-KEM-768 + HQC-3 — **PQ/PQ**, both post-quantum (needs oqsprovider) |
 
 The last row is **PQ/PQ** ([RFC 9794](STANDARDS.md#references) terminology: both components post-quantum),
@@ -122,7 +121,10 @@ the first hybrid here with a native KEM in *both* slots rather than a classical
 key exchange + PQ KEM. No PQ/PQ KEM is standardized anywhere — Chempat and
 [`draft-irtf-cfrg-hybrid-kems`](STANDARDS.md#references) are both PQ/T — so it is operation-only with no
 interop peer and no KAT; it exercises the component-agnostic combiner over two
-post-quantum KEMs. See [STANDARDS.md §3.4](STANDARDS.md).
+post-quantum KEMs. See [STANDARDS.md §3.4](STANDARDS.md). It is **parked**
+([#211](https://github.com/baentsch/hybrid-provider/issues/211)): without a seed
+form it has no binding guarantee, since the combiner leaves out HQC's ciphertext
+and public key.
 
 Adding another is two central lines — a row in `HYBRID_KEM_LIST` and an entry in
 `hybrid_kem_combiner[]` — with no combiner-code change (see
