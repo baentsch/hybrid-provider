@@ -316,10 +316,7 @@ raw encapsulation key and the PKCS#8 the 32-byte decapsulation key, both under
 and `x509/xwing.pub`, vendored verbatim in `test/xwing_x509.pem`) decodes to the
 key of seed `00 01 … 1f` and re-encodes byte for byte, and SPKI and PKCS#8 with
 parameters present, or with a key of the wrong length, are refused. These
-encoders are built whether or not `HYBRID_KEM_ENCODERS` is on. *Not yet
-tested:* an eseed is refused, not ignored, where X-Wing's ML-KEM component takes
-no `ikme`; no provider tested here serves such an ML-KEM from 3.5
-(oqsprovider withdraws its ML-KEM there).
+encoders are built whether or not `HYBRID_KEM_ENCODERS` is on.
 
 ### 2.6 HQC-KEM hybrid TLS groups — [`draft-preussmattsson-tls-hqckem-03`](https://datatracker.ietf.org/doc/draft-preussmattsson-tls-hqckem/)
 

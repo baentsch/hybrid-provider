@@ -115,7 +115,7 @@ For testing, the draft's derandomized encapsulation (`EncapsulateDerand`) takes
 its 64-byte `eseed` as the KEM parameter `ikme` (`OSSL_KEM_PARAM_IKME`, at
 `EVP_PKEY_encapsulate_init` or with `EVP_PKEY_CTX_set_params`), as OpenSSL's
 ML-KEM takes its own. It serves the next encapsulation only. Other algorithms
-refuse it, and so does X-Wing where its ML-KEM component takes no `ikme`.
+refuse it.
 
 ## Mixing sub-algorithms from different providers
 

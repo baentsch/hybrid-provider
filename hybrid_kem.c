@@ -222,8 +222,9 @@ static int comp_len_ok(const char *what, size_t got, size_t want)
 /*
  * Encapsulate for a native KEM component (ML-KEM). With rnd (X-Wing's
  * derandomized encapsulation) the component encapsulates with that input as its
- * OSSL_KEM_PARAM_IKME; a component that does not take one (oqsprovider) is
- * refused rather than left to encapsulate at random.
+ * OSSL_KEM_PARAM_IKME; a component that does not take one is refused rather
+ * than left to encapsulate at random. That is our fail-closed rule, not the
+ * draft's (EncapsulateDerand is a MAY).
  */
 static int
 encap_kem(OSSL_LIB_CTX *libctx, const char *propq,
