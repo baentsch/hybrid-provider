@@ -281,11 +281,13 @@ or ML-KEM-768. Only `X-Wing` (the exact draft instantiation) is standards-backed
 the same construction over other component pairs is offered as **non-normative
 experimentation** (see §3.4) under private component-pair names, operation-only,
 with no TLS code point and no OID: `xwing_x25519_mlkem1024`, `xwing_p256_mlkem768`,
-`xwing_x448_mlkem1024`, `xwing_x25519_efrodo640aes`, and `xwing_mlkem768_hqc3`.
+`xwing_x448_mlkem1024` and `xwing_mlkem768_hqc3`.
 These are **not** X-Wing and have no cross-implementation interop target; they
-exist to exercise the combiner over larger ML-KEM, a different classical curve, a
-non-ML-KEM PQ KEM, and — in `xwing_mlkem768_hqc3` — a **PQ/PQ** pair with a native
-KEM in *both* slots (`alg1_is_kem`), the first such row (see §3.4).
+exist to exercise the combiner over larger ML-KEM, a different classical curve,
+and — in `xwing_mlkem768_hqc3` — a **PQ/PQ** pair with a native KEM in *both*
+slots (`alg1_is_kem`), the first such row (see §3.4). None has a seed form or its
+own label yet; #211 turns the ML-KEM rows into instances of
+`draft-irtf-cfrg-hybrid-kems` and parks `xwing_mlkem768_hqc3`.
 
 Underlying: FIPS 203 (ML-KEM), RFC 7748 (X25519), FIPS 202 (SHA-3).
 
@@ -469,7 +471,10 @@ construction*: `xwing_mlkem768_hqc3` (§2.5) runs the X-Wing SHA3-256 combiner o
 ML-KEM-768 + HQC-3 — a native KEM in both slots (`alg1_is_kem`) — operation-only,
 no interop peer, no KAT. It is **not** X-Wing (PQ/T) and **not** Chempat (PQ/T);
 it reuses their combiner shape off their scope, so the "security = weakest
-component" caveat applies with no formal binding claim.
+component" caveat applies with no formal binding claim. It is parked (#211): with
+no seed form, the binding properties MAL-BIND-K-PK/K-CT do not hold for it (the
+combiner leaves out HQC's ciphertext and public key), until a component provider
+generates HQC keys from a seed.
 
 PQ/PQ *signatures* are now realized the same way. The hybrid-sig sign/verify path
 is **slot-symmetric**: each component is handled as digest-taking (classical
