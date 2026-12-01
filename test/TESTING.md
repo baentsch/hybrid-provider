@@ -176,6 +176,9 @@ TLS-share `ENCODED_PUBLIC_KEY` exchange path for the OQS-legacy ML-KEM hybrids;
 #### 44. hybrid_oqs_digest_test
 
 — Hybrid digest-sign under a caller digest vs oqsprovider, each provider in its own library context. For every hybrid oqsprovider serves, both directions, under the shortest and the longest digest the library provides that a hybrid takes and CMS can name (picked at run time; any such digest feeds the same code, so only its length can matter): one-shot and streamed (update/final, as CMS before 3.5 signs) digest-sign crosses under the same digest; a CMS SignedData (signed attributes, detached content, self-signed signer certificate) made by either provider verifies with the other and fails over different content, with the hybrid side's keys pinned to this provider; no digest crosses. Fails if hybrid signatures are served but none crossed, or none crossed through CMS. Fails without oqsprovider.
+#### 45. hybrid_cfrg_test
+
+— CFRG hybrid KEM framework instances (the seeded rows of `hybrid_kem_cfrg[]`: X-Wing, `xwing_x25519_mlkem1024`, `xwing_x448_mlkem1024`) against a reference written from `draft-irtf-cfrg-hybrid-kems-12` over the default provider's standalone components: the key generated from a seed has the encapsulation key of `expandDecapsKeyG`, a derandomized encapsulation gives `ct_PQ || ct_T` and the C2PRI combiner's secret under the row's label, and decapsulation recovers it; the instances' labels are distinct and ours carry the `hybrid-provider/` prefix. X-Wing's vectors (#23) tie the reference to the specification. 3.5+, SKIP below. Not in the per-algorithm counts below, which predate it.
 
 ### Benchmarks (guard-only smoke under `ctest`)
 
@@ -215,7 +218,7 @@ the functional suite without them (the fast inner loop). See design.md
 
 #### 33. hybrid_count_test
 
-— Guards the README "Algorithms served:" headline: recomputes the counts from the source-of-truth tables and asserts the number matches.
+— Guards the README "Algorithms served:", "Usable in TLS:" and "Below OpenSSL 3.5:" lines: recomputes the counts from the source-of-truth tables and asserts the numbers match.
 
 ### Separate-process CLI harnesses (`test/hybrid_scenarios.sh`)
 

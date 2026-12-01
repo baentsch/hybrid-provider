@@ -50,7 +50,7 @@
 #include <openssl/x509.h>
 #include <openssl/encoder.h>
 #include <openssl/decoder.h>
-#include "hybrid_prov.h"   /* HYBRID_XWING_SS_LEN + hybrid_kem_sizes[] cross-check */
+#include "hybrid_prov.h"   /* HYBRID_CFRG_SS_LEN + hybrid_kem_sizes[] cross-check */
 #include "prov_util.h"   /* hybrid_test_load, hybrid_test_libctx_free */
 
 /*
@@ -70,7 +70,7 @@
 #define X25519_PRV       32
 #define XWING_PRV_BLOB (MLKEM768_PRV + X25519_PRV)
 #define MLKEM768_CT    1088
-/* X-Wing shared-secret length: HYBRID_XWING_SS_LEN from hybrid_prov.h (shared
+/* X-Wing shared-secret length: HYBRID_CFRG_SS_LEN from hybrid_prov.h (shared
  * with the combiner implementation), not re-defined here. */
 
 static int tests, passed, failed, skipped;
@@ -132,7 +132,7 @@ static int decaps_is(OSSL_LIB_CTX *ctx, EVP_PKEY *key, const OSSL_PARAM *init,
                      const unsigned char *ss, size_t sslen)
 {
     EVP_PKEY_CTX *dc = EVP_PKEY_CTX_new_from_pkey(ctx, key, PROPQ);
-    unsigned char out[HYBRID_XWING_SS_LEN];
+    unsigned char out[HYBRID_CFRG_SS_LEN];
     size_t outlen = sizeof(out);
     int ok = dc != NULL
         && EVP_PKEY_decapsulate_init(dc, init) > 0
@@ -176,7 +176,7 @@ static int exports(const EVP_PKEY *key, const char *name,
 /* 1 iff get_params reports the key's seed as exactly want. */
 static int reports_seed(const EVP_PKEY *key, const unsigned char *want)
 {
-    unsigned char got[HYBRID_XWING_SEED_LEN];
+    unsigned char got[HYBRID_CFRG_SEED_LEN];
     size_t len = 0;
     int ok = EVP_PKEY_get_octet_string_param(key, HYBRID_PKEY_PARAM_SEED, got,
                                              sizeof(got), &len) > 0
@@ -380,7 +380,7 @@ static const char *check_eseed(OSSL_LIB_CTX *ctx,
 {
     EVP_PKEY *pub = from_octets(ctx, OSSL_PKEY_PARAM_PUB_KEY, pk, pklen);
     EVP_PKEY_CTX *ec = NULL;
-    unsigned char gct[MLKEM768_CT + X25519_PRV], gss[HYBRID_XWING_SS_LEN];
+    unsigned char gct[MLKEM768_CT + X25519_PRV], gss[HYBRID_CFRG_SS_LEN];
     size_t gctlen = sizeof(gct), gsslen = sizeof(gss);
     OSSL_PARAM p[2];
     const char *bad = NULL;
@@ -436,9 +436,9 @@ static void check(OSSL_LIB_CTX *ctx, const char *skh, const char *pkh,
     eseed = hexdec(eseedh, &eseedlen);
     if (sk == NULL || pk == NULL || ct == NULL || ss == NULL
             || seed == NULL || eseed == NULL
-            || seedlen != HYBRID_XWING_SEED_LEN
+            || seedlen != HYBRID_CFRG_SEED_LEN
             || eseedlen != HYBRID_XWING_ESEED_LEN
-            || sklen != HYBRID_XWING_SEED_LEN || sslen != HYBRID_XWING_SS_LEN
+            || sklen != HYBRID_CFRG_SEED_LEN || sslen != HYBRID_CFRG_SS_LEN
             || ctlen != MLKEM768_CT + X25519_PRV) {
         printf("FAIL (bad vector)\n");
         failed++;
@@ -478,7 +478,7 @@ static void check(OSSL_LIB_CTX *ctx, const char *skh, const char *pkh,
              && (ec = EVP_PKEY_CTX_new_from_pkey(ctx, pub, PROPQ)) != NULL
              && EVP_PKEY_encapsulate_init(ec, NULL) > 0
              && EVP_PKEY_encapsulate(ec, NULL, &qct, NULL, &qss) > 0
-             && qct == ctlen && qss == HYBRID_XWING_SS_LEN;
+             && qct == ctlen && qss == HYBRID_CFRG_SS_LEN;
         EVP_PKEY_CTX_free(ec);
         EVP_PKEY_free(pub);
         EVP_PKEY_CTX_free(pfc);
@@ -517,8 +517,8 @@ done:
  */
 static void check_seed_handling(OSSL_LIB_CTX *ctx)
 {
-    static const char *const unseeded = "xwing_x25519_mlkem1024";
-    unsigned char seed[HYBRID_XWING_SEED_LEN + 1] = { 0 }, got[sizeof(seed)];
+    static const char *const unseeded = "xwing_p256_mlkem768";
+    unsigned char seed[HYBRID_CFRG_SEED_LEN + 1] = { 0 }, got[sizeof(seed)];
     EVP_PKEY_CTX *c = NULL;
     EVP_PKEY *k = NULL, *k2 = NULL;
     OSSL_PARAM *params = NULL;
@@ -528,13 +528,13 @@ static void check_seed_handling(OSSL_LIB_CTX *ctx)
     tests++;
     printf("X-Wing seed handling ... ");
     if ((k = from_octets(ctx, HYBRID_PKEY_PARAM_SEED, seed,
-                         HYBRID_XWING_SEED_LEN - 1)) != NULL
+                         HYBRID_CFRG_SEED_LEN - 1)) != NULL
             || (k = from_octets(ctx, HYBRID_PKEY_PARAM_SEED, seed,
-                                HYBRID_XWING_SEED_LEN + 1)) != NULL
+                                HYBRID_CFRG_SEED_LEN + 1)) != NULL
             || (k = keygen_seeded(ctx, ALG, seed,
-                                  HYBRID_XWING_SEED_LEN - 1)) != NULL
+                                  HYBRID_CFRG_SEED_LEN - 1)) != NULL
             || (k = keygen_seeded(ctx, ALG, seed,
-                                  HYBRID_XWING_SEED_LEN + 1)) != NULL) {
+                                  HYBRID_CFRG_SEED_LEN + 1)) != NULL) {
         bad = "N1: a seed of the wrong length was accepted";
         goto end;
     }
@@ -542,11 +542,11 @@ static void check_seed_handling(OSSL_LIB_CTX *ctx)
         OSSL_PARAM p[2];
 
         p[0] = OSSL_PARAM_construct_octet_string(HYBRID_PKEY_PARAM_SEED, seed,
-                                                 HYBRID_XWING_SEED_LEN);
+                                                 HYBRID_CFRG_SEED_LEN);
         p[1] = OSSL_PARAM_construct_end();
         if ((k = from_params(ctx, unseeded, p)) != NULL
                 || (k = keygen_seeded(ctx, unseeded, seed,
-                                      HYBRID_XWING_SEED_LEN)) != NULL) {
+                                      HYBRID_CFRG_SEED_LEN)) != NULL) {
             bad = "N2: a row without a seed form accepted a seed";
             goto end;
         }
@@ -557,7 +557,7 @@ static void check_seed_handling(OSSL_LIB_CTX *ctx)
             || EVP_PKEY_generate(c, &k) <= 0
             || EVP_PKEY_get_octet_string_param(k, HYBRID_PKEY_PARAM_SEED, got,
                                                sizeof(got), &len) <= 0
-            || len != HYBRID_XWING_SEED_LEN
+            || len != HYBRID_CFRG_SEED_LEN
             || (k2 = from_octets(ctx, HYBRID_PKEY_PARAM_SEED, got, len)) == NULL
             || EVP_PKEY_eq(k, k2) != 1) {
         bad = "N3: a generated key is not its seed's key";
@@ -572,13 +572,13 @@ static void check_seed_handling(OSSL_LIB_CTX *ctx)
         goto end;
     }
     {
-        char text[HYBRID_XWING_SEED_LEN + 1];
+        char text[HYBRID_CFRG_SEED_LEN + 1];
         OSSL_PARAM p[2];
         EVP_PKEY_CTX *g = EVP_PKEY_CTX_new_from_name(ctx, ALG, PROPQ);
         int taken;
 
-        memset(text, 'a', HYBRID_XWING_SEED_LEN);
-        text[HYBRID_XWING_SEED_LEN] = '\0';
+        memset(text, 'a', HYBRID_CFRG_SEED_LEN);
+        text[HYBRID_CFRG_SEED_LEN] = '\0';
         p[0] = OSSL_PARAM_construct_utf8_string(HYBRID_PKEY_PARAM_SEED, text, 0);
         p[1] = OSSL_PARAM_construct_end();
         EVP_PKEY_free(k2);
@@ -592,7 +592,7 @@ static void check_seed_handling(OSSL_LIB_CTX *ctx)
         }
     }
     if (EVP_PKEY_get_octet_string_param(k, HYBRID_PKEY_PARAM_SEED, got,
-                                        HYBRID_XWING_SEED_LEN - 1, &len) > 0) {
+                                        HYBRID_CFRG_SEED_LEN - 1, &len) > 0) {
         bad = "N7: the seed was written to a buffer too small for it";
         goto end;
     }
@@ -640,7 +640,7 @@ end:
  */
 static void check_dup(OSSL_LIB_CTX *ctx)
 {
-    unsigned char seed[HYBRID_XWING_SEED_LEN], ss[HYBRID_XWING_SS_LEN];
+    unsigned char seed[HYBRID_CFRG_SEED_LEN], ss[HYBRID_CFRG_SS_LEN];
     unsigned char ct[MLKEM768_CT + X25519_PRV];
     unsigned char eseed[HYBRID_XWING_ESEED_LEN] = { 0 };
     size_t len = 0, ctlen = sizeof(ct), sslen = sizeof(ss);
@@ -839,7 +839,7 @@ static void check_x509(OSSL_LIB_CTX *ctx, const char *path)
 
     sk = decode_der(ctx, priv, privlen, "PrivateKeyInfo", EVP_PKEY_KEYPAIR);
     {
-        unsigned char seed[HYBRID_XWING_SEED_LEN];
+        unsigned char seed[HYBRID_CFRG_SEED_LEN];
         const unsigned char *raw = NULL;
         const ASN1_OBJECT *o = NULL;
         PKCS8_PRIV_KEY_INFO *p8;

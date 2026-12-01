@@ -269,10 +269,10 @@ static int hybrid_decode(void *vctx, OSSL_CORE_BIO *cin, int selection,
         ret = 0;
         goto end;
     }
-    /* X-Wing (draft §5.8): the raw encapsulation key. Every other row: the
-     * shared blob (hybrid_key_split_blob: UINT32 length of ALG1, components in
+    /* A seeded row (X-Wing, draft §5.8): the raw encapsulation key. Every
+     * other row: the shared blob (hybrid_key_split_blob: UINT32 length of ALG1, components in
      * wire order; bounds checked), both families. */
-    if (key->seed_form == HYBRID_SEED_XWING) {
+    if (HYBRID_KEY_SEEDED(key)) {
         if (!xwing_params_ok(hybrid_spki_params_absent(spki), "public key")) {
             ret = 0;
             goto end;
@@ -340,7 +340,7 @@ static int hybrid_decode_p8(void *vctx, OSSL_CORE_BIO *cin, int selection,
 
     /* X-Wing (draft §5.8): the privateKey octets are the 32-byte decapsulation
      * key itself, from which the key pair is derived; parameters absent. */
-    if (is_kem && hybrid_kem_seed_form[variant] == HYBRID_SEED_XWING) {
+    if (is_kem && HYBRID_KEM_ROW_SEEDED(variant)) {
         const X509_ALGOR *pa = NULL;
         int ptype = V_ASN1_UNDEF;
 

@@ -660,6 +660,19 @@ set_tests_properties(xwing_kat_test PROPERTIES
     ENVIRONMENT "OPENSSL_MODULES=${CMAKE_BINARY_DIR}"
 )
 
+# CFRG hybrid KEM framework instances (hybrid_kem_cfrg[] seeded rows) against a
+# reference written from draft-irtf-cfrg-hybrid-kems-12 over the default
+# provider's components: DeriveKeyPair, derandomized Encaps with the row's label,
+# Decaps; labels distinct. 3.5+ (seed API), SKIPs below.
+add_executable(hybrid_cfrg_test test/hybrid_cfrg_test.c)
+target_include_directories(hybrid_cfrg_test PRIVATE ${OPENSSL_INCLUDE_DIR} ${CMAKE_SOURCE_DIR})
+target_link_libraries(hybrid_cfrg_test PRIVATE OpenSSL::Crypto)
+add_dependencies(hybrid_cfrg_test hybrid-provider)
+add_test(NAME hybrid_cfrg_test COMMAND hybrid_cfrg_test)
+set_tests_properties(hybrid_cfrg_test PROPERTIES
+    ENVIRONMENT "OPENSSL_MODULES=${CMAKE_BINARY_DIR}"
+)
+
 # Composite (LAMPS) tests — the composite family itself is compiled into the
 # hybrid provider above (HYBRID_COMPOSITE). These just exercise it; they load
 # "provider=hybrid" and need the hybrid module built with -DHYBRID_COMPOSITE.

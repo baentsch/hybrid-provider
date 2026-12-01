@@ -264,9 +264,11 @@ key (unlike the §2.1 concatenation). The ciphertext is still `ct_M || ct_X` and
 the components come from the same providers as `X25519MLKEM768`, but X-Wing is a
 **distinct KEM, not** the `X25519MLKEM768` TLS group (code point `0x11ec`): it
 has its own OID `1.3.6.1.4.1.62253.25722` and deliberately **no TLS code point**
-here (exposed via the KEM API only, like `X448MLKEM1024`). The combiner is
-selected per row by `hybrid_kem_combiner[]` (not a new code path per algorithm),
-and verified byte-for-byte against the draft's reference vectors by
+here (exposed via the KEM API only, like `X448MLKEM1024`). X-Wing is the CG
+instance MLKEM768-X25519 of `draft-irtf-cfrg-hybrid-kems-12`
+(`draft-irtf-cfrg-concrete-hybrid-kems-04` §4.2); the framework is implemented
+per row (`hybrid_kem_cfrg[]`: label and seed form), not as a code path per
+algorithm. X-Wing is verified byte-for-byte against the draft's reference vectors by
 `xwing_kat_test` (vendored `test/xwing_kat.txt`, pinned to the draft tag and
 kept coherent with upstream by a weekly drift check), decapsulation only (see
 the evidence block below). **Normative** (CFRG draft).
@@ -275,19 +277,27 @@ the evidence block below). **Normative** (CFRG draft).
 |---|---|---|---|
 | `X-Wing` | X25519 + ML-KEM-768 | SHA3-256 strongly-binding | OID `1.3.6.1.4.1.62253.25722`; no TLS code point |
 
-The combiner implementation is **component-agnostic** — it reads every segment
-length from the algorithm's table row, so nothing in the code is tied to X25519
-or ML-KEM-768. Only `X-Wing` (the exact draft instantiation) is standards-backed;
-the same construction over other component pairs is offered as **non-normative
-experimentation** (see §3.4) under private component-pair names, operation-only,
-with no TLS code point and no OID: `xwing_x25519_mlkem1024`, `xwing_p256_mlkem768`,
-`xwing_x448_mlkem1024` and `xwing_mlkem768_hqc3`.
-These are **not** X-Wing and have no cross-implementation interop target; they
-exist to exercise the combiner over larger ML-KEM, a different classical curve,
-and — in `xwing_mlkem768_hqc3` — a **PQ/PQ** pair with a native KEM in *both*
-slots (`alg1_is_kem`), the first such row (see §3.4). None has a seed form or its
-own label yet; #211 turns the ML-KEM rows into instances of
-`draft-irtf-cfrg-hybrid-kems` and parks `xwing_mlkem768_hqc3`.
+The implementation reads every segment length from the algorithm's table row,
+so nothing in the code is tied to X25519 or ML-KEM-768. Only `X-Wing` is
+standards-backed; the rest is **non-normative experimentation** (see §3.4) under
+private names, operation-only, with no TLS code point and no OID, and with no
+cross-implementation interop target:
+
+- `xwing_x25519_mlkem1024` and `xwing_x448_mlkem1024` are CG framework instances
+  that no draft defines: ML-KEM-1024 with X25519 or X448, the private labels
+  `hybrid-provider/MLKEM1024-X25519` and `hybrid-provider/MLKEM1024-X448` (the
+  Hybrid KEM Labels registry, §7, has no private-use range, so the prefix keeps
+  them clear of registered labels), and a seed form as X-Wing's (OpenSSL 3.5+).
+  The ML-KEM-1024 seed is `d || z` as for ML-KEM-768 (concrete draft §3.2.1).
+  X25519's `RandomScalar` is the identity with `Nseed` 32 (concrete draft
+  §3.1.2); X448 takes the same by analogy with `Nseed` 56, which no draft
+  specifies. The derandomized encapsulation takes the ML-KEM randomness and then
+  the group's ephemeral scalar, as X-Wing's does.
+- `xwing_p256_mlkem768` and `xwing_mlkem768_hqc3` use the C2PRI combiner but are
+  not instances: they still feed X-Wing's label into it and have no seed form
+  (#211). MLKEM768-P256 will replace the first. The second is a **PQ/PQ** pair
+  with a native KEM in *both* slots (`alg1_is_kem`, see §3.4), parked until HQC
+  keys come from a seed.
 
 Underlying: FIPS 203 (ML-KEM), RFC 7748 (X25519), FIPS 202 (SHA-3).
 
@@ -317,6 +327,17 @@ and `x509/xwing.pub`, vendored verbatim in `test/xwing_x509.pem`) decodes to the
 key of seed `00 01 … 1f` and re-encodes byte for byte, and SPKI and PKCS#8 with
 parameters present, or with a key of the wrong length, are refused. These
 encoders are built whether or not `HYBRID_KEM_ENCODERS` is on.
+
+The two private instances have no vectors. `hybrid_cfrg_test` checks every
+seeded row, X-Wing included, against a reference written from the framework's
+pseudocode over the default provider's standalone components: the key generated
+from a seed has the encapsulation key of `expandDecapsKeyG(seed)`, a
+derandomized encapsulation gives `ct_PQ || ct_T` and the C2PRI combiner's secret
+under the row's label, and decapsulation recovers it. It also checks that the
+instances' labels are distinct (§6.5.1) and that ours carry the
+`hybrid-provider/` prefix. X-Wing's vectors tie that reference to the
+specification. The seed-only rules above are per row, so the private instances
+follow them too (`hybrid_extract_test`, `hybrid_text_test`).
 
 ### 2.6 HQC-KEM hybrid TLS groups — [`draft-preussmattsson-tls-hqckem-03`](https://datatracker.ietf.org/doc/draft-preussmattsson-tls-hqckem/)
 
@@ -595,4 +616,5 @@ above, not here.
 - [draft-connolly-cfrg-xwing-kem](https://datatracker.ietf.org/doc/draft-connolly-cfrg-xwing-kem/) — X-Wing strongly-binding KEM combiner
 - [draft-preussmattsson-tls-hqckem](https://datatracker.ietf.org/doc/draft-preussmattsson-tls-hqckem/) — HQC-KEM hybrid TLS groups
 - [draft-rosomakho-tls-ecdhe-mlkem512](https://datatracker.ietf.org/doc/draft-rosomakho-tls-ecdhe-mlkem512/) — ML-KEM-512 TLS groups
-- [draft-irtf-cfrg-hybrid-kems](https://datatracker.ietf.org/doc/draft-irtf-cfrg-hybrid-kems/) — generic PQ/T hybrid KEM combiners
+- [draft-irtf-cfrg-hybrid-kems](https://datatracker.ietf.org/doc/draft-irtf-cfrg-hybrid-kems/) (v12) — generic PQ/T hybrid KEM frameworks
+- [draft-irtf-cfrg-concrete-hybrid-kems](https://datatracker.ietf.org/doc/draft-irtf-cfrg-concrete-hybrid-kems/) (v04) — concrete instances (MLKEM768-P256, MLKEM768-X25519 = X-Wing, MLKEM1024-P384)

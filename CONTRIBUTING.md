@@ -188,7 +188,7 @@ component keygens.
    `[COMPOSITE_*_IDX_<cfield>] = { … }` row in `composite_sig_sizes[]` /
    `composite_kem_sizes[]` (keyed by index, so order does not matter; a missing
    row fails `hybrid_sizes_test`). `emit` prints those too.
-   (A non-concatenation KEM additionally needs a `hybrid_kem_combiner[]` entry —
+   (A non-concatenation KEM additionally needs a `hybrid_kem_cfrg[]` entry —
    see the combiner note above.)
 3. **Build the provider**, with the component providers reachable. If a component
    lives in oqsprovider (any non-ML-DSA/ML-KEM PQ family: Falcon, MAYO, SNOVA,
@@ -226,21 +226,26 @@ component keygens.
    fails the suite until the counts match the tables.
 
 A hybrid KEM whose shared secret is **not** the plain concatenation of the
-component secrets (the RFC 10024 default) selects a combiner in
-`hybrid_kem_combiner[]` (next to `hybrid_kem_sizes[]` in `hybrid_prov.h`), keyed
-by the row's `HYBRID_KEM_IDX_*`. The combiner code in `hybrid_kem.c` is
-**component-agnostic** — it reads every segment length from the key's size row —
+component secrets (the RFC 10024 default) is a row of the CFRG hybrid KEM
+framework (`draft-irtf-cfrg-hybrid-kems`): an entry in `hybrid_kem_cfrg[]` (next
+to `hybrid_kem_sizes[]` in `hybrid_prov.h`), keyed by the row's
+`HYBRID_KEM_IDX_*`, gives its C2PRI combiner label and, for a framework instance,
+the group's seed length (`Nseed`), which makes the private key a seed. The code
+in `hybrid_kem.c` and `hybrid_keymgmt.c` reads every length from the key's rows,
 so:
 
-- **Same combiner, different components** (e.g. an X-Wing-style KEM over ML-KEM-1024
-  or an experimental KEM) is **two table lines only**: a `HYBRID_KEM_LIST` row and
-  a `hybrid_kem_combiner[]` entry. No combiner-code change. The `xwing_*`
-  experimental rows are the worked examples; `hybrid_leakcheck_test` already
-  round-trips every KEM row in-provider (keygen/encaps/decaps with shared-secret
-  match, over `HYBRID_KEM_ALG_COUNT`), so a new row is covered automatically.
-- **A genuinely new combiner** adds a `HYBRID_COMBINER_*` value and its own
-  combine function in `hybrid_kem.c` (alongside `hybrid_xwing_combine`), invoked
-  from the encaps/decaps combiner branch.
+- **Another instance** (ML-KEM with X25519 or X448) is **two table lines only**:
+  a `HYBRID_KEM_LIST` row and a `hybrid_kem_cfrg[]` entry. Give it its own label;
+  one this provider chooses starts with `hybrid-provider/`, since the labels
+  registry has no private-use range. `xwing_x25519_mlkem1024` and
+  `xwing_x448_mlkem1024` are the worked examples. `hybrid_cfrg_test` checks every
+  seeded row against a reference written from the draft, and
+  `hybrid_leakcheck_test` round-trips every KEM row, so a new row is covered
+  automatically. A group whose `RandomScalar` is not the identity (P-256, P-384:
+  rejection sampling) needs code in `seed_expand()` first.
+- **A genuinely new combiner** needs its own combine function in `hybrid_kem.c`
+  (alongside `hybrid_cfrg_combine`), invoked from the encaps/decaps combiner
+  branch, and a way for the row to select it.
 
 X-Wing (`draft-connolly-cfrg-xwing-kem`, a SHA3-256 strongly-binding combiner) is
 the standards-backed instance — additionally pinned by a KAT against the draft's
@@ -285,7 +290,7 @@ standardized identifier for it. Two levels, cheapest first:
 - **Operation-only.** Leave the row's `oid` `NULL` and its TLS code point `0`. The
   combination can be keygen'd, signed/verified or encaps/decaps'd and KAT-checked,
   but is not serializable (no X.509/PKCS8/CMS) or TLS-negotiable. This is the
-  smallest possible experiment — one table line (plus a `hybrid_kem_combiner[]`
+  smallest possible experiment — one table line (plus a `hybrid_kem_cfrg[]`
   entry for a non-concatenation KEM).
 - **Serializable / TLS-negotiable.** Give it **private-use** identifiers: an OID
   in this provider's `1.3.9999.99.*` arc and a TLS code point in the private-use

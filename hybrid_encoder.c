@@ -445,7 +445,8 @@ static PKCS8_PRIV_KEY_INFO *hybrid_key_to_p8info(HYBRID_KEY *key)
     int innerlen = 0;
     const char *oidstr = hybrid_key_oid(key);
 
-    if (oidstr != NULL && key->seed_form == HYBRID_SEED_XWING)
+    /* A seeded row's private key is its seed (the one with an OID: X-Wing). */
+    if (oidstr != NULL && HYBRID_KEY_SEEDED(key))
         return xwing_to_p8info(key, oidstr);
     if (oidstr == NULL || (oid = OBJ_txt2obj(oidstr, 1)) == NULL
         || !hybrid_encode_priv_blob(key, &blob, &bloblen)
@@ -482,7 +483,7 @@ static X509_PUBKEY *hybrid_key_to_x509_pubkey(HYBRID_KEY *key)
 
     if (oidstr == NULL
         || (oid = OBJ_txt2obj(oidstr, 1)) == NULL
-        || !(key->seed_form == HYBRID_SEED_XWING
+        || !(HYBRID_KEY_SEEDED(key)
              ? hybrid_key_raw_pub(key, &blob, &bloblen)
              : hybrid_encode_pub_blob(key, &blob, &bloblen))
         || (xpk = X509_PUBKEY_new()) == NULL)
@@ -734,8 +735,8 @@ static int hybrid_encode_text(void *vctx, OSSL_CORE_BIO *cout, const void *key,
     priv = (selection & OSSL_KEYMGMT_SELECT_PRIVATE_KEY) != 0
            && hybrid_have_prvkey(hkey);
     /* A seeded key's private key is its seed; its expanded halves never leave
-     * the provider (hybrid_kem_seed_form[]), so the dump is seed + public. */
-    seeded = priv && hkey->seed_form != HYBRID_SEED_NONE;
+     * the provider (hybrid_kem_cfrg[]), so the dump is seed + public. */
+    seeded = priv && HYBRID_KEY_SEEDED(hkey);
     if (seeded)
         priv = 0;
 
