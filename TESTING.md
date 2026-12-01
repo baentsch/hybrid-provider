@@ -105,7 +105,8 @@ matches the draft's shared secret (`xwing_kat_test`, vectors vendored in
 `test/xwing_kat.txt`; each vector's 32-byte `sk` imports as the `seed`
 parameter and must derive `pk` and decapsulate `ct` to `ss`, each vector's
 `eseed` encapsulates to its exact `ct` and `ss`, and the expanded key must never
-cross the API; it also decodes and re-encodes the draft's X.509 example keys,
+cross the API; a copied key keeps its seed (SKIP on 3.5.x, whose ML-KEM cannot
+copy a key pair); it also decodes and re-encodes the draft's X.509 example keys,
 `test/xwing_x509.pem`, byte for byte; 3.5+, SKIP below), the drop-in replacement test
 over a
 PQ-only [oqsprovider](https://github.com/open-quantum-safe/oqs-provider)

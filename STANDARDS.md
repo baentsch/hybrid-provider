@@ -300,9 +300,8 @@ keygen parameter it is the draft's `GenerateKeyPairDerand`, and keygen from the
 vector's `seed` gives its `sk` and `pk`; a random keygen draws and expands a
 seed (`GenerateKeyPair`). Derandomized encapsulation (`EncapsulateDerand`) takes
 the vector's `eseed` as the KEM parameter `ikme` and gives its `ct` and `ss`
-byte for byte; the eseed serves one encapsulation, one of the wrong length is
-refused, and where ML-KEM takes no `ikme` (oqsprovider) it is refused rather
-than ignored. Every vector field is vendored, and the vendoring script refuses
+byte for byte; the eseed serves one encapsulation, and one of the wrong length
+is refused. Every vector field is vendored, and the vendoring script refuses
 any it does not know. A seed imported with a public key it does not derive is
 refused, as is a seed of the wrong length or on a row without a seed form. The
 key is the seed only, as the draft requires ("Keeping expanded decapsulation

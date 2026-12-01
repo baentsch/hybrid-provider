@@ -102,8 +102,8 @@ components cannot be extracted (public ones can), and `pkey -text` prints the
 seed and the public key. The draft requires this ("Keeping expanded
 decapsulation key around": an expanded key MUST NOT be transmitted between
 implementations). X-Wing needs an ML-KEM component that imports seeds, so it is
-served from OpenSSL 3.5. If oqsprovider is co-loaded and chosen for ML-KEM, X-Wing
-key generation fails; pin the component (`alg2-propquery = provider=default`,
+served from OpenSSL 3.5. If a provider whose ML-KEM cannot import a seed serves
+the component, X-Wing key generation fails; pin the component (`alg2-propquery = provider=default`,
 which pins the second component of every hybrid, so rows whose second component
 only oqsprovider serves are no longer offered).
 
@@ -115,8 +115,7 @@ For testing, the draft's derandomized encapsulation (`EncapsulateDerand`) takes
 its 64-byte `eseed` as the KEM parameter `ikme` (`OSSL_KEM_PARAM_IKME`, at
 `EVP_PKEY_encapsulate_init` or with `EVP_PKEY_CTX_set_params`), as OpenSSL's
 ML-KEM takes its own. It serves the next encapsulation only. Other algorithms
-refuse it, and so does X-Wing where its ML-KEM component takes no `ikme`
-(oqsprovider).
+refuse it.
 
 ## Mixing sub-algorithms from different providers
 

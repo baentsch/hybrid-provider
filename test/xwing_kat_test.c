@@ -125,8 +125,9 @@ static EVP_PKEY *from_octets(OSSL_LIB_CTX *ctx, const char *name,
     return from_params(ctx, ALG, p);
 }
 
-/* 1 iff decapsulating ct under key gives exactly ss. */
-static int decaps_is(OSSL_LIB_CTX *ctx, EVP_PKEY *key,
+/* 1 iff decapsulating ct under key (init params `init`, may be NULL) gives
+ * exactly ss. */
+static int decaps_is(OSSL_LIB_CTX *ctx, EVP_PKEY *key, const OSSL_PARAM *init,
                      const unsigned char *ct, size_t ctlen,
                      const unsigned char *ss, size_t sslen)
 {
@@ -134,7 +135,7 @@ static int decaps_is(OSSL_LIB_CTX *ctx, EVP_PKEY *key,
     unsigned char out[HYBRID_XWING_SS_LEN];
     size_t outlen = sizeof(out);
     int ok = dc != NULL
-        && EVP_PKEY_decapsulate_init(dc, NULL) > 0
+        && EVP_PKEY_decapsulate_init(dc, init) > 0
         && EVP_PKEY_decapsulate(dc, out, &outlen, ct, ctlen) > 0
         && outlen == sslen && memcmp(out, ss, sslen) == 0;
 
@@ -320,7 +321,7 @@ static const char *check_seed(OSSL_LIB_CTX *ctx,
         bad = "S1: export carries the expanded private key";
     else if (!reports_seed(key, sk))
         bad = "S1: get_params does not return sk";
-    else if (!decaps_is(ctx, key, ct, ctlen, ss, sslen))
+    else if (!decaps_is(ctx, key, NULL, ct, ctlen, ss, sslen))
         bad = "S1: decapsulating c under sk does not give ss";
     else if ((gen = keygen_seeded(ctx, ALG, seed, seedlen)) == NULL
              || !exports(gen, OSSL_PKEY_PARAM_PUB_KEY, pk, pklen)
@@ -509,7 +510,10 @@ done:
  *   N3. a random keygen is seed-based (GenerateKeyPair): the key reports its
  *       seed, and that seed re-imports to an equal key;
  *   N4. the exported seed and keys re-import to an equal key;
- *   N5. an eseed is refused by an X-Wing-style row (no derandomized form).
+ *   N5. an eseed is refused by an X-Wing-style row (no derandomized form);
+ *   N6. a seed param that is not an octet string is refused, at import and at
+ *       keygen;
+ *   N7. reading the seed into a buffer one byte short fails.
  */
 static void check_seed_handling(OSSL_LIB_CTX *ctx)
 {
@@ -568,6 +572,31 @@ static void check_seed_handling(OSSL_LIB_CTX *ctx)
         goto end;
     }
     {
+        char text[HYBRID_XWING_SEED_LEN + 1];
+        OSSL_PARAM p[2];
+        EVP_PKEY_CTX *g = EVP_PKEY_CTX_new_from_name(ctx, ALG, PROPQ);
+        int taken;
+
+        memset(text, 'a', HYBRID_XWING_SEED_LEN);
+        text[HYBRID_XWING_SEED_LEN] = '\0';
+        p[0] = OSSL_PARAM_construct_utf8_string(HYBRID_PKEY_PARAM_SEED, text, 0);
+        p[1] = OSSL_PARAM_construct_end();
+        EVP_PKEY_free(k2);
+        k2 = from_params(ctx, ALG, p);
+        taken = k2 != NULL || g == NULL || EVP_PKEY_keygen_init(g) <= 0
+            || EVP_PKEY_CTX_set_params(g, p) > 0;
+        EVP_PKEY_CTX_free(g);
+        if (taken) {
+            bad = "N6: a seed that is not an octet string was accepted";
+            goto end;
+        }
+    }
+    if (EVP_PKEY_get_octet_string_param(k, HYBRID_PKEY_PARAM_SEED, got,
+                                        HYBRID_XWING_SEED_LEN - 1, &len) > 0) {
+        bad = "N7: the seed was written to a buffer too small for it";
+        goto end;
+    }
+    {
         unsigned char eseed[HYBRID_XWING_ESEED_LEN] = { 0 };
         EVP_PKEY_CTX *g = EVP_PKEY_CTX_new_from_name(ctx, unseeded, PROPQ);
         EVP_PKEY *u = NULL;
@@ -600,6 +629,65 @@ end:
         printf("FAIL (%s)\n", bad);
         failed++;
     }
+}
+
+/*
+ * A copy (EVP_PKEY_dup) of an X-Wing private key keeps its seed and decapsulates
+ * what the original's public key encapsulates; an eseed given to decapsulation
+ * is ignored, as OpenSSL's ML-KEM ignores it. The copy dups each component, so
+ * it SKIPs where the default provider's ML-KEM cannot copy a key pair
+ * (OpenSSL 3.5.x).
+ */
+static void check_dup(OSSL_LIB_CTX *ctx)
+{
+    unsigned char seed[HYBRID_XWING_SEED_LEN], ss[HYBRID_XWING_SS_LEN];
+    unsigned char ct[MLKEM768_CT + X25519_PRV];
+    unsigned char eseed[HYBRID_XWING_ESEED_LEN] = { 0 };
+    size_t len = 0, ctlen = sizeof(ct), sslen = sizeof(ss);
+    EVP_PKEY *m = EVP_PKEY_Q_keygen(ctx, "provider=default", "ML-KEM-768");
+    EVP_PKEY *md = m == NULL ? NULL : EVP_PKEY_dup(m);
+    EVP_PKEY *k = NULL, *d = NULL;
+    EVP_PKEY_CTX *g = NULL, *ec = NULL;
+    OSSL_PARAM p[2];
+    int ok;
+
+    tests++;
+    printf("X-Wing key copy ... ");
+    if (md == NULL) {
+        printf("SKIP (the default provider's ML-KEM cannot copy a key pair)\n");
+        skipped++;
+        goto end;
+    }
+    p[0] = OSSL_PARAM_construct_octet_string(OSSL_KEM_PARAM_IKME, eseed,
+                                             sizeof(eseed));
+    p[1] = OSSL_PARAM_construct_end();
+    ok = (g = EVP_PKEY_CTX_new_from_name(ctx, ALG, PROPQ)) != NULL
+        && EVP_PKEY_keygen_init(g) > 0 && EVP_PKEY_generate(g, &k) > 0
+        && EVP_PKEY_get_octet_string_param(k, HYBRID_PKEY_PARAM_SEED, seed,
+                                           sizeof(seed), &len) > 0
+        && (d = EVP_PKEY_dup(k)) != NULL && reports_seed(d, seed)
+        && (ec = EVP_PKEY_CTX_new_from_pkey(ctx, k, PROPQ)) != NULL
+        && EVP_PKEY_encapsulate_init(ec, NULL) > 0
+        && EVP_PKEY_encapsulate(ec, ct, &ctlen, ss, &sslen) > 0
+        && decaps_is(ctx, d, p, ct, ctlen, ss, sslen);
+    if (ok) {
+        printf("PASS\n");
+        passed++;
+    } else {
+        printf("FAIL (a copied key lost its seed or does not decapsulate)\n");
+        ERR_print_errors_fp(stdout);
+        failed++;
+    }
+end:
+    ERR_clear_error();
+    OPENSSL_cleanse(seed, sizeof(seed));
+    OPENSSL_cleanse(ss, sizeof(ss));
+    EVP_PKEY_CTX_free(ec);
+    EVP_PKEY_CTX_free(g);
+    EVP_PKEY_free(d);
+    EVP_PKEY_free(k);
+    EVP_PKEY_free(md);
+    EVP_PKEY_free(m);
 }
 
 /* The DER of the n-th PEM block of a file (0-based), or NULL. */
@@ -917,6 +1005,7 @@ int main(int argc, char **argv)
     free(line);
     fclose(f);
     check_seed_handling(ctx);
+    check_dup(ctx);
     check_x509(ctx, x509file);
 
     printf("\nResults: %d/%d passed, %d failed, %d skipped\n",
