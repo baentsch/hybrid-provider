@@ -61,6 +61,7 @@
 #include <openssl/asn1.h>
 #include <openssl/core_names.h>
 #include <openssl/params.h>
+#include "hybrid_asn1_compat.h" /* hybrid_asn1_string_length (4.1 deprecation shim) */
 #include "hybrid_prov.h"       /* hybrid_sig_table — drive the list from the master */
 #include "cert_util.h"         /* hybrid_test_cert_set_cn */
 #include "tmp_util.h"          /* hybrid_test_tmpfile */
@@ -224,20 +225,22 @@ static int oqs_advertises(const char *name, int codepoint)
     return 0;
 }
 
-/* The certificate re-parsed in `libctx` (so a peer verifies it with ITS
+/* A certificate parsed from DER in `libctx` (so a peer verifies it with ITS
  * provider's implementation, not the one that made it). */
+static X509 *parse_cert(const unsigned char *der, long len, OSSL_LIB_CTX *libctx)
+{
+    const unsigned char *p = der;
+
+    return (X509 *)ASN1_item_d2i_ex(NULL, &p, len, ASN1_ITEM_rptr(X509),
+                                    libctx, NULL);
+}
+
 static X509 *reparse_cert(X509 *cert, OSSL_LIB_CTX *libctx)
 {
     unsigned char *der = NULL;
-    const unsigned char *p;
-    X509 *out = NULL;
     int len = i2d_X509(cert, &der);
+    X509 *out = len > 0 ? parse_cert(der, len, libctx) : NULL;
 
-    if (len > 0) {
-        p = der;
-        out = (X509 *)ASN1_item_d2i_ex(NULL, &p, len, ASN1_ITEM_rptr(X509),
-                                       libctx, NULL);
-    }
     OPENSSL_free(der);
     return out;
 }
@@ -287,32 +290,39 @@ end:
 }
 
 /* The certificate verifies under its key, and a flipped bit in either half of
- * its signature (offset `first` is the first byte of the first component's
- * signature, the last byte lies in the second) makes it fail. */
-static int cert_sig_tamper_rejected(X509 *cert, EVP_PKEY *pkey, size_t first)
+ * its signature makes it fail. Offset `first` is the first byte of the first
+ * component's signature inside the signature value, the last byte lies in the
+ * second. Works on the DER (the signature value is the last bytes of a
+ * certificate), so it needs no write access to the opaque ASN.1 string. */
+static int cert_sig_tamper_rejected(OSSL_LIB_CTX *libctx, X509 *cert,
+                                    EVP_PKEY *pkey, size_t first)
 {
     const ASN1_BIT_STRING *sig;
-    size_t pos[2], k, len;
+    unsigned char *der = NULL;
+    size_t len, dlen, pos[2], k;
     int ok = X509_verify(cert, pkey) == 1;
+    int n = i2d_X509(cert, &der);
 
     X509_get0_signature(&sig, NULL, cert);
-    len = (size_t)sig->length;
-    pos[0] = first;
-    pos[1] = len - 1;
-    for (k = 0; ok && k < 2 && len > first; k++) {
-        X509 *bad = X509_dup(cert);
-        const ASN1_BIT_STRING *bs;
+    len = hybrid_asn1_string_length(sig);
+    dlen = n > 0 ? (size_t)n : 0;
+    if (!ok || dlen <= len || len <= first) {
+        OPENSSL_free(der);
+        return 0;
+    }
+    pos[0] = dlen - len + first;
+    pos[1] = dlen - 1;
+    for (k = 0; ok && k < 2; k++) {
+        X509 *bad;
 
-        if (bad == NULL) {
-            ok = 0;
-            break;
-        }
-        X509_get0_signature(&bs, NULL, bad);
-        ((unsigned char *)bs->data)[pos[k]] ^= 0x01;
-        ok = X509_verify(bad, pkey) != 1;
+        der[pos[k]] ^= 0x01;
+        bad = parse_cert(der, (long)dlen, libctx);
+        der[pos[k]] ^= 0x01;
+        ok = bad != NULL && X509_verify(bad, pkey) != 1;
         X509_free(bad);
         ERR_clear_error();
     }
+    OPENSSL_free(der);
     return ok;
 }
 
@@ -354,7 +364,7 @@ static void check(OSSL_LIB_CTX *libctx, const char *propq, const char *alg,
     passed++;
 
     sub(alg, "cert signature: tampered in either half is rejected",
-        cert_sig_tamper_rejected(cert, pkey, first));
+        cert_sig_tamper_rejected(libctx, cert, pkey, first));
 
     /* External peer, wherever it advertises this sigalg at our code point. */
     if (oqs_advertises(alg, codepoint)) {
