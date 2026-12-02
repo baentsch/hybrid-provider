@@ -278,7 +278,14 @@ static void check_sig(OSSL_LIB_CTX *ctx, const char *alg, SIG_FAMILY fam)
     EXPECT(!VERIFIES(pub, sig, siglen - 1), "truncated signature");
     memcpy(bad, sig, siglen);
     bad[siglen - 1] ^= 0x01;
-    EXPECT(!VERIFIES(pub, bad, siglen), "bit-flipped signature");
+    EXPECT(!VERIFIES(pub, bad, siglen), "bit-flipped signature (last half)");
+    /* The signature is two component signatures back to back: the last byte
+     * lies in the second, so flip one in the first too, or a verify that
+     * ignores one component passes. (Hybrid: past the length prefix.) */
+    memcpy(bad, sig, siglen);
+    bad[fam == SIG_FAMILY_HYBRID ? PREFIX_LEN : 0] ^= 0x01;
+    EXPECT(!VERIFIES(pub, bad, siglen), "bit-flipped signature (first half)");
+    memcpy(bad, sig, siglen);
     if (fam == SIG_FAMILY_HYBRID) {
         /* Hybrid wire format: UINT32(len1) || sig1 || sig2. */
         memcpy(bad, sig, siglen);

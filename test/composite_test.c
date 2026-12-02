@@ -189,7 +189,7 @@ static void check(OSSL_LIB_CTX *ctx, const COMPOSITE_SIG_INFO *info)
     EVP_PKEY *key = NULL;
     EVP_MD_CTX *m = NULL;
     unsigned char *sig = NULL;
-    size_t siglen = 0;
+    size_t siglen = 0, pos;
 
     tests++;
     printf("  %-22s %s ... ", info->name,
@@ -228,16 +228,26 @@ static void check(OSSL_LIB_CTX *ctx, const COMPOSITE_SIG_INFO *info)
         goto done;
     }
 
-    sig[siglen - 1] ^= 0x01;
-    EVP_MD_CTX_free(m);
-    m = EVP_MD_CTX_new();
-    if (m != NULL
-            && EVP_DigestVerifyInit_ex(m, NULL, NULL, ctx, "provider=hybrid",
-                                       key, NULL) > 0
-            && EVP_DigestVerify(m, sig, siglen, msg, sizeof(msg) - 1) == 1) {
-        printf("FAIL (tampered signature verified)\n");
-        failed++;
-        goto done;
+    /* Flip one byte in each half of PQ-sig || trad-sig (first byte lies in
+     * the first, last byte in the second): a verify that ignores a component
+     * must not pass. Restore between the flips. */
+    for (pos = 0; pos < 2; pos++) {
+        size_t at = pos == 0 ? 0 : siglen - 1;
+
+        sig[at] ^= 0x01;
+        EVP_MD_CTX_free(m);
+        m = EVP_MD_CTX_new();
+        if (m != NULL
+                && EVP_DigestVerifyInit_ex(m, NULL, NULL, ctx,
+                                           "provider=hybrid", key, NULL) > 0
+                && EVP_DigestVerify(m, sig, siglen, msg, sizeof(msg) - 1) == 1) {
+            printf("FAIL (signature tampered in the %s half verified)\n",
+                   pos == 0 ? "first" : "last");
+            failed++;
+            goto done;
+        }
+        sig[at] ^= 0x01;
+        ERR_clear_error();
     }
     ERR_clear_error();
 
