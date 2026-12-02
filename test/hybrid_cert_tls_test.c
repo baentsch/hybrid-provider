@@ -35,12 +35,20 @@
  * hybrid the sole advertiser in the app libctx, so every hybrid — OV_Is included
  * — classifies and completes cert authentication. See issue #14.
  *
+ * Beyond the self-handshake (both ends the hybrid provider), each row is also
+ * handshaked against oqsprovider, in both directions, wherever oqsprovider's
+ * own TLS-SIGALG capability advertises that name at the same code point: the
+ * peer parses the certificate in ITS context and verifies the hybrid signature
+ * with its own implementation. And each row's certificate signature is tampered
+ * in each of its two halves: X509_verify must reject both.
+ *
  * Exercises the whole chain for every row with a TLS code point: the TLS-SIGALG
  * capability (hybrid_caps.c / composite_caps.c), the signature AlgorithmIdentifier,
  * and the OID registration at provider init. Rows self-skip only when their
  * components are genuinely absent (composite off, no ML-DSA on 3.4, or oqsprovider
  * not on the module path for the research bases).
  */
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -50,9 +58,13 @@
 #include <openssl/provider.h>
 #include <openssl/x509.h>
 #include <openssl/err.h>
+#include <openssl/asn1.h>
+#include <openssl/core_names.h>
+#include <openssl/params.h>
 #include "hybrid_prov.h"       /* hybrid_sig_table — drive the list from the master */
 #include "cert_util.h"         /* hybrid_test_cert_set_cn */
 #include "tmp_util.h"          /* hybrid_test_tmpfile */
+#include "prov_util.h"         /* hybrid_test_load/require_oqs/libctx_free */
 #include "composite_prov.h"    /* composite_sig_table (data only; self-skips if the
                                 * provider was built without composite) */
 
@@ -150,14 +162,178 @@ static int pump(SSL *server, SSL *client)
     return 0;
 }
 
-static void check(OSSL_LIB_CTX *libctx, const char *propq, const char *alg)
+/* The peer: default + oqsprovider in its own context. */
+static OSSL_LIB_CTX *oqs_ctx;
+
+/* TLS-SIGALG names (restricted to our rows) oqsprovider advertises, with code
+ * points: the peer's own statement of what it will take over TLS. */
+static struct { const char *name; unsigned int id; } oqs_sigalg[
+    HYBRID_SIG_ALG_COUNT + COMPOSITE_SIG_ALG_COUNT];
+static size_t n_oqs_sigalg;
+
+static const char *row_name(const char *advertised)
+{
+    size_t i;
+
+    for (i = 0; i < HYBRID_SIG_ALG_COUNT; i++)
+        if (strcmp(hybrid_sig_table[i].hybrid_name, advertised) == 0)
+            return hybrid_sig_table[i].hybrid_name;
+    for (i = 0; i < COMPOSITE_SIG_ALG_COUNT; i++)
+        if (strcmp(composite_sig_table[i].name, advertised) == 0)
+            return composite_sig_table[i].name;
+    return NULL;
+}
+
+#ifdef OSSL_CAPABILITY_TLS_SIGALG_CODE_POINT   /* 3.2+; no hybrid sigs below */
+static int collect_sigalg(const OSSL_PARAM params[], void *arg)
+{
+    const OSSL_PARAM *pn =
+        OSSL_PARAM_locate_const(params, OSSL_CAPABILITY_TLS_SIGALG_NAME);
+    const OSSL_PARAM *pc =
+        OSSL_PARAM_locate_const(params, OSSL_CAPABILITY_TLS_SIGALG_CODE_POINT);
+    const char *name = NULL, *row;
+    unsigned int id = 0;
+
+    (void)arg;
+    if (pn == NULL || pc == NULL || !OSSL_PARAM_get_utf8_string_ptr(pn, &name)
+            || !OSSL_PARAM_get_uint(pc, &id)
+            || (row = row_name(name)) == NULL
+            || n_oqs_sigalg >= sizeof(oqs_sigalg) / sizeof(oqs_sigalg[0]))
+        return 1;
+    oqs_sigalg[n_oqs_sigalg].name = row;   /* the table's string, not the
+                                            * capability's transient one */
+    oqs_sigalg[n_oqs_sigalg++].id = id;
+    return 1;
+}
+#else
+static int collect_sigalg(const OSSL_PARAM params[], void *arg)
+{
+    (void)params;
+    (void)arg;
+    return 1;
+}
+#endif
+
+static int oqs_advertises(const char *name, int codepoint)
+{
+    size_t i;
+
+    for (i = 0; i < n_oqs_sigalg; i++)
+        if (strcmp(oqs_sigalg[i].name, name) == 0)
+            return (int)oqs_sigalg[i].id == codepoint;
+    return 0;
+}
+
+/* The certificate re-parsed in `libctx` (so a peer verifies it with ITS
+ * provider's implementation, not the one that made it). */
+static X509 *reparse_cert(X509 *cert, OSSL_LIB_CTX *libctx)
+{
+    unsigned char *der = NULL;
+    const unsigned char *p;
+    X509 *out = NULL;
+    int len = i2d_X509(cert, &der);
+
+    if (len > 0) {
+        p = der;
+        out = (X509 *)ASN1_item_d2i_ex(NULL, &p, len, ASN1_ITEM_rptr(X509),
+                                       libctx, NULL);
+    }
+    OPENSSL_free(der);
+    return out;
+}
+
+/* TLS 1.3 handshake: the server (in slib) authenticates with pkey/cert, the
+ * client (in clib) trusts ccert and requires verification. Success needs the
+ * chain to verify and CertificateVerify to use the row's signature algorithm. */
+static int cert_handshake(OSSL_LIB_CTX *slib, EVP_PKEY *pkey, X509 *cert,
+                          OSSL_LIB_CTX *clib, X509 *ccert, int want_nid)
+{
+    SSL_CTX *sctx = SSL_CTX_new_ex(slib, NULL, TLS_server_method());
+    SSL_CTX *cctx = SSL_CTX_new_ex(clib, NULL, TLS_client_method());
+    SSL *s = NULL, *c = NULL;
+    BIO *cbio = NULL, *sbio = NULL;
+    int nid = 0, ok = 0;
+
+    if (sctx == NULL || cctx == NULL
+            || SSL_CTX_use_certificate(sctx, cert) <= 0
+            || SSL_CTX_use_PrivateKey(sctx, pkey) <= 0
+            || !SSL_CTX_set_min_proto_version(sctx, TLS1_3_VERSION)
+            || !SSL_CTX_set_min_proto_version(cctx, TLS1_3_VERSION)
+            || X509_STORE_add_cert(SSL_CTX_get_cert_store(cctx), ccert) <= 0)
+        goto end;
+    SSL_CTX_set_verify(cctx, SSL_VERIFY_PEER, NULL);
+    s = SSL_new(sctx);
+    c = SSL_new(cctx);
+    if (s == NULL || c == NULL || !BIO_new_bio_pair(&cbio, 0, &sbio, 0))
+        goto end;
+    SSL_set_accept_state(s);
+    SSL_set_connect_state(c);
+    SSL_set_bio(c, cbio, cbio);     /* takes ownership */
+    SSL_set_bio(s, sbio, sbio);
+    cbio = sbio = NULL;
+    ok = pump(s, c)
+         && SSL_get_verify_result(c) == X509_V_OK
+         && SSL_get_peer_signature_type_nid(c, &nid) && nid == want_nid;
+end:
+    if (!ok)
+        ERR_print_errors_fp(stdout);
+    BIO_free(cbio);
+    BIO_free(sbio);
+    SSL_free(s);
+    SSL_free(c);
+    SSL_CTX_free(sctx);
+    SSL_CTX_free(cctx);
+    return ok;
+}
+
+/* The certificate verifies under its key, and a flipped bit in either half of
+ * its signature (offset `first` is the first byte of the first component's
+ * signature, the last byte lies in the second) makes it fail. */
+static int cert_sig_tamper_rejected(X509 *cert, EVP_PKEY *pkey, size_t first)
+{
+    const ASN1_BIT_STRING *sig;
+    size_t pos[2], k, len;
+    int ok = X509_verify(cert, pkey) == 1;
+
+    X509_get0_signature(&sig, NULL, cert);
+    len = (size_t)sig->length;
+    pos[0] = first;
+    pos[1] = len - 1;
+    for (k = 0; ok && k < 2 && len > first; k++) {
+        X509 *bad = X509_dup(cert);
+        const ASN1_BIT_STRING *bs;
+
+        if (bad == NULL) {
+            ok = 0;
+            break;
+        }
+        X509_get0_signature(&bs, NULL, bad);
+        ((unsigned char *)bs->data)[pos[k]] ^= 0x01;
+        ok = X509_verify(bad, pkey) != 1;
+        X509_free(bad);
+        ERR_clear_error();
+    }
+    return ok;
+}
+
+static void sub(const char *alg, const char *what, int ok)
+{
+    tests++;
+    printf("  %-22s %s ... %s\n", alg, what, ok ? "PASS" : "FAIL");
+    if (ok)
+        passed++;
+    else
+        failed++;
+}
+
+/* `first`: offset of the first signature component inside a signature of this
+ * family (hybrid: past the 4-byte length prefix; composite: 0). */
+static void check(OSSL_LIB_CTX *libctx, const char *propq, const char *alg,
+                  int codepoint, size_t first)
 {
     EVP_PKEY *pkey = NULL;
     X509 *cert = NULL;
-    SSL_CTX *sctx = NULL, *cctx = NULL;
-    SSL *s = NULL, *c = NULL;
-    BIO *cbio = NULL, *sbio = NULL;
-    int nid = 0, want_nid = OBJ_sn2nid(alg);
+    int want_nid = OBJ_sn2nid(alg);
 
     tests++;
     printf("  %-22s cert over TLS 1.3 ... ", alg);
@@ -169,55 +345,40 @@ static void check(OSSL_LIB_CTX *libctx, const char *propq, const char *alg)
         ERR_clear_error();
         goto done;
     }
-
-    sctx = SSL_CTX_new_ex(libctx, NULL, TLS_server_method());
-    cctx = SSL_CTX_new_ex(libctx, NULL, TLS_client_method());
-    if (sctx == NULL || cctx == NULL
-            || SSL_CTX_use_certificate(sctx, cert) <= 0
-            || SSL_CTX_use_PrivateKey(sctx, pkey) <= 0
-            || !SSL_CTX_set_min_proto_version(sctx, TLS1_3_VERSION)
-            || !SSL_CTX_set_min_proto_version(cctx, TLS1_3_VERSION))
-        goto fail;
-    /* client trusts the self-signed server cert and requires verification */
-    if (X509_STORE_add_cert(SSL_CTX_get_cert_store(cctx), cert) <= 0)
-        goto fail;
-    SSL_CTX_set_verify(cctx, SSL_VERIFY_PEER, NULL);
-
-    s = SSL_new(sctx);
-    c = SSL_new(cctx);
-    if (s == NULL || c == NULL)
-        goto fail;
-    SSL_set_accept_state(s);
-    SSL_set_connect_state(c);
-    if (!BIO_new_bio_pair(&cbio, 0, &sbio, 0))
-        goto fail;
-    SSL_set_bio(c, cbio, cbio);     /* takes ownership */
-    SSL_set_bio(s, sbio, sbio);
-    cbio = sbio = NULL;
-
-    if (!pump(s, c))
-        goto fail;
-    /* handshake done: client must have verified the chain, and the server's
-     * CertificateVerify must have used the hybrid signature algorithm. */
-    if (SSL_get_verify_result(c) != X509_V_OK)
-        goto fail;
-    if (!SSL_get_peer_signature_type_nid(c, &nid) || nid != want_nid)
-        goto fail;
-
-    printf("PASS (peer sig=%s)\n", OBJ_nid2sn(nid));
+    if (!cert_handshake(libctx, pkey, cert, libctx, cert, want_nid)) {
+        printf("FAIL\n");
+        failed++;
+        goto done;
+    }
+    printf("PASS (peer sig=%s)\n", OBJ_nid2sn(want_nid));
     passed++;
-    goto done;
-fail:
-    printf("FAIL\n");
-    ERR_print_errors_fp(stdout);
-    failed++;
+
+    sub(alg, "cert signature: tampered in either half is rejected",
+        cert_sig_tamper_rejected(cert, pkey, first));
+
+    /* External peer, wherever it advertises this sigalg at our code point. */
+    if (oqs_advertises(alg, codepoint)) {
+        X509 *peer_view = reparse_cert(cert, oqs_ctx);
+        EVP_PKEY *opkey = NULL;
+        X509 *ocert = NULL, *our_view = NULL;
+
+        sub(alg, "hybrid server <-> oqs client",
+            peer_view != NULL
+            && cert_handshake(libctx, pkey, cert, oqs_ctx, peer_view, want_nid));
+        if (make_cert(oqs_ctx, "provider=oqsprovider", alg, &opkey, &ocert)
+                && (our_view = reparse_cert(ocert, libctx)) != NULL)
+            sub(alg, "oqs server <-> hybrid client",
+                cert_handshake(oqs_ctx, opkey, ocert, libctx, our_view,
+                               want_nid));
+        else
+            sub(alg, "oqs server <-> hybrid client (oqs keygen/cert)", 0);
+        X509_free(peer_view);
+        X509_free(our_view);
+        X509_free(ocert);
+        EVP_PKEY_free(opkey);
+        ERR_clear_error();
+    }
 done:
-    BIO_free(cbio);
-    BIO_free(sbio);
-    SSL_free(s);
-    SSL_free(c);
-    SSL_CTX_free(sctx);
-    SSL_CTX_free(cctx);
     EVP_PKEY_free(pkey);
     X509_free(cert);
 }
@@ -225,7 +386,9 @@ done:
 int main(void)
 {
     OSSL_LIB_CTX *ctx = make_app_ctx();
+    OSSL_PROVIDER *oq;
     size_t i;
+    int rc;
 
     if (ctx == NULL) {
         fprintf(stderr, "failed to build app libctx (default + hybrid)\n");
@@ -242,6 +405,17 @@ int main(void)
      * (oqsprovider not on the module path, or composite built out).
      */
 
+    /* The interop peer: fails, not skips, without oqsprovider. */
+    oqs_ctx = OSSL_LIB_CTX_new();
+    if (oqs_ctx == NULL || hybrid_test_load(oqs_ctx, "default") == NULL
+            || (oq = hybrid_test_require_oqs(oqs_ctx, "hybrid_cert_tls_test"))
+               == NULL) {
+        hybrid_test_libctx_free(oqs_ctx);
+        hybrid_test_libctx_free(ctx);
+        return 1;
+    }
+    OSSL_PROVIDER_get_capabilities(oq, "TLS-SIGALG", collect_sigalg, NULL);
+
     printf("PQ-hybrid / composite signature certificates over TLS 1.3\n");
     printf("========================================================\n");
     /*
@@ -251,13 +425,17 @@ int main(void)
      */
     for (i = 0; i < HYBRID_SIG_ALG_COUNT; i++)
         if (hybrid_sig_table[i].tls_codepoint != 0)
-            check(ctx, "provider=hybrid", hybrid_sig_table[i].hybrid_name);
+            check(ctx, "provider=hybrid", hybrid_sig_table[i].hybrid_name,
+                  hybrid_sig_table[i].tls_codepoint, sizeof(uint32_t));
     for (i = 0; i < COMPOSITE_SIG_ALG_COUNT; i++)
         if (composite_sig_table[i].tls_codepoint != 0)
-            check(ctx, "provider=hybrid", composite_sig_table[i].name);
+            check(ctx, "provider=hybrid", composite_sig_table[i].name,
+                  composite_sig_table[i].tls_codepoint, 0);
     printf("\nResults: %d/%d passed, %d failed, %d skipped\n",
            passed, tests, failed, skipped);
 
+    rc = failed == 0 ? 0 : 1;
+    hybrid_test_libctx_free(oqs_ctx);
     OSSL_LIB_CTX_free(ctx);
-    return failed == 0 ? 0 : 1;
+    return rc;
 }

@@ -2,20 +2,28 @@
  * Copyright 2026 hybrid-provider contributors
  * SPDX-License-Identifier: Apache-2.0
  *
- * In-process TLS 1.3 handshake interop test.
+ * In-process TLS 1.3 handshake interop test, table-driven over every hybrid KEM
+ * row that has a TLS code point, on every OpenSSL version this provider builds
+ * for.
  *
- * Drives a full handshake between two independent OSSL_LIB_CTXs connected by
- * shared memory BIOs:
- *   - one peer sources the hybrid MLX KEM group from the hybrid provider
- *     (selected via the optional property query "?provider=hybrid"),
- *   - the other from the default provider's built-in MLX implementation.
- *
- * The handshake completing AND both peers deriving identical exported keying
- * material proves the hybrid provider's KEM is wire-compatible with the
- * default provider's, end to end.
- *
- * Only the three MLX hybrids with standardized TLS codepoints are covered;
- * X448MLKEM1024 has no TLS group codepoint and is skipped (reported below).
+ * The hybrid side is an application context holding only `default` + `hybrid`;
+ * the hybrid provider sources its components from a private "default
+ * oqsprovider" context (as hybrid_compctx_test / hybrid_cert_tls_test do), so
+ * oqsprovider's same-named groups never enter it and the group resolves to the
+ * hybrid provider. For each row:
+ *   - the hybrid provider advertises the row at the table's code point exactly
+ *     when its components are operable here (a mismatch either way fails);
+ *   - hybrid <-> hybrid handshake (covers rows no other provider serves: X-Wing,
+ *     the experimental rows, the HQC drafts);
+ *   - hybrid <-> every external peer that serves the same group name (the
+ *     default provider and/or oqsprovider, each in its own context, selected by
+ *     what that provider's TLS-GROUP capability advertises, not by a list) in
+ *     both directions;
+ *   - a corrupted ServerHello key_share fails the handshake cleanly.
+ * Every handshake asserts both ends agree on the group's code point and derive
+ * identical exported keying material. A row not operable on this OpenSSL (e.g.
+ * X-Wing below 3.5) is counted as such, never silently passed. Fails without
+ * oqsprovider (the interop peer), like the other oqs interop tests.
  */
 
 #include <stdio.h>
@@ -32,6 +40,8 @@
 #include <openssl/params.h>
 #include "hybrid_prov.h"   /* HYBRID_KEM_ALG_COUNT, HYBRID_ALG_NAME_MAX */
 #include "cert_util.h"     /* hybrid_test_cert_set_cn */
+#include "tmp_util.h"      /* hybrid_test_tmpfile */
+#include "prov_util.h"     /* hybrid_test_load, hybrid_test_libctx_free */
 
 static int test_count = 0;
 static int pass_count = 0;
@@ -51,60 +61,101 @@ static int fail_count = 0;
     ERR_print_errors_fp(stderr); \
 } while (0)
 
-/*
- * The default-provider MLX groups (standardized TLS code points, RFC 10024, ex
- * draft-ietf-tls-ecdhe-mlkem): the master-table rows the default provider ships
- * built-in (hybrid_kem_is_default_builtin) that carry a TLS code point; names
- * and code points live in HYBRID_KEM_LIST, not here (issue #78). X448MLKEM1024
- * is built-in but KEM-only (code point 0), so the "tls_codepoint != 0" half of
- * the filter excludes it, exactly as the old 3-entry GROUPS[] did.
- */
-#define IS_MLX_TLS_GROUP(g)                                                    \
-    (hybrid_kem_is_default_builtin(hybrid_kem_table[(g)].hybrid_name)          \
-     && hybrid_kem_table[(g)].tls_codepoint != 0)
-
-/*
- * Records the TLS-GROUP code points the hybrid provider advertises, so the
- * test can assert advertised == wire: the value the provider hands to libssl
- * (below) must equal the value that comes back from SSL_get_negotiated_group()
- * after a real handshake (in run_handshake). Closing that loop is acceptance
- * item 1 of issue #45.
- */
-/* One slot per hybrid KEM (the provider advertises at most one group per
- * master-list row); name buffer per the shared bound. */
-static struct { char name[HYBRID_ALG_NAME_MAX]; unsigned int id; }
-    g_adv[HYBRID_KEM_ALG_COUNT];
-static int g_nadv;
+/* TLS groups one provider advertises, restricted to the rows of our table. */
+typedef struct {
+    struct { const char *name; unsigned int id; } e[HYBRID_KEM_ALG_COUNT];
+    int n;
+} ADV_SET;
 
 static int collect_group(const OSSL_PARAM params[], void *arg)
 {
+    ADV_SET *set = arg;
     const OSSL_PARAM *pn =
         OSSL_PARAM_locate_const(params, OSSL_CAPABILITY_TLS_GROUP_NAME);
     const OSSL_PARAM *pi =
         OSSL_PARAM_locate_const(params, OSSL_CAPABILITY_TLS_GROUP_ID);
+    const OSSL_PARAM *pm =
+        OSSL_PARAM_locate_const(params, OSSL_CAPABILITY_TLS_GROUP_MIN_TLS);
     const char *name = NULL;
     unsigned int id = 0;
+    int min_tls = 0;
+    size_t g;
 
-    (void)arg;
-    if (pn != NULL && pi != NULL && g_nadv < (int)HYBRID_KEM_ALG_COUNT
-        && OSSL_PARAM_get_utf8_string_ptr(pn, &name)
-        && OSSL_PARAM_get_uint(pi, &id)) {
-        OPENSSL_strlcpy(g_adv[g_nadv].name, name, sizeof(g_adv[0].name));
-        g_adv[g_nadv].id = id;
-        g_nadv++;
-    }
+    if (pn == NULL || pi == NULL || !OSSL_PARAM_get_utf8_string_ptr(pn, &name)
+            || !OSSL_PARAM_get_uint(pi, &id))
+        return 1;
+    /* A provider marks a group it will not take over TLS (oqsprovider's
+     * "enable_tls: false", e.g. BIKE-L1) with min_tls == -1: not a peer. */
+    if (pm != NULL && OSSL_PARAM_get_int(pm, &min_tls) && min_tls == -1)
+        return 1;
+    for (g = 0; g < HYBRID_KEM_ALG_COUNT; g++)
+        if (strcmp(hybrid_kem_table[g].hybrid_name, name) == 0) {
+            /* point at the table's string: the capability's is transient */
+            set->e[set->n].name = hybrid_kem_table[g].hybrid_name;
+            set->e[set->n].id = id;
+            set->n++;
+            break;
+        }
     return 1;
 }
 
-/* Code point the hybrid provider advertises for `name`, or -1 if not advertised. */
-static long advertised_codepoint(const char *name)
+/* Code point `set` advertises for `name`, or -1 if it does not. */
+static long advertised_codepoint(const ADV_SET *set, const char *name)
 {
     int i;
 
-    for (i = 0; i < g_nadv; i++)
-        if (strcmp(g_adv[i].name, name) == 0)
-            return (long)g_adv[i].id;
+    for (i = 0; i < set->n; i++)
+        if (strcmp(set->e[i].name, name) == 0)
+            return (long)set->e[i].id;
     return -1;
+}
+
+static const char *module_dir;
+
+/* The hybrid application context: default + hybrid, the hybrid provider's
+ * components from a private "default oqsprovider" context. Not ceding, so a
+ * row the default provider also serves is still ours. */
+static OSSL_LIB_CTX *make_app_ctx(void)
+{
+    char cnf[HYBRID_TEST_PATH_MAX];
+    OSSL_LIB_CTX *libctx = NULL;
+    FILE *f;
+
+    if ((f = hybrid_test_tmpfile(cnf, sizeof(cnf), "hybrid_tls")) == NULL)
+        return NULL;
+    fprintf(f,
+            "openssl_conf = c\n"
+            "[c]\nproviders = p\n"
+            "[p]\ndefault = d\nhybrid = h\n"
+            "[d]\nactivate = 1\n"
+            "[h]\nmodule = %s/hybrid.so\nactivate = 1\n"
+            "cede-to-default = no\n"
+            "component-providers = default oqsprovider\n"
+            "component-path = %s\n",
+            module_dir, module_dir);
+    fclose(f);
+    if ((libctx = OSSL_LIB_CTX_new()) != NULL
+            && !OSSL_LIB_CTX_load_config(libctx, cnf)) {
+        OSSL_LIB_CTX_free(libctx);
+        libctx = NULL;
+    }
+    remove(cnf);
+    return libctx;
+}
+
+/* Keygen of `name` served by the hybrid provider: 1 if it works. */
+static int hybrid_keygen_ok(OSSL_LIB_CTX *libctx, const char *name)
+{
+    EVP_PKEY_CTX *kg = EVP_PKEY_CTX_new_from_name(libctx, name,
+                                                  "?provider=hybrid");
+    EVP_PKEY *pk = NULL;
+    int ok = kg != NULL && EVP_PKEY_keygen_init(kg) > 0
+             && EVP_PKEY_keygen(kg, &pk) > 0 && pk != NULL;
+
+    EVP_PKEY_free(pk);
+    EVP_PKEY_CTX_free(kg);
+    ERR_clear_error();
+    return ok;
 }
 
 /*
@@ -126,27 +177,6 @@ static int kem_handled_by_provider(OSSL_LIB_CTX *libctx, const char *propq,
         fprintf(stderr, "[%s via '%s' -> %s, wanted %s] ",
                 alg, propq ? propq : "(null)", got ? got : "(none)",
                 want_provider);
-    EVP_KEM_free(kem);
-    ERR_clear_error();
-    return ok;
-}
-
-/*
- * Does `provider` genuinely serve this KEM in `ctx`? Keeps the hybrid<->peer
- * interop loop to groups the peer provider actually serves: a row can be
- * ML-KEM + not default-builtin yet not served by a given PQ provider —
- * curveSM2MLKEM768 is a default-provider group whose SM2 component exists only
- * in OpenSSL 4.0+, so below 4.0 nobody serves it. Quiet (unlike
- * kem_handled_by_provider): a miss here is a legitimate skip, not a diagnostic.
- */
-static int kem_served_by_provider(OSSL_LIB_CTX *ctx, const char *alg,
-                                  const char *provider)
-{
-    EVP_KEM *kem = EVP_KEM_fetch(ctx, alg, NULL);
-    const char *got = kem != NULL
-        ? OSSL_PROVIDER_get0_name(EVP_KEM_get0_provider(kem)) : NULL;
-    int ok = got != NULL && strcmp(got, provider) == 0;
-
     EVP_KEM_free(kem);
     ERR_clear_error();
     return ok;
@@ -433,313 +463,145 @@ end:
     return ret;
 }
 
+/* One handshake test, named and counted. */
+static void hs(const char *fmt_name, const char *what,
+               OSSL_LIB_CTX *sl, const char *sp, OSSL_LIB_CTX *cl,
+               const char *cp, const char *group, int codepoint)
+{
+    char t[160];
+
+    snprintf(t, sizeof(t), "%s: %s", fmt_name, what);
+    TEST_START(t);
+    if (run_handshake(sl, sp, cl, cp, group, codepoint))
+        TEST_PASS();
+    else
+        TEST_FAIL("handshake / keying-material mismatch");
+}
+
 int main(void)
 {
-    OSSL_LIB_CTX *dflt_ctx = NULL, *hyb_ctx = NULL;
-    OSSL_PROVIDER *d1 = NULL, *d2 = NULL, *hyb = NULL;
+    OSSL_LIB_CTX *dflt_ctx = NULL, *oqs_ctx = NULL, *app = NULL;
+    OSSL_PROVIDER *hyb = NULL, *pd = NULL, *po = NULL;
+    ADV_SET adv_hyb = { .n = 0 }, adv_def = { .n = 0 }, adv_oqs = { .n = 0 };
     size_t g;
-    int rc = 1;
+    int rows = 0, tested = 0, inoperable = 0, with_peer = 0, rc = 1;
+
+    module_dir = getenv("OPENSSL_MODULES");
+    if (module_dir == NULL)
+        module_dir = ".";
 
     printf("Hybrid provider TLS 1.3 handshake interop tests\n");
     printf("================================================\n");
 
-    /* Client-side context: default provider only. */
+    /* Peers: default alone, and default + oqsprovider (each its own context). */
     dflt_ctx = OSSL_LIB_CTX_new();
-    /* Server-side context: hybrid (for the group) + default (for components). */
-    hyb_ctx = OSSL_LIB_CTX_new();
-    if (dflt_ctx == NULL || hyb_ctx == NULL)
-        goto end;
-
-    if ((d1 = OSSL_PROVIDER_load(dflt_ctx, "default")) == NULL) {
-        fprintf(stderr, "cannot load default provider\n");
-        goto end;
-    }
-    if ((d2 = OSSL_PROVIDER_load(hyb_ctx, "default")) == NULL
-            || (hyb = OSSL_PROVIDER_load(hyb_ctx, "hybrid")) == NULL) {
-        fprintf(stderr, "cannot load hybrid provider "
-                        "(set OPENSSL_MODULES to the build dir)\n");
+    oqs_ctx = OSSL_LIB_CTX_new();
+    app = make_app_ctx();
+    if (dflt_ctx == NULL || oqs_ctx == NULL || app == NULL
+            || (pd = hybrid_test_load(dflt_ctx, "default")) == NULL
+            || hybrid_test_load(oqs_ctx, "default") == NULL
+            || hybrid_test_require_oqs(oqs_ctx, "hybrid_tls_test") == NULL
+            || (hyb = hybrid_test_load(app, "hybrid")) == NULL) {
+        fprintf(stderr, "cannot set up the contexts (OPENSSL_MODULES must "
+                        "name the build dir)\n");
+        ERR_print_errors_fp(stderr);
         goto end;
     }
+    po = hybrid_test_load(oqs_ctx, "oqsprovider");
+    OSSL_PROVIDER_get_capabilities(hyb, "TLS-GROUP", collect_group, &adv_hyb);
+    OSSL_PROVIDER_get_capabilities(pd, "TLS-GROUP", collect_group, &adv_def);
+    OSSL_PROVIDER_get_capabilities(po, "TLS-GROUP", collect_group, &adv_oqs);
 
-    /*
-     * Routing checks: "?provider=hybrid" must select the hybrid provider for
-     * the (name-colliding) group, while a plain fetch in the default-only
-     * context selects the default provider. This proves the handshakes below
-     * exercise the hybrid implementation, not a silent default fallback.
-     */
     for (g = 0; g < HYBRID_KEM_ALG_COUNT; g++) {
         const char *name = hybrid_kem_table[g].hybrid_name;
-        char t[128];
+        int cp = hybrid_kem_table[g].tls_codepoint;
+        long adv;
+        int operable, peers = 0;
+        char t[160];
 
-        if (!IS_MLX_TLS_GROUP(g))
+        if (cp == 0)
+            continue;       /* no TLS group (KEM API only; see hybrid_test) */
+        rows++;
+        adv = advertised_codepoint(&adv_hyb, name);
+        operable = hybrid_keygen_ok(app, name);
+
+        /* Advertised exactly when operable, and at the table's code point. */
+        snprintf(t, sizeof(t), "%s: advertised at 0x%04x iff operable", name, cp);
+        TEST_START(t);
+        if (operable && adv == cp)
+            TEST_PASS();
+        else if (!operable && adv < 0) {
+            pass_count++;
+            printf("PASS (not operable on this OpenSSL / provider set)\n");
+            inoperable++;
             continue;
+        } else
+            TEST_FAIL(operable ? "operable but not advertised at its code point"
+                               : "advertised but keygen fails");
+
+        if (!(operable && adv == cp))
+            continue;
+        tested++;
 
         snprintf(t, sizeof(t), "%s: '?provider=hybrid' routes to hybrid", name);
         TEST_START(t);
-        if (kem_handled_by_provider(hyb_ctx, "?provider=hybrid", name, "hybrid"))
+        if (kem_handled_by_provider(app, "?provider=hybrid", name, "hybrid"))
             TEST_PASS();
         else
             TEST_FAIL("group did not resolve to hybrid provider");
 
-        snprintf(t, sizeof(t), "%s: default context routes to default", name);
+        hs(name, "hybrid server <-> hybrid client", app, "?provider=hybrid",
+           app, "?provider=hybrid", name, cp);
+
+        snprintf(t, sizeof(t), "%s: corrupted key_share -> clean handshake "
+                 "failure", name);
         TEST_START(t);
-        if (kem_handled_by_provider(dflt_ctx, NULL, name, "default"))
-            TEST_PASS();
-        else
-            TEST_FAIL("group did not resolve to default provider");
-    }
-
-    /*
-     * Advertised == wire (issue #45, item 1). Collect the code points the
-     * hybrid provider advertises via OSSL_PROVIDER_get_capabilities and assert
-     * each MLX group is advertised at the expected code point. The handshakes
-     * below then assert the negotiated (on-the-wire) group carries that same
-     * code point, closing advertised -> wire end to end.
-     */
-    OSSL_PROVIDER_get_capabilities(hyb, "TLS-GROUP", collect_group, NULL);
-    for (g = 0; g < HYBRID_KEM_ALG_COUNT; g++) {
-        const char *name = hybrid_kem_table[g].hybrid_name;
-        int codepoint = hybrid_kem_table[g].tls_codepoint;
-        char t[128];
-        long adv;
-
-        if (!IS_MLX_TLS_GROUP(g))
-            continue;
-
-        snprintf(t, sizeof(t), "%s: advertised code point == 0x%04x",
-                 name, codepoint);
-        TEST_START(t);
-        adv = advertised_codepoint(name);
-        if (adv == codepoint)
-            TEST_PASS();
-        else if (adv < 0)
-            TEST_FAIL("group not advertised by hybrid provider");
-        else
-            TEST_FAIL("advertised code point differs from expected");
-    }
-
-    /*
-     * gen_init accepts the selection libssl uses for a TLS key-share (issue #45,
-     * item 4). libssl generates a key-share with EVP_PKEY keygen, which drives
-     * keymgmt gen_init with OSSL_KEYMGMT_SELECT_KEYPAIR; a successful hybrid
-     * keygen here proves gen_init accepted it. (The handshakes below rely on the
-     * same path; this isolates it as an explicit unit check.)
-     */
-    for (g = 0; g < HYBRID_KEM_ALG_COUNT; g++) {
-        const char *name = hybrid_kem_table[g].hybrid_name;
-        char t[128];
-        EVP_PKEY_CTX *kg;
-        EVP_PKEY *pk = NULL;
-
-        if (!IS_MLX_TLS_GROUP(g))
-            continue;
-
-        snprintf(t, sizeof(t), "%s: keymgmt gen_init accepts key-share selection",
-                 name);
-        TEST_START(t);
-        kg = EVP_PKEY_CTX_new_from_name(hyb_ctx, name, "?provider=hybrid");
-        if (kg != NULL && EVP_PKEY_keygen_init(kg) > 0
-                && EVP_PKEY_keygen(kg, &pk) > 0 && pk != NULL)
-            TEST_PASS();
-        else
-            TEST_FAIL("hybrid key-share keygen failed");
-        EVP_PKEY_free(pk);
-        EVP_PKEY_CTX_free(kg);
-    }
-
-    /* "?provider=hybrid": prefer hybrid for the (colliding) group name, but
-     * fall back to default for the X25519/EC/ML-KEM components. */
-    for (g = 0; g < HYBRID_KEM_ALG_COUNT; g++) {
-        const char *name = hybrid_kem_table[g].hybrid_name;
-        int codepoint = hybrid_kem_table[g].tls_codepoint;
-        char t[128];
-
-        if (!IS_MLX_TLS_GROUP(g))
-            continue;
-
-        snprintf(t, sizeof(t), "%s: hybrid server <-> default client", name);
-        TEST_START(t);
-        if (run_handshake(hyb_ctx, "?provider=hybrid", dflt_ctx, NULL,
-                          name, codepoint))
-            TEST_PASS();
-        else
-            TEST_FAIL("handshake / keying-material mismatch");
-
-        snprintf(t, sizeof(t), "%s: default server <-> hybrid client", name);
-        TEST_START(t);
-        if (run_handshake(dflt_ctx, NULL, hyb_ctx, "?provider=hybrid",
-                          name, codepoint))
-            TEST_PASS();
-        else
-            TEST_FAIL("handshake / keying-material mismatch");
-
-        /*
-         * Negative (issue #46): corrupt the hybrid server's ServerHello
-         * key_share ciphertext; the hybrid client must fail the handshake
-         * cleanly rather than derive a wrong secret or crash.
-         */
-        snprintf(t, sizeof(t), "%s: corrupted key_share -> clean handshake failure",
-                 name);
-        TEST_START(t);
-        if (run_handshake_tampered(hyb_ctx, "?provider=hybrid",
-                                   hyb_ctx, "?provider=hybrid", name))
+        if (run_handshake_tampered(app, "?provider=hybrid",
+                                   app, "?provider=hybrid", name))
             TEST_PASS();
         else
             TEST_FAIL("corrupted key_share did not fail cleanly");
-    }
 
-    /*
-     * TLS interop with oqsprovider for the OQS-legacy ML-KEM hybrid groups.
-     * These have no default-provider equivalent, so oqsprovider is the peer.
-     * Their ML-KEM base comes from the default provider, so the hybrid side
-     * needs no oqsprovider and the two libctxs stay collision-free. Skipped
-     * (not failed) when oqsprovider is unavailable.
-     */
-    {
-        /*
-         * The OQS-legacy ML-KEM hybrid groups, derived from the master table
-         * (issue #78): ML-KEM-based (alg2 "MLKEM*"), NOT a default built-in, and
-         * carrying a TLS code point. ML-KEM base comes from the default provider,
-         * so the hybrid side needs no oqsprovider and the libctxs stay
-         * collision-free; names and code points live in HYBRID_KEM_LIST.
-         */
-        OSSL_LIB_CTX *oqs_ctx = OSSL_LIB_CTX_new();
-        OSSL_PROVIDER *od = NULL, *oq = NULL;
-        /* Separate libctx for the HQC self-handshake below: it needs the hybrid
-         * provider AND oqsprovider (for the HQC component) in one place. Kept
-         * apart from oqs_ctx so the oqs-interop loop above still fetches via a
-         * pure oqs peer (no hybrid to steer to) and oqs_ctx stays usable here as
-         * a reliable "served by oqsprovider?" probe. */
-        OSSL_LIB_CTX *self_ctx = OSSL_LIB_CTX_new();
-        OSSL_PROVIDER *sd = NULL, *sq = NULL, *sh = NULL;
-
-        if (oqs_ctx != NULL
-                && (od = OSSL_PROVIDER_load(oqs_ctx, "default")) != NULL
-                && (oq = OSSL_PROVIDER_load(oqs_ctx, "oqsprovider")) != NULL) {
-            printf("\n[hybrid <-> oqsprovider TLS interop]\n");
-            for (g = 0; g < HYBRID_KEM_ALG_COUNT; g++) {
-                const char *name;
-                int codepoint;
-                char t[128];
-
-                if (strncmp(hybrid_kem_table[g].component[1].name, "MLKEM", 5) != 0
-                        || hybrid_kem_is_default_builtin(hybrid_kem_table[g].hybrid_name)
-                        || hybrid_kem_table[g].tls_codepoint == 0)
-                    continue;
-                name = hybrid_kem_table[g].hybrid_name;
-                codepoint = hybrid_kem_table[g].tls_codepoint;
-
-                /* Only groups oqsprovider actually serves belong here (skips
-                 * curveSM2MLKEM768 below OpenSSL 4.0 — served by nobody there). */
-                if (!kem_served_by_provider(oqs_ctx, name, "oqsprovider"))
-                    continue;
-
-                snprintf(t, sizeof(t), "%s: hybrid server <-> oqs client", name);
-                TEST_START(t);
-                if (run_handshake(hyb_ctx, "?provider=hybrid", oqs_ctx, NULL,
-                                  name, codepoint))
-                    TEST_PASS();
-                else
-                    TEST_FAIL("handshake / keying-material mismatch");
-
-                snprintf(t, sizeof(t), "%s: oqs server <-> hybrid client", name);
-                TEST_START(t);
-                if (run_handshake(oqs_ctx, NULL, hyb_ctx, "?provider=hybrid",
-                                  name, codepoint))
-                    TEST_PASS();
-                else
-                    TEST_FAIL("handshake / keying-material mismatch");
-            }
-
-            /*
-             * hybrid <-> hybrid TLS 1.3 self-handshake for the hybrid-ONLY
-             * groups: those with a code point that is neither a default built-in
-             * (the MLX groups, peered against default above) nor served by
-             * oqsprovider (the OQS-legacy ML-KEM hybrids, peered against
-             * oqsprovider above). What remains are the draft-preussmattsson HQC
-             * groups, whose HQCKEM* names only the hybrid provider serves and
-             * whose HQC component only oqsprovider supplies -- so there is no
-             * external TLS peer and the hybrid side must itself load oqsprovider.
-             * Because no other provider advertises these names there is no
-             * steering collision (contrast the oqsprovider-owned hqc/frodo/bike
-             * hybrids in the note below, which do collide). The "?provider=hybrid"
-             * query prefers the hybrid group while letting the HQC/ML-KEM/ECDHE
-             * components fall back to oqsprovider/default. The selection is
-             * table-generic, so any future hybrid-only TLS group is picked up
-             * automatically. Needs the hybrid provider loadable alongside
-             * oqsprovider; skipped (not failed) otherwise.
-             */
-            if (self_ctx != NULL
-                    && (sd = OSSL_PROVIDER_load(self_ctx, "default")) != NULL
-                    && (sq = OSSL_PROVIDER_load(self_ctx, "oqsprovider")) != NULL
-                    && (sh = OSSL_PROVIDER_load(self_ctx, "hybrid")) != NULL) {
-                printf("\n[hybrid <-> hybrid TLS self-interop "
-                       "(draft-preussmattsson HQC groups)]\n");
-                /* Re-collect the advertised set, now from the hybrid provider in
-                 * self_ctx: a group is advertised iff hybrid_group_operable() --
-                 * every component fetchable in THIS libctx -- so this is the
-                 * provider's own operability signal, and it screens out rows
-                 * whose components are absent here (e.g. curveSM2MLKEM768 below
-                 * OpenSSL 4.0, whose SM2 half nobody supplies). g_adv is unused
-                 * past this point, so resetting it is safe. */
-                g_nadv = 0;
-                OSSL_PROVIDER_get_capabilities(sh, "TLS-GROUP", collect_group, NULL);
-                for (g = 0; g < HYBRID_KEM_ALG_COUNT; g++) {
-                    const char *name = hybrid_kem_table[g].hybrid_name;
-                    int codepoint = hybrid_kem_table[g].tls_codepoint;
-                    char t[128];
-
-                    if (codepoint == 0
-                            || hybrid_kem_is_default_builtin(name)
-                            || kem_served_by_provider(oqs_ctx, name, "oqsprovider")
-                            || advertised_codepoint(name) != codepoint)
-                        continue;   /* MLX / OQS-legacy handled above; or
-                                     * not operable (a component missing here) */
-
-                    snprintf(t, sizeof(t), "%s: hybrid server <-> hybrid client",
-                             name);
-                    TEST_START(t);
-                    if (run_handshake(self_ctx, "?provider=hybrid",
-                                      self_ctx, "?provider=hybrid",
-                                      name, codepoint))
-                        TEST_PASS();
-                    else
-                        TEST_FAIL("handshake / keying-material mismatch");
-                }
-            } else {
-                printf("\n[hybrid <-> hybrid TLS self-interop "
-                       "(draft-preussmattsson HQC groups)] SKIPPED "
-                       "(hybrid+oqsprovider unavailable)\n");
-                ERR_clear_error();
-            }
-        } else {
-            printf("\n[hybrid <-> oqsprovider TLS interop] SKIPPED "
-                   "(oqsprovider unavailable)\n");
-            ERR_clear_error();
+        /* External peers: whichever provider advertises this group name. The
+         * default provider's is its own; oqsprovider's counts only where the
+         * default does not also serve the name (same-name ambiguity there). */
+        if (advertised_codepoint(&adv_def, name) == cp) {
+            peers++;
+            snprintf(t, sizeof(t), "%s: default routes to default", name);
+            TEST_START(t);
+            if (kem_handled_by_provider(dflt_ctx, NULL, name, "default"))
+                TEST_PASS();
+            else
+                TEST_FAIL("group did not resolve to default provider");
+            hs(name, "hybrid server <-> default client", app, "?provider=hybrid",
+               dflt_ctx, NULL, name, cp);
+            hs(name, "default server <-> hybrid client", dflt_ctx, NULL,
+               app, "?provider=hybrid", name, cp);
+        } else if (advertised_codepoint(&adv_oqs, name) == cp) {
+            peers++;
+            snprintf(t, sizeof(t), "%s: oqs routes to oqsprovider", name);
+            TEST_START(t);
+            if (kem_handled_by_provider(oqs_ctx, NULL, name, "oqsprovider"))
+                TEST_PASS();
+            else
+                TEST_FAIL("group did not resolve to oqsprovider");
+            hs(name, "hybrid server <-> oqs client", app, "?provider=hybrid",
+               oqs_ctx, NULL, name, cp);
+            hs(name, "oqs server <-> hybrid client", oqs_ctx, NULL,
+               app, "?provider=hybrid", name, cp);
         }
-        OSSL_PROVIDER_unload(sh);
-        OSSL_PROVIDER_unload(sq);
-        OSSL_PROVIDER_unload(sd);
-        OSSL_LIB_CTX_free(self_ctx);
-        OSSL_PROVIDER_unload(oq);
-        OSSL_PROVIDER_unload(od);
-        OSSL_LIB_CTX_free(oqs_ctx);
+        with_peer += peers > 0;
     }
 
-    /*
-     * Note: oqsprovider's OWN Frodo/BIKE/HQC hybrids (p256_hqc1, ...) are
-     * validated at the KEM level in hybrid_oqs_test (all directions). They are
-     * not exercised here over TLS in-process: the hybrid side must load
-     * oqsprovider to source their PQ base, at which point both providers
-     * advertise the same group name/code point in one libctx and the TLS
-     * keyshare keygen cannot be steered to the hybrid implementation. Cross-
-     * provider TLS for these needs two separate processes and is out of scope
-     * for this in-process harness. (The draft-preussmattsson HQCKEM* groups
-     * above do NOT share this problem -- only the hybrid provider serves those
-     * names -- so they ARE exercised over TLS, self-handshake.)
-     */
-    printf("\nNote: X448MLKEM1024 has no standardized TLS group codepoint and "
-           "is exercised only via the KEM API (see hybrid_test).\n");
+    TEST_START("some row was exercised");
+    if (tested > 0)
+        TEST_PASS();
+    else
+        TEST_FAIL("no TLS group row is operable: nothing was tested");
+
+    printf("\n%d rows with a TLS group: %d exercised (%d also against an external "
+           "peer), %d not operable here\n", rows, tested, with_peer, inoperable);
+    printf("Rows without a TLS group (KEM API only) are covered by hybrid_test.\n");
 
     printf("\n================================================\n");
     printf("Results: %d/%d passed", pass_count, test_count);
@@ -749,10 +611,8 @@ int main(void)
     rc = (fail_count == 0) ? 0 : 1;
 
 end:
-    OSSL_PROVIDER_unload(hyb);
-    OSSL_PROVIDER_unload(d2);
-    OSSL_PROVIDER_unload(d1);
-    OSSL_LIB_CTX_free(hyb_ctx);
-    OSSL_LIB_CTX_free(dflt_ctx);
+    hybrid_test_libctx_free(app);
+    hybrid_test_libctx_free(oqs_ctx);
+    hybrid_test_libctx_free(dflt_ctx);
     return rc;
 }
