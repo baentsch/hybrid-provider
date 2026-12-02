@@ -301,6 +301,9 @@ set_tests_properties(hybrid_tls_test PROPERTIES
 add_executable(hybrid_config_test test/hybrid_config_test.c)
 target_include_directories(hybrid_config_test PRIVATE ${OPENSSL_INCLUDE_DIR} ${CMAKE_SOURCE_DIR})
 target_link_libraries(hybrid_config_test PRIVATE OpenSSL::Crypto)
+if(HYBRID_COMPOSITE)
+    target_compile_definitions(hybrid_config_test PRIVATE HYBRID_COMPOSITE)
+endif()
 add_test(NAME hybrid_config_test COMMAND hybrid_config_test)
 set_tests_properties(hybrid_config_test PROPERTIES
     ENVIRONMENT "OPENSSL_MODULES=${CMAKE_BINARY_DIR}"

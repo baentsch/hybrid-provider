@@ -73,7 +73,7 @@ TLS-share `ENCODED_PUBLIC_KEY` exchange path for the OQS-legacy ML-KEM hybrids;
 — In-process TLS 1.3 handshake over dual libctx/memory BIOs, negotiating hybrid KEM groups between a hybrid peer and a default/oqs peer, plus hybrid↔hybrid self-handshakes for the hybrid-only draft-preussmattsson HQC groups (no external peer serves those names).
 #### 3. hybrid_config_test
 
-— cnf/propquery-driven component selection: pq-/classic- propquery route each half to the right provider; keygen succeeds/fails as set.
+— cnf/propquery-driven component selection, table-driven over every hybrid KEM, hybrid signature and composite row, every component slot (`alg1`..`alg4-propquery`) and every loaded provider (default, oqsprovider when present, hybrid): a slot pinned to a provider that lacks its component must fail that row's keygen, one pinned to a provider that has it must not. Rows not served on this OpenSSL are counted, not tested. Also component-provider load failures.
 #### 4. hybrid_methodology_test
 
 — Unpinned (store) property-query resolution and programmatic config via `OSSL_PROVIDER_load_ex()` with no `.cnf` (3.5+).
