@@ -517,7 +517,7 @@ done:
  */
 static void check_seed_handling(OSSL_LIB_CTX *ctx)
 {
-    static const char *const unseeded = "xwing_x25519_mlkem1024";
+    static const char *const unseeded = "xwing_p256_mlkem768";
     unsigned char seed[HYBRID_XWING_SEED_LEN + 1] = { 0 }, got[sizeof(seed)];
     EVP_PKEY_CTX *c = NULL;
     EVP_PKEY *k = NULL, *k2 = NULL;

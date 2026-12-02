@@ -18,10 +18,11 @@ typedef struct {
     HYBRID_KEY *key;
     int op;
     unsigned int log_mask;      /* the provider instance's HYBRID_LOG */
-    /* X-Wing's eseed (OSSL_KEM_PARAM_IKME) for the next encapsulation only:
-     * consumed and wiped by it, as OpenSSL's ML-KEM treats its ikme. */
+    /* A framework instance's eseed (OSSL_KEM_PARAM_IKME) for the next
+     * encapsulation only: consumed and wiped by it, as OpenSSL's ML-KEM treats
+     * its ikme. Its length is the key's (HYBRID_CFRG_ESEED_LEN). */
     int have_ikme;
-    unsigned char ikme[HYBRID_XWING_ESEED_LEN];
+    unsigned char ikme[HYBRID_CFRG_MAX_ESEED_LEN];
 } HYBRID_KEM_CTX;
 
 static int hybrid_kem_set_ctx_params(void *vctx, const OSSL_PARAM params[]);
@@ -95,7 +96,7 @@ hybrid_kem_decapsulate_init(void *vctx, void *vkey, const OSSL_PARAM params[])
 /*
  * Encapsulate for a key-exchange component (X25519/ECDH):
  * Generate ephemeral keypair, put public key into ctext, derive shared secret.
- * With rnd (X-Wing's derandomized encapsulation) the ephemeral key is instead
+ * With rnd (a derandomized encapsulation) the ephemeral key is instead
  * the raw private key rnd of type alg, which only the raw-key curves (X25519,
  * X448) take.
  */
@@ -220,8 +221,8 @@ static int comp_len_ok(const char *what, size_t got, size_t want)
 }
 
 /*
- * Encapsulate for a native KEM component (ML-KEM). With rnd (X-Wing's
- * derandomized encapsulation) the component encapsulates with that input as its
+ * Encapsulate for a native KEM component (ML-KEM). With rnd (a derandomized
+ * encapsulation) the component encapsulates with that input as its
  * OSSL_KEM_PARAM_IKME; a component that does not take one is refused rather
  * than left to encapsulate at random. That is our fail-closed rule, not the
  * draft's (EncapsulateDerand is a MAY).
@@ -296,38 +297,27 @@ end:
     return ret;
 }
 
-/* X-Wing combiner output length (HYBRID_XWING_SS_LEN) lives in hybrid_prov.h,
- * shared with the test; the SHA3-256 label is local to this combiner. */
-static const uint8_t XWING_LABEL[6] = {
-    0x5c, 0x2e, 0x2f, 0x2f, 0x5e, 0x5c
-};
-
 /*
- * X-Wing strongly-binding combiner (draft-connolly-cfrg-xwing-kem-11 §5.3):
+ * C2PRI combiner (draft-irtf-cfrg-hybrid-kems-12 §5.1.3; X-Wing's combiner,
+ * draft-connolly-cfrg-xwing-kem-11 §5.3), with the row's label
+ * (hybrid_kem_cfrg[]):
  *
- *   ss = SHA3-256(ss_pq || ss_cl || ct_cl || pk_cl || XWingLabel)
+ *   ss = SHA3-256(ss_PQ || ss_T || ct_T || ek_T || label)
  *
- * In the draft's instantiation ss_pq is the ML-KEM-768 secret, ss_cl the X25519
- * secret, ct_cl the X25519 ephemeral public key (the classical half of the
- * ciphertext) and pk_cl the recipient's X25519 public key; XWingLabel is the
- * fixed 6-byte ASCII string "\.//^\" (0x5c2e2f2f5e5c). Folding ct_cl and pk_cl in
- * is what makes the secret ciphertext/key-binding, unlike the RFC 10024 concat.
- *
- * Called only for a HYBRID_COMBINER_XWING key, but component-agnostic within
- * that: ss_pq/ss_cl/ct_cl are passed by (ptr, len) and pk_cl is read here at its
- * own length (component ALG1's public-key bytes), so an X-Wing-style row over
- * any classical key-exchange + PQ KEM pair (e.g. ML-KEM-1024, or an experimental
- * KEM) is combined by this same code with nothing component-specific hardcoded.
- * ss_pq is the PQ (alg2) secret, ss_cl/ct_cl the classical (alg1) secret and
- * ciphertext.
- * The output is always one SHA3-256 digest (a property of the combiner, not the
- * components); the digest is fetched with a NULL property query (not the
- * component propq, which may pin a provider without SHA-3) so it resolves from
- * the default provider in key->libctx. pk_cl is public, so it is not cleansed;
- * the component secrets live in the caller's scratch, which the caller cleanses.
+ * ss_PQ is the PQ (alg2) secret, ss_T and ct_T the classical (alg1) secret and
+ * ciphertext (an ephemeral public key), and ek_T the recipient's classical
+ * public key, read here at its own length. Folding ct_T and ek_T in is what
+ * makes the secret bind them, unlike the RFC 10024 concatenation; the PQ
+ * component's ciphertext and key are left to its C2PRI. Nothing here is specific
+ * to a component: the PQ/PQ row combines the same way with a KEM as alg1.
+ * The output is always one SHA3-256 digest; the digest is fetched with a NULL
+ * property query (not the component propq, which may pin a provider without
+ * SHA-3) so it resolves from the default provider in key->libctx. ek_T is
+ * public, so it is not cleansed; the component secrets live in the caller's
+ * scratch, which the caller cleanses.
  */
 static int
-hybrid_xwing_combine(const HYBRID_KEY *key,
+hybrid_cfrg_combine(const HYBRID_KEY *key,
                      const uint8_t *ss_pq, size_t ss_pq_len,
                      const uint8_t *ss_cl, size_t ss_cl_len,
                      const uint8_t *ct_cl, size_t ct_cl_len,
@@ -340,7 +330,7 @@ hybrid_xwing_combine(const HYBRID_KEY *key,
     unsigned int dlen = 0;
     int ret = 0;
 
-    if (outlen != HYBRID_XWING_SS_LEN || (pk_cl = OPENSSL_malloc(pklen)) == NULL)
+    if (outlen != HYBRID_CFRG_SS_LEN || (pk_cl = OPENSSL_malloc(pklen)) == NULL)
         return 0;
     /* Recipient classical public key (pk_cl). Works for both an encapsulation
      * (public) key and a decapsulation (private) key, since the classical key
@@ -358,7 +348,7 @@ hybrid_xwing_combine(const HYBRID_KEY *key,
         || EVP_DigestUpdate(mdctx, ss_cl, ss_cl_len) <= 0
         || EVP_DigestUpdate(mdctx, ct_cl, ct_cl_len) <= 0
         || EVP_DigestUpdate(mdctx, pk_cl, pkgot) <= 0
-        || EVP_DigestUpdate(mdctx, XWING_LABEL, sizeof(XWING_LABEL)) <= 0
+        || EVP_DigestUpdate(mdctx, key->cfrg->label, key->cfrg->label_len) <= 0
         || EVP_DigestFinal_ex(mdctx, out, &dlen) <= 0
         || dlen != outlen)
         goto end;
@@ -376,10 +366,10 @@ static int hybrid_kem_encapsulate(void *vctx,
 {
     HYBRID_KEM_CTX *ctx = vctx;
     HYBRID_KEY *key;
-    int xwing;
+    int c2pri;
     unsigned n, w, i;
     size_t total_clen = 0, total_slen = 0, comb_slen, coff, soff;
-    /* Scratch for the component secrets when the X-Wing combiner derives the
+    /* Scratch for the component secrets when the C2PRI combiner derives the
      * output into shsec itself. 2*EVP_MAX_MD_SIZE comfortably holds both. */
     uint8_t sscomp[2 * EVP_MAX_MD_SIZE];
     uint8_t *ssbuf;
@@ -397,7 +387,7 @@ static int hybrid_kem_encapsulate(void *vctx,
     key = ctx->key;
     if (!hybrid_have_pubkey(key))
         return 0;
-    xwing = (key->combiner == HYBRID_COMBINER_XWING);
+    c2pri = key->cfrg != NULL;
     n = HYBRID_KEY_NCOMP(key);
 
     /*
@@ -411,9 +401,9 @@ static int hybrid_kem_encapsulate(void *vctx,
         total_clen += ctl[i];
         total_slen += ssl[i];           /* concatenated component secrets */
     }
-    /* Output secret length: the X-Wing combiner hashes the component secrets
+    /* Output secret length: the C2PRI combiner hashes the component secrets
      * down to a fixed 32 bytes; plain concat returns their concatenation. */
-    comb_slen = xwing ? HYBRID_XWING_SS_LEN : total_slen;
+    comb_slen = c2pri ? HYBRID_CFRG_SS_LEN : total_slen;
 
     /* Size query */
     if (ctext == NULL) {
@@ -425,15 +415,15 @@ static int hybrid_kem_encapsulate(void *vctx,
         return 0;
     if (*clen < total_clen || *slen < comb_slen)
         return 0;
-    if (xwing && total_slen > sizeof(sscomp))
+    if (c2pri && total_slen > sizeof(sscomp))
         return 0;
     *clen = total_clen;
     *slen = comb_slen;
 
-    /* The X-Wing combiner assembles the component secrets in scratch and
+    /* The C2PRI combiner assembles the component secrets in scratch and
      * derives the output into shsec; plain concat writes them straight into the
      * caller's secret, in wire order. */
-    ssbuf = xwing ? sscomp : shsec;
+    ssbuf = c2pri ? sscomp : shsec;
 
     /*
      * Lay each component's ciphertext and secret at its wire offset. The wire
@@ -451,13 +441,14 @@ static int hybrid_kem_encapsulate(void *vctx,
         soff += ssl[ci];
     }
 
-    /* X-Wing's eseed (set only on an X-Wing key, hybrid_kem_set_ctx_params):
-     * the ML-KEM randomness first, then the X25519 ephemeral scalar. */
+    /* The eseed (set only on a seeded key, hybrid_kem_set_ctx_params): the
+     * ML-KEM randomness first, then the group's ephemeral RandomScalar seed,
+     * which is the scalar itself for X25519 and X448. */
     if (ctx->have_ikme) {
         rnd[HYBRID_COMP_ALG2] = ctx->ikme;
-        rndl[HYBRID_COMP_ALG2] = HYBRID_XWING_PQ_ESEED_LEN;
-        rnd[HYBRID_COMP_ALG1] = ctx->ikme + HYBRID_XWING_PQ_ESEED_LEN;
-        rndl[HYBRID_COMP_ALG1] = HYBRID_XWING_CL_PRV_LEN;
+        rndl[HYBRID_COMP_ALG2] = HYBRID_MLKEM_ENC_RAND_LEN;
+        rnd[HYBRID_COMP_ALG1] = ctx->ikme + HYBRID_MLKEM_ENC_RAND_LEN;
+        rndl[HYBRID_COMP_ALG1] = key->cfrg->t_nseed;
     }
 
     /* Encapsulate each component by kind: native KEM or key-exchange. */
@@ -477,12 +468,12 @@ static int hybrid_kem_encapsulate(void *vctx,
     }
     clear_ikme(ctx);
 
-    /* X-Wing combiner: derive the bound secret from the component outputs and
+    /* C2PRI combiner: derive the bound secret from the component outputs and
      * the recipient classical public key (read inside, per the key's row).
-     * X-Wing is exactly one PQ (ALG2) + one classical (ALG1) component (n == 2);
-     * ss_pq/ss_cl/ct_cl are those logical components wherever they sit on wire. */
-    if (xwing) {
-        if (!hybrid_xwing_combine(key,
+     * These rows are exactly one PQ (ALG2) + one classical (ALG1) component
+     * (n == 2); ss_PQ/ss_T/ct_T are those components wherever they sit on wire. */
+    if (c2pri) {
+        if (!hybrid_cfrg_combine(key,
                                   ssp[HYBRID_COMP_ALG2], ssl[HYBRID_COMP_ALG2],
                                   ssp[HYBRID_COMP_ALG1], ssl[HYBRID_COMP_ALG1],
                                   ctp[HYBRID_COMP_ALG1], ctl[HYBRID_COMP_ALG1],
@@ -497,7 +488,7 @@ static int hybrid_kem_encapsulate(void *vctx,
 err:
     /* Don't leave a partial shared secret in the caller's buffer or scratch. */
     clear_ikme(ctx);
-    if (xwing)
+    if (c2pri)
         OPENSSL_cleanse(sscomp, sizeof(sscomp));
     OPENSSL_cleanse(shsec, comb_slen);
     return 0;
@@ -509,7 +500,7 @@ static int hybrid_kem_decapsulate(void *vctx,
 {
     HYBRID_KEM_CTX *ctx = vctx;
     HYBRID_KEY *key;
-    int xwing;
+    int c2pri;
     unsigned n, w, i;
     size_t total_clen = 0, total_slen = 0, comb_slen, coff, soff;
     uint8_t sscomp[2 * EVP_MAX_MD_SIZE];
@@ -527,7 +518,7 @@ static int hybrid_kem_decapsulate(void *vctx,
     key = ctx->key;
     if (!hybrid_have_prvkey(key))
         return 0;
-    xwing = (key->combiner == HYBRID_COMBINER_XWING);
+    c2pri = key->cfrg != NULL;
     n = HYBRID_KEY_NCOMP(key);
 
     for (i = 0; i < n; i++) {
@@ -536,7 +527,7 @@ static int hybrid_kem_decapsulate(void *vctx,
         total_clen += ctl[i];
         total_slen += ssl[i];           /* concatenated component secrets */
     }
-    comb_slen = xwing ? HYBRID_XWING_SS_LEN : total_slen;  /* see hybrid_kem_encapsulate */
+    comb_slen = c2pri ? HYBRID_CFRG_SS_LEN : total_slen;  /* see hybrid_kem_encapsulate */
 
     /* Size query */
     if (shsec == NULL) {
@@ -547,7 +538,7 @@ static int hybrid_kem_decapsulate(void *vctx,
         return 0;
     if (*slen < comb_slen)
         return 0;
-    if (xwing && total_slen > sizeof(sscomp))
+    if (c2pri && total_slen > sizeof(sscomp))
         return 0;
     /*
      * Length/count sanity check BEFORE splitting the concatenated ciphertext at
@@ -565,7 +556,7 @@ static int hybrid_kem_decapsulate(void *vctx,
     }
     *slen = comb_slen;
 
-    ssbuf = xwing ? sscomp : shsec;
+    ssbuf = c2pri ? sscomp : shsec;
 
     /* Split the concatenated ciphertext and place each secret at its wire
      * offset (see hybrid_kem_encapsulate for the ordering). */
@@ -594,9 +585,9 @@ static int hybrid_kem_decapsulate(void *vctx,
         }
     }
 
-    /* X-Wing combiner: derive the bound secret (see hybrid_kem_encapsulate). */
-    if (xwing) {
-        if (!hybrid_xwing_combine(key,
+    /* C2PRI combiner: derive the bound secret (see hybrid_kem_encapsulate). */
+    if (c2pri) {
+        if (!hybrid_cfrg_combine(key,
                                   ssp[HYBRID_COMP_ALG2], ssl[HYBRID_COMP_ALG2],
                                   ssp[HYBRID_COMP_ALG1], ssl[HYBRID_COMP_ALG1],
                                   ctp[HYBRID_COMP_ALG1], ctl[HYBRID_COMP_ALG1],
@@ -610,7 +601,7 @@ static int hybrid_kem_decapsulate(void *vctx,
 
 err:
     /* Don't leave a partial shared secret in the caller's buffer or scratch. */
-    if (xwing)
+    if (c2pri)
         OPENSSL_cleanse(sscomp, sizeof(sscomp));
     OPENSSL_cleanse(shsec, comb_slen);
     return 0;
@@ -620,15 +611,15 @@ static const OSSL_PARAM *hybrid_kem_settable_ctx_params(void *vctx,
                                                          void *provctx)
 {
     static const OSSL_PARAM params[] = {
-        OSSL_PARAM_octet_string(OSSL_KEM_PARAM_IKME, NULL, 0),   /* X-Wing */
+        OSSL_PARAM_octet_string(OSSL_KEM_PARAM_IKME, NULL, 0),   /* eseed */
         OSSL_PARAM_END
     };
     return params;
 }
 
 /*
- * OSSL_KEM_PARAM_IKME: X-Wing's eseed, for the next encapsulation (the draft's
- * EncapsulateDerand, for testing). Like OpenSSL's ML-KEM it applies to
+ * OSSL_KEM_PARAM_IKME: a framework instance's eseed, for the next encapsulation
+ * (X-Wing's EncapsulateDerand, for testing). Like OpenSSL's ML-KEM it applies to
  * encapsulation only; unlike it, a key without a derandomized form refuses it
  * rather than encapsulating at random.
  */
@@ -637,7 +628,7 @@ static int hybrid_kem_set_ctx_params(void *vctx, const OSSL_PARAM params[])
     HYBRID_KEM_CTX *ctx = vctx;
     const OSSL_PARAM *p;
     void *buf;
-    size_t len = 0;
+    size_t len = 0, want;
 
     if (!HYBRID_ARG(ctx))
         return 0;
@@ -645,17 +636,18 @@ static int hybrid_kem_set_ctx_params(void *vctx, const OSSL_PARAM params[])
             || (p = OSSL_PARAM_locate_const(params, OSSL_KEM_PARAM_IKME)) == NULL
             || ctx->key == NULL || ctx->op != EVP_PKEY_OP_ENCAPSULATE)
         return 1;
-    if (ctx->key->seed_form != HYBRID_SEED_XWING) {
+    if (!HYBRID_KEY_SEEDED(ctx->key)) {
         ERR_raise_data(ERR_LIB_PROV, ERR_R_PASSED_INVALID_ARGUMENT,
                        "this algorithm has no derandomized encapsulation");
         return 0;
     }
+    want = HYBRID_CFRG_ESEED_LEN(ctx->key->cfrg->t_nseed);
     buf = ctx->ikme;
     if (OSSL_PARAM_get_octet_string(p, &buf, sizeof(ctx->ikme), &len) != 1
-            || len != sizeof(ctx->ikme)) {
+            || len != want) {
         clear_ikme(ctx);
         ERR_raise_data(ERR_LIB_PROV, ERR_R_PASSED_INVALID_ARGUMENT,
-                       "ikme must be %d bytes", HYBRID_XWING_ESEED_LEN);
+                       "ikme must be %zu bytes", want);
         return 0;
     }
     ctx->have_ikme = 1;

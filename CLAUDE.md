@@ -112,6 +112,7 @@ hybrid-provider/
     ├── fuzz_driver.h              ← standalone (no-libFuzzer) driver shared by the fuzz harnesses
     ├── corpus/                    ← malformed decoder fuzz inputs (valid seeds: hybrid_decode_fuzz -gen)
     ├── xwing_kat_test.c           ← X-Wing KEM KAT vs draft-connolly-cfrg-xwing-kem
+    ├── hybrid_cfrg_test.c         ← CFRG framework instances vs a reference from draft-irtf-cfrg-hybrid-kems
     ├── hybrid_config_test.c       ← cnf-driven component selection
     ├── hybrid_compctx_test.c      ← private component context (Frodo/BIKE/HQC)
     ├── hybrid_coexist_test.c      ← provider coexistence

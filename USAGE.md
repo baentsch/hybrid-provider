@@ -117,6 +117,12 @@ its 64-byte `eseed` as the KEM parameter `ikme` (`OSSL_KEM_PARAM_IKME`, at
 ML-KEM takes its own. It serves the next encapsulation only. Other algorithms
 refuse it.
 
+The experimental CFRG framework instances `mlkem1024_x25519_cfrgxwing` and
+`mlkem1024_x448_cfrgxwing` (README, "X-Wing") behave the same way: the private key
+is the 32-byte `seed` alone, served from OpenSSL 3.5, and the eseed is the
+32-byte ML-KEM randomness followed by the group's ephemeral scalar (64 bytes
+with X25519, 88 with X448). They have no OID, so no key files.
+
 ## Mixing sub-algorithms from different providers
 
 The hybrid provider fetches sub-algorithms through the EVP layer, so they can

@@ -16,7 +16,7 @@
  *       d2i_PKCS8_PRIV_KEY_INFO -> EVP_PKCS82PKEY). We reconstruct standalone
  *       EVP_PKEYs and check pub/priv are consistent (EVP_PKEY_eq of the extracted
  *       private against the extracted public), which also proves they are usable.
- *       A seeded row (hybrid_kem_seed_form[]: X-Wing) is the exception: its
+ *       A seeded row (hybrid_kem_cfrg[], HYBRID_KEM_ROW_SEEDED) is the exception: its
  *       private key is its seed only, so private extraction must be refused.
  *
  *   (2) INNER == STANDALONE parity. The bytes a component contributes to the

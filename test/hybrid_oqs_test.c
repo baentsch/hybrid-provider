@@ -282,9 +282,9 @@ int main(void)
     for (i = 0; i < HYBRID_KEM_ALG_COUNT; i++) {
         const char *alg = hybrid_kem_table[i].hybrid_name;
 
-        /* oqsprovider-peer hybrids: raw-concat (not the non-concat X-Wing rows)
+        /* oqsprovider-peer hybrids: raw-concat (not the C2PRI rows)
          * and not a default-provider built-in (issue #78). */
-        if (hybrid_kem_combiner[i] != HYBRID_COMBINER_CONCAT
+        if (HYBRID_KEM_ROW_C2PRI(i)
                 || hybrid_kem_is_default_builtin(alg))
             continue;
         if (!hybrid_test_offers(ctx, alg, "provider=oqsprovider")) {

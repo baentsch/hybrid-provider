@@ -210,8 +210,9 @@ research KEMs): advertised and serveable only where `curveSM2` is fetchable.
 Beyond these, the provider registers the full oqsprovider-compatible hybrid-KEM
 matrix — ML-KEM (incl. brainpool curves), FrodoKEM, BIKE and HQC combinations —
 matching oqsprovider's names, OIDs and TLS code points. The list also carries the
-`xwing_*` rows that run the X-Wing SHA3-256 combiner (`draft-connolly-cfrg-xwing-kem`),
-including `xwing_mlkem768_hqc3` — a **PQ/PQ** KEM with a native PQ KEM in *both*
+X-Wing-style rows that run X-Wing's C2PRI combiner
+(`draft-irtf-cfrg-hybrid-kems`; the two `*_cfrgxwing` rows are framework
+instances with unregistered labels and seed forms, `hybrid_kem_cfrg[]`; STANDARDS §3.5), including `hqc3_mlkem768_expxwing` — a **PQ/PQ** KEM with a native PQ KEM in *both*
 slots (`alg1_is_kem`), operation-only with no OID or code point, the KEM analogue
 of the PQ/PQ signature rows (§3.4). The authoritative list is `HYBRID_KEM_LIST`
 in `hybrid_prov.h`; the README enumerates them.
@@ -236,7 +237,7 @@ MQOM2. Because the sign/verify path is slot-symmetric (see *Operation:
 Signature*), the list also carries four provider-private rows that no other
 provider serves: three **PQ/PQ** pairs (`mldsa65_falcon1024`, `mldsa44_mayo1`,
 `falcon512_mayo1`) with a post-quantum algorithm in *both* slots — the signature
-analogue of `xwing_mlkem768_hqc3` — and `mldsa65_p256`, a PQ-first row with the
+analogue of `hqc3_mlkem768_expxwing` — and `mldsa65_p256`, a PQ-first row with the
 classical EC half in slot 2. Having no interop peer, these carry **private-use
 identifiers** (an OID in the `1.3.9999.99.*` arc + a `0xFFE5..` TLS code point) so
 they serialize and negotiate within this provider; their advertised TLS security
@@ -379,7 +380,8 @@ typedef struct hybrid_key_st {
     char *propq;
     const void *info;        /* HYBRID_KEM_INFO or HYBRID_SIG_INFO */
     int is_kem;              /* 1 = KEM hybrid, 0 = SIG hybrid */
-    int combiner;            /* KEM shared-secret combiner (HYBRID_COMBINER_*) */
+    const HYBRID_CFRG *cfrg; /* C2PRI combiner + seed form (hybrid_kem_cfrg[]);
+                              * NULL: concatenation */
     EVP_PKEY *comp[HYBRID_MAX_COMP]; /* components in LOGICAL order; [0] == alg1,
                                       * [1] == alg2, … (issue #135) */
     unsigned n_comp;         /* component count (2 for most rows; <= HYBRID_MAX_COMP) */
@@ -540,7 +542,7 @@ inverse of extraction.
 
 Component 1 (`alg1`) may be either — the mode is recorded per row by
 `alg1_is_kem`, not inferred from whether the component is classical or PQ (for a
-PQ/PQ KEM such as `xwing_mlkem768_hqc3`, `alg1` is itself a native PQ KEM):
+PQ/PQ KEM such as `hqc3_mlkem768_expxwing`, `alg1` is itself a native PQ KEM):
 
 1. **Native KEM** (has `EVP_PKEY_encapsulate`/`EVP_PKEY_decapsulate`) — used
    directly.
@@ -622,9 +624,9 @@ than a disguised third slot:
 
 - **Only the concatenation combiner is N-ary.** RFC 9954/10024 concat is "fixed-
   length component blobs, in order," which maps 1:1 onto a wire-ordered list of
-  any length. The strongly-binding combiners (X-Wing,
-  `HYBRID_COMBINER_XWING`) are defined for exactly one PQ + one traditional
-  component and have no N-ary form; they assert `n_comp == 2`. N applies to
+  any length. The C2PRI combiner (X-Wing and the other CFRG framework rows,
+  `hybrid_kem_cfrg[]`) is defined for exactly one PQ + one traditional
+  component and has no N-ary form; it asserts `n_comp == 2`. N applies to
   concat, not to every combiner.
 
 - **The component list drives the wire layout.** Each component carries its own
