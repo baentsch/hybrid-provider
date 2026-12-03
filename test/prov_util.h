@@ -12,6 +12,8 @@
 
 #include <stddef.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 #include <openssl/crypto.h>
 #include <openssl/provider.h>
 #include <openssl/evp.h>
@@ -90,22 +92,77 @@ static inline void hybrid_test_libctx_free(OSSL_LIB_CTX *ctx)
 }
 
 /*
- * The interop peer. A test whose purpose is interop with oqsprovider fails,
- * not skips, without it: a run that cannot reach its peer has tested nothing.
- * Every CI job that runs such a test builds oqsprovider as a required step.
- * Loads (tracked) or reports why on stderr; NULL means fail.
+ * A required peer provider. A test whose purpose is interop with external
+ * providers fails, not skips, without one: a run that cannot reach its peer has
+ * tested nothing. Loads (tracked) or reports why on stderr; NULL means fail.
+ */
+static inline OSSL_PROVIDER *hybrid_test_require_peer(OSSL_LIB_CTX *ctx,
+                                                      const char *name,
+                                                      const char *test)
+{
+    OSSL_PROVIDER *p = hybrid_test_load(ctx, name);
+
+    if (p == NULL) {
+        fprintf(stderr, "FAIL: %s: peer provider %s unavailable (not on "
+                "OPENSSL_MODULES?)\n", test, name);
+        ERR_print_errors_fp(stderr);
+    }
+    return p;
+}
+
+/*
+ * The oqsprovider interop peer. Every CI job that runs such a test builds
+ * oqsprovider as a required step (test/setup_oqs_interop.sh builds it).
  */
 static inline OSSL_PROVIDER *hybrid_test_require_oqs(OSSL_LIB_CTX *ctx,
                                                      const char *test)
 {
-    OSSL_PROVIDER *p = hybrid_test_load(ctx, "oqsprovider");
+    return hybrid_test_require_peer(ctx, "oqsprovider", test);
+}
 
-    if (p == NULL) {
-        fprintf(stderr, "FAIL: %s: oqsprovider unavailable, the interop peer "
-                "is missing (test/setup_oqs_interop.sh builds it)\n", test);
-        ERR_print_errors_fp(stderr);
+/*
+ * The external PQ-providing peer providers a generic interop test runs against:
+ * the space-separated provider names (as OSSL_PROVIDER_load takes them) in the
+ * environment variable HYBRID_TEST_PEERS, else the build's default
+ * HYBRID_TEST_DEFAULT_PEERS, defined from the CMake cache variable
+ * HYBRID_TEST_PEERS (the single place the default list lives). Returns the
+ * count (0 if none, or on overflow, which the caller treats as a setup failure).
+ */
+#define HYBRID_TEST_MAX_PEERS 8
+typedef struct {
+    char buf[256];
+    const char *name[HYBRID_TEST_MAX_PEERS];
+    size_t n;
+} HYBRID_TEST_PEER_LIST;
+
+static inline size_t hybrid_test_peers(HYBRID_TEST_PEER_LIST *l)
+{
+    const char *env = getenv("HYBRID_TEST_PEERS");
+    char *p;
+
+    l->n = 0;
+    if (env == NULL || *env == '\0') {
+#ifdef HYBRID_TEST_DEFAULT_PEERS
+        env = HYBRID_TEST_DEFAULT_PEERS;
+#else
+        return 0;
+#endif
     }
-    return p;
+    if (strlen(env) >= sizeof(l->buf))
+        return 0;
+    memcpy(l->buf, env, strlen(env) + 1);
+    for (p = l->buf; *p != '\0';) {
+        while (*p == ' ' || *p == ',')
+            *p++ = '\0';
+        if (*p == '\0')
+            break;
+        if (l->n == HYBRID_TEST_MAX_PEERS)
+            return l->n = 0;
+        l->name[l->n++] = p;
+        while (*p != '\0' && *p != ' ' && *p != ',')
+            p++;
+    }
+    return l->n;
 }
 
 /*
