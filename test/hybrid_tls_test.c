@@ -7,8 +7,8 @@
  * for.
  *
  * The peers are the default provider plus the external PQ-providing providers
- * named by HYBRID_TEST_PEERS (prov_util.h; default oqsprovider, e.g. also
- * wolfProvider). The hybrid side is an application context holding only
+ * named by HYBRID_TEST_PEERS (prov_util.h; default from the CMake cache variable
+ * of the same name). The hybrid side is an application context holding only
  * `default` + `hybrid`; the hybrid provider sources its components from a
  * private "default <peers>" context (as hybrid_compctx_test does), so a peer's
  * same-named groups never enter it and the group resolves to the hybrid
@@ -85,8 +85,8 @@ static int collect_group(const OSSL_PARAM params[], void *arg)
     if (pn == NULL || pi == NULL || !OSSL_PARAM_get_utf8_string_ptr(pn, &name)
             || !OSSL_PARAM_get_uint(pi, &id))
         return 1;
-    /* A provider marks a group it will not take over TLS with min_tls == -1
-     * (e.g. oqsprovider's BIKE-L1): not a peer for it. */
+    /* A provider marks a group it serves but will not take over TLS with
+     * min_tls == -1: not a peer for that group. */
     if (pm != NULL && OSSL_PARAM_get_int(pm, &min_tls) && min_tls == -1)
         return 1;
     for (g = 0; g < HYBRID_KEM_ALG_COUNT; g++)

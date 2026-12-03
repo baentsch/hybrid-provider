@@ -124,14 +124,11 @@ static inline OSSL_PROVIDER *hybrid_test_require_oqs(OSSL_LIB_CTX *ctx,
  * The external PQ-providing peer providers a generic interop test runs against:
  * the space-separated provider names (as OSSL_PROVIDER_load takes them) in the
  * environment variable HYBRID_TEST_PEERS, else the build's default
- * HYBRID_TEST_DEFAULT_PEERS (CMake cache variable HYBRID_TEST_PEERS). E.g.
- * HYBRID_TEST_PEERS="oqsprovider libwolfprov". Returns the count (0 if none or
- * on overflow, which the caller treats as a setup failure).
+ * HYBRID_TEST_DEFAULT_PEERS, defined from the CMake cache variable
+ * HYBRID_TEST_PEERS (the single place the default list lives). Returns the
+ * count (0 if none, or on overflow, which the caller treats as a setup failure).
  */
 #define HYBRID_TEST_MAX_PEERS 8
-#ifndef HYBRID_TEST_DEFAULT_PEERS
-# define HYBRID_TEST_DEFAULT_PEERS "oqsprovider"
-#endif
 typedef struct {
     char buf[256];
     const char *name[HYBRID_TEST_MAX_PEERS];
@@ -144,8 +141,13 @@ static inline size_t hybrid_test_peers(HYBRID_TEST_PEER_LIST *l)
     char *p;
 
     l->n = 0;
-    if (env == NULL || *env == '\0')
+    if (env == NULL || *env == '\0') {
+#ifdef HYBRID_TEST_DEFAULT_PEERS
         env = HYBRID_TEST_DEFAULT_PEERS;
+#else
+        return 0;
+#endif
+    }
     if (strlen(env) >= sizeof(l->buf))
         return 0;
     memcpy(l->buf, env, strlen(env) + 1);

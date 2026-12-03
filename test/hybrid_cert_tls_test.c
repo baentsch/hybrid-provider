@@ -12,36 +12,34 @@
  * (X509_V_OK), and (c) the CertificateVerify was made with that signature
  * algorithm (SSL_get_peer_signature_type_nid == the algorithm's NID).
  *
- * APPLICATION CONTEXT — the app libctx loads only `default` + `hybrid`; the
- * hybrid provider sources its PQ base from a PRIVATE "default <peers>"
- * component context (component-providers/component-path; peers as below). This is deliberate and
- * is what makes the research-signature hybrids testable here at all:
+ * APPLICATION CONTEXT: the app libctx loads only `default` + `hybrid`; the
+ * hybrid provider sources its PQ components from a PRIVATE "default <peers>"
+ * component context (component-providers/component-path), where the peers are
+ * the external PQ-providing providers named by HYBRID_TEST_PEERS (prov_util.h;
+ * default from the CMake cache variable of the same name):
  *   - ML-DSA hybrids and the LAMPS composite combos resolve from the default
- *     provider directly.
- *   - Falcon/MAYO/UOV/SNOVA/MQOM2 hybrids need an oqs-sourced PQ base; the hybrid
- *     provider pulls it from its private component context, so oqsprovider does
- *     NOT enter the app libctx.
+ *     provider directly;
+ *   - hybrids over research PQ signatures (Falcon, MAYO, UOV, SNOVA, MQOM2, ...)
+ *     take their PQ component from whichever peer serves it, inside the private
+ *     context, so no peer enters the app libctx.
  *
- * Why not co-load oqsprovider in the app libctx (issue #14): the hybrid provider
- * and oqsprovider register the *same* hybrid keytype names. When both are in one
- * libctx, libssl's add_provider_sigalgs() keeps a provider's TLS-SIGALG
- * advertisement only if the unqualified EVP_KEYMGMT_fetch(keytype) resolves back
- * to that same provider (ssl/t1_lib.c) — and for the shared names that fetch
- * resolves to oqsprovider, so OUR advertisements are silently discarded. Since
- * oqsprovider advertises the OV_Ip variants but not OV_Is, co-loading makes
- * exactly the OV_Is certificates fail cert-type classification ("unknown
- * certificate type"), while OV_Ip/Falcon/MAYO survive only because oqsprovider
- * advertises them. Keeping oqsprovider in the hybrid provider's own libctx makes
- * hybrid the sole advertiser in the app libctx, so every hybrid — OV_Is included
- * — classifies and completes cert authentication. See issue #14.
+ * Why the peers stay out of the app libctx (issue #14): a peer may register the
+ * *same* hybrid keytype names as the hybrid provider. With both in one libctx,
+ * libssl's add_provider_sigalgs() keeps a provider's TLS-SIGALG advertisement
+ * only if the unqualified EVP_KEYMGMT_fetch(keytype) resolves back to that same
+ * provider (ssl/t1_lib.c). For a shared name that fetch can resolve to the peer,
+ * so OUR advertisements are silently discarded, and a sigalg the peer does not
+ * advertise then fails cert-type classification ("unknown certificate type").
+ * Keeping the peers in the hybrid provider's own libctx makes hybrid the sole
+ * advertiser in the app libctx.
  *
  * Beyond the self-handshake (both ends the hybrid provider), each row is also
- * handshaked, in both directions, against every external PQ-providing peer
- * named by HYBRID_TEST_PEERS (prov_util.h; default oqsprovider) whose own
- * TLS-SIGALG capability advertises that name at the same code point: the peer
- * parses the certificate in ITS context and verifies the hybrid signature with
- * its own implementation. Fails if a configured peer cannot be loaded. And each row's certificate signature is tampered
- * in each of its two halves: X509_verify must reject both.
+ * handshaked, in both directions, against every peer whose own TLS-SIGALG
+ * capability advertises that name at the same code point: the peer parses the
+ * certificate in ITS context (each peer has its own, with default) and
+ * verifies the hybrid signature with its own implementation. Fails if a
+ * configured peer cannot be loaded. And each row's certificate signature is
+ * tampered in each of its two halves: X509_verify must reject both.
  *
  * Exercises the whole chain for every row with a TLS code point: the TLS-SIGALG
  * capability (hybrid_caps.c / composite_caps.c), the signature AlgorithmIdentifier,
