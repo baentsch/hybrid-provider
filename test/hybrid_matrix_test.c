@@ -130,12 +130,12 @@ static HYBRID_TEST_PEER_LIST peers;
 /* Cross one KEM against one peer provider, both directions. */
 static void kem_with(OSSL_LIB_CTX *ctx, const char *alg, const char *peer)
 {
-    char peerprop[96];
+    char peerprop[HYBRID_TEST_PROPQ_MAX];
 
     tests++;
     printf("  %-24s KEM hybrid<->%-11s (both dirs) ... ", alg, peer);
     fflush(stdout);
-    snprintf(peerprop, sizeof(peerprop), "provider=%s", peer);
+    hybrid_test_propq(peerprop, peer, 0);
     if (kem_cross(ctx, alg, "provider=hybrid", peerprop)
             && kem_cross(ctx, alg, peerprop, "provider=hybrid")) {
         printf("PASS\n");
@@ -156,9 +156,9 @@ static void check_kem(OSSL_LIB_CTX *ctx, const char *alg)
     int any = 0;
 
     for (k = 0; k < peers.n; k++) {
-        char prop[96];
+        char prop[HYBRID_TEST_PROPQ_MAX];
 
-        snprintf(prop, sizeof(prop), "provider=%s", peers.name[k]);
+        hybrid_test_propq(prop, peers.name[k], 0);
         if (hybrid_test_offers(ctx, alg, prop)) {
             kem_with(ctx, alg, peers.name[k]);
             any = 1;
@@ -231,9 +231,9 @@ static void check_sig(OSSL_LIB_CTX *ctx, const char *alg)
      * that they carry a private-use OID + code point. Probe whether each peer
      * serves the name, not by OID. */
     for (k = 0; k < peers.n; k++) {
-        char prop[96];
+        char prop[HYBRID_TEST_PROPQ_MAX];
 
-        snprintf(prop, sizeof(prop), "provider=%s", peers.name[k]);
+        hybrid_test_propq(prop, peers.name[k], 0);
         if (!hybrid_test_offers(ctx, alg, prop))
             continue;
         any = 1;

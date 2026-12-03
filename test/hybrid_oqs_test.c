@@ -295,9 +295,10 @@ int main(void)
                 || hybrid_kem_is_default_builtin(alg))
             continue;
         for (k = 0; k < peers.n; k++) {
-            char prop[96], ab[128], ba[128];
+            char prop[HYBRID_TEST_PROPQ_MAX], ab[HYBRID_TEST_LABEL_MAX];
+            char ba[HYBRID_TEST_LABEL_MAX];
 
-            snprintf(prop, sizeof(prop), "provider=%s", peers.name[k]);
+            hybrid_test_propq(prop, peers.name[k], 0);
             if (!hybrid_test_offers(ctx, alg, prop))
                 continue;
             any = 1;

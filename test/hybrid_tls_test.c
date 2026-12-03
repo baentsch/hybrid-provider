@@ -470,7 +470,7 @@ static void hs(const char *fmt_name, const char *what,
                OSSL_LIB_CTX *sl, const char *sp, OSSL_LIB_CTX *cl,
                const char *cp, const char *group, int codepoint)
 {
-    char t[160];
+    char t[HYBRID_TEST_LABEL_MAX];
 
     snprintf(t, sizeof(t), "%s: %s", fmt_name, what);
     TEST_START(t);
@@ -485,7 +485,7 @@ static void hs(const char *fmt_name, const char *what,
 typedef struct {
     const char *name;
     OSSL_LIB_CTX *ctx;
-    char propq[96];
+    char propq[HYBRID_TEST_PROPQ_MAX];
     ADV_SET adv;
 } PEER;
 
@@ -529,8 +529,7 @@ int main(void)
                                           peer[i].name, "hybrid_tls_test"))
                    == NULL)
             goto end;
-        snprintf(peer[i].propq, sizeof(peer[i].propq), "?provider=%s",
-                 OSSL_PROVIDER_get0_name(p));
+        hybrid_test_propq(peer[i].propq, OSSL_PROVIDER_get0_name(p), 1);
         OSSL_PROVIDER_get_capabilities(p, "TLS-GROUP", collect_group,
                                        &peer[i].adv);
     }
@@ -548,7 +547,7 @@ int main(void)
         int cp = hybrid_kem_table[g].tls_codepoint;
         long adv;
         int operable, peers = 0;
-        char t[160];
+        char t[HYBRID_TEST_LABEL_MAX];
 
         if (cp == 0)
             continue;       /* no TLS group (KEM API only; see hybrid_test) */
@@ -597,7 +596,7 @@ int main(void)
          * at our code point, preferred by name in its context. */
         for (i = 0; i < n_peer; i++) {
             const char *pn = peer[i].propq + strlen("?provider=");
-            char what[128];
+            char what[HYBRID_TEST_LABEL_MAX];
 
             if (advertised_codepoint(&peer[i].adv, name) != cp)
                 continue;

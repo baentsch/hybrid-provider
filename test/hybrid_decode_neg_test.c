@@ -137,7 +137,7 @@ static OSSL_LIB_CTX *make_dec_ctx(const char *mods, int with_peers)
                "[d]\nactivate = 1\n"
                "[h]\nactivate = 1\n");
     if (with_peers) {
-        char peers[256];
+        char peers[HYBRID_TEST_PEERS_BUF];
 
         fprintf(f, "component-providers = default %s\n",
                 hybrid_test_peer_names(peers, sizeof(peers)));

@@ -31,7 +31,7 @@ static int tests, passed, failed, skipped;
  * its name for messages and "provider=<name>" for fetches. Set per peer by
  * main(). */
 static const char *peer = "";
-static char peerprop[96];
+static char peerprop[HYBRID_TEST_PROPQ_MAX];
 
 static void check(OSSL_LIB_CTX *ctx, const char *alg)
 {
@@ -431,7 +431,7 @@ int main(void)
 
         for (k = 0; k < peers.n; k++) {
             peer = peers.name[k];
-            snprintf(peerprop, sizeof(peerprop), "provider=%s", peer);
+            hybrid_test_propq(peerprop, peer, 0);
             if (!hybrid_test_offers(ctx, alg, peerprop))
                 continue;
             any = 1;

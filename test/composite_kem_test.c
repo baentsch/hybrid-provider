@@ -184,23 +184,6 @@ end:
         fclose(f);
 }
 
-/* Property query selecting the provider for the PQ component. The standardized
- * tier is ML-KEM from the default provider (3.5+); the experimental tier's PQ
- * half (Frodo/BIKE/HQC) comes from whichever peer provider (HYBRID_TEST_PEERS)
- * serves it, mirroring composite_sig_test's tier split, so the combiner is
- * exercised over the experimental combos too (and only skips when no peer serves
- * the PQ half, not whenever it is not ML-KEM). Not reentrant (static buffer). */
-static const char *pq_propq(OSSL_LIB_CTX *ctx, const COMPOSITE_KEM_INFO *info)
-{
-    static char buf[96];
-    const char *p;
-
-    if (info->tier != COMPOSITE_KEM_TIER_EXPERIMENTAL)
-        return "provider=default";
-    p = hybrid_test_peer_offering(ctx, info->pq_alg, buf, sizeof(buf));
-    return p != NULL ? p : "provider=no-peer-serves-it";   /* selects nothing */
-}
-
 static int have_alg(OSSL_LIB_CTX *ctx, const char *name, const char *propq)
 {
     EVP_PKEY_CTX *c = EVP_PKEY_CTX_new_from_name(ctx, name, propq);
@@ -235,18 +218,21 @@ static EVP_PKEY *gen_trad(OSSL_LIB_CTX *ctx, const COMPOSITE_KEM_INFO *info)
     return EVP_PKEY_Q_keygen(ctx, propq, "RSA", (size_t)info->trad_rsa_bits);
 }
 
-/* Check 2 — encaps/decaps self-consistency for one combo. */
-static void roundtrip(OSSL_LIB_CTX *ctx, const COMPOSITE_KEM_INFO *info)
+/* Check 2 — encaps/decaps self-consistency for one combo, its PQ half from
+ * the provider `src` (pqprop selects it). Run for every source that serves the
+ * PQ algorithm, standardized (ML-KEM) or experimental (Frodo/BIKE/HQC), so the
+ * combiner is exercised over every combo with every PQ implementation. */
+static void roundtrip(OSSL_LIB_CTX *ctx, const COMPOSITE_KEM_INFO *info,
+                      const char *pqprop, const char *src)
 {
     EVP_PKEY *pq = NULL, *trad = NULL;
     unsigned char *ct = NULL, *ss1 = NULL, *ss2 = NULL;
     size_t ctlen = 0, ss1len = 0, ss2len = 0;
 
     tests++;
-    printf("  %-22s encaps/decaps round-trip ... ", info->name);
+    printf("  %-22s encaps/decaps round-trip, PQ from %s ... ", info->name,
+           src);
     fflush(stdout);
-
-    const char *pqprop = pq_propq(ctx, info);
 
     if (!have_alg(ctx, info->pq_alg, pqprop)) {
         printf("SKIP (%s unavailable)\n", info->pq_alg);
@@ -287,7 +273,8 @@ int main(int argc, char **argv)
     OSSL_LIB_CTX *ctx = OSSL_LIB_CTX_new();
     const char *mods = getenv("OPENSSL_MODULES");
     const char *katfile = argc > 1 ? argv[1] : "composite_kem_kat.txt";
-    size_t i;
+    HYBRID_TEST_PEER_LIST src;
+    size_t i, k;
 
     if (mods != NULL)
         OSSL_PROVIDER_set_default_search_path(ctx, mods);
@@ -302,8 +289,26 @@ int main(int argc, char **argv)
     printf("composite (LAMPS) ML-KEM combiner tests\n");
     printf("=======================================\n");
     combiner_kats(ctx, katfile);
-    for (i = 0; i < COMPOSITE_KEM_ALG_COUNT; i++)
-        roundtrip(ctx, &composite_kem_table[i]);
+    hybrid_test_pq_sources(&src);
+    for (i = 0; i < COMPOSITE_KEM_ALG_COUNT; i++) {
+        const COMPOSITE_KEM_INFO *info = &composite_kem_table[i];
+        int any = 0;
+
+        for (k = 0; k < src.n; k++) {
+            char prop[HYBRID_TEST_PROPQ_MAX];
+
+            if (!hybrid_test_offers(ctx, info->pq_alg,
+                                    hybrid_test_propq(prop, src.name[k], 0)))
+                continue;
+            roundtrip(ctx, info, prop, src.name[k]);
+            any = 1;
+        }
+        if (!any) {
+            printf("  %-22s SKIP (no provider serves %s)\n", info->name,
+                   info->pq_alg);
+            skipped++;
+        }
+    }
 
     printf("\nResults: %d/%d passed, %d failed, %d skipped\n",
            passed, tests, failed, skipped);

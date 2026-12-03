@@ -319,9 +319,10 @@ int main(void)
             int peered = 0;
 
             for (k = 0; k < peers.n; k++) {
-                char prop[96], to[128], from[128];
+                char prop[HYBRID_TEST_PROPQ_MAX], to[HYBRID_TEST_LABEL_MAX];
+                char from[HYBRID_TEST_LABEL_MAX];
 
-                snprintf(prop, sizeof(prop), "provider=%s", peers.name[k]);
+                hybrid_test_propq(prop, peers.name[k], 0);
                 if (!hybrid_test_offers(ctx, alg, prop))
                     continue;
                 snprintf(to, sizeof(to), "hybrid->%s", peers.name[k]);

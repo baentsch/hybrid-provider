@@ -47,7 +47,7 @@ static const char *module_dir;
  * "default <peers>" context. */
 static OSSL_LIB_CTX *make_app_ctx(void)
 {
-    char peers[256];
+    char peers[HYBRID_TEST_PEERS_BUF];
 
     char cnf[HYBRID_TEST_PATH_MAX];
     OSSL_LIB_CTX *libctx = NULL;
@@ -309,7 +309,7 @@ int main(void)
         /* The hybrid provider must have loaded the peer into its private ctx;
          * if not (module not found), keygen fails and the tests report it. */
         for (i = 0; i < n; i++) {
-            char t[200];
+            char t[HYBRID_TEST_LABEL_MAX];
 
             /* (a) group resolves to hybrid in the app ctx with NO propq */
             snprintf(t, sizeof(t), "%s: resolves to hybrid (no propq, no "

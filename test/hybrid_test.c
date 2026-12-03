@@ -54,11 +54,11 @@ static int fail_count = 0;
 /* Does the named provider (matched by property) expose ML-KEM-768? */
 static int provider_has_mlkem(OSSL_LIB_CTX *libctx, const char *provprop)
 {
-    char propq[128];
+    char propq[HYBRID_TEST_PROPQ_MAX];
     EVP_KEM *kem;
     int ok;
 
-    snprintf(propq, sizeof(propq), "provider=%s", provprop);
+    hybrid_test_propq(propq, provprop, 0);
     kem = EVP_KEM_fetch(libctx, "MLKEM768", propq);
     ok = (kem != NULL);
     EVP_KEM_free(kem);
@@ -1238,10 +1238,9 @@ int main(int argc, char **argv)
         hybrid_test_peers(&peers);
         for (size_t p = 0; p < peers.n; p++) {
             OSSL_PROVIDER *prov = OSSL_PROVIDER_load(libctx, peers.name[p]);
-            char comp_propq[128];
+            char comp_propq[HYBRID_TEST_PROPQ_MAX];
 
-            snprintf(comp_propq, sizeof(comp_propq), "?provider=%s",
-                     peers.name[p]);
+            hybrid_test_propq(comp_propq, peers.name[p], 1);
             if (prov != NULL && provider_has_mlkem(libctx, peers.name[p])) {
                 printf("[%s ML-KEM composition]\n", peers.name[p]);
                 for (size_t i = 0; i < nalgs; i++) {
@@ -1334,11 +1333,10 @@ int main(int argc, char **argv)
             hybrid_test_peers(&peers);
             for (size_t p = 0; p < peers.n; p++) {
                 OSSL_PROVIDER *prov = OSSL_PROVIDER_load(libctx, peers.name[p]);
-                char comp_propq[128];
+                char comp_propq[HYBRID_TEST_PROPQ_MAX];
                 EVP_SIGNATURE *probe;
 
-                snprintf(comp_propq, sizeof(comp_propq), "?provider=%s",
-                         peers.name[p]);
+                hybrid_test_propq(comp_propq, peers.name[p], 1);
                 probe = (prov != NULL)
                     ? EVP_SIGNATURE_fetch(libctx, "MLDSA65", comp_propq + 1)
                     : NULL;

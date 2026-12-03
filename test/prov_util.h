@@ -119,8 +119,15 @@ static inline OSSL_PROVIDER *hybrid_test_require_peer(OSSL_LIB_CTX *ctx,
  * count (0 if none, or on overflow, which the caller treats as a setup failure).
  */
 #define HYBRID_TEST_MAX_PEERS 8
+/* Room for the whole peer list; also bounds any one peer name. */
+#define HYBRID_TEST_PEERS_BUF 256
+/* A property query naming one provider: "?provider=" + a name + NUL. */
+#define HYBRID_TEST_PROPQ_MAX (sizeof("?provider=") + HYBRID_TEST_PEERS_BUF)
+/* A test message naming an algorithm and a provider plus fixed text
+ * (snprintf truncates anything longer). */
+#define HYBRID_TEST_LABEL_MAX (HYBRID_TEST_PROPQ_MAX + 128)
 typedef struct {
-    char buf[256];
+    char buf[HYBRID_TEST_PEERS_BUF];
     const char *name[HYBRID_TEST_MAX_PEERS];
     size_t n;
 } HYBRID_TEST_PEER_LIST;
@@ -151,6 +158,44 @@ static inline size_t hybrid_test_peers(HYBRID_TEST_PEER_LIST *l)
         l->name[l->n++] = p;
         while (*p != '\0' && *p != ' ' && *p != ',')
             p++;
+    }
+    return l->n;
+}
+
+/* "provider=<name>" (optional: "?provider=<name>") into buf of
+ * HYBRID_TEST_PROPQ_MAX bytes. Returns buf. */
+static inline char *hybrid_test_propq(char *buf, const char *name, int optional)
+{
+    snprintf(buf, HYBRID_TEST_PROPQ_MAX, "%sprovider=%s", optional ? "?" : "",
+             name);
+    return buf;
+}
+
+/*
+ * Every provider a test may source a PQ component from: the default provider
+ * first, then the peers. This is the one place the default provider is named
+ * as a PQ source. Returns the count (0 on overflow).
+ */
+static inline size_t hybrid_test_pq_sources(HYBRID_TEST_PEER_LIST *l)
+{
+    HYBRID_TEST_PEER_LIST p;
+    size_t i, off;
+
+    hybrid_test_peers(&p);
+    l->n = 0;
+    if (p.n + 1 > HYBRID_TEST_MAX_PEERS)
+        return 0;
+    memcpy(l->buf, "default", sizeof("default"));
+    l->name[l->n++] = l->buf;
+    off = sizeof("default");
+    for (i = 0; i < p.n; i++) {
+        size_t len = strlen(p.name[i]) + 1;
+
+        if (off + len > sizeof(l->buf))
+            return l->n = 0;
+        memcpy(l->buf + off, p.name[i], len);
+        l->name[l->n++] = l->buf + off;
+        off += len;
     }
     return l->n;
 }
@@ -210,26 +255,6 @@ static inline size_t hybrid_test_require_peers(OSSL_LIB_CTX *ctx,
         if (hybrid_test_require_peer(ctx, l->name[i], test) == NULL)
             return 0;
     return l->n;
-}
-
-/*
- * "provider=<peer>" for the first configured peer that offers key type `alg`
- * in `ctx`, written to buf; NULL if none does (a legitimate per-row skip).
- */
-static inline const char *hybrid_test_peer_offering(OSSL_LIB_CTX *ctx,
-                                                    const char *alg,
-                                                    char *buf, size_t bufsz)
-{
-    HYBRID_TEST_PEER_LIST l;
-    size_t i;
-
-    hybrid_test_peers(&l);
-    for (i = 0; i < l.n; i++) {
-        snprintf(buf, bufsz, "provider=%s", l.name[i]);
-        if (hybrid_test_offers(ctx, alg, buf))
-            return buf;
-    }
-    return NULL;
 }
 
 /* The configured peers, space-separated, for a cnf "component-providers =

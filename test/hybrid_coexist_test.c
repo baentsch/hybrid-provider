@@ -132,10 +132,10 @@ int main(void)
         }
         /* A peer serves only some of our names; assert where it resolves. */
         for (k = 0; k < peers.n; k++) {
-            char prop[96];
+            char prop[HYBRID_TEST_PROPQ_MAX];
             const char *o;
 
-            snprintf(prop, sizeof(prop), "provider=%s", peers.name[k]);
+            hybrid_test_propq(prop, peers.name[k], 0);
             if ((o = kem_prov(ctx, nm, prop)) != NULL) {
                 OK(name_is(o, peers.name[k]), "KEM %s: %s -> %s", nm, prop, o);
                 peer_resolved++;
@@ -158,10 +158,10 @@ int main(void)
          * private-use OID. Expect a peer to resolve only names it actually
          * serves, probed directly (not inferred from having an OID). */
         for (k = 0; k < peers.n; k++) {
-            char prop[96];
+            char prop[HYBRID_TEST_PROPQ_MAX];
             const char *o;
 
-            snprintf(prop, sizeof(prop), "provider=%s", peers.name[k]);
+            hybrid_test_propq(prop, peers.name[k], 0);
             if ((o = sig_prov(ctx, nm, prop)) != NULL) {
                 OK(name_is(o, peers.name[k]), "SIG %s: %s -> %s (want %s)",
                    nm, prop, o, peers.name[k]);

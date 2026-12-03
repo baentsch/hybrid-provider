@@ -453,10 +453,13 @@ done:
     return ok;
 }
 
-/* Signature algorithms one peer provider itself implements (by name). */
+/* Signature algorithms one peer provider itself implements (by name), up to a
+ * cap: phase H needs just one usable peer-only key type, and keygen of the
+ * candidates in order stops at the first. */
+#define PEER_SIGS_MAX 64
 typedef struct {
     const char *peer;
-    char name[64][HYBRID_ALG_NAME_MAX];
+    char name[PEER_SIGS_MAX][HYBRID_ALG_NAME_MAX];
     int n;
 } PEER_SIGS;
 
@@ -488,14 +491,14 @@ static EVP_PKEY *peer_only_key(OSSL_LIB_CTX *ctx, const char *peer,
                                const char **used)
 {
     static PEER_SIGS ps;
-    char prop[96], encprop[160];
+    char prop[HYBRID_TEST_PROPQ_MAX], encprop[HYBRID_TEST_LABEL_MAX];
     EVP_PKEY *k = NULL;
     int i;
 
     memset(&ps, 0, sizeof(ps));
     ps.peer = peer;
     EVP_SIGNATURE_do_all_provided(ctx, collect_peer_sig, &ps);
-    snprintf(prop, sizeof(prop), "provider=%s", peer);
+    hybrid_test_propq(prop, peer, 0);
     snprintf(encprop, sizeof(encprop),
              "provider=%s,output=pem,structure=SubjectPublicKeyInfo", peer);
     for (i = 0; i < ps.n && k == NULL; i++) {

@@ -380,11 +380,11 @@ err:
 static const char *served_by(OSSL_LIB_CTX *libctx, const char *name,
                              const char *prov)
 {
-    char propq[64];
+    char propq[HYBRID_TEST_PROPQ_MAX];
     EVP_PKEY_CTX *c;
     int ok;
 
-    snprintf(propq, sizeof(propq), "provider=%s", prov);
+    hybrid_test_propq(propq, prov, 0);
     c = EVP_PKEY_CTX_new_from_name(libctx, name, propq);
     ok = c != NULL && EVP_PKEY_keygen_init(c) > 0;
     EVP_PKEY_CTX_free(c);
@@ -425,12 +425,12 @@ static const char *kem_native_peer(OSSL_LIB_CTX *libctx, const char *name)
 static void compare_kem(OSSL_LIB_CTX *libctx, const char *alg,
                         const char *native, int it)
 {
-    char lbl[80], prop[96], comp[96];
+    char lbl[HYBRID_TEST_LABEL_MAX], prop[HYBRID_TEST_PROPQ_MAX];
+    char comp[HYBRID_TEST_PROPQ_MAX];
     int from_default = (strcmp(native, "default") == 0);
 
-    snprintf(prop, sizeof(prop), "provider=%s", native);
-    snprintf(comp, sizeof(comp), "%sprovider=%s", from_default ? "" : "?",
-             native);
+    hybrid_test_propq(prop, native, 0);
+    hybrid_test_propq(comp, native, !from_default);
     printf("%s:\n", alg);
     snprintf(lbl, sizeof(lbl), "  %s (native)", native);
     bench_kem(libctx, alg, prop, NULL, lbl, it, NULL);
@@ -443,10 +443,11 @@ static void compare_kem(OSSL_LIB_CTX *libctx, const char *alg,
 static void compare_sig(OSSL_LIB_CTX *libctx, const char *alg,
                         const char *native, int it)
 {
-    char lbl[80], prop[96], comp[96];
+    char lbl[HYBRID_TEST_LABEL_MAX], prop[HYBRID_TEST_PROPQ_MAX];
+    char comp[HYBRID_TEST_PROPQ_MAX];
 
-    snprintf(prop, sizeof(prop), "provider=%s", native);
-    snprintf(comp, sizeof(comp), "?provider=%s", native);
+    hybrid_test_propq(prop, native, 0);
+    hybrid_test_propq(comp, native, 1);
     snprintf(lbl, sizeof(lbl), "  %s (native)", native);
     printf("%s:\n", alg);
     bench_sig(libctx, alg, prop, NULL, lbl, it, NULL);
