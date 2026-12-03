@@ -6,24 +6,25 @@
  * row that has a TLS code point, on every OpenSSL version this provider builds
  * for.
  *
- * The hybrid side is an application context holding only `default` + `hybrid`;
- * the hybrid provider sources its components from a private "default
- * oqsprovider" context (as hybrid_compctx_test / hybrid_cert_tls_test do), so
- * oqsprovider's same-named groups never enter it and the group resolves to the
- * hybrid provider. For each row:
+ * The peers are the default provider plus the external PQ-providing providers
+ * named by HYBRID_TEST_PEERS (prov_util.h; default oqsprovider, e.g. also
+ * wolfProvider). The hybrid side is an application context holding only
+ * `default` + `hybrid`; the hybrid provider sources its components from a
+ * private "default <peers>" context (as hybrid_compctx_test does), so a peer's
+ * same-named groups never enter it and the group resolves to the hybrid
+ * provider. For each row:
  *   - the hybrid provider advertises the row at the table's code point exactly
  *     when its components are operable here (a mismatch either way fails);
  *   - hybrid <-> hybrid handshake (covers rows no other provider serves: X-Wing,
  *     the experimental rows, the HQC drafts);
- *   - hybrid <-> every external peer that serves the same group name (the
- *     default provider and/or oqsprovider, each in its own context, selected by
- *     what that provider's TLS-GROUP capability advertises, not by a list) in
- *     both directions;
+ *   - hybrid <-> every peer that serves the same group name, each in its own
+ *     context and selected by what that provider's own TLS-GROUP capability
+ *     advertises, not by a list, in both directions;
  *   - a corrupted ServerHello key_share fails the handshake cleanly.
  * Every handshake asserts both ends agree on the group's code point and derive
  * identical exported keying material. A row not operable on this OpenSSL (e.g.
- * X-Wing below 3.5) is counted as such, never silently passed. Fails without
- * oqsprovider (the interop peer), like the other oqs interop tests.
+ * X-Wing below 3.5) is counted as such, never silently passed. Fails if a
+ * configured peer cannot be loaded.
  */
 
 #include <stdio.h>
@@ -84,8 +85,8 @@ static int collect_group(const OSSL_PARAM params[], void *arg)
     if (pn == NULL || pi == NULL || !OSSL_PARAM_get_utf8_string_ptr(pn, &name)
             || !OSSL_PARAM_get_uint(pi, &id))
         return 1;
-    /* A provider marks a group it will not take over TLS (oqsprovider's
-     * "enable_tls: false", e.g. BIKE-L1) with min_tls == -1: not a peer. */
+    /* A provider marks a group it will not take over TLS with min_tls == -1
+     * (e.g. oqsprovider's BIKE-L1): not a peer for it. */
     if (pm != NULL && OSSL_PARAM_get_int(pm, &min_tls) && min_tls == -1)
         return 1;
     for (g = 0; g < HYBRID_KEM_ALG_COUNT; g++)
@@ -113,9 +114,10 @@ static long advertised_codepoint(const ADV_SET *set, const char *name)
 static const char *module_dir;
 
 /* The hybrid application context: default + hybrid, the hybrid provider's
- * components from a private "default oqsprovider" context. Not ceding, so a
- * row the default provider also serves is still ours. */
-static OSSL_LIB_CTX *make_app_ctx(void)
+ * components from a private context of default + the external peers (`comp`,
+ * space-separated). Not ceding, so a row the default provider also serves is
+ * still ours. */
+static OSSL_LIB_CTX *make_app_ctx(const char *comp)
 {
     char cnf[HYBRID_TEST_PATH_MAX];
     OSSL_LIB_CTX *libctx = NULL;
@@ -130,9 +132,9 @@ static OSSL_LIB_CTX *make_app_ctx(void)
             "[d]\nactivate = 1\n"
             "[h]\nmodule = %s/hybrid.so\nactivate = 1\n"
             "cede-to-default = no\n"
-            "component-providers = default oqsprovider\n"
+            "component-providers = default %s\n"
             "component-path = %s\n",
-            module_dir, module_dir);
+            module_dir, comp, module_dir);
     fclose(f);
     if ((libctx = OSSL_LIB_CTX_new()) != NULL
             && !OSSL_LIB_CTX_load_config(libctx, cnf)) {
@@ -478,39 +480,68 @@ static void hs(const char *fmt_name, const char *what,
         TEST_FAIL("handshake / keying-material mismatch");
 }
 
+/* One interop peer: a provider in its own context (with default for the
+ * pieces it does not serve, e.g. the server certificate), preferred by name. */
+typedef struct {
+    const char *name;
+    OSSL_LIB_CTX *ctx;
+    char propq[96];
+    ADV_SET adv;
+} PEER;
+
 int main(void)
 {
-    OSSL_LIB_CTX *dflt_ctx = NULL, *oqs_ctx = NULL, *app = NULL;
-    OSSL_PROVIDER *hyb = NULL, *pd = NULL, *po = NULL;
-    ADV_SET adv_hyb = { .n = 0 }, adv_def = { .n = 0 }, adv_oqs = { .n = 0 };
-    size_t g;
+    OSSL_LIB_CTX *app = NULL;
+    OSSL_PROVIDER *hyb = NULL;
+    ADV_SET adv_hyb = { .n = 0 };
+    HYBRID_TEST_PEER_LIST ext;
+    PEER peer[HYBRID_TEST_MAX_PEERS + 1];
+    char comp[sizeof(ext.buf)] = "";
+    size_t g, i, n_peer = 0;
     int rows = 0, tested = 0, inoperable = 0, with_peer = 0, rc = 1;
 
     module_dir = getenv("OPENSSL_MODULES");
     if (module_dir == NULL)
         module_dir = ".";
+    memset(peer, 0, sizeof(peer));
 
     printf("Hybrid provider TLS 1.3 handshake interop tests\n");
     printf("================================================\n");
 
-    /* Peers: default alone, and default + oqsprovider (each its own context). */
-    dflt_ctx = OSSL_LIB_CTX_new();
-    oqs_ctx = OSSL_LIB_CTX_new();
-    app = make_app_ctx();
-    if (dflt_ctx == NULL || oqs_ctx == NULL || app == NULL
-            || (pd = hybrid_test_load(dflt_ctx, "default")) == NULL
-            || hybrid_test_load(oqs_ctx, "default") == NULL
-            || hybrid_test_require_oqs(oqs_ctx, "hybrid_tls_test") == NULL
-            || (hyb = hybrid_test_load(app, "hybrid")) == NULL) {
-        fprintf(stderr, "cannot set up the contexts (OPENSSL_MODULES must "
-                        "name the build dir)\n");
+    if (hybrid_test_peers(&ext) == 0) {
+        fprintf(stderr, "no usable HYBRID_TEST_PEERS list\n");
+        return 1;
+    }
+    /* Peers: the default provider, then each external peer. */
+    peer[n_peer++].name = "default";
+    for (i = 0; i < ext.n; i++) {
+        peer[n_peer++].name = ext.name[i];
+        OPENSSL_strlcat(comp, ext.name[i], sizeof(comp));
+        OPENSSL_strlcat(comp, " ", sizeof(comp));
+    }
+    printf("peers: default%s%s\n", ext.n ? ", " : "", comp);
+    for (i = 0; i < n_peer; i++) {
+        OSSL_PROVIDER *pd, *p;
+
+        if ((peer[i].ctx = OSSL_LIB_CTX_new()) == NULL
+                || (pd = hybrid_test_load(peer[i].ctx, "default")) == NULL
+                || (p = i == 0 ? pd : hybrid_test_require_peer(peer[i].ctx,
+                                          peer[i].name, "hybrid_tls_test"))
+                   == NULL)
+            goto end;
+        snprintf(peer[i].propq, sizeof(peer[i].propq), "?provider=%s",
+                 OSSL_PROVIDER_get0_name(p));
+        OSSL_PROVIDER_get_capabilities(p, "TLS-GROUP", collect_group,
+                                       &peer[i].adv);
+    }
+    app = make_app_ctx(comp);
+    if (app == NULL || (hyb = hybrid_test_load(app, "hybrid")) == NULL) {
+        fprintf(stderr, "cannot set up the hybrid context (OPENSSL_MODULES "
+                        "must name the build dir)\n");
         ERR_print_errors_fp(stderr);
         goto end;
     }
-    po = hybrid_test_load(oqs_ctx, "oqsprovider");
     OSSL_PROVIDER_get_capabilities(hyb, "TLS-GROUP", collect_group, &adv_hyb);
-    OSSL_PROVIDER_get_capabilities(pd, "TLS-GROUP", collect_group, &adv_def);
-    OSSL_PROVIDER_get_capabilities(po, "TLS-GROUP", collect_group, &adv_oqs);
 
     for (g = 0; g < HYBRID_KEM_ALG_COUNT; g++) {
         const char *name = hybrid_kem_table[g].hybrid_name;
@@ -562,33 +593,28 @@ int main(void)
         else
             TEST_FAIL("corrupted key_share did not fail cleanly");
 
-        /* External peers: whichever provider advertises this group name. The
-         * default provider's is its own; oqsprovider's counts only where the
-         * default does not also serve the name (same-name ambiguity there). */
-        if (advertised_codepoint(&adv_def, name) == cp) {
+        /* Peers: every provider whose own capability advertises this group
+         * at our code point, preferred by name in its context. */
+        for (i = 0; i < n_peer; i++) {
+            const char *pn = peer[i].propq + strlen("?provider=");
+            char what[128];
+
+            if (advertised_codepoint(&peer[i].adv, name) != cp)
+                continue;
             peers++;
-            snprintf(t, sizeof(t), "%s: default routes to default", name);
+            snprintf(t, sizeof(t), "%s: '%s' routes to %s", name,
+                     peer[i].propq, pn);
             TEST_START(t);
-            if (kem_handled_by_provider(dflt_ctx, NULL, name, "default"))
+            if (kem_handled_by_provider(peer[i].ctx, peer[i].propq, name, pn))
                 TEST_PASS();
             else
-                TEST_FAIL("group did not resolve to default provider");
-            hs(name, "hybrid server <-> default client", app, "?provider=hybrid",
-               dflt_ctx, NULL, name, cp);
-            hs(name, "default server <-> hybrid client", dflt_ctx, NULL,
-               app, "?provider=hybrid", name, cp);
-        } else if (advertised_codepoint(&adv_oqs, name) == cp) {
-            peers++;
-            snprintf(t, sizeof(t), "%s: oqs routes to oqsprovider", name);
-            TEST_START(t);
-            if (kem_handled_by_provider(oqs_ctx, NULL, name, "oqsprovider"))
-                TEST_PASS();
-            else
-                TEST_FAIL("group did not resolve to oqsprovider");
-            hs(name, "hybrid server <-> oqs client", app, "?provider=hybrid",
-               oqs_ctx, NULL, name, cp);
-            hs(name, "oqs server <-> hybrid client", oqs_ctx, NULL,
-               app, "?provider=hybrid", name, cp);
+                TEST_FAIL("group did not resolve to the peer provider");
+            snprintf(what, sizeof(what), "hybrid server <-> %s client", pn);
+            hs(name, what, app, "?provider=hybrid", peer[i].ctx,
+               peer[i].propq, name, cp);
+            snprintf(what, sizeof(what), "%s server <-> hybrid client", pn);
+            hs(name, what, peer[i].ctx, peer[i].propq, app,
+               "?provider=hybrid", name, cp);
         }
         with_peer += peers > 0;
     }
@@ -612,7 +638,7 @@ int main(void)
 
 end:
     hybrid_test_libctx_free(app);
-    hybrid_test_libctx_free(oqs_ctx);
-    hybrid_test_libctx_free(dflt_ctx);
+    for (i = 0; i < n_peer; i++)
+        hybrid_test_libctx_free(peer[i].ctx);
     return rc;
 }

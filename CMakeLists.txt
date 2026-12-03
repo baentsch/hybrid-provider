@@ -292,6 +292,13 @@ set_tests_properties(hybrid_interop_test PROPERTIES
 add_executable(hybrid_tls_test test/hybrid_tls_test.c)
 target_include_directories(hybrid_tls_test PRIVATE ${OPENSSL_INCLUDE_DIR} ${CMAKE_SOURCE_DIR})
 target_link_libraries(hybrid_tls_test PRIVATE OpenSSL::SSL OpenSSL::Crypto)
+# External PQ-providing peers the generic TLS interop tests run against
+# (space-separated provider names; override per run with the HYBRID_TEST_PEERS
+# environment variable, e.g. "oqsprovider libwolfprov").
+set(HYBRID_TEST_PEERS "oqsprovider" CACHE STRING
+    "Peer providers for the generic TLS interop tests")
+target_compile_definitions(hybrid_tls_test PRIVATE
+    HYBRID_TEST_DEFAULT_PEERS="${HYBRID_TEST_PEERS}")
 add_test(NAME hybrid_tls_test COMMAND hybrid_tls_test)
 set_tests_properties(hybrid_tls_test PROPERTIES
     ENVIRONMENT "OPENSSL_MODULES=${CMAKE_BINARY_DIR}"
@@ -410,6 +417,8 @@ set_tests_properties(hybrid_log_test PROPERTIES
 add_executable(hybrid_cert_tls_test test/hybrid_cert_tls_test.c)
 target_include_directories(hybrid_cert_tls_test PRIVATE ${OPENSSL_INCLUDE_DIR} ${CMAKE_SOURCE_DIR})
 target_link_libraries(hybrid_cert_tls_test PRIVATE OpenSSL::SSL OpenSSL::Crypto)
+target_compile_definitions(hybrid_cert_tls_test PRIVATE
+    HYBRID_TEST_DEFAULT_PEERS="${HYBRID_TEST_PEERS}")
 add_test(NAME hybrid_cert_tls_test COMMAND hybrid_cert_tls_test)
 set_tests_properties(hybrid_cert_tls_test PROPERTIES
     ENVIRONMENT "OPENSSL_MODULES=${CMAKE_BINARY_DIR}"

@@ -70,7 +70,7 @@ TLS-share `ENCODED_PUBLIC_KEY` exchange path for the OQS-legacy ML-KEM hybrids;
 (`hybrid_test.c`) — Baseline KEM interop vs the default provider's built-in MLX groups, plus KEM/sig self-consistency, key round-trip and negative paths; under composite it also drives the composite ML-KEMs.
 #### 2. hybrid_tls_test
 
-— In-process TLS 1.3 handshakes, table-driven over every hybrid KEM row with a TLS group on every OpenSSL version: advertised iff operable, hybrid↔hybrid, hybrid↔every external peer that advertises the same group (default and/or oqsprovider, chosen from the peer's own TLS-GROUP capability, both directions), and a corrupted key_share failing cleanly. Fails without oqsprovider.
+— In-process TLS 1.3 handshakes, table-driven over every hybrid KEM row with a TLS group on every OpenSSL version: advertised iff operable, hybrid↔hybrid, hybrid↔every peer that advertises the same group (the default provider plus the external PQ-providing providers in `HYBRID_TEST_PEERS`, default `oqsprovider`; chosen from each peer's own TLS-GROUP capability, both directions), and a corrupted key_share failing cleanly. Fails if a configured peer cannot load.
 #### 3. hybrid_config_test
 
 — cnf/propquery-driven component selection: pq-/classic- propquery route each half to the right provider; keygen succeeds/fails as set.
@@ -100,7 +100,7 @@ TLS-share `ENCODED_PUBLIC_KEY` exchange path for the OQS-legacy ML-KEM hybrids;
 — `hybrid_log()` diagnostics: `HYBRID_LOG=1` reports the drop of an inoperable hybrid (a Frodo group in a default-only ctx); silent when unset. `ops` lines name each component's provider. The value is read when the provider loads into a library context, so a later change has no effect. The `log` config key does the same from a cnf, and `HYBRID_LOG`, when set, overrides it.
 #### 12. hybrid_cert_tls_test
 
-— End-to-end hybrid/composite signature X.509 cert over an in-process TLS 1.3 handshake for every row with a SignatureScheme code point; also handshaked against oqsprovider in both directions wherever oqsprovider advertises the same sigalg at the same code point (the peer parses the cert in its own context), and the cert signature is tampered in each half and must be rejected. Per-algorithm self-skip when components are absent; fails without oqsprovider.
+— End-to-end hybrid/composite signature X.509 cert over an in-process TLS 1.3 handshake for every row with a SignatureScheme code point; also handshaked in both directions against every external peer in `HYBRID_TEST_PEERS` (default `oqsprovider`) that advertises the same sigalg at the same code point (the peer parses the cert in its own context), and the cert signature is tampered in each half and must be rejected. Per-algorithm self-skip when components are absent; fails if a configured peer cannot load.
 #### 13. hybrid_kem_encode_test
 
 — KEM key-file SPKI+PKCS8 round-trip vs oqsprovider (`HYBRID_KEM_ENCODERS`); under composite also self-round-trips composite KEM files.
