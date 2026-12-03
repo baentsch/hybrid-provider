@@ -209,7 +209,7 @@ int main(void)
     }
     /* Best-effort: supplies the non-native PQ bases (Falcon/MAYO/…) and, below
      * OpenSSL 3.5, ML-DSA/ML-KEM. */
-    hybrid_test_load(ctx, "oqsprovider");
+    hybrid_test_load_peers(ctx);   /* best effort: peers as component sources */
     ERR_clear_error();
 
     printf("pkey -text (TEXT) encoder coverage\n");

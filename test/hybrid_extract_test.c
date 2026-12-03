@@ -611,7 +611,7 @@ int main(void)
         return 1;
     }
     /* oqsprovider is optional: rows needing it self-skip when it is absent. */
-    hybrid_test_load(ctx, "oqsprovider");
+    hybrid_test_load_peers(ctx);   /* best effort: peers as component sources */
     ERR_clear_error();
 
     printf("hybrid/composite component extraction & composition\n");

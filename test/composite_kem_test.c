@@ -186,13 +186,19 @@ end:
 
 /* Property query selecting the provider for the PQ component. The standardized
  * tier is ML-KEM from the default provider (3.5+); the experimental tier's PQ
- * half (Frodo/BIKE/HQC) is oqsprovider's — mirroring composite_sig_test's tier
- * split, so the combiner is exercised over the experimental combos too (and only
- * skips when oqsprovider is genuinely absent, not whenever it is not ML-KEM). */
-static const char *pq_propq(const COMPOSITE_KEM_INFO *info)
+ * half (Frodo/BIKE/HQC) comes from whichever peer provider (HYBRID_TEST_PEERS)
+ * serves it, mirroring composite_sig_test's tier split, so the combiner is
+ * exercised over the experimental combos too (and only skips when no peer serves
+ * the PQ half, not whenever it is not ML-KEM). Not reentrant (static buffer). */
+static const char *pq_propq(OSSL_LIB_CTX *ctx, const COMPOSITE_KEM_INFO *info)
 {
-    return info->tier == COMPOSITE_KEM_TIER_EXPERIMENTAL
-               ? "provider=oqsprovider" : "provider=default";
+    static char buf[96];
+    const char *p;
+
+    if (info->tier != COMPOSITE_KEM_TIER_EXPERIMENTAL)
+        return "provider=default";
+    p = hybrid_test_peer_offering(ctx, info->pq_alg, buf, sizeof(buf));
+    return p != NULL ? p : "provider=no-peer-serves-it";   /* selects nothing */
 }
 
 static int have_alg(OSSL_LIB_CTX *ctx, const char *name, const char *propq)
@@ -240,7 +246,7 @@ static void roundtrip(OSSL_LIB_CTX *ctx, const COMPOSITE_KEM_INFO *info)
     printf("  %-22s encaps/decaps round-trip ... ", info->name);
     fflush(stdout);
 
-    const char *pqprop = pq_propq(info);
+    const char *pqprop = pq_propq(ctx, info);
 
     if (!have_alg(ctx, info->pq_alg, pqprop)) {
         printf("SKIP (%s unavailable)\n", info->pq_alg);
@@ -290,7 +296,7 @@ int main(int argc, char **argv)
         hybrid_test_libctx_free(ctx);
         return 1;
     }
-    hybrid_test_load(ctx, "oqsprovider");   /* optional: experimental tier PQ half */
+    hybrid_test_load_peers(ctx);   /* best effort: peers as component sources */
     ERR_clear_error();
 
     printf("composite (LAMPS) ML-KEM combiner tests\n");

@@ -2,25 +2,27 @@
  * Copyright 2026 hybrid-provider contributors
  * SPDX-License-Identifier: Apache-2.0
  *
- * Full-matrix cross-version interop sweep vs oqsprovider (M8 drop-in proof).
+ * Full-matrix cross-version interop sweep vs the peer providers (M8 drop-in
+ * proof).
  *
  * The other interop tests exercise a representative subset; this one is driven
  * directly by the master tables (HYBRID_KEM_LIST / HYBRID_SIG_LIST), so EVERY
- * hybrid KEM and signature is checked against oqsprovider and nothing can be
+ * hybrid KEM and signature is checked against every peer that serves it
+ * (HYBRID_TEST_PEERS, prov_util.h) and nothing can be
  * silently omitted. It is the machine-checkable form of issue #3 work item 2
  * ("cross-check the full hybrid matrix — names, OIDs, code points, wire formats").
  *
  *   KEM: generate in A, encapsulate in B, decapsulate in A, both directions;
- *        shared secrets must match. The peer B is whichever provider also
- *        implements the name — oqsprovider for the non-standardized hybrids, the
- *        default provider for the standardized MLX groups (which oqsprovider does
- *        not provide), so every KEM name is crossed against a real second peer.
- *   SIG: for each hybrid signature, hybrid signs + encodes its SPKI, oqsprovider
+ *        shared secrets must match. The peers B are every provider that also
+ *        implements the name: the peer providers for the non-standardized
+ *        hybrids, the default provider for the standardized MLX groups, so every
+ *        KEM name is crossed against each real second peer.
+ *   SIG: for each hybrid signature, hybrid signs + encodes its SPKI, the peer
  *        decodes the SPKI and verifies (proving SPKI + signature wire formats),
- *        and the reverse direction. The default provider has no hybrid signatures,
- *        so signatures are only crossed against oqsprovider.
+ *        and the reverse direction, for every peer provider that serves it. The
+ *        default provider has no hybrid signatures.
  *
- * Fails when oqsprovider is unavailable (hybrid_test_require_oqs). Per
+ * Fails when a configured peer cannot load (hybrid_test_require_peers). Per
  * algorithm, a name no second peer offers self-skips; one a peer offers must
  * cross (hybrid_test_offers).
  */
@@ -38,7 +40,7 @@
 static int tests, passed, failed, skipped;
 
 /* Import a raw-concat encoded public key into `prop`'s provider (see
- * hybrid_oqs_test for the oqsprovider fallback rationale). */
+ * hybrid_oqs_test for the peer-import fallback rationale). */
 static EVP_PKEY *import_encoded_pub(OSSL_LIB_CTX *ctx, const char *alg,
                                     const char *prop,
                                     const unsigned char *enc, size_t enclen)
@@ -123,28 +125,16 @@ end:
     return ok;
 }
 
-static void check_kem(OSSL_LIB_CTX *ctx, const char *alg)
+static HYBRID_TEST_PEER_LIST peers;
+
+/* Cross one KEM against one peer provider, both directions. */
+static void kem_with(OSSL_LIB_CTX *ctx, const char *alg, const char *peer)
 {
-    /* Cross against whichever provider also implements this name: the
-     * non-standardized hybrids live in oqsprovider; the standardized MLX groups
-     * live only in the default provider (oqsprovider has no keygen for them), so
-     * those are proven hybrid<->default instead. */
-    const char *peer = hybrid_test_offers(ctx, alg, "provider=oqsprovider")
-                           ? "oqsprovider"
-                           : hybrid_test_offers(ctx, alg, "provider=default")
-                                 ? "default"
-                                 : NULL;
-    char peerprop[32];
+    char peerprop[96];
 
     tests++;
-    printf("  %-24s KEM hybrid<->%-11s (both dirs) ... ",
-           alg, peer ? peer : "(none)");
+    printf("  %-24s KEM hybrid<->%-11s (both dirs) ... ", alg, peer);
     fflush(stdout);
-    if (peer == NULL) {
-        printf("SKIP (no peer provider)\n");
-        skipped++; tests--;
-        return;
-    }
     snprintf(peerprop, sizeof(peerprop), "provider=%s", peer);
     if (kem_cross(ctx, alg, "provider=hybrid", peerprop)
             && kem_cross(ctx, alg, peerprop, "provider=hybrid")) {
@@ -154,6 +144,34 @@ static void check_kem(OSSL_LIB_CTX *ctx, const char *alg)
         printf("FAIL\n");
         ERR_print_errors_fp(stdout);
         failed++;
+    }
+}
+
+static void check_kem(OSSL_LIB_CTX *ctx, const char *alg)
+{
+    /* Cross against every provider that also implements this name: the peer
+     * providers for the non-standardized hybrids, the default provider for the
+     * standardized MLX groups. */
+    size_t k;
+    int any = 0;
+
+    for (k = 0; k < peers.n; k++) {
+        char prop[96];
+
+        snprintf(prop, sizeof(prop), "provider=%s", peers.name[k]);
+        if (hybrid_test_offers(ctx, alg, prop)) {
+            kem_with(ctx, alg, peers.name[k]);
+            any = 1;
+        }
+    }
+    if (hybrid_test_offers(ctx, alg, "provider=default")) {
+        kem_with(ctx, alg, "default");
+        any = 1;
+    }
+    if (!any) {
+        printf("  %-24s KEM hybrid<->(none)       (both dirs) ... "
+               "SKIP (no peer provider)\n", alg);
+        skipped++;
     }
 }
 
@@ -206,17 +224,35 @@ end:
 
 static void check_sig(OSSL_LIB_CTX *ctx, const char *alg)
 {
-    tests++;
-    printf("  %-24s SIG hybrid<->oqs (SPKI+sig) ... ", alg);
-    fflush(stdout);
-    if (sig_cross(ctx, alg, "provider=hybrid", "provider=oqsprovider")
-            && sig_cross(ctx, alg, "provider=oqsprovider", "provider=hybrid")) {
-        printf("PASS\n");
-        passed++;
-    } else {
-        printf("FAIL\n");
-        ERR_print_errors_fp(stdout);
-        failed++;
+    size_t k;
+    int any = 0;
+
+    /* Provider-private rows (§3.4 PQ/PQ, EC-in-slot-2) have no peer, even now
+     * that they carry a private-use OID + code point. Probe whether each peer
+     * serves the name, not by OID. */
+    for (k = 0; k < peers.n; k++) {
+        char prop[96];
+
+        snprintf(prop, sizeof(prop), "provider=%s", peers.name[k]);
+        if (!hybrid_test_offers(ctx, alg, prop))
+            continue;
+        any = 1;
+        tests++;
+        printf("  %-24s SIG hybrid<->%s (SPKI+sig) ... ", alg, peers.name[k]);
+        fflush(stdout);
+        if (sig_cross(ctx, alg, "provider=hybrid", prop)
+                && sig_cross(ctx, alg, prop, "provider=hybrid")) {
+            printf("PASS\n");
+            passed++;
+        } else {
+            printf("FAIL\n");
+            ERR_print_errors_fp(stdout);
+            failed++;
+        }
+    }
+    if (!any) {
+        printf("  %-24s SIG hybrid<->peer (SPKI+sig) ... SKIP (no peer)\n", alg);
+        skipped++;
     }
 }
 
@@ -234,30 +270,18 @@ int main(void)
         hybrid_test_libctx_free(ctx);
         return 1;
     }
-    if (hybrid_test_require_oqs(ctx, "hybrid_matrix_test") == NULL) {
+    if (hybrid_test_require_peers(ctx, "hybrid_matrix_test", &peers) == 0) {
         hybrid_test_libctx_free(ctx);
         return 1;
     }
 
-    printf("full hybrid matrix vs oqsprovider (%zu KEMs, %zu SIGs)\n",
+    printf("full hybrid matrix vs peers (%zu KEMs, %zu SIGs)\n",
            (size_t)HYBRID_KEM_ALG_COUNT, (size_t)HYBRID_SIG_ALG_COUNT);
     printf("======================================================\n");
     for (i = 0; i < HYBRID_KEM_ALG_COUNT; i++)
         check_kem(ctx, hybrid_kem_table[i].hybrid_name);
-    for (i = 0; i < HYBRID_SIG_ALG_COUNT; i++) {
-        /* Provider-private rows (§3.4 PQ/PQ, EC-in-slot-2) have no oqsprovider
-         * peer — even now that they carry a private-use OID + code point — so the
-         * hybrid<->oqs SPKI+sig cross has no second peer. Skip by probing whether
-         * oqsprovider serves the name, not by OID (which these now have). */
-        if (!hybrid_test_offers(ctx, hybrid_sig_table[i].hybrid_name,
-                             "provider=oqsprovider")) {
-            printf("  %-24s SIG hybrid<->oqs (SPKI+sig) ... SKIP (no oqs peer)\n",
-                   hybrid_sig_table[i].hybrid_name);
-            skipped++;
-            continue;
-        }
+    for (i = 0; i < HYBRID_SIG_ALG_COUNT; i++)
         check_sig(ctx, hybrid_sig_table[i].hybrid_name);
-    }
 
     printf("\nResults: %d/%d passed, %d failed, %d skipped\n",
            passed, tests, failed, skipped);

@@ -292,13 +292,6 @@ set_tests_properties(hybrid_interop_test PROPERTIES
 add_executable(hybrid_tls_test test/hybrid_tls_test.c)
 target_include_directories(hybrid_tls_test PRIVATE ${OPENSSL_INCLUDE_DIR} ${CMAKE_SOURCE_DIR})
 target_link_libraries(hybrid_tls_test PRIVATE OpenSSL::SSL OpenSSL::Crypto)
-# External PQ-providing peers the generic TLS interop tests run against
-# (space-separated provider names; override per run with the HYBRID_TEST_PEERS
-# environment variable, e.g. "oqsprovider libwolfprov").
-set(HYBRID_TEST_PEERS "oqsprovider" CACHE STRING
-    "Peer providers for the generic TLS interop tests")
-target_compile_definitions(hybrid_tls_test PRIVATE
-    HYBRID_TEST_DEFAULT_PEERS="${HYBRID_TEST_PEERS}")
 add_test(NAME hybrid_tls_test COMMAND hybrid_tls_test)
 set_tests_properties(hybrid_tls_test PROPERTIES
     ENVIRONMENT "OPENSSL_MODULES=${CMAKE_BINARY_DIR}"
@@ -417,8 +410,6 @@ set_tests_properties(hybrid_log_test PROPERTIES
 add_executable(hybrid_cert_tls_test test/hybrid_cert_tls_test.c)
 target_include_directories(hybrid_cert_tls_test PRIVATE ${OPENSSL_INCLUDE_DIR} ${CMAKE_SOURCE_DIR})
 target_link_libraries(hybrid_cert_tls_test PRIVATE OpenSSL::SSL OpenSSL::Crypto)
-target_compile_definitions(hybrid_cert_tls_test PRIVATE
-    HYBRID_TEST_DEFAULT_PEERS="${HYBRID_TEST_PEERS}")
 add_test(NAME hybrid_cert_tls_test COMMAND hybrid_cert_tls_test)
 set_tests_properties(hybrid_cert_tls_test PROPERTIES
     ENVIRONMENT "OPENSSL_MODULES=${CMAKE_BINARY_DIR}"
@@ -1057,6 +1048,22 @@ if(HYBRID_FUZZ)
         message(STATUS "HYBRID_FUZZ: no libFuzzer; standalone runners wired into ctest")
     endif()
 endif()
+
+# External PQ-providing peer providers the tests use, as interop peers and as
+# component sources (space-separated provider names as OSSL_PROVIDER_load takes
+# them, on OPENSSL_MODULES). The single default for test/prov_util.h; override
+# per run with the HYBRID_TEST_PEERS environment variable, e.g.
+# "oqsprovider libwolfprov".
+set(HYBRID_TEST_PEERS "oqsprovider" CACHE STRING
+    "Peer providers for the interop tests")
+get_property(_hp_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
+foreach(_t ${_hp_targets})
+    get_target_property(_type ${_t} TYPE)
+    if(_type STREQUAL "EXECUTABLE")
+        target_compile_definitions(${_t} PRIVATE
+            HYBRID_TEST_DEFAULT_PEERS="${HYBRID_TEST_PEERS}")
+    endif()
+endforeach()
 
 # The provider cedes whatever the default provider already serves by DEFAULT
 # (see HYBRID_CONF_CEDE_TO_DEFAULT). The interop suite deliberately loads both

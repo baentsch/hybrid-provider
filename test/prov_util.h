@@ -111,16 +111,6 @@ static inline OSSL_PROVIDER *hybrid_test_require_peer(OSSL_LIB_CTX *ctx,
 }
 
 /*
- * The oqsprovider interop peer. Every CI job that runs such a test builds
- * oqsprovider as a required step (test/setup_oqs_interop.sh builds it).
- */
-static inline OSSL_PROVIDER *hybrid_test_require_oqs(OSSL_LIB_CTX *ctx,
-                                                     const char *test)
-{
-    return hybrid_test_require_peer(ctx, "oqsprovider", test);
-}
-
-/*
  * The external PQ-providing peer providers a generic interop test runs against:
  * the space-separated provider names (as OSSL_PROVIDER_load takes them) in the
  * environment variable HYBRID_TEST_PEERS, else the build's default
@@ -180,6 +170,82 @@ static inline int hybrid_test_offers(OSSL_LIB_CTX *ctx, const char *alg,
     EVP_KEYMGMT_free(km);
     ERR_clear_error();
     return r;
+}
+
+/*
+ * Load every configured peer into `ctx`, best effort: for tests that use the
+ * peers only as component sources (research PQ algorithms) and self-skip rows
+ * whose components are absent. Returns how many loaded.
+ */
+static inline size_t hybrid_test_load_peers(OSSL_LIB_CTX *ctx)
+{
+    HYBRID_TEST_PEER_LIST l;
+    size_t i, n = 0;
+
+    hybrid_test_peers(&l);
+    for (i = 0; i < l.n; i++)
+        n += hybrid_test_load(ctx, l.name[i]) != NULL;
+    ERR_clear_error();
+    return n;
+}
+
+/*
+ * Load every configured peer into `ctx`, required (interop tests: see
+ * hybrid_test_require_peer). Fills `l` for the caller to iterate; returns the
+ * peer count, 0 (reported) if the list is empty or any peer fails to load.
+ * Every CI job that runs such a test builds the default peers as a required
+ * step (test/setup_oqs_interop.sh builds oqsprovider).
+ */
+static inline size_t hybrid_test_require_peers(OSSL_LIB_CTX *ctx,
+                                               const char *test,
+                                               HYBRID_TEST_PEER_LIST *l)
+{
+    size_t i;
+
+    if (hybrid_test_peers(l) == 0) {
+        fprintf(stderr, "FAIL: %s: no usable HYBRID_TEST_PEERS list\n", test);
+        return 0;
+    }
+    for (i = 0; i < l->n; i++)
+        if (hybrid_test_require_peer(ctx, l->name[i], test) == NULL)
+            return 0;
+    return l->n;
+}
+
+/*
+ * "provider=<peer>" for the first configured peer that offers key type `alg`
+ * in `ctx`, written to buf; NULL if none does (a legitimate per-row skip).
+ */
+static inline const char *hybrid_test_peer_offering(OSSL_LIB_CTX *ctx,
+                                                    const char *alg,
+                                                    char *buf, size_t bufsz)
+{
+    HYBRID_TEST_PEER_LIST l;
+    size_t i;
+
+    hybrid_test_peers(&l);
+    for (i = 0; i < l.n; i++) {
+        snprintf(buf, bufsz, "provider=%s", l.name[i]);
+        if (hybrid_test_offers(ctx, alg, buf))
+            return buf;
+    }
+    return NULL;
+}
+
+/* The configured peers, space-separated, for a cnf "component-providers =
+ * default <peers>" line ("" if none). Returns buf. */
+static inline const char *hybrid_test_peer_names(char *buf, size_t bufsz)
+{
+    HYBRID_TEST_PEER_LIST l;
+    size_t i;
+
+    buf[0] = '\0';
+    hybrid_test_peers(&l);
+    for (i = 0; i < l.n; i++) {
+        OPENSSL_strlcat(buf, l.name[i], bufsz);
+        OPENSSL_strlcat(buf, " ", bufsz);
+    }
+    return buf;
 }
 
 #endif /* HYBRID_TEST_PROV_UTIL_H */

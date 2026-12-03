@@ -4,16 +4,17 @@
  *
  * Coverage guard: every hybrid algorithm an *origin* provider advertises MUST
  * also be served by the hybrid provider (i.e. present in HYBRID_KEM_LIST /
- * HYBRID_SIG_LIST). Two origins are scanned:
+ * HYBRID_SIG_LIST). The origins scanned:
  *
- *   - oqsprovider: its hybrid KEMs and signatures (the classical+PQ families).
+ *   - every peer provider in HYBRID_TEST_PEERS (prov_util.h; e.g. oqsprovider):
+ *     its hybrid KEMs and signatures (the classical+PQ families).
  *   - the OpenSSL default provider: its built-in MLX hybrid KEMs. This is the
  *     safety net for OpenSSL growing the standardized MLX family — it is exactly
  *     what would have caught curveSM2MLKEM768 (added in OpenSSL 4.0) earlier
  *     (issue #116).
  *
  * This is the inverse of hybrid_matrix_test. The matrix test iterates OUR
- * master tables and crosses each entry against oqsprovider, so it can only
+ * master tables and crosses each entry against a peer, so it can only
  * check what we already list — a family missing from the tables is invisible
  * to it (exactly how the eFrodoKEM hybrids stayed absent from M6 until #25).
  * This test iterates an ORIGIN provider's advertised algorithms instead and
@@ -21,14 +22,15 @@
  * family we forget to mirror breaks CI immediately.
  *
  * "Hybrid" is recognised structurally, so no name list needs hand-maintaining:
- *   - oqsprovider hybrids carry a classical <curve>_/<rsa>_ prefix (the same way
- *     oqsprovider's own OQS_CEDE_HYBRIDS lever classifies them); and
+ *   - peer hybrids carry a classical <curve>_/<rsa>_ prefix (the naming
+ *     convention of the OQS-legacy hybrids; oqsprovider's OQS_CEDE_HYBRIDS lever
+ *     classifies them the same way); and
  *   - standardized MLX hybrids (X25519MLKEM768, …, curveSM2MLKEM768) have a name
  *     that embeds "MLKEM" but is not the bare ML-KEM primitive itself.
  * No standalone PQ or classical algorithm matches either rule.
  *
- * The oqsprovider scan fails the test when oqsprovider is unavailable; the
- * default-provider scan always runs.
+ * A configured peer that cannot load fails the test; the default-provider scan
+ * always runs.
  */
 #include <stdio.h>
 #include <string.h>
@@ -53,7 +55,7 @@
  * this predicate; the standardized MLX hybrids are matched structurally by
  * is_mlx_hybrid_name() below instead.
  */
-static const char *const oqs_hybrid_prefixes[] = {
+static const char *const classical_hybrid_prefixes[] = {
     "p256_",  "p384_",  "p521_",   "x25519_",
     "x448_",  "bp256_", "bp384_",  "bp512_", "rsa3072_"};
 
@@ -105,9 +107,9 @@ static int is_hybrid_name(const char *name)
 {
     size_t i;
 
-    for (i = 0; i < NELEM(oqs_hybrid_prefixes); i++)
-        if (strncmp(name, oqs_hybrid_prefixes[i],
-                    strlen(oqs_hybrid_prefixes[i])) == 0)
+    for (i = 0; i < NELEM(classical_hybrid_prefixes); i++)
+        if (strncmp(name, classical_hybrid_prefixes[i],
+                    strlen(classical_hybrid_prefixes[i])) == 0)
             return 1;
     return is_mlx_hybrid_name(name);
 }
@@ -135,7 +137,7 @@ static int in_sig_table(const char *name)
 /* Per-scan state threaded through the enumeration callbacks. */
 struct scan {
     const char *op;                 /* "KEM" or "SIG", for messages */
-    const char *src;                /* origin provider name, for messages */
+    const char *src;                /* origin provider name (as loaded) */
     int (*in_table)(const char *);  /* our-table membership predicate */
     int (*is_hybrid)(const char *); /* which names this origin can offer */
     int checked;                    /* origin hybrid names inspected */
@@ -164,15 +166,16 @@ static void name_cb(const char *name, void *arg)
     }
 }
 
-static void oqs_kem_cb(EVP_KEM *kem, void *arg)
+/* The scan's origin provider's own KEMs / signatures (struct scan .src). */
+static void peer_kem_cb(EVP_KEM *kem, void *arg)
 {
-    if (prov_is(EVP_KEM_get0_provider(kem), "oqsprovider"))
+    if (prov_is(EVP_KEM_get0_provider(kem), ((struct scan *)arg)->src))
         EVP_KEM_names_do_all(kem, name_cb, arg);
 }
 
-static void oqs_sig_cb(EVP_SIGNATURE *sig, void *arg)
+static void peer_sig_cb(EVP_SIGNATURE *sig, void *arg)
 {
-    if (prov_is(EVP_SIGNATURE_get0_provider(sig), "oqsprovider"))
+    if (prov_is(EVP_SIGNATURE_get0_provider(sig), ((struct scan *)arg)->src))
         EVP_SIGNATURE_names_do_all(sig, name_cb, arg);
 }
 
@@ -186,14 +189,12 @@ int main(void)
 {
     OSSL_LIB_CTX *ctx = OSSL_LIB_CTX_new();
     const char *mods = getenv("OPENSSL_MODULES");
-    /* The default provider offers only MLX hybrids, never the oqs-prefixed
+    /* The default provider offers only MLX hybrids, never the classical-prefixed
      * ones, so it is scanned with the narrower is_mlx_hybrid_name predicate. */
     struct scan dflt_kem = {"KEM", "default provider", in_kem_table,
                             is_mlx_hybrid_name, 0, 0};
-    struct scan oqs_kem = {"KEM", "oqsprovider", in_kem_table,
-                           is_hybrid_name, 0, 0};
-    struct scan oqs_sig = {"SIG", "oqsprovider", in_sig_table,
-                           is_hybrid_name, 0, 0};
+    HYBRID_TEST_PEER_LIST peers;
+    size_t k;
     int missing;
 
     if (mods != NULL)
@@ -213,18 +214,24 @@ int main(void)
 
     missing = dflt_kem.missing;
 
-    if (hybrid_test_require_oqs(ctx, "hybrid_coverage_test") == NULL) {
+    if (hybrid_test_require_peers(ctx, "hybrid_coverage_test", &peers) == 0) {
         missing++;                  /* the guard could not run: fail */
     } else {
-        printf("oqsprovider hybrid coverage guard\n");
-        printf("=================================\n");
-        EVP_KEM_do_all_provided(ctx, oqs_kem_cb, &oqs_kem);
-        EVP_SIGNATURE_do_all_provided(ctx, oqs_sig_cb, &oqs_sig);
-        printf("\nChecked %d KEM + %d SIG oqsprovider hybrid names; "
-               "%d missing from our tables.\n",
-               oqs_kem.checked, oqs_sig.checked,
-               oqs_kem.missing + oqs_sig.missing);
-        missing += oqs_kem.missing + oqs_sig.missing;
+        for (k = 0; k < peers.n; k++) {
+            struct scan pk = {"KEM", peers.name[k], in_kem_table,
+                              is_hybrid_name, 0, 0};
+            struct scan ps = {"SIG", peers.name[k], in_sig_table,
+                              is_hybrid_name, 0, 0};
+
+            printf("%s hybrid coverage guard\n", peers.name[k]);
+            printf("==============================\n");
+            EVP_KEM_do_all_provided(ctx, peer_kem_cb, &pk);
+            EVP_SIGNATURE_do_all_provided(ctx, peer_sig_cb, &ps);
+            printf("\nChecked %d KEM + %d SIG %s hybrid names; "
+                   "%d missing from our tables.\n\n", pk.checked, ps.checked,
+                   peers.name[k], pk.missing + ps.missing);
+            missing += pk.missing + ps.missing;
+        }
     }
 
     hybrid_test_libctx_free(ctx);

@@ -385,7 +385,7 @@ int main(void)
     /* Optional: both experimental tiers below take their PQ half (Frodo/BIKE/HQC)
      * from oqsprovider — the composite experimental combos and the experimental
      * hybrid-family rows alike; absent it, those rows self-skip. */
-    hybrid_test_load(ctx, "oqsprovider");
+    hybrid_test_load_peers(ctx);   /* best effort: peers as component sources */
     ERR_clear_error();
 
     kemri_supported = cms_kemri_supported(ctx);

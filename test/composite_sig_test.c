@@ -54,10 +54,21 @@ static EVP_PKEY *keygen_trad(OSSL_LIB_CTX *ctx, const COMPOSITE_SIG_INFO *info)
     return EVP_PKEY_Q_keygen(ctx, p, "RSA", (size_t)COMPOSITE_RSA_TRAD_BITS);
 }
 
+/* No provider is named this: a propq that selects nothing, so a combo whose PQ
+ * half no peer serves self-skips at keygen. */
+#define NO_PEER "provider=no-peer-serves-it"
+
 static void check(OSSL_LIB_CTX *ctx, const COMPOSITE_SIG_INFO *info)
 {
-    const char *pqprop = info->tier == COMPOSITE_TIER_EXPERIMENTAL
-                             ? "provider=oqsprovider" : "provider=default";
+    char peerbuf[96];
+    /* The experimental tier's PQ half comes from whichever peer provider
+     * (HYBRID_TEST_PEERS) serves it; the standardized tier's from default. */
+    const char *pqprop = info->tier != COMPOSITE_TIER_EXPERIMENTAL
+        ? "provider=default"
+        : hybrid_test_peer_offering(ctx, info->pq_alg, peerbuf, sizeof(peerbuf));
+
+    if (pqprop == NULL)
+        pqprop = NO_PEER;
     const unsigned char msg[] = "composite LAMPS combiner self-consistency";
     /* The signing context, and near misses that must not verify: another
      * case, one byte short, one byte longer, one byte changed, a single byte,
@@ -243,7 +254,7 @@ int main(void)
         hybrid_test_libctx_free(ctx);
         return 1;
     }
-    hybrid_test_load(ctx, "oqsprovider");   /* optional: experimental tier */
+    hybrid_test_load_peers(ctx);   /* best effort: peers as component sources */
     ERR_clear_error();
 
     printf("composite (LAMPS) combiner self-consistency\n");

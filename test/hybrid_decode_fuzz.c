@@ -44,6 +44,7 @@
 #include <openssl/provider.h>
 
 #include "hybrid_prov.h"
+#include "prov_util.h"     /* hybrid_test_load_peers */
 #ifdef HYBRID_COMPOSITE
 # include "composite_prov.h"
 # include "composite_kem_prov.h"
@@ -89,8 +90,8 @@ static void ensure_init(void)
         ERR_print_errors_fp(stderr);
         exit(1);
     }
-    /* Optional experimental tier; absence is not fatal to the harness. */
-    OSSL_PROVIDER_load(g_libctx, "oqsprovider");
+    /* Optional peers as component sources; absence is not fatal. */
+    hybrid_test_load_peers(g_libctx);
     ERR_clear_error();
 }
 

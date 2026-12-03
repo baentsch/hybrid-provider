@@ -5,7 +5,8 @@
  * Benchmark the hybrid provider against the native implementations, in two parts:
  *   Part 1 (informational): for every hybrid the provider serves, a side-by-side
  *     of the provider vs its native peer -- the default provider's own group where
- *     it has one (native MLX from OpenSSL 3.5+), else oqsprovider's own hybrid.
+ *     it has one (native MLX from OpenSSL 3.5+), else a peer provider's (e.g.
+ *     oqsprovider's) own hybrid.
  *     The set of rows and each row's peer are discovered at runtime from the
  *     provider tables, so nothing is hardcoded and rows with no peer are skipped.
  *   Part 2 (asserted): the sum-of-components composition-overhead guard.
@@ -25,6 +26,7 @@
 #include <openssl/err.h>
 #include "../hybrid_prov.h"     /* hybrid_{kem,sig}_table for the guard */
 #include "bench_util.h"
+#include "prov_util.h"     /* hybrid_test_peers */
 
 #define ITERATIONS 1000
 
@@ -34,7 +36,7 @@
  *   1. An informational report (bench_kem/bench_sig via compare_*): for each
  *      hybrid it prints the hybrid provider's keygen/encaps/decaps (or sign/verify)
  *      timings side-by-side with the NATIVE peer -- the default provider's built-in
- *      MLX for the standardized groups, oqsprovider's own hybrid otherwise. This is
+ *      MLX for the standardized groups, a peer provider's own hybrid otherwise. This is
  *      a showcase ("our EVP composition is as fast as the built-in"), NOT asserted.
  *
  *   2. The composition-overhead regression guard, which is the
@@ -369,7 +371,7 @@ err:
 }
 
 /*
- * Does `prov` (e.g. "default"/"oqsprovider") serve algorithm `name`? Probed via the
+ * Does `prov` (e.g. "default" or a peer provider) serve algorithm `name`? Probed via the
  * keymgmt path that the benches actually use, so the informational report discovers
  * its native peer dynamically instead of naming algorithms -- it adapts to whatever
  * each provider serves on the running OpenSSL (native MLX only from 3.5, oqs naming
@@ -391,54 +393,74 @@ static const char *served_by(OSSL_LIB_CTX *libctx, const char *name,
     return ok ? prov : NULL;
 }
 
-/* The native peer for a KEM: default's built-in group if it has one, else
- * oqsprovider's own hybrid, else NULL (no peer -> row skipped in the report). */
+/* The peer providers (HYBRID_TEST_PEERS, prov_util.h), loaded in main(). */
+static HYBRID_TEST_PEER_LIST peers;
+
+/* The first peer provider that serves `name` natively, else NULL. */
+static const char *peer_native(OSSL_LIB_CTX *libctx, const char *name)
+{
+    size_t k;
+
+    for (k = 0; k < peers.n; k++)
+        if (served_by(libctx, name, peers.name[k]) != NULL)
+            return peers.name[k];
+    return NULL;
+}
+
+/* The native peer for a KEM: default's built-in group if it has one, else a
+ * peer provider's own hybrid, else NULL (no peer -> row skipped in the report). */
 static const char *kem_native_peer(OSSL_LIB_CTX *libctx, const char *name)
 {
     const char *p = served_by(libctx, name, "default");
 
-    return p != NULL ? p : served_by(libctx, name, "oqsprovider");
+    return p != NULL ? p : peer_native(libctx, name);
 }
 
 /*
  * Informational side-by-side print (NOT asserted -- the guard is the separate
  * sum-of-components pass): the native peer (default's built-in MLX for the
- * standardized groups, else oqsprovider's own hybrid) next to the hybrid provider.
+ * standardized groups, else a peer provider's own hybrid) next to the hybrid
+ * provider.
  */
 static void compare_kem(OSSL_LIB_CTX *libctx, const char *alg,
                         const char *native, int it)
 {
-    char lbl[80];
+    char lbl[80], prop[96], comp[96];
     int from_default = (strcmp(native, "default") == 0);
 
+    snprintf(prop, sizeof(prop), "provider=%s", native);
+    snprintf(comp, sizeof(comp), "%sprovider=%s", from_default ? "" : "?",
+             native);
     printf("%s:\n", alg);
     snprintf(lbl, sizeof(lbl), "  %s (native)", native);
-    bench_kem(libctx, alg, from_default ? "provider=default"
-                                        : "provider=oqsprovider",
-              NULL, lbl, it, NULL);
+    bench_kem(libctx, alg, prop, NULL, lbl, it, NULL);
     snprintf(lbl, sizeof(lbl), "  hybrid (PQ from %s)", native);
-    bench_kem(libctx, alg, "provider=hybrid",
-              from_default ? "provider=default" : "?provider=oqsprovider",
-              lbl, it, NULL);
+    bench_kem(libctx, alg, "provider=hybrid", comp, lbl, it, NULL);
 }
 
-/* Same, for a signature hybrid (native peer is always oqsprovider). */
-static void compare_sig(OSSL_LIB_CTX *libctx, const char *alg, int it)
+/* Same, for a signature hybrid (the native peer is a peer provider: the
+ * default provider has no hybrid signatures). */
+static void compare_sig(OSSL_LIB_CTX *libctx, const char *alg,
+                        const char *native, int it)
 {
+    char lbl[80], prop[96], comp[96];
+
+    snprintf(prop, sizeof(prop), "provider=%s", native);
+    snprintf(comp, sizeof(comp), "?provider=%s", native);
+    snprintf(lbl, sizeof(lbl), "  %s (native)", native);
     printf("%s:\n", alg);
-    bench_sig(libctx, alg, "provider=oqsprovider", NULL, "  oqsprovider (native)",
-              it, NULL);
-    bench_sig(libctx, alg, "provider=hybrid", "?provider=oqsprovider", "  hybrid",
-              it, NULL);
+    bench_sig(libctx, alg, prop, NULL, lbl, it, NULL);
+    bench_sig(libctx, alg, "provider=hybrid", comp, "  hybrid", it, NULL);
 }
 
 int main(int argc, char **argv)
 {
     OSSL_LIB_CTX *libctx = NULL;
-    OSSL_PROVIDER *hybrid_prov = NULL, *dflt_prov = NULL, *oqs_prov = NULL;
+    OSSL_PROVIDER *hybrid_prov = NULL, *dflt_prov = NULL;
+    OSSL_PROVIDER *peer_prov[HYBRID_TEST_MAX_PEERS] = { NULL };
     const char *modulepath;
-    int it = ITERATIONS, has_oqs, guard_failures = 0;
-    size_t i;
+    int it = ITERATIONS, guard_failures = 0;
+    size_t i, k, n_loaded = 0;
 
     if (argc > 1 && atoi(argv[1]) > 0)
         it = atoi(argv[1]);
@@ -461,8 +483,10 @@ int main(int argc, char **argv)
     }
     if (modulepath != NULL)
         OSSL_PROVIDER_set_default_search_path(libctx, modulepath);
-    oqs_prov = OSSL_PROVIDER_load(libctx, "oqsprovider");
-    has_oqs = oqs_prov != NULL;   /* per-alg availability is discovered below */
+    hybrid_test_peers(&peers);   /* per-alg availability is discovered below */
+    for (k = 0; k < peers.n; k++)
+        n_loaded += (peer_prov[k] = OSSL_PROVIDER_load(libctx, peers.name[k]))
+                    != NULL;
     ERR_clear_error();
     hybrid_prov = OSSL_PROVIDER_load(libctx, "hybrid");
     if (hybrid_prov == NULL) {
@@ -472,8 +496,8 @@ int main(int argc, char **argv)
     }
 
     printf("Hybrid provider vs native performance (%d iterations)\n", it);
-    printf("OpenSSL %s; oqsprovider %s\n", OpenSSL_version(OPENSSL_VERSION),
-           has_oqs ? "loaded" : "not available");
+    printf("OpenSSL %s; %zu of %zu peer providers loaded\n",
+           OpenSSL_version(OPENSSL_VERSION), n_loaded, peers.n);
     printf("=====================================================\n");
     printf("Part 1 (informational): hybrid provider vs the native peer, per op.\n"
            "Part 2 (asserted): the sum-of-components guard.\n");
@@ -497,15 +521,16 @@ int main(int argc, char **argv)
                 compare_kem(libctx, name, peer, it);
         }
 
-        if (has_oqs) {
-            /* The default provider has no hybrid signatures, so oqsprovider is the
-             * only possible native peer; discover which sigs it actually serves. */
-            printf("\n[SIG: hybrid vs oqsprovider]\n");
+        if (n_loaded > 0) {
+            /* The default provider has no hybrid signatures, so a peer provider
+             * is the only possible native peer; discover which sigs it serves. */
+            printf("\n[SIG: hybrid vs native peer]\n");
             for (i = 0; i < HYBRID_SIG_ALG_COUNT; i++) {
                 const char *name = hybrid_sig_table[i].hybrid_name;
+                const char *native = peer_native(libctx, name);
 
-                if (served_by(libctx, name, "oqsprovider") != NULL)
-                    compare_sig(libctx, name, it);
+                if (native != NULL)
+                    compare_sig(libctx, name, native, it);
             }
         }
     }
@@ -559,8 +584,8 @@ int main(int argc, char **argv)
     }
 
     OSSL_PROVIDER_unload(hybrid_prov);
-    if (oqs_prov != NULL)
-        OSSL_PROVIDER_unload(oqs_prov);
+    for (k = 0; k < peers.n; k++)
+        OSSL_PROVIDER_unload(peer_prov[k]);     /* NULL-safe */
     OSSL_PROVIDER_unload(dflt_prov);
     OSSL_LIB_CTX_free(libctx);
     return guard_failures == 0 ? 0 : 1;

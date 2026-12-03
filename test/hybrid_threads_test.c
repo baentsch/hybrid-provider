@@ -34,9 +34,11 @@
 #include <openssl/evp.h>
 #include <openssl/provider.h>
 #include <openssl/err.h>
+#include "prov_util.h"     /* hybrid_test_peers (parsing only; no tracked loads here) */
 
 /* Algorithms exercised. The PQ halves come from the default provider where it
- * has native ML-KEM/ML-DSA (OpenSSL >= 3.5) and from oqsprovider below that. */
+ * has native ML-KEM/ML-DSA (OpenSSL >= 3.5) and from the peer providers
+ * (HYBRID_TEST_PEERS) below that. */
 #define KEM_ALG "X25519MLKEM768"
 #define SIG_ALG "p256_mldsa44"
 
@@ -48,18 +50,18 @@ static const char *module_path;   /* OPENSSL_MODULES, for per-thread libctxs */
 /* The providers load_providers() loaded into one libctx. */
 typedef struct {
     OSSL_PROVIDER *hybrid;      /* the provider under test */
-    OSSL_PROVIDER *comp[2];     /* its components: default, [oqsprovider] */
+    OSSL_PROVIDER *comp[1 + HYBRID_TEST_MAX_PEERS]; /* default, [peers] */
     int n;                      /* entries used in comp[] */
 } PROVS;
 
 #if OPENSSL_VERSION_NUMBER < 0x30500000L
 /*
- * Below 3.5 every libctx here also holds oqsprovider, whose instances share
- * process-wide state that each one's init and teardown modify. This test guards
+ * Below 3.5 every libctx here also holds the peer providers, whose instances
+ * may share process-wide state that each one's init and teardown modify. This test guards
  * THIS provider; concurrent init/teardown of a component provider is outside
  * its scope, so below 3.5 the component loads and the component unloads +
  * libctx free run under comp_lock. The hybrid provider's own load and unload
- * stay outside it, concurrent. From 3.5 on (no oqsprovider) the lock is a
+ * stay outside it, concurrent. From 3.5 on (no peers) the lock is a
  * no-op and everything runs concurrently.
  */
 static pthread_mutex_t comp_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -86,13 +88,13 @@ static void release_providers(OSSL_LIB_CTX *libctx, PROVS *pv)
 /*
  * Load the providers a worker needs into `libctx`: the hybrid provider under
  * test, the default provider for the classical halves, and — on OpenSSL < 3.5,
- * where the default provider has no native ML-KEM/ML-DSA — oqsprovider for the
- * PQ halves. Returns 1 iff default + hybrid load.
+ * where the default provider has no native ML-KEM/ML-DSA — the peer providers
+ * for the PQ halves. Returns 1 iff default + hybrid load.
  *
- * oqsprovider is loaded only where needed, by design: this is a regression guard
+ * The peers are loaded only where needed, by design: this is a regression guard
  * for THIS provider's thread/fork/teardown safety. Native ML-KEM/ML-DSA landed in
  * the default provider in 3.5, so on >= 3.5 the PQ halves come from it and
- * oqsprovider is not loaded — the guard then exercises just the default and
+ * no peer is loaded — the guard then exercises just the default and
  * hybrid providers, keeping it focused on the code under test.
  *
  * Every handle goes to `pv`, for release_providers() to unload before it frees
@@ -116,9 +118,16 @@ static int load_providers(OSSL_LIB_CTX *libctx, PROVS *pv)
     if (ok)
         pv->n++;
 #if OPENSSL_VERSION_NUMBER < 0x30500000L
-    if (ok && (pv->comp[pv->n] = OSSL_PROVIDER_load(libctx, "oqsprovider"))
-              != NULL)
-        pv->n++;                                    /* PQ half; native >= 3.5 */
+    {
+        HYBRID_TEST_PEER_LIST l;
+        size_t i;
+
+        hybrid_test_peers(&l);                      /* PQ halves; native >= 3.5 */
+        for (i = 0; ok && i < l.n; i++)
+            if ((pv->comp[pv->n] = OSSL_PROVIDER_load(libctx, l.name[i]))
+                    != NULL)
+                pv->n++;
+    }
 #endif
     COMP_UNLOCK();
     ERR_clear_error();

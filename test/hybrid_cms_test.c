@@ -40,9 +40,9 @@
  *
  * The set of algorithms is driven off the master HYBRID_SIG_LIST, split by PQ
  * half: the standardized (ML-DSA) hybrids use the default provider's ML-DSA
- * (3.5+), so no oqsprovider is needed; the non-standardized PQ signatures
- * (Falcon, MAYO, OV, SNOVA, MQOM, ...) need oqsprovider and are skipped without
- * it. Each algorithm self-skips if its components are unavailable (e.g. on 3.4).
+ * (3.5+), so no peer is needed; the non-standardized PQ signatures
+ * (Falcon, MAYO, OV, SNOVA, MQOM, ...) need a peer provider that serves them
+ * (HYBRID_TEST_PEERS, prov_util.h) and are skipped without one. Each algorithm self-skips if its components are unavailable (e.g. on 3.4).
  */
 #include <stdio.h>
 #include <string.h>
@@ -61,7 +61,7 @@ static int tests, passed, failed, skipped;
 /*
  * A hybrid's PQ half is "standardized" when it is ML-DSA, which the default
  * provider ships (OpenSSL >= 3.5); every other PQ signature (Falcon, MAYO, OV,
- * SNOVA, MQOM, ...) is non-standardized and only oqsprovider provides it. We do
+ * SNOVA, MQOM, ...) is non-standardized and comes from a peer provider. We do
  * not enumerate the algorithms here — the set is driven off the master
  * HYBRID_SIG_LIST so it never goes stale as rows are added.
  */
@@ -425,7 +425,7 @@ int main(void)
 {
     OSSL_LIB_CTX *ctx = OSSL_LIB_CTX_new();
     const char *mods = getenv("OPENSSL_MODULES");
-    int have_oqs, noattr_supported;
+    int have_peers, noattr_supported;
     size_t i;
 
     if (mods != NULL)
@@ -436,7 +436,7 @@ int main(void)
         hybrid_test_libctx_free(ctx);
         return 1;
     }
-    have_oqs = hybrid_test_load(ctx, "oqsprovider") != NULL;
+    have_peers = hybrid_test_load_peers(ctx) > 0;
     ERR_clear_error();
     noattr_supported = mdless_cms_noattr_supported(ctx);
 
@@ -446,12 +446,13 @@ int main(void)
            "OpenSSL: %s\n", noattr_supported ? "yes" : "no");
     /* Drive the whole hybrid-signature inventory from the master table. The
      * standardized (ML-DSA) hybrids run against the default provider; the
-     * non-standardized ones need oqsprovider and are skipped without it. Each
+     * non-standardized ones need a peer that serves them and are skipped without
+     * one. Each
      * algorithm additionally self-skips if its components are unavailable. */
     for (i = 0; i < HYBRID_SIG_ALG_COUNT; i++) {
         const HYBRID_SIG_INFO *info = &hybrid_sig_table[i];
 
-        if (is_standardized_pq_sig(info->alg2_name) || have_oqs) {
+        if (is_standardized_pq_sig(info->alg2_name) || have_peers) {
             check(ctx, info->hybrid_name, 0, noattr_supported);   /* signed attrs */
             check(ctx, info->hybrid_name, 1, noattr_supported);   /* CMS_NOATTR */
 #ifdef OSSL_SIGNATURE_PARAM_SIGNATURE
@@ -459,8 +460,8 @@ int main(void)
 #endif
         }
     }
-    if (!have_oqs)
-        printf("  (oqsprovider absent -- skipping non-standardized PQ "
+    if (!have_peers)
+        printf("  (no peer provider loaded -- skipping non-standardized PQ "
                "signatures)\n");
 
     printf("\nResults: %d/%d passed, %d failed, %d skipped\n",

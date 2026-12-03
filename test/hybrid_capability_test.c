@@ -8,8 +8,8 @@
  * the default provider) for the MLX groups, and oqsprovider's for the OQS-legacy groups.
  *
  * This test keeps them from drifting: it enumerates the TLS-GROUP capabilities
- * actually advertised by the default provider and oqsprovider (their live,
- * authoritative code points) and asserts our table matches, for every group an
+ * actually advertised by the default provider and the peer providers
+ * (HYBRID_TEST_PEERS, prov_util.h; their live, authoritative code points) and asserts our table matches, for every group an
  * origin provider advertises. Groups nobody else advertises are skipped (nothing
  * to compare against). The hybrid provider is deliberately NOT consulted -- that
  * would just echo our own table.
@@ -35,7 +35,7 @@
 
 /*
  * Capacity of a capture set. The hybrid provider advertises at most one entry
- * per master-list row; the origin providers (default + oqsprovider) advertise
+ * per master-list row; the origin providers (default + the peers) advertise
  * their full group/sigalg inventories. This is generously above the combined
  * total any of them emits, and every collector below is overflow-guarded.
  */
@@ -291,7 +291,8 @@ int main(void)
 {
     OSSL_LIB_CTX *ctx = OSSL_LIB_CTX_new();
     const char *mods = getenv("OPENSSL_MODULES");
-    OSSL_PROVIDER *dflt, *oqs;
+    OSSL_PROVIDER *dflt;
+    HYBRID_TEST_PEER_LIST peers;
     size_t i;
     int tests = 0, passed = 0, failed = 0, skipped = 0;
 
@@ -303,20 +304,25 @@ int main(void)
         hybrid_test_libctx_free(ctx);
         return 1;
     }
-    /* oqsprovider is the origin of the OQS-legacy code points checked here. */
-    if ((oqs = hybrid_test_require_oqs(ctx, "hybrid_capability_test")) == NULL) {
+    /* The peers are the origin of the non-default code points checked here
+     * (e.g. the OQS-legacy groups); each must load. */
+    if (hybrid_test_require_peers(ctx, "hybrid_capability_test", &peers) == 0) {
         hybrid_test_libctx_free(ctx);
         return 1;
     }
 
     /* Collect the authoritative code points from the origin providers:
-     * TLS groups from default + oqsprovider, TLS sigalgs from oqsprovider. */
+     * TLS groups from default + every peer, TLS sigalgs from every peer. */
     OSSL_PROVIDER_get_capabilities(dflt, "TLS-GROUP", collect, NULL);
-    OSSL_PROVIDER_get_capabilities(oqs, "TLS-GROUP", collect, NULL);
-    OSSL_PROVIDER_get_capabilities(oqs, "TLS-SIGALG", collect, NULL);
+    for (i = 0; i < peers.n; i++) {
+        OSSL_PROVIDER *p = hybrid_test_load(ctx, peers.name[i]);  /* loaded */
 
-    printf("TLS-GROUP code-point parity vs default/oqsprovider\n");
-    printf("==================================================\n");
+        OSSL_PROVIDER_get_capabilities(p, "TLS-GROUP", collect, NULL);
+        OSSL_PROVIDER_get_capabilities(p, "TLS-SIGALG", collect, NULL);
+    }
+
+    printf("TLS-GROUP code-point parity vs default + peers\n");
+    printf("=============================================\n");
     for (i = 0; i < HYBRID_KEM_ALG_COUNT; i++) {
         const HYBRID_KEM_INFO *info = &hybrid_kem_table[i];
         unsigned int oid_cp;
@@ -342,8 +348,8 @@ int main(void)
     }
 
 #ifdef HYBRID_HAVE_TLS_SIGALG
-    printf("\nTLS-SIGALG code-point parity vs oqsprovider\n");
-    printf("===========================================\n");
+    printf("\nTLS-SIGALG code-point parity vs peers\n");
+    printf("=====================================\n");
     for (i = 0; i < HYBRID_SIG_ALG_COUNT; i++) {
         const HYBRID_SIG_INFO *info = &hybrid_sig_table[i];
         unsigned int oid_cp;
@@ -423,7 +429,7 @@ int main(void)
      * Advertisement hygiene (issue #45): the hybrid provider must advertise
      *   (a) only operable algorithms — both components fetchable in the libctx —
      *       cross-checked against an independent probe in TWO contexts (with and
-     *       without oqsprovider) so the with/without-component split is exercised
+     *       without the peers) so the with/without-component split is exercised
      *       generically, not against a hand-picked algorithm;
      *   (b) each under its own info-table code point (so marking one
      *       not-advertisable never shifts another's point); and
@@ -434,7 +440,7 @@ int main(void)
     printf("\nAdvertisement hygiene: identity, operability, bound\n");
     printf("===================================================\n");
     {
-        OSSL_LIB_CTX *actx = OSSL_LIB_CTX_new();      /* default (+oqs) + hybrid */
+        OSSL_LIB_CTX *actx = OSSL_LIB_CTX_new();      /* default (+peers) + hybrid */
         OSSL_LIB_CTX *dctx = OSSL_LIB_CTX_new();      /* default + hybrid only   */
         ADVSET ag, as, dg, ds;
         int i2;
@@ -444,7 +450,7 @@ int main(void)
             OSSL_PROVIDER_set_default_search_path(dctx, mods);
         }
         hybrid_test_load(actx, "default");
-        hybrid_test_load(actx, "oqsprovider");     /* loaded above, so present */
+        hybrid_test_load_peers(actx);              /* loaded above, so present */
         hybrid_test_load(dctx, "default");
         enum_hybrid(actx, &ag, &as);
         enum_hybrid(dctx, &dg, &ds);
@@ -515,12 +521,12 @@ int main(void)
 #endif
 
         /* (a) operability: advertisement == independently-probed operability, in
-         * both contexts. Whether oqsprovider is present or not, the two must
+         * both contexts. Whether the peers are present or not, the two must
          * agree for every row — no specific algorithm is assumed present. */
-        check_group_operability(actx, &ag, "default+oqs", &tests, &passed, &failed);
+        check_group_operability(actx, &ag, "default+peers", &tests, &passed, &failed);
         check_group_operability(dctx, &dg, "default-only", &tests, &passed, &failed);
 #ifdef HYBRID_HAVE_TLS_SIGALG
-        check_sig_operability(actx, &as, "default+oqs", &tests, &passed, &failed);
+        check_sig_operability(actx, &as, "default+peers", &tests, &passed, &failed);
         check_sig_operability(dctx, &ds, "default-only", &tests, &passed, &failed);
 #endif
         hybrid_test_libctx_free(dctx);

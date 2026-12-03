@@ -446,7 +446,7 @@ int main(int argc, char **argv)
     if (mods != NULL)
         OSSL_PROVIDER_set_default_search_path(lc, mods);
     hybrid_test_load(lc, "default");
-    hybrid_test_load(lc, "oqsprovider");   /* best-effort: enables the oqs-only rows */
+    hybrid_test_load_peers(lc);   /* best effort: peers as component sources */
     ERR_clear_error();
 
     if (argc > 1 && strcmp(argv[1], "emit") == 0) {

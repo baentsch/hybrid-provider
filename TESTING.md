@@ -388,15 +388,22 @@ for it.
 
 ## Interop tests need oqsprovider
 
-A test whose purpose is interop with oqsprovider **fails** without it, because a
-run that cannot reach its peer has tested nothing: `hybrid_matrix_test`,
-`hybrid_oqs_test`, `hybrid_encode_test`, `hybrid_kem_encode_test`,
-`hybrid_coverage_test`, `hybrid_capability_test`, `hybrid_compctx_test`,
-`hybrid_replace_test`, `hybrid_coexist_test`, `hybrid_oqs_digest_test`, and the
-`tls-compctx` and `sig-interop` scenarios (`hybrid_test_require_oqs` in
-`test/prov_util.h`). Within them, a row oqsprovider doesn't offer is skipped
-(its algorithm set varies by version and build); a row it offers must work,
-since a failing keygen or operation there is a FAIL (`hybrid_test_offers`).
+The interop tests take their peer providers from `HYBRID_TEST_PEERS`
+(space-separated provider names; CMake cache default `oqsprovider`, overridable
+per run by the environment variable of the same name). A test whose purpose is
+interop with those peers **fails** if one cannot load, because a run that cannot
+reach its peer has tested nothing: `hybrid_matrix_test`, `hybrid_oqs_test`,
+`hybrid_encode_test`, `hybrid_kem_encode_test`, `hybrid_coverage_test`,
+`hybrid_capability_test`, `hybrid_compctx_test`, `hybrid_coexist_test`,
+`hybrid_oqs_digest_test`, `hybrid_tls_test`, `hybrid_cert_tls_test`
+(`hybrid_test_require_peers` in `test/prov_util.h`). `hybrid_replace_test` and
+the `tls-compctx` and `sig-interop` scenarios are specifically about
+oqsprovider and require it by name. Within them, a row a peer doesn't offer is
+skipped for that peer (its algorithm set varies by version and build); a row it
+offers must work, since a failing keygen or operation there is a FAIL
+(`hybrid_test_offers`). Tests that only need the peers as component sources load
+them best-effort (`hybrid_test_load_peers`) and self-skip rows whose components
+are absent.
 Every CI job that runs them builds oqsprovider as a required step. Locally,
 `test/setup_oqs_interop.sh` builds it and links it into the build directory.
 

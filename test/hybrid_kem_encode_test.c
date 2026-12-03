@@ -6,14 +6,16 @@
  * oqsprovider's OQS_KEM_ENCODERS). For each hybrid KEM that has an assigned OID,
  * round-trips SPKI (public) and PKCS8 (private) key files and proves the
  * reconstructed key works by completing an encapsulate/decapsulate whose shared
- * secrets must match. Rows that oqsprovider also owns are round-tripped BOTH ways
- * between the hybrid provider and oqsprovider; experimental private-arc rows that
- * only this provider owns are round-tripped hybrid->hybrid (self).
+ * secrets must match. Rows that a peer provider (HYBRID_TEST_PEERS, prov_util.h)
+ * also owns are round-tripped BOTH ways between the hybrid provider and every
+ * such peer; rows no peer owns (e.g. experimental private-arc rows) are
+ * round-tripped hybrid->hybrid (self).
  *
- * Self-skips when the hybrid provider was built without KEM encoders, or when
- * oqsprovider is unavailable / built without OQS_KEM_ENCODERS.
+ * Self-skips when the hybrid provider was built without KEM encoders; a peer
+ * that does not serve a row (e.g. oqsprovider without OQS_KEM_ENCODERS) is not
+ * a peer for it.
  *
- * The oqsprovider-shared encodable KEMs cover both component orderings and
+ * The peer-shared encodable KEMs (with oqsprovider) cover both component orderings and
  * classical key encodings: SecP256r1MLKEM512 (EC, forward), SecP384r1MLKEM1024
  * (EC, forward), x25519_mlkem512 (X25519 raw, reverse-share). The self round-trip
  * additionally covers the experimental standalone-key hybrids (private OID arc),
@@ -38,12 +40,12 @@ static int tests, passed, failed;
 /*
  * The key-file-encodable hybrid KEMs are exactly the rows carrying an assigned
  * OID (hybrid_kem_table[i].oid != NULL) — derived from the master table rather
- * than re-listed here (issue #78). Their interop peer is oqsprovider: the default
- * provider implements the MLX KEMs as TLS groups only and has NO key-file
- * encoders for them, so oqsprovider is the sole peer that both owns and
- * serializes these keys. SecP384r1MLKEM1024 is owned+encoded by oqsprovider on
- * OpenSSL < 3.5 but ceded to default (which can't encode it) on >= 3.5; on >= 3.5
- * the per-alg peer check below then has no oqsprovider peer and falls back to a
+ * than re-listed here (issue #78). Their interop peers are the peer providers:
+ * the default provider implements the MLX KEMs as TLS groups only and has NO
+ * key-file encoders for them. E.g. SecP384r1MLKEM1024 is owned+encoded by
+ * oqsprovider on OpenSSL < 3.5 but ceded to default (which can't encode it) on
+ * >= 3.5; on >= 3.5 the per-alg peer check below then finds no peer and falls
+ * back to a
  * hybrid->hybrid self round-trip rather than skipping. A row the provider does
  * not serve here (HYBRID_KEM_ROW_SERVABLE: X-Wing below 3.5) is left out.
  */
@@ -243,7 +245,7 @@ static void one_dir(OSSL_LIB_CTX *ctx, const char *alg, const char *label,
 /*
  * A composite KEM combo is key-file-testable here when its PQ component resolves
  * (from ANY provider: ML-KEM from the default provider on 3.5+, Frodo/BIKE/HQC
- * from oqsprovider) and the composite itself is registered in the hybrid provider
+ * from a peer) and the composite itself is registered in the hybrid provider
  * (keygen). A combo that is not built on this version (standardized ML-KEM tier
  * below 3.5) or whose PQ half is absent self-skips rather than failing.
  */
@@ -275,7 +277,7 @@ int main(void)
     OSSL_LIB_CTX *ctx = OSSL_LIB_CTX_new();
     const char *mods = getenv("OPENSSL_MODULES");
     const char *sample = NULL;
-    OSSL_PROVIDER *oqs;
+    HYBRID_TEST_PEER_LIST peers;
     size_t i;
 
     /* First encodable row — representative for the HYBRID_KEM_ENCODERS probe. */
@@ -293,29 +295,44 @@ int main(void)
         hybrid_test_libctx_free(ctx);
         return 1;
     }
-    /* oqsprovider is the peer for the hybrid<->oqs interop section AND the source
-     * of the experimental composite tier's PQ half: required, so its absence
-     * fails the test rather than skipping the interop. */
-    if ((oqs = hybrid_test_require_oqs(ctx, "hybrid_kem_encode_test")) == NULL) {
+    /* The peer providers (HYBRID_TEST_PEERS) are the peers of the interop
+     * section AND the source of the experimental composite tier's PQ half:
+     * required, so a missing one fails the test rather than skipping. */
+    if (hybrid_test_require_peers(ctx, "hybrid_kem_encode_test", &peers) == 0) {
         hybrid_test_libctx_free(ctx);
         return 1;
     }
 
     /*
-     * Section 1: hybrid<->oqsprovider KEM key-file interop. Needs this
+     * Section 1: hybrid<->peer KEM key-file interop. Needs this
      * provider's HYBRID_KEM_ENCODERS (a build option); skipped without them.
      */
     if (sample != NULL && hybrid_kem_encoders_present(ctx, sample)) {
-        printf("hybrid <-> oqsprovider KEM key-file interop\n");
-        printf("==========================================\n");
+        printf("hybrid <-> peer KEM key-file interop\n");
+        printf("===================================\n");
         for (i = 0; i < HYBRID_KEM_ALG_COUNT; i++) {
             const char *alg = hybrid_kem_table[i].hybrid_name;
 
             if (!KEM_IS_ENCODABLE(i))
                 continue;
-            if (!hybrid_test_offers(ctx, alg, "provider=oqsprovider")) {
+            size_t k;
+            int peered = 0;
+
+            for (k = 0; k < peers.n; k++) {
+                char prop[96], to[128], from[128];
+
+                snprintf(prop, sizeof(prop), "provider=%s", peers.name[k]);
+                if (!hybrid_test_offers(ctx, alg, prop))
+                    continue;
+                snprintf(to, sizeof(to), "hybrid->%s", peers.name[k]);
+                snprintf(from, sizeof(from), "%s->hybrid", peers.name[k]);
+                one_dir(ctx, alg, to, "provider=hybrid", prop);
+                one_dir(ctx, alg, from, prop, "provider=hybrid");
+                peered = 1;
+            }
+            if (!peered) {
                 /*
-                 * No oqsprovider peer: an experimental private-arc hybrid that only
+                 * No peer offers it: an experimental private-arc hybrid that only
                  * this provider owns (e.g. exphyb_p256_frodo640aes, OID 1.3.9999.99.x).
                  * Exercise our OWN encode + decode with a hybrid->hybrid self round-
                  * trip. decode() uses a keytype-agnostic OSSL_DECODER (keytype NULL),
@@ -327,15 +344,10 @@ int main(void)
                  * (hybrid_prov.c), so OpenSSL resolves the SPKI OID to our keytype. */
                 one_dir(ctx, alg, "hybrid->hybrid self", "provider=hybrid",
                         "provider=hybrid");
-                continue;
             }
-            one_dir(ctx, alg, "hybrid->oqs", "provider=hybrid",
-                    "provider=oqsprovider");
-            one_dir(ctx, alg, "oqs->hybrid", "provider=oqsprovider",
-                    "provider=hybrid");
         }
     } else {
-        printf("hybrid <-> oqsprovider KEM key-file interop -- SKIPPING "
+        printf("hybrid <-> peer KEM key-file interop -- SKIPPING "
                "(built without HYBRID_KEM_ENCODERS)\n");
     }
 

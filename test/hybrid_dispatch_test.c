@@ -615,7 +615,7 @@ int main(void)
         hybrid_test_libctx_free(ctx);
         return 1;
     }
-    hybrid_test_load(ctx, "oqsprovider");
+    hybrid_test_load_peers(ctx);   /* best effort: peers as component sources */
     ERR_clear_error();
 
     printf("dispatch surface: dup, ctx-dup, introspection, set_params\n");

@@ -6,13 +6,14 @@
  *
  * For each hybrid signature algorithm: generate a key and sign a message with
  * the hybrid provider, encode the public key as SubjectPublicKeyInfo (DER) via
- * the hybrid provider's encoder, then decode that SPKI with oqsprovider and use
- * the resulting oqsprovider key to verify the hybrid provider's signature.
+ * the hybrid provider's encoder, then decode that SPKI with a peer provider and
+ * use the resulting peer key to verify the hybrid provider's signature, for
+ * every peer in HYBRID_TEST_PEERS (prov_util.h) that serves the algorithm.
  *
  * Success proves the SPKI byte format AND the signature wire format both match
- * oqsprovider. Private keys are crossed both ways as PKCS#8, and as raw
- * keymgmt PUB_KEY / PRIV_KEY blobs, which must be byte-identical to
- * oqsprovider's (check_raw). Fails when oqsprovider is unavailable.
+ * the peer's. Private keys are crossed both ways as PKCS#8, and as raw keymgmt
+ * PUB_KEY / PRIV_KEY blobs, which must be byte-identical to the peer's
+ * (check_raw). Fails when a configured peer cannot load.
  */
 #include <stdio.h>
 #include <string.h>
@@ -26,10 +27,16 @@
 
 static int tests, passed, failed, skipped;
 
+/* The peer provider currently crossed against (HYBRID_TEST_PEERS, prov_util.h):
+ * its name for messages and "provider=<name>" for fetches. Set per peer by
+ * main(). */
+static const char *peer = "";
+static char peerprop[96];
+
 static void check(OSSL_LIB_CTX *ctx, const char *alg)
 {
     EVP_PKEY_CTX *g = NULL;
-    EVP_PKEY *hkey = NULL, *okey = NULL;
+    EVP_PKEY *hkey = NULL, *pkey = NULL;
     EVP_MD_CTX *md = NULL;
     OSSL_ENCODER_CTX *ectx = NULL;
     OSSL_DECODER_CTX *dctx = NULL;
@@ -40,7 +47,7 @@ static void check(OSSL_LIB_CTX *ctx, const char *alg)
     const char *stage = "keygen";
 
     tests++;
-    printf("  %-26s hybrid SPKI+sig -> oqs verify ... ", alg);
+    printf("  %-26s hybrid SPKI+sig -> %s verify ... ", alg, peer);
     fflush(stdout);
 
     /* keygen + sign with the hybrid provider */
@@ -70,23 +77,23 @@ static void check(OSSL_LIB_CTX *ctx, const char *alg)
     if (OSSL_ENCODER_to_data(ectx, &spki, &spkilen) <= 0)
         goto fail;
 
-    /* decode that SPKI with oqsprovider */
+    /* decode that SPKI with the peer */
     stage = "decode";
-    dctx = OSSL_DECODER_CTX_new_for_pkey(&okey, "DER", "SubjectPublicKeyInfo",
+    dctx = OSSL_DECODER_CTX_new_for_pkey(&pkey, "DER", "SubjectPublicKeyInfo",
                                          NULL, EVP_PKEY_PUBLIC_KEY, ctx,
-                                         "provider=oqsprovider");
+                                         peerprop);
     p = spki;
     if (dctx == NULL || OSSL_DECODER_from_data(dctx, &p, &spkilen) <= 0
-        || okey == NULL)
+        || pkey == NULL)
         goto fail;
 
-    /* verify the hybrid provider's signature with the oqsprovider key */
+    /* verify the hybrid provider's signature with the peer's key */
     stage = "verify";
     EVP_MD_CTX_free(md);
     md = EVP_MD_CTX_new();
     if (md == NULL
-        || EVP_DigestVerifyInit_ex(md, NULL, NULL, ctx, "provider=oqsprovider",
-                                   okey, NULL) <= 0
+        || EVP_DigestVerifyInit_ex(md, NULL, NULL, ctx, peerprop,
+                                   pkey, NULL) <= 0
         || EVP_DigestVerify(md, sig, siglen, msg, sizeof(msg)) != 1)
         goto fail;
 
@@ -104,47 +111,47 @@ done:
     OSSL_DECODER_CTX_free(dctx);
     EVP_MD_CTX_free(md);
     EVP_PKEY_free(hkey);
-    EVP_PKEY_free(okey);
+    EVP_PKEY_free(pkey);
     EVP_PKEY_CTX_free(g);
 }
 
-/* Reverse: oqsprovider signs + writes SPKI; hybrid decodes it and verifies. */
+/* Reverse: the peer signs + writes SPKI; hybrid decodes it and verifies. */
 static void check_decode(OSSL_LIB_CTX *ctx, const char *alg)
 {
     EVP_PKEY_CTX *g = NULL;
-    EVP_PKEY *okey = NULL, *hkey = NULL;
+    EVP_PKEY *pkey = NULL, *hkey = NULL;
     EVP_MD_CTX *md = NULL;
     OSSL_ENCODER_CTX *ectx = NULL;
     OSSL_DECODER_CTX *dctx = NULL;
     unsigned char *sig = NULL, *spki = NULL;
     size_t siglen = 0, spkilen = 0;
     const unsigned char *p;
-    const unsigned char msg[] = "reverse: oqs SPKI decoded by hybrid";
+    const unsigned char msg[] = "reverse: peer SPKI decoded by hybrid";
     const char *stage = "keygen";
 
     tests++;
-    printf("  %-26s oqs SPKI+sig -> hybrid verify ... ", alg);
+    printf("  %-26s %s SPKI+sig -> hybrid verify ... ", alg, peer);
     fflush(stdout);
 
-    g = EVP_PKEY_CTX_new_from_name(ctx, alg, "provider=oqsprovider");
+    g = EVP_PKEY_CTX_new_from_name(ctx, alg, peerprop);
     if (g == NULL || EVP_PKEY_keygen_init(g) <= 0
-        || EVP_PKEY_keygen(g, &okey) <= 0)
+        || EVP_PKEY_keygen(g, &pkey) <= 0)
         goto fail;
     stage = "sign";
     md = EVP_MD_CTX_new();
     if (md == NULL
-        || EVP_DigestSignInit_ex(md, NULL, NULL, ctx, "provider=oqsprovider",
-                                 okey, NULL) <= 0
+        || EVP_DigestSignInit_ex(md, NULL, NULL, ctx, peerprop,
+                                 pkey, NULL) <= 0
         || EVP_DigestSign(md, NULL, &siglen, msg, sizeof(msg)) <= 0)
         goto fail;
     sig = OPENSSL_malloc(siglen);
     if (sig == NULL || EVP_DigestSign(md, sig, &siglen, msg, sizeof(msg)) <= 0)
         goto fail;
 
-    stage = "encode(oqs)";
-    ectx = OSSL_ENCODER_CTX_new_for_pkey(okey, EVP_PKEY_PUBLIC_KEY, "DER",
+    stage = "encode(peer)";
+    ectx = OSSL_ENCODER_CTX_new_for_pkey(pkey, EVP_PKEY_PUBLIC_KEY, "DER",
                                          "SubjectPublicKeyInfo",
-                                         "provider=oqsprovider");
+                                         peerprop);
     if (ectx == NULL || OSSL_ENCODER_to_data(ectx, &spki, &spkilen) <= 0)
         goto fail;
 
@@ -179,7 +186,7 @@ done:
     OSSL_ENCODER_CTX_free(ectx);
     OSSL_DECODER_CTX_free(dctx);
     EVP_MD_CTX_free(md);
-    EVP_PKEY_free(okey);
+    EVP_PKEY_free(pkey);
     EVP_PKEY_free(hkey);
     EVP_PKEY_CTX_free(g);
 }
@@ -247,15 +254,15 @@ static void check_priv(OSSL_LIB_CTX *ctx, const char *alg)
     unsigned char *der = NULL;
     size_t derlen = 0;
 
-    /* Direction A: hybrid private -> oqs (oqs signs, hybrid verifies). */
+    /* Direction A: hybrid private -> peer (peer signs, hybrid verifies). */
     tests++;
-    printf("  %-26s priv hybrid->oqs (PKCS8) ... ", alg);
+    printf("  %-26s priv hybrid->%s (PKCS8) ... ", alg, peer);
     fflush(stdout);
     g = EVP_PKEY_CTX_new_from_name(ctx, alg, "provider=hybrid");
     if (g != NULL && EVP_PKEY_keygen_init(g) > 0 && EVP_PKEY_keygen(g, &a) > 0
         && enc_p8(ctx, a, "provider=hybrid", &der, &derlen)
-        && (b = dec_p8(ctx, alg, "provider=oqsprovider", der, derlen)) != NULL
-        && sign_verify(ctx, b, "provider=oqsprovider", a, "provider=hybrid")) {
+        && (b = dec_p8(ctx, alg, peerprop, der, derlen)) != NULL
+        && sign_verify(ctx, b, peerprop, a, "provider=hybrid")) {
         printf("PASS\n"); passed++;
     } else {
         printf("FAIL\n"); ERR_print_errors_fp(stdout); failed++;
@@ -265,15 +272,15 @@ static void check_priv(OSSL_LIB_CTX *ctx, const char *alg)
     EVP_PKEY_free(b); b = NULL;
     EVP_PKEY_CTX_free(g); g = NULL;
 
-    /* Direction B: oqs private -> hybrid (hybrid signs, oqs verifies). */
+    /* Direction B: peer private -> hybrid (hybrid signs, peer verifies). */
     tests++;
-    printf("  %-26s priv oqs->hybrid (PKCS8) ... ", alg);
+    printf("  %-26s priv %s->hybrid (PKCS8) ... ", alg, peer);
     fflush(stdout);
-    g = EVP_PKEY_CTX_new_from_name(ctx, alg, "provider=oqsprovider");
+    g = EVP_PKEY_CTX_new_from_name(ctx, alg, peerprop);
     if (g != NULL && EVP_PKEY_keygen_init(g) > 0 && EVP_PKEY_keygen(g, &a) > 0
-        && enc_p8(ctx, a, "provider=oqsprovider", &der, &derlen)
+        && enc_p8(ctx, a, peerprop, &der, &derlen)
         && (b = dec_p8(ctx, alg, "provider=hybrid", der, derlen)) != NULL
-        && sign_verify(ctx, b, "provider=hybrid", a, "provider=oqsprovider")) {
+        && sign_verify(ctx, b, "provider=hybrid", a, peerprop)) {
         printf("PASS\n"); passed++;
     } else {
         printf("FAIL\n"); ERR_print_errors_fp(stdout); failed++;
@@ -353,14 +360,13 @@ static EVP_PKEY *keygen(OSSL_LIB_CTX *ctx, const char *alg, const char *propq)
 }
 
 /* Raw key material (keymgmt export/import, the OSSL_PARAM PUB_KEY / PRIV_KEY
- * blobs) matches oqsprovider's, both ways. This is also what libcrypto does
+ * blobs) matches the peer's, both ways. This is also what libcrypto does
  * when a key of one provider is used with the other's operation, e.g. an
  * unpinned fetch that resolves to the other provider. */
 static void check_raw(OSSL_LIB_CTX *ctx, const char *alg)
 {
-    static const char *const prov[2] = { "provider=oqsprovider",
-                                         "provider=hybrid" };
-    static const char *const dir[2] = { "oqs->hybrid", "hybrid->oqs" };
+    const char *const prov[2] = { peerprop, "provider=hybrid" };
+    static const char *const dir[2] = { "peer->hybrid", "hybrid->peer" };
     int i;
 
     for (i = 0; i < 2; i++) {
@@ -370,7 +376,7 @@ static void check_raw(OSSL_LIB_CTX *ctx, const char *alg)
         int ok;
 
         tests++;
-        printf("  %-26s raw keypair %s ... ", alg, dir[i]);
+        printf("  %-26s raw keypair %s (%s) ... ", alg, dir[i], peer);
         fflush(stdout);
         ok = (a = keygen(ctx, alg, from)) != NULL
             && (stage = "export/import",
@@ -401,7 +407,8 @@ int main(void)
 {
     OSSL_LIB_CTX *ctx = OSSL_LIB_CTX_new();
     const char *mods = getenv("OPENSSL_MODULES");
-    size_t i;
+    HYBRID_TEST_PEER_LIST peers;
+    size_t i, k;
 
     if (mods != NULL)
         OSSL_PROVIDER_set_default_search_path(ctx, mods);
@@ -411,29 +418,36 @@ int main(void)
         hybrid_test_libctx_free(ctx);
         return 1;
     }
-    if (hybrid_test_require_oqs(ctx, "hybrid_encode_test") == NULL) {
+    if (hybrid_test_require_peers(ctx, "hybrid_encode_test", &peers) == 0) {
         hybrid_test_libctx_free(ctx);
         return 1;
     }
 
-    printf("hybrid SPKI encode -> oqsprovider decode + verify\n");
-    printf("=================================================\n");
+    printf("hybrid SPKI encode -> peer decode + verify\n");
+    printf("==========================================\n");
     for (i = 0; i < HYBRID_SIG_ALG_COUNT; i++) {
         const char *alg = hybrid_sig_table[i].hybrid_name;
+        int any = 0;
 
-        if (!hybrid_test_offers(ctx, alg, "provider=oqsprovider")) {
-            /* No oqs peer (the §3.4 provider-private rows): their SPKI/PKCS8
+        for (k = 0; k < peers.n; k++) {
+            peer = peers.name[k];
+            snprintf(peerprop, sizeof(peerprop), "provider=%s", peer);
+            if (!hybrid_test_offers(ctx, alg, peerprop))
+                continue;
+            any = 1;
+            check(ctx, alg);
+            check_decode(ctx, alg);
+            check_priv(ctx, alg);
+            check_raw(ctx, alg);
+        }
+        if (!any) {
+            /* No peer (e.g. the §3.4 provider-private rows): their SPKI/PKCS8
              * round-trip is proven self-consistently by hybrid_leakcheck_test
              * (encode -> decode -> EVP_PKEY_eq), so there is nothing to cross
-             * here. The cross-provider peer tests below need oqsprovider. */
-            printf("  %-28s SKIPPED (oqsprovider does not serve it here)\n", alg);
+             * here. */
+            printf("  %-28s SKIPPED (no peer serves it here)\n", alg);
             skipped++;
-            continue;
         }
-        check(ctx, alg);
-        check_decode(ctx, alg);
-        check_priv(ctx, alg);
-        check_raw(ctx, alg);
     }
     printf("\nResults: %d/%d passed, %d failed, %d skipped\n",
            passed, tests, failed, skipped);
