@@ -448,7 +448,7 @@ log      = ops               # same values as HYBRID_LOG
 
 The provider reads two environment variables, both at load time and both
 detailed in the sections above. (Benchmark/test knobs — `BENCH_*`, `HYBRID_BENCH_GUARD_ONLY`,
-`COMPOSITE_TRAD_PROPQ` — are documented in [TESTING.md](TESTING.md) instead.)
+the `HYBRID_TEST_*` provider-role lists — are documented in [TESTING.md](TESTING.md) instead.)
 
 | Variable | Effect | Details |
 |---|---|---|

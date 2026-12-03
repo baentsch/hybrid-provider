@@ -41,9 +41,14 @@ static EVP_PKEY *keygen_pq(OSSL_LIB_CTX *ctx, const COMPOSITE_SIG_INFO *info,
     return k;
 }
 
+/* The classical provider of the current pass (HYBRID_TEST_CLASSIC_PROVIDERS):
+ * "provider=<name>" and the name, set by main(). */
+static char tradprop[HYBRID_TEST_PROPQ_MAX];
+static const char *trad_src = "";
+
 static EVP_PKEY *keygen_trad(OSSL_LIB_CTX *ctx, const COMPOSITE_SIG_INFO *info)
 {
-    const char *p = "provider=default";
+    const char *p = tradprop;
 
     if (strcmp(info->trad_alg, "EC") == 0)
         return EVP_PKEY_Q_keygen(ctx, p, "EC", info->trad_group);
@@ -85,8 +90,9 @@ static void check(OSSL_LIB_CTX *ctx, const COMPOSITE_SIG_INFO *info,
     size_t siglen = 0;
 
     tests++;
-    printf("  %-22s %s PQ from %s ... ", info->name,
-           info->tier == COMPOSITE_TIER_EXPERIMENTAL ? "(exp)" : "(std)", src);
+    printf("  %-22s %s PQ from %s, classical from %s ... ", info->name,
+           info->tier == COMPOSITE_TIER_EXPERIMENTAL ? "(exp)" : "(std)", src,
+           trad_src);
     fflush(stdout);
 
     if ((pq = keygen_pq(ctx, info, pqprop)) == NULL
@@ -95,14 +101,14 @@ static void check(OSSL_LIB_CTX *ctx, const COMPOSITE_SIG_INFO *info,
         skipped++; tests--; ERR_clear_error();
         goto done;
     }
-    if (!composite_sign(info, pq, trad, ctx, pqprop, "provider=default",
+    if (!composite_sign(info, pq, trad, ctx, pqprop, tradprop,
                         msg, sizeof(msg) - 1, NULL, 0, &sig, &siglen)) {
         printf("FAIL (sign)\n");
         ERR_print_errors_fp(stdout);
         failed++;
         goto done;
     }
-    if (!composite_verify(info, pq, trad, ctx, pqprop, "provider=default",
+    if (!composite_verify(info, pq, trad, ctx, pqprop, tradprop,
                           msg, sizeof(msg) - 1, NULL, 0, sig, siglen)) {
         printf("FAIL (verify good)\n");
         ERR_print_errors_fp(stdout);
@@ -111,7 +117,7 @@ static void check(OSSL_LIB_CTX *ctx, const COMPOSITE_SIG_INFO *info,
     }
     /* Tamper the last byte (in the traditional component) — must reject. */
     sig[siglen - 1] ^= 0x01;
-    if (composite_verify(info, pq, trad, ctx, pqprop, "provider=default",
+    if (composite_verify(info, pq, trad, ctx, pqprop, tradprop,
                          msg, sizeof(msg) - 1, NULL, 0, sig, siglen)) {
         printf("FAIL (tampered signature verified)\n");
         failed++;
@@ -122,7 +128,7 @@ static void check(OSSL_LIB_CTX *ctx, const COMPOSITE_SIG_INFO *info,
     /* Context string: bound into M', so only the same one verifies. */
     OPENSSL_free(sig);
     sig = NULL;
-    if (!composite_sign(info, pq, trad, ctx, pqprop, "provider=default",
+    if (!composite_sign(info, pq, trad, ctx, pqprop, tradprop,
                         msg, sizeof(msg) - 1, ctxa, sizeof(ctxa) - 1, &sig,
                         &siglen)) {
         printf("FAIL (sign under a context string)\n");
@@ -130,7 +136,7 @@ static void check(OSSL_LIB_CTX *ctx, const COMPOSITE_SIG_INFO *info,
         failed++;
         goto done;
     }
-    if (!composite_verify(info, pq, trad, ctx, pqprop, "provider=default",
+    if (!composite_verify(info, pq, trad, ctx, pqprop, tradprop,
                           msg, sizeof(msg) - 1, ctxa, sizeof(ctxa) - 1, sig,
                           siglen)) {
         printf("FAIL (verify under the signing context string)\n");
@@ -139,7 +145,7 @@ static void check(OSSL_LIB_CTX *ctx, const COMPOSITE_SIG_INFO *info,
         goto done;
     }
     for (w = 0; w < sizeof(wrong) / sizeof(wrong[0]); w++) {
-        if (composite_verify(info, pq, trad, ctx, pqprop, "provider=default",
+        if (composite_verify(info, pq, trad, ctx, pqprop, tradprop,
                              msg, sizeof(msg) - 1, wrong[w].v, wrong[w].len,
                              sig, siglen)) {
             printf("FAIL (verified under a %s context string)\n",
@@ -151,7 +157,7 @@ static void check(OSSL_LIB_CTX *ctx, const COMPOSITE_SIG_INFO *info,
     }
     OPENSSL_free(sig);
     sig = NULL;
-    if (composite_sign(info, pq, trad, ctx, pqprop, "provider=default",
+    if (composite_sign(info, pq, trad, ctx, pqprop, tradprop,
                        msg, sizeof(msg) - 1, longctx, sizeof(longctx),
                        &sig, &siglen)) {
         printf("FAIL (over-long context string accepted)\n");
@@ -235,8 +241,8 @@ int main(void)
 {
     OSSL_LIB_CTX *ctx = OSSL_LIB_CTX_new();
     const char *mods = getenv("OPENSSL_MODULES");
-    HYBRID_TEST_PEER_LIST src;
-    size_t i, k;
+    HYBRID_TEST_LIST src, classic;
+    size_t i, k, c;
 
     if (mods != NULL)
         OSSL_PROVIDER_set_default_search_path(ctx, mods);
@@ -245,32 +251,42 @@ int main(void)
         hybrid_test_libctx_free(ctx);
         return 1;
     }
-    hybrid_test_load_peers(ctx);   /* best effort: peers as component sources */
+    hybrid_test_load_exp_peers(ctx);   /* best effort: peers as component sources */
     ERR_clear_error();
+    if (!hybrid_test_require_std_roles(ctx, "composite_sig_test")) {
+        hybrid_test_libctx_free(ctx);
+        return 1;
+    }
 
     printf("composite (LAMPS) combiner self-consistency\n");
     printf("===========================================\n");
     check_mprime_samples(ctx);
-    /* Every combo against every provider serving its PQ half (default, then
-     * the peers): standardized ML-DSA too may come from elsewhere. */
+    /* Every combo against every provider serving its PQ half (the
+     * standardized-PQ providers, then the experimental peers), for every
+     * classical provider (prov_util.h roles). */
     hybrid_test_pq_sources(&src);
-    for (i = 0; i < COMPOSITE_SIG_ALG_COUNT; i++) {
-        const COMPOSITE_SIG_INFO *info = &composite_sig_table[i];
-        int any = 0;
+    hybrid_test_classic_providers(&classic);
+    for (c = 0; c < classic.n; c++) {
+        trad_src = classic.name[c];
+        hybrid_test_propq(tradprop, trad_src, 0);
+        for (i = 0; i < COMPOSITE_SIG_ALG_COUNT; i++) {
+            const COMPOSITE_SIG_INFO *info = &composite_sig_table[i];
+            int any = 0;
 
-        for (k = 0; k < src.n; k++) {
-            char prop[HYBRID_TEST_PROPQ_MAX];
+            for (k = 0; k < src.n; k++) {
+                char prop[HYBRID_TEST_PROPQ_MAX];
 
-            if (!hybrid_test_offers(ctx, info->pq_alg,
-                                    hybrid_test_propq(prop, src.name[k], 0)))
-                continue;
-            check(ctx, info, prop, src.name[k]);
-            any = 1;
-        }
-        if (!any) {
-            printf("  %-22s SKIP (no provider serves %s)\n", info->name,
-                   info->pq_alg);
-            skipped++;
+                if (!hybrid_test_offers(ctx, info->pq_alg,
+                                        hybrid_test_propq(prop, src.name[k], 0)))
+                    continue;
+                check(ctx, info, prop, src.name[k]);
+                any = 1;
+            }
+            if (!any) {
+                printf("  %-22s SKIP (no provider serves %s)\n", info->name,
+                       info->pq_alg);
+                skipped++;
+            }
         }
     }
 

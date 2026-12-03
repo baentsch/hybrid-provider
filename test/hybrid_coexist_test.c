@@ -28,7 +28,7 @@
  *     "?provider=default" independently resolves to default (coexistence, no
  *     clobber); where it does not (all hybrid sigs, OQS-legacy KEMs), default
  *     does not resolve it (no accidental default registration);
- *   - for every peer provider in HYBRID_TEST_PEERS (prov_util.h; each required),
+ *   - for every peer provider in HYBRID_TEST_EXP_PEERS (prov_util.h; each required),
  *     "provider=<peer>" independently resolves to that peer for every name it
  *     shares with us, and at least one peer shares a name (else the peer side
  *     of coexistence would be untested).
@@ -81,7 +81,7 @@ int main(void)
     OSSL_LIB_CTX *ctx = OSSL_LIB_CTX_new();
     const char *mods = getenv("OPENSSL_MODULES");
     int default_has_pq, shared = 0, hybrid_only = 0, peer_resolved = 0;
-    HYBRID_TEST_PEER_LIST peers;
+    HYBRID_TEST_LIST peers;
     size_t i, k;
 
     if (mods != NULL)
@@ -92,7 +92,7 @@ int main(void)
         hybrid_test_libctx_free(ctx);
         return 1;
     }
-    if (hybrid_test_require_peers(ctx, "hybrid_coexist_test", &peers) == 0) {
+    if (hybrid_test_require_exp_peers(ctx, "hybrid_coexist_test", &peers) == 0) {
         hybrid_test_libctx_free(ctx);
         return 1;
     }

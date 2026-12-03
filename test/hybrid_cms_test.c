@@ -42,7 +42,7 @@
  * half: the standardized (ML-DSA) hybrids use the default provider's ML-DSA
  * (3.5+), so no peer is needed; the non-standardized PQ signatures
  * (Falcon, MAYO, OV, SNOVA, MQOM, ...) need a peer provider that serves them
- * (HYBRID_TEST_PEERS, prov_util.h) and are skipped without one. Each algorithm self-skips if its components are unavailable (e.g. on 3.4).
+ * (HYBRID_TEST_EXP_PEERS, prov_util.h) and are skipped without one. Each algorithm self-skips if its components are unavailable (e.g. on 3.4).
  */
 #include <stdio.h>
 #include <string.h>
@@ -436,7 +436,7 @@ int main(void)
         hybrid_test_libctx_free(ctx);
         return 1;
     }
-    have_peers = hybrid_test_load_peers(ctx) > 0;
+    have_peers = hybrid_test_load_exp_peers(ctx) > 0;
     ERR_clear_error();
     noattr_supported = mdless_cms_noattr_supported(ctx);
 

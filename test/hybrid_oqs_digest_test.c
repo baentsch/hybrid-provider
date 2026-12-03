@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  *
  * Hybrid digest-sign under a caller digest vs each peer provider
- * (HYBRID_TEST_PEERS, prov_util.h; e.g. oqsprovider). Naming a digest
+ * (HYBRID_TEST_EXP_PEERS, prov_util.h; e.g. oqsprovider). Naming a digest
  * makes a hybrid sign H(message) in place of the message; OpenSSL's CMS before
  * 3.5 always names one (the SignerInfo digestAlgorithm) and drives digest-sign
  * through update/final.
@@ -558,11 +558,11 @@ static int run_peer(const char *mods)
 int main(void)
 {
     const char *mods = getenv("OPENSSL_MODULES");
-    HYBRID_TEST_PEER_LIST peers;
+    HYBRID_TEST_LIST peers;
     size_t k;
 
-    if (hybrid_test_peers(&peers) == 0) {
-        fprintf(stderr, "FAIL: no usable HYBRID_TEST_PEERS list\n");
+    if (hybrid_test_exp_peers(&peers) == 0) {
+        fprintf(stderr, "FAIL: no usable HYBRID_TEST_EXP_PEERS list\n");
         return 1;
     }
     for (k = 0; k < peers.n; k++) {

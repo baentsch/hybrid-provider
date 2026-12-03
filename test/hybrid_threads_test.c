@@ -38,7 +38,7 @@
 
 /* Algorithms exercised. The PQ halves come from the default provider where it
  * has native ML-KEM/ML-DSA (OpenSSL >= 3.5) and from the peer providers
- * (HYBRID_TEST_PEERS) below that. */
+ * (HYBRID_TEST_EXP_PEERS) below that. */
 #define KEM_ALG "X25519MLKEM768"
 #define SIG_ALG "p256_mldsa44"
 
@@ -50,7 +50,7 @@ static const char *module_path;   /* OPENSSL_MODULES, for per-thread libctxs */
 /* The providers load_providers() loaded into one libctx. */
 typedef struct {
     OSSL_PROVIDER *hybrid;      /* the provider under test */
-    OSSL_PROVIDER *comp[1 + HYBRID_TEST_MAX_PEERS]; /* default, [peers] */
+    OSSL_PROVIDER *comp[1 + HYBRID_TEST_LIST_MAX]; /* default, [peers] */
     int n;                      /* entries used in comp[] */
 } PROVS;
 
@@ -119,10 +119,10 @@ static int load_providers(OSSL_LIB_CTX *libctx, PROVS *pv)
         pv->n++;
 #if OPENSSL_VERSION_NUMBER < 0x30500000L
     {
-        HYBRID_TEST_PEER_LIST l;
+        HYBRID_TEST_LIST l;
         size_t i;
 
-        hybrid_test_peers(&l);                      /* PQ halves; native >= 3.5 */
+        hybrid_test_exp_peers(&l);                      /* PQ halves; native >= 3.5 */
         for (i = 0; ok && i < l.n; i++)
             if ((pv->comp[pv->n] = OSSL_PROVIDER_load(libctx, l.name[i]))
                     != NULL)

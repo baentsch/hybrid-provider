@@ -44,7 +44,7 @@
 #include <openssl/provider.h>
 
 #include "hybrid_prov.h"
-#include "prov_util.h"     /* hybrid_test_load_peers */
+#include "prov_util.h"     /* hybrid_test_load_exp_peers */
 #ifdef HYBRID_COMPOSITE
 # include "composite_prov.h"
 # include "composite_kem_prov.h"
@@ -91,7 +91,7 @@ static void ensure_init(void)
         exit(1);
     }
     /* Optional peers as component sources; absence is not fatal. */
-    hybrid_test_load_peers(g_libctx);
+    hybrid_test_load_exp_peers(g_libctx);
     ERR_clear_error();
 }
 

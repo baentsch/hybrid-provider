@@ -6,7 +6,7 @@
  * oqsprovider's OQS_KEM_ENCODERS). For each hybrid KEM that has an assigned OID,
  * round-trips SPKI (public) and PKCS8 (private) key files and proves the
  * reconstructed key works by completing an encapsulate/decapsulate whose shared
- * secrets must match. Rows that a peer provider (HYBRID_TEST_PEERS, prov_util.h)
+ * secrets must match. Rows that a peer provider (HYBRID_TEST_EXP_PEERS, prov_util.h)
  * also owns are round-tripped BOTH ways between the hybrid provider and every
  * such peer; rows no peer owns (e.g. experimental private-arc rows) are
  * round-tripped hybrid->hybrid (self).
@@ -277,7 +277,7 @@ int main(void)
     OSSL_LIB_CTX *ctx = OSSL_LIB_CTX_new();
     const char *mods = getenv("OPENSSL_MODULES");
     const char *sample = NULL;
-    HYBRID_TEST_PEER_LIST peers;
+    HYBRID_TEST_LIST peers;
     size_t i;
 
     /* First encodable row — representative for the HYBRID_KEM_ENCODERS probe. */
@@ -295,10 +295,10 @@ int main(void)
         hybrid_test_libctx_free(ctx);
         return 1;
     }
-    /* The peer providers (HYBRID_TEST_PEERS) are the peers of the interop
+    /* The peer providers (HYBRID_TEST_EXP_PEERS) are the peers of the interop
      * section AND the source of the experimental composite tier's PQ half:
      * required, so a missing one fails the test rather than skipping. */
-    if (hybrid_test_require_peers(ctx, "hybrid_kem_encode_test", &peers) == 0) {
+    if (hybrid_test_require_exp_peers(ctx, "hybrid_kem_encode_test", &peers) == 0) {
         hybrid_test_libctx_free(ctx);
         return 1;
     }

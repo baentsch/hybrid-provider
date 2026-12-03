@@ -538,7 +538,7 @@ static int load_providers(const char *mods, const char *alg)
     if (hybrid_test_load(ctx, "default") == NULL
             || hybrid_test_load(ctx, "hybrid") == NULL)
         goto end;
-    hybrid_test_load_peers(ctx);   /* best effort: peers as component sources */
+    hybrid_test_load_exp_peers(ctx);   /* best effort: peers as component sources */
     k = hybrid_test_keygen(ctx, alg);
     r = RUN_OK;
 end:
@@ -629,7 +629,7 @@ int main(void)
         hybrid_test_libctx_free(ctx);
         return 1;
     }
-    hybrid_test_load_peers(ctx);   /* best effort: peers as component sources */
+    hybrid_test_load_exp_peers(ctx);   /* best effort: peers as component sources */
     ERR_clear_error();
     if (prov_live == 0) {
         /* Provider init allocates; zero means its sites carry no __FILE__

@@ -863,7 +863,7 @@ int main(void)
         hybrid_test_libctx_free(ctx);
         return 1;
     }
-    hybrid_test_load_peers(ctx);   /* best effort: peers as component sources */
+    hybrid_test_load_exp_peers(ctx);   /* best effort: peers as component sources */
     ERR_clear_error();
 
     printf("operation negatives: sign/verify + encaps/decaps misuse\n");

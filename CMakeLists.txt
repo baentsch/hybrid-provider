@@ -1049,19 +1049,24 @@ if(HYBRID_FUZZ)
     endif()
 endif()
 
-# External PQ-providing peer providers the tests use, as interop peers and as
-# component sources (space-separated provider names as OSSL_PROVIDER_load takes
-# them, on OPENSSL_MODULES). The single default for test/prov_util.h; override
-# per run with the HYBRID_TEST_PEERS environment variable, e.g.
-# "oqsprovider libwolfprov".
-set(HYBRID_TEST_PEERS "oqsprovider" CACHE STRING
-    "Peer providers for the interop tests")
+# Provider roles for the tests (issue #221; test/prov_util.h): space-separated
+# provider names as OSSL_PROVIDER_load takes them, on OPENSSL_MODULES. These are
+# the single defaults; override per run with the environment variable of the
+# same name, e.g. HYBRID_TEST_STD_PQ_PEERS="default libwolfprov".
+set(HYBRID_TEST_EXP_PEERS "oqsprovider" CACHE STRING
+    "Experimental PQ peer providers for the tests")
+set(HYBRID_TEST_STD_PQ_PEERS "default" CACHE STRING
+    "Standardized PQ (ML-KEM/ML-DSA/SLH-DSA) providers for the tests")
+set(HYBRID_TEST_CLASSIC_PROVIDERS "default" CACHE STRING
+    "Classical-component providers for the tests")
 get_property(_hp_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
 foreach(_t ${_hp_targets})
     get_target_property(_type ${_t} TYPE)
     if(_type STREQUAL "EXECUTABLE")
         target_compile_definitions(${_t} PRIVATE
-            HYBRID_TEST_DEFAULT_PEERS="${HYBRID_TEST_PEERS}")
+            HYBRID_TEST_DEFAULT_EXP_PEERS="${HYBRID_TEST_EXP_PEERS}"
+            HYBRID_TEST_DEFAULT_STD_PQ_PEERS="${HYBRID_TEST_STD_PQ_PEERS}"
+            HYBRID_TEST_DEFAULT_CLASSIC_PROVIDERS="${HYBRID_TEST_CLASSIC_PROVIDERS}")
     endif()
 endforeach()
 

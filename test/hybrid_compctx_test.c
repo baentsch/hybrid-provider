@@ -5,8 +5,9 @@
  * Private component-context test (design.md: Private component context).
  *
  * The hybrid provider is configured with
- *     component-providers = default <peers>
- * (the peer providers of HYBRID_TEST_PEERS, prov_util.h), so it sources PQ bases
+ *     component-providers = <classical, standardized-PQ and experimental
+ *                            providers>
+ * (the peer providers of HYBRID_TEST_EXP_PEERS, prov_util.h), so it sources PQ bases
  * the default provider lacks (e.g. FrodoKEM/BIKE/HQC) from its OWN library
  * context. The application context therefore loads only default + hybrid: a
  * peer's competing hybrid TLS groups never appear there, so those hybrid groups
@@ -44,10 +45,10 @@ static int tests, passed, failed;
 static const char *module_dir;
 
 /* App context: default + hybrid only; hybrid sources components from a private
- * "default <peers>" context. */
+ * context of all role providers (prov_util.h). */
 static OSSL_LIB_CTX *make_app_ctx(void)
 {
-    char peers[HYBRID_TEST_PEERS_BUF];
+    char peers[HYBRID_TEST_LIST_BUF];
 
     char cnf[HYBRID_TEST_PATH_MAX];
     OSSL_LIB_CTX *libctx = NULL;
@@ -61,9 +62,9 @@ static OSSL_LIB_CTX *make_app_ctx(void)
             "[p]\ndefault = d\nhybrid = h\n"
             "[d]\nactivate = 1\n"
             "[h]\nmodule = %s/hybrid.so\nactivate = 1\n"
-            "component-providers = default %s\n"
+            "component-providers = %s\n"
             "component-path = %s\n",
-            module_dir, hybrid_test_peer_names(peers, sizeof(peers)), module_dir);
+            module_dir, hybrid_test_component_providers(peers, sizeof(peers)), module_dir);
     fclose(f);
 
     if ((libctx = OSSL_LIB_CTX_new()) != NULL
@@ -221,7 +222,7 @@ static int can_keygen(OSSL_LIB_CTX *ctx, const char *name)
 int main(void)
 {
     OSSL_LIB_CTX *app = NULL, *defonly = NULL;
-    HYBRID_TEST_PEER_LIST peers;
+    HYBRID_TEST_LIST peers;
     /*
      * The group set is derived at runtime from each peer's own TLS-GROUP
      * advertisement (issue #78), NOT hand-maintained. A group qualifies when
@@ -250,8 +251,8 @@ int main(void)
     printf("hybrid private-component-context test (peer-only PQ over TLS)\n");
     printf("=============================================================\n");
 
-    if (hybrid_test_peers(&peers) == 0) {
-        fprintf(stderr, "no usable HYBRID_TEST_PEERS list\n");
+    if (hybrid_test_exp_peers(&peers) == 0) {
+        fprintf(stderr, "no usable HYBRID_TEST_EXP_PEERS list\n");
         goto end;
     }
     if ((app = make_app_ctx()) == NULL) {

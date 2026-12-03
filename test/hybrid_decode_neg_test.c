@@ -137,10 +137,10 @@ static OSSL_LIB_CTX *make_dec_ctx(const char *mods, int with_peers)
                "[d]\nactivate = 1\n"
                "[h]\nactivate = 1\n");
     if (with_peers) {
-        char peers[HYBRID_TEST_PEERS_BUF];
+        char peers[HYBRID_TEST_LIST_BUF];
 
-        fprintf(f, "component-providers = default %s\n",
-                hybrid_test_peer_names(peers, sizeof(peers)));
+        fprintf(f, "component-providers = %s\n",
+                hybrid_test_component_providers(peers, sizeof(peers)));
     }
     if (with_peers && mods != NULL)
         fprintf(f, "component-path = %s\n", mods);
@@ -1203,7 +1203,7 @@ int main(void)
         hybrid_test_libctx_free(ctx);
         return 1;
     }
-    with_peers = hybrid_test_load_peers(ctx) > 0;
+    with_peers = hybrid_test_load_exp_peers(ctx) > 0;
     ERR_clear_error();
     if ((dctx = make_dec_ctx(mods, with_peers)) == NULL) {
         fprintf(stderr, "failed to set up the decode context\n");

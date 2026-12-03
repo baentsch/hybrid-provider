@@ -34,7 +34,7 @@
  * standardized (ML-DSA) combos use the default provider's ML-DSA (3.5+, and the
  * ML-DSA seed API the composite private encoding needs), so no peer is
  * required; the experimental combos (Falcon, MAYO, OV, SNOVA, MQOM, CROSS) need
- * a peer provider that serves them (HYBRID_TEST_PEERS, prov_util.h) and are
+ * a peer provider that serves them (HYBRID_TEST_EXP_PEERS, prov_util.h) and are
  * skipped without one. Each combo self-skips if its components
  * are unavailable (e.g. the standardized tier below 3.5).
  */
@@ -484,7 +484,7 @@ int main(void)
         hybrid_test_libctx_free(ctx);
         return 1;
     }
-    have_peers = hybrid_test_load_peers(ctx) > 0;
+    have_peers = hybrid_test_load_exp_peers(ctx) > 0;
     ERR_clear_error();
 
     printf("composite signatures in CMS SignedData\n");

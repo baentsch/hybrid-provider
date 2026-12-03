@@ -393,8 +393,8 @@ static const char *served_by(OSSL_LIB_CTX *libctx, const char *name,
     return ok ? prov : NULL;
 }
 
-/* The peer providers (HYBRID_TEST_PEERS, prov_util.h), loaded in main(). */
-static HYBRID_TEST_PEER_LIST peers;
+/* The peer providers (HYBRID_TEST_EXP_PEERS, prov_util.h), loaded in main(). */
+static HYBRID_TEST_LIST peers;
 
 /* The first peer provider that serves `name` natively, else NULL. */
 static const char *peer_native(OSSL_LIB_CTX *libctx, const char *name)
@@ -458,7 +458,7 @@ int main(int argc, char **argv)
 {
     OSSL_LIB_CTX *libctx = NULL;
     OSSL_PROVIDER *hybrid_prov = NULL, *dflt_prov = NULL;
-    OSSL_PROVIDER *peer_prov[HYBRID_TEST_MAX_PEERS] = { NULL };
+    OSSL_PROVIDER *peer_prov[HYBRID_TEST_LIST_MAX] = { NULL };
     const char *modulepath;
     int it = ITERATIONS, guard_failures = 0;
     size_t i, k, n_loaded = 0;
@@ -484,7 +484,7 @@ int main(int argc, char **argv)
     }
     if (modulepath != NULL)
         OSSL_PROVIDER_set_default_search_path(libctx, modulepath);
-    hybrid_test_peers(&peers);   /* per-alg availability is discovered below */
+    hybrid_test_exp_peers(&peers);   /* per-alg availability is discovered below */
     for (k = 0; k < peers.n; k++)
         n_loaded += (peer_prov[k] = OSSL_PROVIDER_load(libctx, peers.name[k]))
                     != NULL;

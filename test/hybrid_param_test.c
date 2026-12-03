@@ -980,7 +980,7 @@ int main(void)
         return 1;
     }
     /* Optional: enables Frodo/BIKE/HQC and the oqs-only sig bases. */
-    hybrid_test_load_peers(ctx);   /* best effort: peers as component sources */
+    hybrid_test_load_exp_peers(ctx);   /* best effort: peers as component sources */
     ERR_clear_error();
 
     printf("hybrid EVP_PKEY parameter round-trip (full inventory)\n");
