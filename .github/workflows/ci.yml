@@ -100,7 +100,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      actions: read      # read main's coverage record (Coverage vs main)
+      actions: read        # read main's coverage record (Coverage vs main)
+      pull-requests: read  # the PR's coverage-drop-ok label on a push run
     strategy:
       fail-fast: false
       matrix:
@@ -246,10 +247,11 @@ jobs:
       # ctest's pass/fail and run time do not show. Every test's full output
       # (ctest writes it to LastTest.log on every run, no -V needed) and its
       # per-test counts (scripts/coverage_summary.py) are uploaded per job; off
-      # main they are compared with the newest main record of this job, and a
-      # test that is gone, passes fewer checks or skips more fails the run. An
-      # intended drop is allowed by "[coverage-drop-ok]" in the head commit
-      # message or the PR label coverage-drop-ok.
+      # main they are compared with main's record of this job at the commit the
+      # tested tree branched from, and a test that is gone, passes fewer checks
+      # or skips more fails the run. An intended drop is allowed by
+      # "[coverage-drop-ok]" in the head commit message or the PR label
+      # coverage-drop-ok.
       - name: Coverage summary
         if: success() || failure()
         working-directory: build
@@ -271,22 +273,44 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           NAME: coverage-${{ matrix.openssl.name }}
-          HEAD_MSG: ${{ github.event.head_commit.message }}
-          DROP_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'coverage-drop-ok') }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}   # empty on push
+          ANCESTORS: 30    # how far back along main to look for a record
         run: |
           set -euo pipefail
-          id=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$NAME&per_page=100" \
-                 --jq '[.artifacts[] | select(.workflow_run.head_branch == "main" and (.expired | not))]
-                       | sort_by(.created_at) | last | .id // empty')
+          r=$GITHUB_REPOSITORY
+          # The baseline is main's record at the merge base of the tested tree
+          # (on a PR run, whose tree is the merge with main, that is main's
+          # tip), else at its nearest ancestor that has one (a docs-only commit
+          # runs no CI). Not main's newest record: a branch behind main would be
+          # blamed for the tests and rows main gained since it branched.
+          base=$(gh api "repos/$r/compare/main...$GITHUB_SHA" --jq .merge_base_commit.sha)
+          id= at=
+          for s in $(gh api "repos/$r/commits?sha=$base&per_page=$ANCESTORS" --jq '.[].sha'); do
+            for run in $(gh api "repos/$r/actions/workflows/ci.yml/runs?head_sha=$s&branch=main&event=push" \
+                           --jq '.workflow_runs[].id'); do
+              id=$(gh api "repos/$r/actions/runs/$run/artifacts?name=$NAME" \
+                     --jq '[.artifacts[] | select(.expired | not)] | first | .id // empty')
+              if [ -n "$id" ]; then break; fi
+            done
+            if [ -n "$id" ]; then at=$s; break; fi
+          done
           if [ -z "$id" ]; then
-            echo "::notice::no main coverage record for $NAME yet; nothing to compare"
+            echo "::notice::no main coverage record for $NAME at or before merge base ${base:0:7}; nothing to compare"
             exit 0
           fi
-          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > base.zip
+          echo "comparing with main's $NAME record at ${at:0:7} (merge base ${base:0:7})"
+          gh api "repos/$r/actions/artifacts/$id/zip" > base.zip
           rm -rf base && mkdir base && unzip -q base.zip -d base
+          # The escape hatch, read the same way on push and PR runs: the event
+          # payload carries the head commit message only on push and the labels
+          # only on pull_request.
+          head=${PR_HEAD_SHA:-$GITHUB_SHA}
+          msg=$(gh api "repos/$r/commits/$head" --jq .commit.message)
+          labels=$(gh api "repos/$r/commits/$head/pulls" \
+                     --jq '[.[] | select(.state == "open") | .labels[].name] | join(" ")')
           warn=
-          case "$HEAD_MSG" in *"[coverage-drop-ok]"*) warn=--warn-only ;; esac
-          if [ "$DROP_LABEL" = true ]; then warn=--warn-only; fi
+          case "$msg" in *"[coverage-drop-ok]"*) warn=--warn-only ;; esac
+          case " $labels " in *" coverage-drop-ok "*) warn=--warn-only ;; esac
           python3 ../scripts/coverage_summary.py compare base/coverage.json coverage.json \
             --summary "$GITHUB_STEP_SUMMARY" $warn
 
