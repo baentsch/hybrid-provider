@@ -420,9 +420,13 @@ output, written on every run) and `coverage.json`, the per-test counts that
 [`scripts/coverage_summary.py`](scripts/coverage_summary.py) reads from each
 test's summary line (`Results: P/T passed, F failed, S skipped` and the few
 other formats it lists). Off `main`, the job compares its counts with the
-newest `main` record of the same job. A test that is gone, passes fewer checks
+`main` record of the same job at the commit the tested tree branched from
+(on a pull-request run, `main`'s tip; a docs-only commit has no record, so its
+nearest ancestor's is used). A branch behind `main` is therefore not blamed for
+what `main` gained since. A test that is gone, passes fewer checks
 or skips more fails the run, and the step summary lists every change. An
-intended drop is allowed with `[coverage-drop-ok]` in the head commit message
+intended drop is allowed, on push and pull-request runs alike, with
+`[coverage-drop-ok]` in the head commit message
 or the PR label `coverage-drop-ok`. Locally:
 
 ```sh
