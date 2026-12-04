@@ -98,6 +98,9 @@ jobs:
     if: needs.gate.outputs.run == 'true' && github.event_name != 'schedule'
     name: OpenSSL ${{ matrix.openssl.name }} (release)
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read      # read main's coverage record (Coverage vs main)
     strategy:
       fail-fast: false
       matrix:
@@ -237,6 +240,55 @@ jobs:
         run: |
           LD_LIBRARY_PATH="$PREFIX/lib64" ctest --output-on-failure --parallel "$(nproc)" --test-load "$(nproc)" \
             -R 'hybrid_replace_test|hybrid_oqs_test|hybrid_compctx_test|hybrid_capability_test|hybrid_sizes_test|hybrid_threads_test|composite_sig_test|composite_test|hybrid_interop_test|hybrid_kem_encode_test|hybrid_oqs_digest_test|hybrid_cms_test|hybrid_tls_test|hybrid_cert_tls_test'
+
+      # Coverage record: a test can keep passing while it quietly stops
+      # exercising rows (a peer that no longer loads, a new skip path), which
+      # ctest's pass/fail and run time do not show. Every test's full output
+      # (ctest writes it to LastTest.log on every run, no -V needed) and its
+      # per-test counts (scripts/coverage_summary.py) are uploaded per job; off
+      # main they are compared with the newest main record of this job, and a
+      # test that is gone, passes fewer checks or skips more fails the run. An
+      # intended drop is allowed by "[coverage-drop-ok]" in the head commit
+      # message or the PR label coverage-drop-ok.
+      - name: Coverage summary
+        if: success() || failure()
+        working-directory: build
+        run: python3 ../scripts/coverage_summary.py summarize Testing/Temporary/LastTest.log -o coverage.json
+
+      - name: Upload coverage record
+        if: success() || failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-${{ matrix.openssl.name }}
+          path: |
+            build/coverage.json
+            build/Testing/Temporary/LastTest.log
+          retention-days: 90
+
+      - name: Coverage vs main
+        if: success() && github.ref != 'refs/heads/main'
+        working-directory: build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NAME: coverage-${{ matrix.openssl.name }}
+          HEAD_MSG: ${{ github.event.head_commit.message }}
+          DROP_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'coverage-drop-ok') }}
+        run: |
+          set -euo pipefail
+          id=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$NAME&per_page=100" \
+                 --jq '[.artifacts[] | select(.workflow_run.head_branch == "main" and (.expired | not))]
+                       | sort_by(.created_at) | last | .id // empty')
+          if [ -z "$id" ]; then
+            echo "::notice::no main coverage record for $NAME yet; nothing to compare"
+            exit 0
+          fi
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > base.zip
+          rm -rf base && mkdir base && unzip -q base.zip -d base
+          warn=
+          case "$HEAD_MSG" in *"[coverage-drop-ok]"*) warn=--warn-only ;; esac
+          if [ "$DROP_LABEL" = true ]; then warn=--warn-only; fi
+          python3 ../scripts/coverage_summary.py compare base/coverage.json coverage.json \
+            --summary "$GITHUB_STEP_SUMMARY" $warn
 
   # --------------------------------------------------------------- sanitize ---
   # Memory-safety audit automation (issue #42): build the provider + tests with
