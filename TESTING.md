@@ -402,6 +402,30 @@ Every CI job that runs them builds oqsprovider as a required step. Locally,
 
 Tests that only use oqsprovider as an optional source of PQ components (e.g.
 `hybrid_cms_test`, `hybrid_sizes_test`) still skip the rows that need it.
+
+## Test coverage record (CI)
+
+Passing is not enough: a test can keep passing while it quietly stops
+exercising rows, e.g. because a peer no longer loads or a new path skips.
+Each `OpenSSL … (release)` CI job therefore keeps a record of what every test
+did. It uploads ctest's `Testing/Temporary/LastTest.log` (every test's full
+output, written on every run) and `coverage.json`, the per-test counts that
+[`scripts/coverage_summary.py`](scripts/coverage_summary.py) reads from each
+test's summary line (`Results: P/T passed, F failed, S skipped` and the few
+other formats it lists). Off `main`, the job compares its counts with the
+newest `main` record of the same job. A test that is gone, passes fewer checks
+or skips more fails the run, and the step summary lists every change. An
+intended drop is allowed with `[coverage-drop-ok]` in the head commit message
+or the PR label `coverage-drop-ok`. Locally:
+
+```sh
+python3 scripts/coverage_summary.py summarize build/Testing/Temporary/LastTest.log -o new.json
+python3 scripts/coverage_summary.py compare old.json new.json
+```
+
+A new test should end with a `Results:` line so its counts are tracked; one
+without a recognised summary is tracked by its ctest status alone.
+
 ## Code coverage
 
 Line, function and branch coverage of the provider sources (the top-level `*.c`;
