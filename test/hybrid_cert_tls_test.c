@@ -169,7 +169,7 @@ static int pump(SSL *server, SSL *client)
 typedef struct {
     const char *name;           /* provider name, as loaded */
     OSSL_LIB_CTX *ctx;
-    char propq[96];             /* "provider=<name>" */
+    char propq[HYBRID_TEST_PROPQ_MAX]; /* "provider=<name>" */
     struct { const char *name; unsigned int id; } sigalg[
         HYBRID_SIG_ALG_COUNT + COMPOSITE_SIG_ALG_COUNT];
     size_t n_sigalg;
@@ -378,7 +378,7 @@ static void check(OSSL_LIB_CTX *libctx, const char *propq, const char *alg,
         const PEER *pr = &peer[k];
         X509 *peer_view, *peer_cert = NULL, *our_view = NULL;
         EVP_PKEY *peer_key = NULL;
-        char what[128];
+        char what[HYBRID_TEST_LABEL_MAX];
 
         if (!peer_advertises(pr, alg, codepoint))
             continue;
@@ -427,8 +427,7 @@ int main(void)
                 || (p = hybrid_test_require_peer(pr->ctx, pr->name,
                                                  "hybrid_cert_tls_test")) == NULL)
             goto end;
-        snprintf(pr->propq, sizeof(pr->propq), "provider=%s",
-                 OSSL_PROVIDER_get0_name(p));
+        hybrid_test_propq(pr->propq, OSSL_PROVIDER_get0_name(p), 0);
         OSSL_PROVIDER_get_capabilities(p, "TLS-SIGALG", collect_sigalg, pr);
         OPENSSL_strlcat(comp, pr->name, sizeof(comp));
         OPENSSL_strlcat(comp, " ", sizeof(comp));

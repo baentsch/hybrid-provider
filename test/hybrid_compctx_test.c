@@ -5,16 +5,19 @@
  * Private component-context test (design.md: Private component context).
  *
  * The hybrid provider is configured with
- *     component-providers = default oqsprovider
- * so it sources its PQ base (FrodoKEM/BIKE/HQC, available only in oqsprovider)
- * from its OWN library context. The application context therefore loads only
- * default + hybrid: oqsprovider's competing hybrid TLS groups never appear
- * there, so the Frodo/BIKE/HQC hybrid groups resolve unambiguously to the
- * hybrid provider and can be used over TLS with a plain (non-mandatory) query.
+ *     component-providers = default <peers>
+ * (the peer providers of HYBRID_TEST_PEERS, prov_util.h), so it sources PQ bases
+ * the default provider lacks (e.g. FrodoKEM/BIKE/HQC) from its OWN library
+ * context. The application context therefore loads only default + hybrid: a
+ * peer's competing hybrid TLS groups never appear there, so those hybrid groups
+ * resolve unambiguously to the hybrid provider and can be used over TLS with a
+ * plain (non-mandatory) query.
  *
- * We verify (a) the group resolves to the hybrid provider even with no property
- * query, and (b) a full TLS 1.3 handshake against pure oqsprovider succeeds
- * with matching keying material. Fails when oqsprovider is unavailable.
+ * For each peer we verify, for every group it advertises that only the private
+ * context makes operable, (a) the group resolves to the hybrid provider even
+ * with no property query, and (b) a full TLS 1.3 handshake against the pure
+ * peer succeeds with matching keying material. Fails if a configured peer cannot
+ * load, or if no peer yields such a group.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -41,9 +44,11 @@ static int tests, passed, failed;
 static const char *module_dir;
 
 /* App context: default + hybrid only; hybrid sources components from a private
- * "default oqsprovider" context. */
+ * "default <peers>" context. */
 static OSSL_LIB_CTX *make_app_ctx(void)
 {
+    char peers[HYBRID_TEST_PEERS_BUF];
+
     char cnf[HYBRID_TEST_PATH_MAX];
     OSSL_LIB_CTX *libctx = NULL;
     FILE *f;
@@ -56,9 +61,9 @@ static OSSL_LIB_CTX *make_app_ctx(void)
             "[p]\ndefault = d\nhybrid = h\n"
             "[d]\nactivate = 1\n"
             "[h]\nmodule = %s/hybrid.so\nactivate = 1\n"
-            "component-providers = default oqsprovider\n"
+            "component-providers = default %s\n"
             "component-path = %s\n",
-            module_dir, module_dir);
+            module_dir, hybrid_test_peer_names(peers, sizeof(peers)), module_dir);
     fclose(f);
 
     if ((libctx = OSSL_LIB_CTX_new()) != NULL
@@ -155,7 +160,7 @@ end:
 
 /*
  * Runtime derivation of the group set (issue #78 follow-up). Rather than
- * hand-maintain the list, enumerate oqsprovider's live TLS-GROUP advertisement
+ * hand-maintain the list, enumerate each peer's live TLS-GROUP advertisement
  * and keep exactly the groups that exercise the private component context.
  */
 #define HYBRID_MAX_GROUPS 128
@@ -163,7 +168,7 @@ static struct { char name[HYBRID_ALG_NAME_MAX]; int min_tls; } adv[HYBRID_MAX_GR
 static int nadv;
 
 /* Capability callback: record each advertised (group name -> min TLS version).
- * oqsprovider encodes "enable_tls: false" (e.g. BIKE-L1) as min_tls == -1. */
+ * A provider marks a group it will not take over TLS with min_tls == -1. */
 static int collect_groups(const OSSL_PARAM params[], void *arg)
 {
     const OSSL_PARAM *pn =
@@ -199,7 +204,7 @@ static int resolves_to_hybrid(OSSL_LIB_CTX *ctx, const char *name)
 
 /* True iff a keypair for the group can actually be generated in ctx. In a
  * default-only component context this succeeds for ML-KEM hybrids (default
- * serves ML-KEM) but fails for Frodo/BIKE/HQC (PQ base only in oqsprovider). */
+ * serves ML-KEM) but fails for Frodo/BIKE/HQC (PQ base only in a peer). */
 static int can_keygen(OSSL_LIB_CTX *ctx, const char *name)
 {
     EVP_PKEY_CTX *c = EVP_PKEY_CTX_new_from_name(ctx, name, NULL);
@@ -215,52 +220,44 @@ static int can_keygen(OSSL_LIB_CTX *ctx, const char *name)
 
 int main(void)
 {
-    OSSL_LIB_CTX *app = NULL, *oqs = NULL, *defonly = NULL;
-    OSSL_PROVIDER *oq = NULL;
+    OSSL_LIB_CTX *app = NULL, *defonly = NULL;
+    HYBRID_TEST_PEER_LIST peers;
     /*
-     * The group set is derived at runtime from oqsprovider's own TLS-GROUP
-     * advertisement (issue #78) — NOT hand-maintained. A group qualifies when
+     * The group set is derived at runtime from each peer's own TLS-GROUP
+     * advertisement (issue #78), NOT hand-maintained. A group qualifies when
      * all three hold:
-     *   1. oqsprovider advertises it with min_tls != -1, i.e. it is actually
-     *      TLS-negotiable. oqsprovider encodes "enable_tls: false" as -1, so
-     *      BIKE-L1 (p256_bikel1, x25519_bikel1) drops out here automatically —
-     *      no hand-coded exclusion. (Its KEM interop is covered by hybrid_oqs_test.)
-     *   2. it resolves to the hybrid provider in the app ctx (a group we own).
+     *   1. the peer advertises it with min_tls != -1, i.e. it is actually
+     *      TLS-negotiable (e.g. oqsprovider's BIKE-L1 is -1 and drops out
+     *      automatically; its KEM interop is covered by hybrid_oqs_test);
+     *   2. it resolves to the hybrid provider in the app ctx (a group we own);
      *   3. its keypair cannot be generated from the default provider alone
-     *      (checked in `defonly` below) — this keeps the ML-KEM hybrids out
+     *      (checked in `defonly` below): this keeps the ML-KEM hybrids out
      *      (default serves ML-KEM, so they would NOT exercise the private
-     *      component context) while keeping Frodo/BIKE/HQC in.
+     *      component context) while keeping e.g. Frodo/BIKE/HQC in.
      * The result follows an upstream rename/addition/re-point by itself. It is
      * NOT a probe that drops groups which fail to handshake: membership is
      * decided by the advertisement, so an advertised-usable group that fails to
-     * negotiate stays in the set and fails the test — the regression signal the
-     * old hand-curated contract existed to catch is preserved.
+     * negotiate stays in the set and fails the test.
      */
     const char *groups[HYBRID_MAX_GROUPS];
-    size_t i, n = 0;
+    size_t i, k, n, total = 0;
     int rc = 1;
 
     module_dir = getenv("OPENSSL_MODULES");
     if (module_dir == NULL)
         module_dir = ".";
 
-    printf("hybrid private-component-context test (Frodo/BIKE/HQC over TLS)\n");
+    printf("hybrid private-component-context test (peer-only PQ over TLS)\n");
     printf("=============================================================\n");
 
-    app = make_app_ctx();
-    oqs = OSSL_LIB_CTX_new();
-    if (app == NULL || oqs == NULL) {
+    if (hybrid_test_peers(&peers) == 0) {
+        fprintf(stderr, "no usable HYBRID_TEST_PEERS list\n");
+        goto end;
+    }
+    if ((app = make_app_ctx()) == NULL) {
         fprintf(stderr, "context setup failed\n");
         goto end;
     }
-    if (hybrid_test_load(oqs, "default") == NULL
-            || (oq = hybrid_test_require_oqs(oqs, "hybrid_compctx_test")) == NULL) {
-        rc = 1;
-        goto end;
-    }
-
-    /* Enumerate oqsprovider's advertised TLS groups (name + min TLS version). */
-    OSSL_PROVIDER_get_capabilities(oq, "TLS-GROUP", collect_groups, NULL);
 
     /*
      * Default-only component context, built programmatically (NO config file):
@@ -281,62 +278,75 @@ int main(void)
         ERR_print_errors_fp(stderr);
         goto end;
     }
-    for (i = 0; i < (size_t)nadv; i++) {
-        if (adv[i].min_tls == -1)                   /* not TLS-enabled (BIKE-L1) */
-            continue;
-        if (!resolves_to_hybrid(app, adv[i].name))  /* not a hybrid-owned group */
-            continue;
-        if (can_keygen(defonly, adv[i].name))       /* default serves it (ML-KEM) */
-            continue;
-        groups[n++] = adv[i].name;                  /* adv[] outlives this scope */
-    }
-    hybrid_test_libctx_free(defonly);
-    defonly = NULL;
 
-    /* A non-empty derived set is part of the contract: an empty set would make
-     * every assertion below vacuous and hide a broken advertisement or probe. */
-    TEST_START("derived a non-empty private-ctx group set from oqsprovider");
-    if (n > 0)
-        TEST_PASS();
-    else
-        TEST_FAIL("no private-ctx hybrid groups derived");
+    for (k = 0; k < peers.n; k++) {
+        const char *pn = peers.name[k];
+        OSSL_LIB_CTX *pctx = OSSL_LIB_CTX_new();
+        OSSL_PROVIDER *pp = NULL;
 
-    /* The hybrid provider must have loaded oqsprovider into its private ctx; if
-     * not (module not found), Frodo keygen fails and the tests below report it. */
-    for (i = 0; i < n; i++) {
-        char t[160];
+        if (pctx == NULL || hybrid_test_load(pctx, "default") == NULL
+                || (pp = hybrid_test_require_peer(pctx, pn,
+                                                  "hybrid_compctx_test")) == NULL) {
+            hybrid_test_libctx_free(pctx);
+            failed++;
+            continue;
+        }
+        /* Enumerate the peer's advertised TLS groups (name + min TLS version). */
+        nadv = 0;
+        OSSL_PROVIDER_get_capabilities(pp, "TLS-GROUP", collect_groups, NULL);
+        for (n = 0, i = 0; i < (size_t)nadv; i++) {
+            if (adv[i].min_tls == -1)                   /* not TLS-enabled */
+                continue;
+            if (!resolves_to_hybrid(app, adv[i].name))  /* not hybrid-owned */
+                continue;
+            if (can_keygen(defonly, adv[i].name))       /* default serves it */
+                continue;
+            groups[n++] = adv[i].name;                  /* adv[] outlives use */
+        }
+        total += n;
+        printf("\n[%s: %zu private-ctx groups]\n", pn, n);
 
-        /* (a) group resolves to hybrid in the app ctx with NO property query */
-        snprintf(t, sizeof(t), "%s: resolves to hybrid (no propq, no collision)",
-                 groups[i]);
-        TEST_START(t);
-        {
-            EVP_KEM *k = EVP_KEM_fetch(app, groups[i], NULL);
-            const char *p = k ? OSSL_PROVIDER_get0_name(EVP_KEM_get0_provider(k))
-                              : "(none)";
-            if (k != NULL && strcmp(p, "hybrid") == 0)
+        /* The hybrid provider must have loaded the peer into its private ctx;
+         * if not (module not found), keygen fails and the tests report it. */
+        for (i = 0; i < n; i++) {
+            char t[HYBRID_TEST_LABEL_MAX];
+
+            /* (a) group resolves to hybrid in the app ctx with NO propq */
+            snprintf(t, sizeof(t), "%s: resolves to hybrid (no propq, no "
+                     "collision)", groups[i]);
+            TEST_START(t);
+            if (resolves_to_hybrid(app, groups[i]))
                 TEST_PASS();
             else
                 TEST_FAIL("did not resolve to hybrid");
-            EVP_KEM_free(k);
-            ERR_clear_error();
+
+            /* (b) TLS handshake: hybrid app ctx <-> the pure peer */
+            snprintf(t, sizeof(t), "%s: hybrid server <-> %s client (TLS)",
+                     groups[i], pn);
+            TEST_START(t);
+            if (handshake(app, NULL, pctx, NULL, groups[i]))
+                TEST_PASS();
+            else
+                TEST_FAIL("handshake / keying-material mismatch");
+
+            snprintf(t, sizeof(t), "%s: %s server <-> hybrid client (TLS)",
+                     groups[i], pn);
+            TEST_START(t);
+            if (handshake(pctx, NULL, app, NULL, groups[i]))
+                TEST_PASS();
+            else
+                TEST_FAIL("handshake / keying-material mismatch");
         }
-
-        /* (b) TLS handshake: hybrid app ctx <-> pure oqsprovider */
-        snprintf(t, sizeof(t), "%s: hybrid server <-> oqs client (TLS)", groups[i]);
-        TEST_START(t);
-        if (handshake(app, NULL, oqs, NULL, groups[i]))
-            TEST_PASS();
-        else
-            TEST_FAIL("handshake / keying-material mismatch");
-
-        snprintf(t, sizeof(t), "%s: oqs server <-> hybrid client (TLS)", groups[i]);
-        TEST_START(t);
-        if (handshake(oqs, NULL, app, NULL, groups[i]))
-            TEST_PASS();
-        else
-            TEST_FAIL("handshake / keying-material mismatch");
+        hybrid_test_libctx_free(pctx);
     }
+
+    /* A non-empty derived set is part of the contract: an empty set would make
+     * every assertion above vacuous and hide a broken advertisement or probe. */
+    TEST_START("derived a non-empty private-ctx group set from the peers");
+    if (total > 0)
+        TEST_PASS();
+    else
+        TEST_FAIL("no private-ctx hybrid groups derived from any peer");
 
     printf("\nResults: %d/%d passed", passed, tests);
     if (failed) printf(" (%d FAILED)", failed);
@@ -345,7 +355,6 @@ int main(void)
 
 end:    /* every exit, the SKIP included, frees what it set up */
     hybrid_test_libctx_free(defonly);
-    hybrid_test_libctx_free(oqs);
     hybrid_test_libctx_free(app);
     return rc;
 }

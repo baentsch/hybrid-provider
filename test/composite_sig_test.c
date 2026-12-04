@@ -54,10 +54,11 @@ static EVP_PKEY *keygen_trad(OSSL_LIB_CTX *ctx, const COMPOSITE_SIG_INFO *info)
     return EVP_PKEY_Q_keygen(ctx, p, "RSA", (size_t)COMPOSITE_RSA_TRAD_BITS);
 }
 
-static void check(OSSL_LIB_CTX *ctx, const COMPOSITE_SIG_INFO *info)
+/* One combo with its PQ half from the provider `src` (pqprop selects it): run
+ * for every source that serves the PQ algorithm, standardized or not. */
+static void check(OSSL_LIB_CTX *ctx, const COMPOSITE_SIG_INFO *info,
+                  const char *pqprop, const char *src)
 {
-    const char *pqprop = info->tier == COMPOSITE_TIER_EXPERIMENTAL
-                             ? "provider=oqsprovider" : "provider=default";
     const unsigned char msg[] = "composite LAMPS combiner self-consistency";
     /* The signing context, and near misses that must not verify: another
      * case, one byte short, one byte longer, one byte changed, a single byte,
@@ -84,8 +85,8 @@ static void check(OSSL_LIB_CTX *ctx, const COMPOSITE_SIG_INFO *info)
     size_t siglen = 0;
 
     tests++;
-    printf("  %-22s %s ... ", info->name,
-           info->tier == COMPOSITE_TIER_EXPERIMENTAL ? "(exp)" : "(std)");
+    printf("  %-22s %s PQ from %s ... ", info->name,
+           info->tier == COMPOSITE_TIER_EXPERIMENTAL ? "(exp)" : "(std)", src);
     fflush(stdout);
 
     if ((pq = keygen_pq(ctx, info, pqprop)) == NULL
@@ -234,7 +235,8 @@ int main(void)
 {
     OSSL_LIB_CTX *ctx = OSSL_LIB_CTX_new();
     const char *mods = getenv("OPENSSL_MODULES");
-    size_t i;
+    HYBRID_TEST_PEER_LIST src;
+    size_t i, k;
 
     if (mods != NULL)
         OSSL_PROVIDER_set_default_search_path(ctx, mods);
@@ -243,14 +245,34 @@ int main(void)
         hybrid_test_libctx_free(ctx);
         return 1;
     }
-    hybrid_test_load(ctx, "oqsprovider");   /* optional: experimental tier */
+    hybrid_test_load_peers(ctx);   /* best effort: peers as component sources */
     ERR_clear_error();
 
     printf("composite (LAMPS) combiner self-consistency\n");
     printf("===========================================\n");
     check_mprime_samples(ctx);
-    for (i = 0; i < COMPOSITE_SIG_ALG_COUNT; i++)
-        check(ctx, &composite_sig_table[i]);
+    /* Every combo against every provider serving its PQ half (default, then
+     * the peers): standardized ML-DSA too may come from elsewhere. */
+    hybrid_test_pq_sources(&src);
+    for (i = 0; i < COMPOSITE_SIG_ALG_COUNT; i++) {
+        const COMPOSITE_SIG_INFO *info = &composite_sig_table[i];
+        int any = 0;
+
+        for (k = 0; k < src.n; k++) {
+            char prop[HYBRID_TEST_PROPQ_MAX];
+
+            if (!hybrid_test_offers(ctx, info->pq_alg,
+                                    hybrid_test_propq(prop, src.name[k], 0)))
+                continue;
+            check(ctx, info, prop, src.name[k]);
+            any = 1;
+        }
+        if (!any) {
+            printf("  %-22s SKIP (no provider serves %s)\n", info->name,
+                   info->pq_alg);
+            skipped++;
+        }
+    }
 
     printf("\nResults: %d/%d passed, %d failed, %d skipped\n",
            passed, tests, failed, skipped);

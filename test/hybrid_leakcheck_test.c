@@ -38,6 +38,7 @@
 #include <openssl/core_names.h>
 #include <openssl/err.h>
 #include "hybrid_prov.h"
+#include "prov_util.h"     /* hybrid_test_load_peers, hybrid_test_libctx_free */
 #ifdef HYBRID_COMPOSITE
 # include "composite_prov.h"
 # include "composite_kem_prov.h"
@@ -246,7 +247,7 @@ int main(void)
 {
     const char *mods = getenv("OPENSSL_MODULES");
     OSSL_LIB_CTX *ctx = OSSL_LIB_CTX_new();
-    OSSL_PROVIDER *dflt = NULL, *hyb = NULL, *oqs = NULL;
+    OSSL_PROVIDER *dflt = NULL, *hyb = NULL;
     size_t i;
 
     if (ctx != NULL && mods != NULL)
@@ -260,8 +261,7 @@ int main(void)
         OSSL_LIB_CTX_free(ctx);
         return 1;
     }
-    oqs = OSSL_PROVIDER_load(ctx, "oqsprovider");     /* best-effort */
-    ERR_clear_error();
+    hybrid_test_load_peers(ctx);   /* best effort: peers as component sources */
 
     printf("Leak-check: exercise + free every provider allocation path\n");
     printf("==========================================================\n");
@@ -282,10 +282,9 @@ int main(void)
 
     /* Unload-clean shutdown: unload every provider we loaded so teardown runs
      * before the libctx (and LSan's leak check) — see the file header. */
-    OSSL_PROVIDER_unload(oqs);
     OSSL_PROVIDER_unload(hyb);
     OSSL_PROVIDER_unload(dflt);
-    OSSL_LIB_CTX_free(ctx);
+    hybrid_test_libctx_free(ctx);   /* unloads the peers, then frees ctx */
 
     printf("\nResults: %d/%d passed, %d skipped (inoperable here)",
            passed, tests, skipped);

@@ -9,14 +9,15 @@
  * already implements (it disables clashing algorithms). The hybrid provider CAN
  * take the opposite stance for a true drop-in: it *re-advertises* the same
  * hybrid algorithm names as the default provider (the standardized MLX KEM
- * groups) and as oqsprovider (every OQS-legacy hybrid KEM/SIG), and relies on
+ * groups) and as peer providers such as oqsprovider (every OQS-legacy hybrid
+ * KEM/SIG), and relies on
  * property-query selection to pick the intended implementation. That is the
  * coexistence mode — reached by switching the cede-to-default lever off
  * (HYBRID_CEDE_TO_DEFAULT=0, set for this test in CMakeLists.txt); with ceding
  * on (the default) whatever the default provider serves is withdrawn, see
  * hybrid_cede_test. This is the
- * property M8 hinges on: once oqsprovider delegates its hybrid logic here, code
- * that fetches with a mandatory "provider=default", "provider=oqsprovider" or
+ * property M8 hinges on: once a peer delegates its hybrid logic here, code
+ * that fetches with a mandatory "provider=default", "provider=<peer>" or
  * "provider=hybrid" must all keep resolving to a live, correct implementation.
  * (The queries are mandatory, i.e. no "?" prefix: an optional "?provider=..."
  * clause is only a scoring preference and would fall back to another provider.)
@@ -27,12 +28,14 @@
  *     "?provider=default" independently resolves to default (coexistence, no
  *     clobber); where it does not (all hybrid sigs, OQS-legacy KEMs), default
  *     does not resolve it (no accidental default registration);
- *   - "?provider=oqsprovider" (required: the test fails without it) independently
- *     resolves to oqsprovider for every name it shares with us.
+ *   - for every peer provider in HYBRID_TEST_PEERS (prov_util.h; each required),
+ *     "provider=<peer>" independently resolves to that peer for every name it
+ *     shares with us, and at least one peer shares a name (else the peer side
+ *     of coexistence would be untested).
  *
  * Fetch-only: no keygen, so it needs no PQ base and covers the whole inventory
- * (Frodo/BIKE/HQC included) without oqsprovider. oqsprovider, when on the module
- * path, is loaded to additionally prove the hybrid<->oqs coexistence.
+ * (Frodo/BIKE/HQC included) without a peer; the peers are loaded to
+ * additionally prove the hybrid<->peer coexistence.
  */
 #include <stdio.h>
 #include <string.h>
@@ -77,8 +80,9 @@ int main(void)
 {
     OSSL_LIB_CTX *ctx = OSSL_LIB_CTX_new();
     const char *mods = getenv("OPENSSL_MODULES");
-    int default_has_pq, shared = 0, hybrid_only = 0, oqs_resolved = 0;
-    size_t i;
+    int default_has_pq, shared = 0, hybrid_only = 0, peer_resolved = 0;
+    HYBRID_TEST_PEER_LIST peers;
+    size_t i, k;
 
     if (mods != NULL)
         OSSL_PROVIDER_set_default_search_path(ctx, mods);
@@ -88,7 +92,7 @@ int main(void)
         hybrid_test_libctx_free(ctx);
         return 1;
     }
-    if (hybrid_test_require_oqs(ctx, "hybrid_coexist_test") == NULL) {
+    if (hybrid_test_require_peers(ctx, "hybrid_coexist_test", &peers) == 0) {
         hybrid_test_libctx_free(ctx);
         return 1;
     }
@@ -102,10 +106,10 @@ int main(void)
         ERR_clear_error();
     }
 
-    printf("hybrid <-> default/oqsprovider coexistence (M8 drop-in contract)\n");
-    printf("================================================================\n");
-    printf("  default PQ: %s   oqsprovider: loaded\n\n",
-           default_has_pq ? "yes" : "no (pre-3.5)");
+    printf("hybrid <-> default/peer coexistence (M8 drop-in contract)\n");
+    printf("========================================================\n");
+    printf("  default PQ: %s   peers loaded: %zu\n\n",
+           default_has_pq ? "yes" : "no (pre-3.5)", peers.n);
 
     /* --- KEMs --- */
     for (i = 0; i < HYBRID_KEM_ALG_COUNT; i++) {
@@ -126,14 +130,15 @@ int main(void)
         } else {
             hybrid_only++;
         }
-        {
-            const char *o = kem_prov(ctx, nm, "provider=oqsprovider");
-            /* oqsprovider has the OQS-legacy/Frodo/BIKE/HQC names but NOT the
-             * standardized MLX names; only assert when it resolves. */
-            if (o != NULL) {
-                OK(name_is(o, "oqsprovider"),
-                   "KEM %s: ?provider=oqsprovider -> %s", nm, o);
-                oqs_resolved++;
+        /* A peer serves only some of our names; assert where it resolves. */
+        for (k = 0; k < peers.n; k++) {
+            char prop[HYBRID_TEST_PROPQ_MAX];
+            const char *o;
+
+            hybrid_test_propq(prop, peers.name[k], 0);
+            if ((o = kem_prov(ctx, nm, prop)) != NULL) {
+                OK(name_is(o, peers.name[k]), "KEM %s: %s -> %s", nm, prop, o);
+                peer_resolved++;
             }
         }
     }
@@ -149,23 +154,26 @@ int main(void)
         OK(d == NULL, "SIG %s: ?provider=default -> %s (want none; default has "
            "no hybrid sigs)", nm, d ? d : "(none)");
         /* The provider-private rows (§3.4 PQ/PQ, EC-in-slot-2) are hybrid-only
-         * names with no oqsprovider counterpart — even now that they carry a
-         * private-use OID. Expect oqsprovider resolution only for names it
-         * actually serves, probed directly (not inferred from having an OID). */
-        {
-            const char *o = sig_prov(ctx, nm, "provider=oqsprovider");
-            if (o != NULL) {
-                OK(name_is(o, "oqsprovider"),
-                   "SIG %s: ?provider=oqsprovider -> %s (want oqsprovider)",
-                   nm, o);
-                oqs_resolved++;
+         * names with no peer counterpart — even now that they carry a
+         * private-use OID. Expect a peer to resolve only names it actually
+         * serves, probed directly (not inferred from having an OID). */
+        for (k = 0; k < peers.n; k++) {
+            char prop[HYBRID_TEST_PROPQ_MAX];
+            const char *o;
+
+            hybrid_test_propq(prop, peers.name[k], 0);
+            if ((o = sig_prov(ctx, nm, prop)) != NULL) {
+                OK(name_is(o, peers.name[k]), "SIG %s: %s -> %s (want %s)",
+                   nm, prop, o, peers.name[k]);
+                peer_resolved++;
             }
         }
     }
 
-    /* oqsprovider is loaded, so the oqs side of coexistence must be exercised,
+    /* Peers are loaded, so the peer side of coexistence must be exercised,
      * not vacuously skipped for every name. */
-    OK(oqs_resolved > 0, "oqsprovider loaded but resolved none of our names");
+    OK(peer_resolved > 0, "no peer provider shares any of our names: the peer "
+       "side of coexistence is untested");
     /* Sanity: if default ships PQ, the coexistence path must actually be
      * exercised (the MLX groups are shared) — not vacuously hybrid-only. */
     if (default_has_pq)

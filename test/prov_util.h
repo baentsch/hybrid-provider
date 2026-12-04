@@ -111,16 +111,6 @@ static inline OSSL_PROVIDER *hybrid_test_require_peer(OSSL_LIB_CTX *ctx,
 }
 
 /*
- * The oqsprovider interop peer. Every CI job that runs such a test builds
- * oqsprovider as a required step (test/setup_oqs_interop.sh builds it).
- */
-static inline OSSL_PROVIDER *hybrid_test_require_oqs(OSSL_LIB_CTX *ctx,
-                                                     const char *test)
-{
-    return hybrid_test_require_peer(ctx, "oqsprovider", test);
-}
-
-/*
  * The external PQ-providing peer providers a generic interop test runs against:
  * the space-separated provider names (as OSSL_PROVIDER_load takes them) in the
  * environment variable HYBRID_TEST_PEERS, else the build's default
@@ -129,8 +119,15 @@ static inline OSSL_PROVIDER *hybrid_test_require_oqs(OSSL_LIB_CTX *ctx,
  * count (0 if none, or on overflow, which the caller treats as a setup failure).
  */
 #define HYBRID_TEST_MAX_PEERS 8
+/* Room for the whole peer list; also bounds any one peer name. */
+#define HYBRID_TEST_PEERS_BUF 256
+/* A property query naming one provider: "?provider=" + a name + NUL. */
+#define HYBRID_TEST_PROPQ_MAX (sizeof("?provider=") + HYBRID_TEST_PEERS_BUF)
+/* A test message naming an algorithm and a provider plus fixed text
+ * (snprintf truncates anything longer). */
+#define HYBRID_TEST_LABEL_MAX (HYBRID_TEST_PROPQ_MAX + 128)
 typedef struct {
-    char buf[256];
+    char buf[HYBRID_TEST_PEERS_BUF];
     const char *name[HYBRID_TEST_MAX_PEERS];
     size_t n;
 } HYBRID_TEST_PEER_LIST;
@@ -165,6 +162,44 @@ static inline size_t hybrid_test_peers(HYBRID_TEST_PEER_LIST *l)
     return l->n;
 }
 
+/* "provider=<name>" (optional: "?provider=<name>") into buf of
+ * HYBRID_TEST_PROPQ_MAX bytes. Returns buf. */
+static inline char *hybrid_test_propq(char *buf, const char *name, int optional)
+{
+    snprintf(buf, HYBRID_TEST_PROPQ_MAX, "%sprovider=%s", optional ? "?" : "",
+             name);
+    return buf;
+}
+
+/*
+ * Every provider a test may source a PQ component from: the default provider
+ * first, then the peers. This is the one place the default provider is named
+ * as a PQ source. Returns the count (0 on overflow).
+ */
+static inline size_t hybrid_test_pq_sources(HYBRID_TEST_PEER_LIST *l)
+{
+    HYBRID_TEST_PEER_LIST p;
+    size_t i, off;
+
+    hybrid_test_peers(&p);
+    l->n = 0;
+    if (p.n + 1 > HYBRID_TEST_MAX_PEERS)
+        return 0;
+    memcpy(l->buf, "default", sizeof("default"));
+    l->name[l->n++] = l->buf;
+    off = sizeof("default");
+    for (i = 0; i < p.n; i++) {
+        size_t len = strlen(p.name[i]) + 1;
+
+        if (off + len > sizeof(l->buf))
+            return l->n = 0;
+        memcpy(l->buf + off, p.name[i], len);
+        l->name[l->n++] = l->buf + off;
+        off += len;
+    }
+    return l->n;
+}
+
 /*
  * Whether the provider `prop` selects offers key type `alg`. A peer that does
  * not offer a row is a legitimate per-row skip (its algorithm set varies by
@@ -180,6 +215,62 @@ static inline int hybrid_test_offers(OSSL_LIB_CTX *ctx, const char *alg,
     EVP_KEYMGMT_free(km);
     ERR_clear_error();
     return r;
+}
+
+/*
+ * Load every configured peer into `ctx`, best effort: for tests that use the
+ * peers only as component sources (research PQ algorithms) and self-skip rows
+ * whose components are absent. Returns how many loaded.
+ */
+static inline size_t hybrid_test_load_peers(OSSL_LIB_CTX *ctx)
+{
+    HYBRID_TEST_PEER_LIST l;
+    size_t i, n = 0;
+
+    hybrid_test_peers(&l);
+    for (i = 0; i < l.n; i++)
+        n += hybrid_test_load(ctx, l.name[i]) != NULL;
+    ERR_clear_error();
+    return n;
+}
+
+/*
+ * Load every configured peer into `ctx`, required (interop tests: see
+ * hybrid_test_require_peer). Fills `l` for the caller to iterate; returns the
+ * peer count, 0 (reported) if the list is empty or any peer fails to load.
+ * Every CI job that runs such a test builds the default peers as a required
+ * step (test/setup_oqs_interop.sh builds oqsprovider).
+ */
+static inline size_t hybrid_test_require_peers(OSSL_LIB_CTX *ctx,
+                                               const char *test,
+                                               HYBRID_TEST_PEER_LIST *l)
+{
+    size_t i;
+
+    if (hybrid_test_peers(l) == 0) {
+        fprintf(stderr, "FAIL: %s: no usable HYBRID_TEST_PEERS list\n", test);
+        return 0;
+    }
+    for (i = 0; i < l->n; i++)
+        if (hybrid_test_require_peer(ctx, l->name[i], test) == NULL)
+            return 0;
+    return l->n;
+}
+
+/* The configured peers, space-separated, for a cnf "component-providers =
+ * default <peers>" line ("" if none). Returns buf. */
+static inline const char *hybrid_test_peer_names(char *buf, size_t bufsz)
+{
+    HYBRID_TEST_PEER_LIST l;
+    size_t i;
+
+    buf[0] = '\0';
+    hybrid_test_peers(&l);
+    for (i = 0; i < l.n; i++) {
+        OPENSSL_strlcat(buf, l.name[i], bufsz);
+        OPENSSL_strlcat(buf, " ", bufsz);
+    }
+    return buf;
 }
 
 #endif /* HYBRID_TEST_PROV_UTIL_H */

@@ -172,7 +172,7 @@ int main(int argc, char **argv)
         hybrid_test_libctx_free(ctx);
         return 1;
     }
-    hybrid_test_load(ctx, "oqsprovider");   /* optional: experimental tier */
+    hybrid_test_load_peers(ctx);   /* best effort: peers as component sources */
 
     /*
      * Part 1 (informational, not asserted): the per-algorithm timing + size

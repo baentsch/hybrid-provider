@@ -112,14 +112,14 @@ static unsigned char *encode(EVP_PKEY *pk, int selection, const char *outtype,
 #define OUR_PROVIDER "hybrid"
 
 /*
- * A context for the decode checks: default + our provider only. When
- * oqsprovider is present, our provider loads it, with default, in its private
+ * A context for the decode checks: default + our provider only. When peers
+ * are present, our provider loads them, with default, in its private
  * component context. Before OpenSSL 3.5 the decoder ctx ignores the property
- * query, so in a context that also holds oqsprovider its decoders compete with
+ * query, so in a context that also holds a peer its decoders compete with
  * ours and may take a key first, before ours ever see it: a refusal there
  * proves nothing.
  */
-static OSSL_LIB_CTX *make_dec_ctx(const char *mods, int with_oqs)
+static OSSL_LIB_CTX *make_dec_ctx(const char *mods, int with_peers)
 {
     char cnf[HYBRID_TEST_PATH_MAX];
     OSSL_LIB_CTX *libctx = OSSL_LIB_CTX_new();
@@ -136,9 +136,13 @@ static OSSL_LIB_CTX *make_dec_ctx(const char *mods, int with_oqs)
                "[p]\ndefault = d\n" OUR_PROVIDER " = h\n"
                "[d]\nactivate = 1\n"
                "[h]\nactivate = 1\n");
-    if (with_oqs)
-        fprintf(f, "component-providers = default oqsprovider\n");
-    if (with_oqs && mods != NULL)
+    if (with_peers) {
+        char peers[HYBRID_TEST_PEERS_BUF];
+
+        fprintf(f, "component-providers = default %s\n",
+                hybrid_test_peer_names(peers, sizeof(peers)));
+    }
+    if (with_peers && mods != NULL)
         fprintf(f, "component-path = %s\n", mods);
     fclose(f);
     if (mods != NULL)
@@ -1189,7 +1193,7 @@ int main(void)
     const char *mods = getenv("OPENSSL_MODULES");
     OSSL_LIB_CTX *dctx;
     size_t i;
-    int with_oqs;
+    int with_peers;
 
     if (mods != NULL)
         OSSL_PROVIDER_set_default_search_path(ctx, mods);
@@ -1199,9 +1203,9 @@ int main(void)
         hybrid_test_libctx_free(ctx);
         return 1;
     }
-    with_oqs = hybrid_test_load(ctx, "oqsprovider") != NULL;
+    with_peers = hybrid_test_load_peers(ctx) > 0;
     ERR_clear_error();
-    if ((dctx = make_dec_ctx(mods, with_oqs)) == NULL) {
+    if ((dctx = make_dec_ctx(mods, with_peers)) == NULL) {
         fprintf(stderr, "failed to set up the decode context\n");
         ERR_print_errors_fp(stderr);
         hybrid_test_libctx_free(ctx);

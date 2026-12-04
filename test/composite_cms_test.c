@@ -32,9 +32,10 @@
  *
  * The combo set is driven off the master composite_sig_table, split by tier: the
  * standardized (ML-DSA) combos use the default provider's ML-DSA (3.5+, and the
- * ML-DSA seed API the composite private encoding needs), so no oqsprovider is
+ * ML-DSA seed API the composite private encoding needs), so no peer is
  * required; the experimental combos (Falcon, MAYO, OV, SNOVA, MQOM, CROSS) need
- * oqsprovider and are skipped without it. Each combo self-skips if its components
+ * a peer provider that serves them (HYBRID_TEST_PEERS, prov_util.h) and are
+ * skipped without one. Each combo self-skips if its components
  * are unavailable (e.g. the standardized tier below 3.5).
  */
 #include <stdio.h>
@@ -472,7 +473,7 @@ int main(void)
 {
     OSSL_LIB_CTX *ctx = OSSL_LIB_CTX_new();
     const char *mods = getenv("OPENSSL_MODULES");
-    int have_oqs;
+    int have_peers;
     size_t i;
 
     if (mods != NULL)
@@ -483,19 +484,19 @@ int main(void)
         hybrid_test_libctx_free(ctx);
         return 1;
     }
-    have_oqs = hybrid_test_load(ctx, "oqsprovider") != NULL;
+    have_peers = hybrid_test_load_peers(ctx) > 0;
     ERR_clear_error();
 
     printf("composite signatures in CMS SignedData\n");
     printf("=======================================\n");
     /* Drive the whole composite inventory from the master table. The standardized
      * (ML-DSA) combos run against the default provider; the experimental ones need
-     * oqsprovider and are skipped without it. Each combo additionally self-skips if
+     * a peer that serves them and are skipped without one. Each combo additionally self-skips if
      * its components are unavailable (e.g. the standardized tier below 3.5). */
     for (i = 0; i < COMPOSITE_SIG_ALG_COUNT; i++) {
         const COMPOSITE_SIG_INFO *info = &composite_sig_table[i];
 
-        if (info->tier == COMPOSITE_TIER_STANDARD || have_oqs) {
+        if (info->tier == COMPOSITE_TIER_STANDARD || have_peers) {
             check(ctx, info->name, SI_SIGNED_ATTRS);
             check(ctx, info->name, SI_NOATTR);
             check_wrong_digest(ctx, info, SI_SIGNED_ATTRS);
@@ -505,8 +506,8 @@ int main(void)
 #endif
         }
     }
-    if (!have_oqs)
-        printf("  (oqsprovider absent -- skipping experimental composite "
+    if (!have_peers)
+        printf("  (no peer provider loaded -- skipping experimental composite "
                "combos)\n");
 
     printf("\nResults: %d/%d passed, %d failed, %d skipped\n",

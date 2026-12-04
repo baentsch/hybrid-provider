@@ -15,6 +15,7 @@
 #include <openssl/core_names.h>
 #include <openssl/params.h>
 #include <openssl/param_build.h>
+#include "prov_util.h"     /* hybrid_test_peers */
 #include "hybrid_prov.h"   /* HYBRID_KEM/SIG tables + origin side-tables (#78) */
 #ifdef HYBRID_COMPOSITE
 # include "composite_kem_prov.h"   /* composite KEM master table (names + pq_alg),
@@ -53,11 +54,11 @@ static int fail_count = 0;
 /* Does the named provider (matched by property) expose ML-KEM-768? */
 static int provider_has_mlkem(OSSL_LIB_CTX *libctx, const char *provprop)
 {
-    char propq[128];
+    char propq[HYBRID_TEST_PROPQ_MAX];
     EVP_KEM *kem;
     int ok;
 
-    snprintf(propq, sizeof(propq), "provider=%s", provprop);
+    hybrid_test_propq(propq, provprop, 0);
     kem = EVP_KEM_fetch(libctx, "MLKEM768", propq);
     ok = (kem != NULL);
     EVP_KEM_free(kem);
@@ -68,7 +69,7 @@ static int provider_has_mlkem(OSSL_LIB_CTX *libctx, const char *provprop)
 /*
  * Set the property query the hybrid provider uses to resolve its component
  * sub-algorithms, so we can steer the ML-KEM component to a specific provider
- * (e.g. "?provider=bcrust"). Returns 1 on success, 0 on failure.
+ * (e.g. "?provider=<peer>"). Returns 1 on success, 0 on failure.
  */
 static int set_component_propq(EVP_PKEY_CTX *gctx, const char *comp_propq)
 {
@@ -683,7 +684,7 @@ err:
  * Composite KEMs self-skip when their components are unavailable: the ML-KEM half
  * needs the default provider's native ML-KEM (3.5+), so the standardized tier is
  * not registered below 3.5, and the experimental tier's PQ half (Frodo/BIKE/HQC)
- * needs oqsprovider. Resolve the PQ component from ANY loaded provider and confirm
+ * needs a peer provider. Resolve the PQ component from ANY loaded provider and confirm
  * the composite itself is registered (keygen) before running the shared KEM tests,
  * so an unbuilt combo prints SKIP rather than FAIL. Mirrors the self-skip the
  * former composite_kem_prov_test did per combo.
@@ -1224,31 +1225,38 @@ int main(int argc, char **argv)
     }
 
     /*
-     * Optional: compose the ML-KEM component from bcrust-provider instead of
-     * the default provider. bcrust-provider ships its own FIPS 203 ML-KEM, so
-     * this exercises cross-provider composition and proves that a bcrust-sourced
-     * ML-KEM interoperates with OpenSSL's native MLX hybrid (requires 3.5+).
-     * The module loads as "bcrust_provider" but advertises "provider=bcrust".
-     * Skipped (not failed) when bcrust-provider is not on the module path.
+     * Optional: compose the ML-KEM component from each peer provider
+     * (HYBRID_TEST_PEERS, prov_util.h) that ships its own ML-KEM, instead of the
+     * default provider. This exercises cross-provider composition and proves
+     * that a peer-sourced ML-KEM interoperates with OpenSSL's native MLX hybrid
+     * (requires 3.5+). Skipped (not failed) for a peer that is absent or has no
+     * ML-KEM.
      */
     {
-        OSSL_PROVIDER *bcrust_prov = OSSL_PROVIDER_load(libctx, "bcrust_provider");
+        HYBRID_TEST_PEER_LIST peers;
 
-        if (bcrust_prov != NULL && provider_has_mlkem(libctx, "bcrust")) {
-            printf("[bcrust-provider ML-KEM composition]\n");
-            for (size_t i = 0; i < nalgs; i++) {
-                test_self_consistency(libctx, algorithms[i], "?provider=bcrust");
-                test_cross_encap_default_encaps(libctx, algorithms[i],
-                                                "?provider=bcrust");
+        hybrid_test_peers(&peers);
+        for (size_t p = 0; p < peers.n; p++) {
+            OSSL_PROVIDER *prov = OSSL_PROVIDER_load(libctx, peers.name[p]);
+            char comp_propq[HYBRID_TEST_PROPQ_MAX];
+
+            hybrid_test_propq(comp_propq, peers.name[p], 1);
+            if (prov != NULL && provider_has_mlkem(libctx, peers.name[p])) {
+                printf("[%s ML-KEM composition]\n", peers.name[p]);
+                for (size_t i = 0; i < nalgs; i++) {
+                    test_self_consistency(libctx, algorithms[i], comp_propq);
+                    test_cross_encap_default_encaps(libctx, algorithms[i],
+                                                    comp_propq);
+                }
+                printf("\n");
+            } else {
+                printf("[%s ML-KEM composition] SKIPPED (no ML-KEM there)\n\n",
+                       peers.name[p]);
+                ERR_clear_error();
             }
-            printf("\n");
-        } else {
-            printf("[bcrust-provider ML-KEM composition] SKIPPED "
-                   "(bcrust_provider unavailable)\n\n");
-            ERR_clear_error();
+            if (prov != NULL)
+                OSSL_PROVIDER_unload(prov);
         }
-        if (bcrust_prov != NULL)
-            OSSL_PROVIDER_unload(bcrust_prov);
     }
 
 #ifdef HYBRID_COMPOSITE
@@ -1258,11 +1266,17 @@ int main(int argc, char **argv)
      * here rather than kept in a bespoke composite_kem_prov_test.c; the key-file
      * (SPKI/PKCS8) round-trip that test also did lives with the other KEM
      * serialization coverage in hybrid_kem_encode_test. The experimental tier's PQ
-     * half comes from oqsprovider, loaded optionally; unavailable combos self-skip.
+     * half comes from the peer providers, loaded optionally; unavailable combos
+     * self-skip.
      */
     {
-        OSSL_PROVIDER *oqs_prov = OSSL_PROVIDER_load(libctx, "oqsprovider");
+        HYBRID_TEST_PEER_LIST peers;
+        OSSL_PROVIDER *pp[HYBRID_TEST_MAX_PEERS] = { NULL };
+        size_t np;
 
+        hybrid_test_peers(&peers);
+        for (np = 0; np < peers.n; np++)
+            pp[np] = OSSL_PROVIDER_load(libctx, peers.name[np]);
         ERR_clear_error();
         printf("[composite (LAMPS) ML-KEM]\n");
         for (size_t i = 0; i < COMPOSITE_KEM_ALG_COUNT; i++) {
@@ -1273,8 +1287,8 @@ int main(int argc, char **argv)
             test_self_consistency(libctx, info->name, NULL);
             test_kem_negative(libctx, info->name);
         }
-        if (oqs_prov != NULL)
-            OSSL_PROVIDER_unload(oqs_prov);
+        while (np > 0)
+            OSSL_PROVIDER_unload(pp[--np]);          /* NULL-safe */
         printf("\n");
     }
 #endif
@@ -1282,7 +1296,7 @@ int main(int argc, char **argv)
     /* --- Signature tests --- */
     {
         /* Hybrids whose PQ base the default provider ships built-in (ML-DSA on
-         * 3.5+), so these run without oqsprovider — collected from the master
+         * 3.5+), so these run without a peer — collected from the master
          * sig table rather than relisted here (issue #78). */
         const char *sig_algorithms[HYBRID_SIG_ALG_COUNT];
         size_t nsigs = 0;
@@ -1309,36 +1323,33 @@ int main(int argc, char **argv)
          * Optional: compose the ML-DSA component from an alternative provider.
          * The default provider has no hybrid signatures, so there is no
          * cross-provider interop to test (as there is for KEMs); instead we
-         * verify that an ML-DSA sourced from bcrust-provider / oqsprovider
-         * composes and round-trips (sign/verify) correctly. Each block is
+         * verify that an ML-DSA sourced from each peer provider
+         * (HYBRID_TEST_PEERS) composes and round-trips (sign/verify) correctly. Each block is
          * skipped (not failed) when its provider or ML-DSA is unavailable.
          */
         {
-            static const struct { const char *module; const char *prop; } pq[] = {
-                { "bcrust_provider", "bcrust" },
-                { "oqsprovider",     "oqsprovider" },
-            };
+            HYBRID_TEST_PEER_LIST peers;
 
-            for (size_t p = 0; p < sizeof(pq) / sizeof(pq[0]); p++) {
-                OSSL_PROVIDER *prov = OSSL_PROVIDER_load(libctx, pq[p].module);
-                char comp_propq[128];
+            hybrid_test_peers(&peers);
+            for (size_t p = 0; p < peers.n; p++) {
+                OSSL_PROVIDER *prov = OSSL_PROVIDER_load(libctx, peers.name[p]);
+                char comp_propq[HYBRID_TEST_PROPQ_MAX];
                 EVP_SIGNATURE *probe;
 
-                snprintf(comp_propq, sizeof(comp_propq), "?provider=%s",
-                         pq[p].prop);
+                hybrid_test_propq(comp_propq, peers.name[p], 1);
                 probe = (prov != NULL)
                     ? EVP_SIGNATURE_fetch(libctx, "MLDSA65", comp_propq + 1)
                     : NULL;
 
                 if (probe != NULL) {
-                    printf("[%s ML-DSA composition]\n", pq[p].prop);
+                    printf("[%s ML-DSA composition]\n", peers.name[p]);
                     for (size_t i = 0; i < nsigs; i++)
                         test_sig_self_consistency(libctx, sig_algorithms[i],
                                                   comp_propq);
                     printf("\n");
                 } else {
                     printf("[%s ML-DSA composition] SKIPPED (unavailable)\n\n",
-                           pq[p].prop);
+                           peers.name[p]);
                     ERR_clear_error();
                 }
                 EVP_SIGNATURE_free(probe);

@@ -79,7 +79,7 @@ TLS-share `ENCODED_PUBLIC_KEY` exchange path for the OQS-legacy ML-KEM hybrids;
 — Unpinned (store) property-query resolution and programmatic config via `OSSL_PROVIDER_load_ex()` with no `.cnf` (3.5+).
 #### 5. hybrid_oqs_test
 
-— M3 acceptance: cross-encap/decap of the OQS-legacy ML-KEM hybrids vs oqsprovider via `ENCODED_PUBLIC_KEY`, both directions; fails if oqsprovider is absent.
+— M3 acceptance: cross-encap/decap of the OQS-legacy ML-KEM hybrids vs every peer in `HYBRID_TEST_PEERS` that serves them (default `oqsprovider`) via `ENCODED_PUBLIC_KEY`, both directions; fails if a configured peer cannot load.
 #### 6. hybrid_replace_test
 
 — Drop-in proof: with oqsprovider in PQ-only mode (`OQS_CEDE_HYBRIDS`), hybrid must serve every hybrid; fails if oqs present but not ceding.
@@ -175,7 +175,7 @@ TLS-share `ENCODED_PUBLIC_KEY` exchange path for the OQS-legacy ML-KEM hybrids;
 — Allocation-failure injection: each provider-site allocation (keygen, operation round-trip, key file, provider load) is failed in turn; the run must fail closed (no corrupted signature verifies, no signature verifies under another context string, no wrong secret) with no provider block leaked. Signature rows that bind context strings also sign under one through a copied operation context.
 #### 44. hybrid_oqs_digest_test
 
-— Hybrid digest-sign under a caller digest vs oqsprovider, each provider in its own library context. For every hybrid oqsprovider serves, both directions, under the shortest and the longest digest the library provides that a hybrid takes and CMS can name (picked at run time; any such digest feeds the same code, so only its length can matter): one-shot and streamed (update/final, as CMS before 3.5 signs) digest-sign crosses under the same digest; a CMS SignedData (signed attributes, detached content, self-signed signer certificate) made by either provider verifies with the other and fails over different content, with the hybrid side's keys pinned to this provider; no digest crosses. Fails if hybrid signatures are served but none crossed, or none crossed through CMS. Fails without oqsprovider.
+— Hybrid digest-sign under a caller digest vs each peer in `HYBRID_TEST_PEERS` (default `oqsprovider`), each provider in its own library context. For every hybrid the peer serves, both directions, under the shortest and the longest digest the library provides that a hybrid takes and CMS can name (picked at run time; any such digest feeds the same code, so only its length can matter): one-shot and streamed (update/final, as CMS before 3.5 signs) digest-sign crosses under the same digest; a CMS SignedData (signed attributes, detached content, self-signed signer certificate) made by either provider verifies with the other and fails over different content, with the hybrid side's keys pinned to this provider; no digest crosses. Fails if hybrid signatures are served but none crossed, or none crossed through CMS (per peer). Fails if a configured peer cannot load.
 
 ### Benchmarks (guard-only smoke under `ctest`)
 

@@ -52,7 +52,9 @@
 #include <openssl/objects.h>
 #include <openssl/pem.h>
 #include <openssl/err.h>
+#include <openssl/encoder.h>
 #include "hybrid_prov.h"
+#include "prov_util.h"     /* hybrid_test_peers */
 
 static int tests, passed, failed;
 #define OK(cond, ...) do { tests++; if (cond) { passed++; } \
@@ -451,20 +453,91 @@ done:
     return ok;
 }
 
+/* Signature algorithms one peer provider itself implements (by name), up to a
+ * cap: phase H needs just one usable peer-only key type, and keygen of the
+ * candidates in order stops at the first. */
+#define PEER_SIGS_MAX 64
+typedef struct {
+    const char *peer;
+    char name[PEER_SIGS_MAX][HYBRID_ALG_NAME_MAX];
+    int n;
+} PEER_SIGS;
+
+static void collect_peer_sig(EVP_SIGNATURE *sig, void *arg)
+{
+    PEER_SIGS *ps = arg;
+    const char *nm = EVP_SIGNATURE_get0_name(sig);
+
+    if (ps->n < (int)(sizeof(ps->name) / sizeof(ps->name[0])) && nm != NULL
+            && strcmp(OSSL_PROVIDER_get0_name(EVP_SIGNATURE_get0_provider(sig)),
+                      ps->peer) == 0)
+        OPENSSL_strlcpy(ps->name[ps->n++], nm, sizeof(ps->name[0]));
+}
+
+/* 1 if `prop` selects a key manager for `alg` in ctx. */
+static int keymgmt_in(OSSL_LIB_CTX *ctx, const char *alg, const char *prop)
+{
+    EVP_KEYMGMT *km = EVP_KEYMGMT_fetch(ctx, alg, prop);
+    int r = km != NULL;
+
+    EVP_KEYMGMT_free(km);
+    ERR_clear_error();
+    return r;
+}
+
+/* A key of a signature type only `peer` serves (not default, not hybrid) and
+ * can write as SubjectPublicKeyInfo; NULL if the peer has none. */
+static EVP_PKEY *peer_only_key(OSSL_LIB_CTX *ctx, const char *peer,
+                               const char **used)
+{
+    static PEER_SIGS ps;
+    char prop[HYBRID_TEST_PROPQ_MAX], encprop[HYBRID_TEST_LABEL_MAX];
+    EVP_PKEY *k = NULL;
+    int i;
+
+    memset(&ps, 0, sizeof(ps));
+    ps.peer = peer;
+    EVP_SIGNATURE_do_all_provided(ctx, collect_peer_sig, &ps);
+    hybrid_test_propq(prop, peer, 0);
+    snprintf(encprop, sizeof(encprop),
+             "provider=%s,output=pem,structure=SubjectPublicKeyInfo", peer);
+    for (i = 0; i < ps.n && k == NULL; i++) {
+        OSSL_ENCODER *enc;
+
+        if (keymgmt_in(ctx, ps.name[i], "provider=default")
+                || keymgmt_in(ctx, ps.name[i], "provider=hybrid")
+                || (enc = OSSL_ENCODER_fetch(ctx, ps.name[i], encprop)) == NULL) {
+            ERR_clear_error();
+            continue;
+        }
+        OSSL_ENCODER_free(enc);
+        k = EVP_PKEY_Q_keygen(ctx, prop, ps.name[i]);
+        ERR_clear_error();
+        if (k != NULL)
+            *used = ps.name[i];
+    }
+    return k;
+}
+
 static void phase_foreign_key_io(void)
 {
     OSSL_LIB_CTX *ctx = fresh_ctx(1);   /* ceding on: hybrid withdraws MLX etc. */
-    OSSL_PROVIDER *provs[3] = { NULL, NULL, NULL };
+    OSSL_PROVIDER *provs[2 + HYBRID_TEST_MAX_PEERS] = { NULL };
+    HYBRID_TEST_PEER_LIST peers;
     EVP_PKEY *ec = NULL;
+    size_t i;
+    int np = 2;
 
     if (ctx == NULL || (provs[0] = OSSL_PROVIDER_load(ctx, "default")) == NULL
             || (provs[1] = OSSL_PROVIDER_load(ctx, "hybrid")) == NULL) {
         OK(0, "phase H: load default+hybrid");
-        drop(ctx, provs, 3);
+        drop(ctx, provs, np);
         return;
     }
-    /* oqsprovider is the genuine "third provider" when present. */
-    provs[2] = OSSL_PROVIDER_load(ctx, "oqsprovider");
+    /* The peer providers are the genuine "third providers" when present. */
+    hybrid_test_peers(&peers);
+    for (i = 0; i < peers.n; i++)
+        provs[np++] = OSSL_PROVIDER_load(ctx, peers.name[i]);
     ERR_clear_error();
 
     /* Foreign (default-owned) key type: X25519. The hybrid provider registers
@@ -477,34 +550,28 @@ static void phase_foreign_key_io(void)
            "phase H: foreign X25519 key I/O not shadowed by hybrid");
     EVP_PKEY_free(ec);
 
-    /* When a real third provider is present, exercise one of ITS key types too
-     * (a pure-PQ oqsprovider-only signature), proving we shadow no foreign
-     * encoder. Try a few candidate names for build/version tolerance and use the
-     * first that keygens; skip cleanly if none is available here. */
-    if (provs[2] != NULL) {
-        static const char *cand[] = { "falcon512", "mldsa44", "mayo1", NULL };
-        EVP_PKEY *oq = NULL;
+    /* For each peer present, exercise one key type only IT serves (picked from
+     * its own signature inventory, with an SPKI encoder), proving we shadow no
+     * foreign encoder. Skip cleanly if a peer has none here. */
+    for (i = 0; i < peers.n; i++) {
         const char *used = NULL;
-        int i;
+        EVP_PKEY *pk;
 
-        for (i = 0; cand[i] != NULL && oq == NULL; i++) {
-            oq = EVP_PKEY_Q_keygen(ctx, "provider=oqsprovider", cand[i]);
-            ERR_clear_error();
-            if (oq != NULL)
-                used = cand[i];
-        }
-        if (oq != NULL) {
-            OK(spki_roundtrip(ctx, oq),
-               "phase H: foreign oqsprovider %s key I/O not shadowed by hybrid",
-               used);
-            EVP_PKEY_free(oq);
+        if (provs[2 + i] == NULL)
+            continue;
+        if ((pk = peer_only_key(ctx, peers.name[i], &used)) != NULL) {
+            OK(spki_roundtrip(ctx, pk),
+               "phase H: foreign %s %s key I/O not shadowed by hybrid",
+               peers.name[i], used);
+            EVP_PKEY_free(pk);
         } else {
-            printf("  (phase H: oqsprovider present but no candidate keygen "
-                   "succeeded; skipping foreign-PQ leg)\n");
+            printf("  (phase H: %s present but serves no peer-only signature "
+                   "key with an SPKI encoder; skipping its leg)\n",
+                   peers.name[i]);
         }
     }
 
-    drop(ctx, provs, 3);
+    drop(ctx, provs, np);
 }
 
 /* ------------------------------------------------------------------ */

@@ -2,19 +2,20 @@
  * Copyright 2026 hybrid-provider contributors
  * SPDX-License-Identifier: Apache-2.0
  *
- * Hybrid digest-sign under a caller digest vs oqsprovider. Naming a digest
+ * Hybrid digest-sign under a caller digest vs each peer provider
+ * (HYBRID_TEST_PEERS, prov_util.h; e.g. oqsprovider). Naming a digest
  * makes a hybrid sign H(message) in place of the message; OpenSSL's CMS before
  * 3.5 always names one (the SignerInfo digestAlgorithm) and drives digest-sign
  * through update/final.
  *
  * Each provider runs in its own library context, so no fetch can select the
  * other's implementation of the same name:
- *   O  default + oqsprovider
- *   H  default + oqsprovider (PQ halves it alone serves) + hybrid
+ *   O  default + the peer
+ *   H  default + the peer (PQ halves it alone serves) + hybrid
  * Keys cross between contexts as SubjectPublicKeyInfo; the hybrid side's keys
  * must come from this provider (key_from).
  *
- * For every hybrid signature oqsprovider also serves, in both directions, under
+ * For every hybrid signature the peer also serves, in both directions, under
  * the shortest and the longest digest the library provides that a hybrid takes
  * and CMS can name (a NID, a fixed output length and an OID,
  * hybrid_test_digest_extremes). Both providers feed any such digest's output
@@ -31,8 +32,8 @@
  * And once without a digest:
  *   M  the message itself.
  *
- * Fails when oqsprovider is unavailable: an interop test that cannot reach its
- * peer has tested nothing.
+ * Fails when a configured peer is unavailable: an interop test that cannot
+ * reach its peer has tested nothing.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -52,6 +53,9 @@
 static int tests, passed, failed, skipped;
 /* (row, digest) pairs crossed or skipped through CMS. */
 static int cms_crossed, cms_skipped;
+
+/* The peer provider of the current run (one run per configured peer). */
+static const char *peer = "";
 
 /* The name the hybrid provider is loaded under (new_side_ctx). */
 #define HNAME "hybrid"
@@ -82,7 +86,8 @@ static OSSL_LIB_CTX *new_side_ctx(const char *mods, int with_hybrid)
     if (mods != NULL)
         OSSL_PROVIDER_set_default_search_path(c, mods);
     if (hybrid_test_load(c, "default") == NULL
-            || hybrid_test_load(c, "oqsprovider") == NULL)
+            || hybrid_test_require_peer(c, peer, "hybrid_oqs_digest_test")
+               == NULL)
         goto err;
     if (with_hybrid && hybrid_test_load(c, HNAME) == NULL)
         goto err;
@@ -304,7 +309,7 @@ end:
 typedef struct {
     const SIDE *s, *v;
     const char *s_prov, *v_prov;
-    const char *what;   /* "oqs -> hybrid" or "hybrid -> oqs" */
+    const char *what;   /* "peer -> hybrid" or "hybrid -> peer" */
     EVP_PKEY *sk, *vk;
     X509 *x;            /* on s */
     unsigned char *xder;
@@ -420,10 +425,10 @@ static void check_cross(const char *alg, const SIDE *o, const SIDE *h,
     int ok = 1, nc = 0, ns = 0, c;
 
     tests++;
-    printf("  %-26s hybrid<->oqsprovider ... ", alg);
+    printf("  %-26s hybrid<->%s ... ", alg, peer);
     fflush(stdout);
-    EXPECT(leg_init(&legs[0], alg, o, h, NULL, HNAME, "oqs -> hybrid")
-           && leg_init(&legs[1], alg, h, o, HNAME, NULL, "hybrid -> oqs"),
+    EXPECT(leg_init(&legs[0], alg, o, h, NULL, HNAME, "peer -> hybrid")
+           && leg_init(&legs[1], alg, h, o, HNAME, NULL, "hybrid -> peer"),
            "keys and certificates");
 
     for (j = 0; j < 2; j++) {
@@ -463,9 +468,9 @@ end:
     }
 }
 
-int main(void)
+/* One full run against the peer `peer`. Returns 0 on a setup failure. */
+static int run_peer(const char *mods)
 {
-    const char *mods = getenv("OPENSSL_MODULES");
     OSSL_LIB_CTX *octx, *hctx;
     HYBRID_TEST_DIGESTS ds;
     SIDE o, h;
@@ -473,16 +478,13 @@ int main(void)
     size_t i, lo = 0, hi = 0, pick[2], npick;
 
     if ((octx = new_side_ctx(mods, 0)) == NULL) {
-        fprintf(stderr, "FAIL: oqsprovider unavailable: the interop peer is "
-                "missing\n");
-        ERR_print_errors_fp(stderr);
-        return 1;
+        return 0;               /* reported by hybrid_test_require_peer */
     }
     if ((hctx = new_side_ctx(mods, 1)) == NULL) {
         fprintf(stderr, "failed to load the hybrid provider\n");
         ERR_print_errors_fp(stderr);
         hybrid_test_libctx_free(octx);
-        return 1;
+        return 0;
     }
     o = (SIDE){ octx, NULL, NULL };
     h = (SIDE){ hctx, HPROP, "?" HPROP };
@@ -490,22 +492,22 @@ int main(void)
         fprintf(stderr, "more digests than HYBRID_TEST_MAX_DIGESTS\n");
         hybrid_test_libctx_free(octx);
         hybrid_test_libctx_free(hctx);
-        return 1;
+        return 0;
     }
     if (!hybrid_test_digest_extremes(&ds, &lo, &hi)) {
         fprintf(stderr, "no provided digest with a NID, a fixed size and "
                 "an OID\n");
         hybrid_test_libctx_free(octx);
         hybrid_test_libctx_free(hctx);
-        return 1;
+        return 0;
     }
     pick[0] = lo;
     pick[1] = hi;
     npick = lo == hi ? 1 : 2;
 
-    printf("Hybrid digest-sign under a caller digest vs oqsprovider "
+    printf("\nHybrid digest-sign under a caller digest vs %s "
            "(%zu hybrid signatures; digests %s (%d bytes), %s (%d bytes))\n",
-           (size_t)HYBRID_SIG_ALG_COUNT, ds.d[lo].name, ds.d[lo].size,
+           peer, (size_t)HYBRID_SIG_ALG_COUNT, ds.d[lo].name, ds.d[lo].size,
            ds.d[hi].name, ds.d[hi].size);
     printf("=================================================================="
            "\n");
@@ -517,7 +519,7 @@ int main(void)
             check_cross(alg, &o, &h, &ds, pick, npick);
             crossed = 1;
         } else {
-            printf("  %-26s SKIP (oqsprovider does not serve it)\n", alg);
+            printf("  %-26s SKIP (%s does not serve it)\n", alg, peer);
             skipped++;
         }
         EVP_PKEY_free(probe);
@@ -533,7 +535,7 @@ int main(void)
         tests++;
         if (any != NULL) {
             printf("  FAIL: hybrid signatures are served but none crossed "
-                   "with oqsprovider\n");
+                   "with %s\n", peer);
             failed++;
         } else {
             printf("  no hybrid signature served here: nothing to cross\n");
@@ -548,10 +550,28 @@ int main(void)
         tests++;
         failed++;
     }
-    printf("\nResults: %d/%d passed, %d failed, %d skipped; CMS crossed "
-           "%d (row, digest, direction), skipped %d\n", passed, tests, failed,
-           skipped, cms_crossed, cms_skipped);
     hybrid_test_libctx_free(octx);
     hybrid_test_libctx_free(hctx);
+    return 1;
+}
+
+int main(void)
+{
+    const char *mods = getenv("OPENSSL_MODULES");
+    HYBRID_TEST_PEER_LIST peers;
+    size_t k;
+
+    if (hybrid_test_peers(&peers) == 0) {
+        fprintf(stderr, "FAIL: no usable HYBRID_TEST_PEERS list\n");
+        return 1;
+    }
+    for (k = 0; k < peers.n; k++) {
+        peer = peers.name[k];
+        cms_crossed = cms_skipped = 0;      /* the CMS check is per peer */
+        if (!run_peer(mods))
+            return 1;
+    }
+    printf("\nResults: %d/%d passed, %d failed, %d skipped\n", passed, tests,
+           failed, skipped);
     return failed == 0 ? 0 : 1;
 }

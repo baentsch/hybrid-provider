@@ -3,15 +3,17 @@
  * SPDX-License-Identifier: Apache-2.0
  *
  * M3 acceptance test: cross-provider KEM interop between the hybrid provider
- * and oqsprovider (built from GitHub main) for the OQS-legacy ML-KEM hybrids.
+ * and every peer provider (HYBRID_TEST_PEERS, prov_util.h; e.g. oqsprovider)
+ * that serves the OQS-legacy ML-KEM hybrids.
  *
- * These algorithms have no default-provider equivalent, so oqsprovider is the
- * interop peer. Keys are exchanged via the TLS-share ENCODED_PUBLIC_KEY form
+ * These algorithms have no default-provider equivalent, so the peers are the
+ * interop peers. Keys are exchanged via the TLS-share ENCODED_PUBLIC_KEY form
  * (raw concatenation, identical in both providers). For each algorithm and each
  * direction we generate a keypair in provider A, hand its encoded public key to
  * provider B, encapsulate in B, decapsulate in A, and require equal secrets.
  *
- * Fails when oqsprovider is not on the module path (hybrid_test_require_oqs).
+ * Fails when a configured peer is not on the module path
+ * (hybrid_test_require_peers).
  */
 #include <stdio.h>
 #include <string.h>
@@ -27,8 +29,9 @@ static int tests = 0, passed = 0, failed = 0, skipped = 0;
 /*
  * Import an encoded (raw-concat) public key into `prop`'s provider.
  *
- * The hybrid provider accepts fromdata(ENCODED_PUBLIC_KEY) directly. oqsprovider
- * only accepts its prefixed PUB_KEY via fromdata, so for it we fall back to the
+ * The hybrid provider accepts fromdata(ENCODED_PUBLIC_KEY) directly. A peer may
+ * not (oqsprovider only accepts its prefixed PUB_KEY via fromdata), so for a
+ * peer we fall back to the
  * canonical TLS-keyshare path: generate a throwaway key of the algorithm and
  * overwrite its public part via EVP_PKEY_set1_encoded_public_key (encaps uses
  * only the public component).
@@ -142,14 +145,15 @@ done:
 }
 
 /*
- * Hybrid sigs whose PQ base exists only in oqsprovider are the origin==OQS_ONLY
+ * Hybrid sigs whose PQ base exists only in a peer provider are the
+ * origin==OQS_ONLY
  * rows of the master sig table (every family but ML-DSA) — derived, not relisted
  * (issue #78).
  */
 
 /*
  * Sign/verify self-consistency for a hybrid signature composed by the hybrid
- * provider (PQ base sourced from oqsprovider in the same libctx). Also checks a
+ * provider (PQ base sourced from a peer provider in the same libctx). Also checks a
  * tampered message is rejected.
  */
 static void sig_selfcheck(OSSL_LIB_CTX *ctx, const char *alg)
@@ -163,7 +167,7 @@ static void sig_selfcheck(OSSL_LIB_CTX *ctx, const char *alg)
     unsigned char bad[sizeof(msg)];
 
     tests++;
-    printf("  %-24s sign/verify (base from oqs) ... ", alg);
+    printf("  %-24s sign/verify (base from a peer) ... ", alg);
     fflush(stdout);
 
     if (g == NULL || EVP_PKEY_keygen_init(g) <= 0
@@ -261,7 +265,8 @@ int main(void)
 {
     OSSL_LIB_CTX *ctx = OSSL_LIB_CTX_new();
     const char *mods = getenv("OPENSSL_MODULES");
-    size_t i;
+    HYBRID_TEST_PEER_LIST peers;
+    size_t i, k;
 
     if (mods != NULL)
         OSSL_PROVIDER_set_default_search_path(ctx, mods);
@@ -272,35 +277,45 @@ int main(void)
         hybrid_test_libctx_free(ctx);
         return 1;
     }
-    if (hybrid_test_require_oqs(ctx, "hybrid_oqs_test") == NULL) {
+    if (hybrid_test_require_peers(ctx, "hybrid_oqs_test", &peers) == 0) {
         hybrid_test_libctx_free(ctx);
         return 1;
     }
 
-    printf("hybrid <-> oqsprovider KEM interop (oqsprovider-peer hybrids)\n");
-    printf("=============================================================\n");
+    printf("hybrid <-> peer KEM interop (OQS-legacy hybrids)\n");
+    printf("================================================\n");
     for (i = 0; i < HYBRID_KEM_ALG_COUNT; i++) {
         const char *alg = hybrid_kem_table[i].hybrid_name;
 
-        /* oqsprovider-peer hybrids: raw-concat (not the non-concat X-Wing rows)
-         * and not a default-provider built-in (issue #78). */
+        int any = 0;
+
+        /* Peer hybrids: raw-concat (not the non-concat X-Wing rows) and not a
+         * default-provider built-in (issue #78). */
         if (hybrid_kem_combiner[i] != HYBRID_COMBINER_CONCAT
                 || hybrid_kem_is_default_builtin(alg))
             continue;
-        if (!hybrid_test_offers(ctx, alg, "provider=oqsprovider")) {
-            printf("  %-16s SKIPPED (oqsprovider does not serve it here)\n", alg);
-            skipped += 2;    /* both directions */
-            continue;
+        for (k = 0; k < peers.n; k++) {
+            char prop[HYBRID_TEST_PROPQ_MAX], ab[HYBRID_TEST_LABEL_MAX];
+            char ba[HYBRID_TEST_LABEL_MAX];
+
+            hybrid_test_propq(prop, peers.name[k], 0);
+            if (!hybrid_test_offers(ctx, alg, prop))
+                continue;
+            any = 1;
+            snprintf(ab, sizeof(ab), "hybrid-gen / %s-encaps", peers.name[k]);
+            snprintf(ba, sizeof(ba), "%s-gen / hybrid-encaps", peers.name[k]);
+            cross(ctx, alg, "provider=hybrid", prop, ab);
+            cross(ctx, alg, prop, "provider=hybrid", ba);
         }
-        cross(ctx, alg, "provider=hybrid", "provider=oqsprovider",
-              "hybrid-gen / oqs-encaps");
-        cross(ctx, alg, "provider=oqsprovider", "provider=hybrid",
-              "oqs-gen / hybrid-encaps");
+        if (!any) {
+            printf("  %-16s SKIPPED (no peer serves it here)\n", alg);
+            skipped += 2;    /* both directions */
+        }
     }
-    printf("\nhybrid signatures with oqsprovider PQ base (self-consistency)\n");
-    printf("=============================================================\n");
+    printf("\nhybrid signatures with a peer PQ base (self-consistency)\n");
+    printf("========================================================\n");
     for (i = 0; i < HYBRID_SIG_ALG_COUNT; i++)
-        if (!hybrid_sig_pq_is_default_builtin(i))   /* PQ base only oqsprovider has */
+        if (!hybrid_sig_pq_is_default_builtin(i))   /* PQ base only a peer has */
             sig_selfcheck(ctx, hybrid_sig_table[i].hybrid_name);
 
     printf("\nResults: %d/%d passed, %d failed, %d skipped\n",

@@ -885,7 +885,7 @@ int main(void)
         hybrid_test_libctx_free(ctx);
         return 1;
     }
-    hybrid_test_load(ctx, "oqsprovider");   /* best-effort: more components */
+    hybrid_test_load_peers(ctx);   /* best effort: peers as component sources */
     ERR_clear_error();
     pc = OSSL_PROVIDER_get0_provider_ctx(hyb);
 
