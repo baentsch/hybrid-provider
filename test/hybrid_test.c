@@ -1156,6 +1156,31 @@ err:
 }
 #endif /* HYBRID_HAVE_CTX_STR */
 
+/*
+ * Cross `alg` against every standardized-PQ peer that serves it by name: the
+ * peer encapsulates to the hybrid provider's key (components resolved with
+ * comp_propq, NULL: unpinned) and, if `both`, the hybrid provider
+ * encapsulates to the peer's. Sets std_peer / std_prop per peer. Returns how
+ * many peers were crossed (0: none serves `alg`).
+ */
+static int cross_std_peers(OSSL_LIB_CTX *libctx, const HYBRID_TEST_LIST *peers,
+                           const char *alg, const char *comp_propq, int both)
+{
+    int n = 0;
+
+    for (size_t k = 0; k < peers->n; k++) {
+        std_peer = peers->name[k];
+        if (!hybrid_test_offers(libctx, alg,
+                                hybrid_test_propq(std_prop, std_peer, 0)))
+            continue;
+        test_cross_encap_default_encaps(libctx, alg, comp_propq);
+        if (both)
+            test_cross_encap_hybrid_encaps(libctx, alg);
+        n++;
+    }
+    return n;
+}
+
 int main(int argc, char **argv)
 {
     HYBRID_TEST_LIST std_peers;
@@ -1232,22 +1257,11 @@ int main(int argc, char **argv)
 
     for (size_t i = 0; i < nalgs; i++) {
         const char *alg = algorithms[i];
-        int crossed = 0;
 
         printf("[%s]\n", alg);
         test_self_consistency(libctx, alg, NULL);
         test_key_roundtrip(libctx, alg);
-        /* Cross against every standardized-PQ peer that serves the group. */
-        for (size_t k = 0; k < std_peers.n; k++) {
-            std_peer = std_peers.name[k];
-            if (!hybrid_test_offers(libctx, alg,
-                                    hybrid_test_propq(std_prop, std_peer, 0)))
-                continue;
-            test_cross_encap_default_encaps(libctx, alg, NULL);
-            test_cross_encap_hybrid_encaps(libctx, alg);
-            crossed = 1;
-        }
-        if (!crossed)
+        if (cross_std_peers(libctx, &std_peers, alg, NULL, 1) == 0)
             printf("  cross-encap %s: SKIP (no standardized-PQ peer serves it)\n",
                    alg);
         test_kem_negative(libctx, alg);
@@ -1258,15 +1272,13 @@ int main(int argc, char **argv)
      * Optional: compose the ML-KEM component from each PQ source
      * (standardized-PQ providers and experimental peers, prov_util.h) that
      * ships its own ML-KEM, pinned by name. This exercises cross-provider
-     * composition and proves that each source's ML-KEM interoperates with the
-     * first standardized-PQ peer's native MLX hybrid (requires 3.5+). Skipped
+     * composition and proves that each source's ML-KEM interoperates with
+     * every standardized-PQ peer's same-name hybrid. Skipped
      * (not failed) for a source that is absent or has no ML-KEM.
      */
     {
         HYBRID_TEST_LIST peers;
 
-        std_peer = std_peers.n > 0 ? std_peers.name[0] : "";
-        hybrid_test_propq(std_prop, std_peer, 0);
         hybrid_test_roles_list(HYBRID_TEST_STD | HYBRID_TEST_EXP, &peers);
         for (size_t p = 0; p < peers.n; p++) {
             OSSL_PROVIDER *prov = OSSL_PROVIDER_load(libctx, peers.name[p]);
@@ -1277,8 +1289,8 @@ int main(int argc, char **argv)
                 printf("[%s ML-KEM composition]\n", peers.name[p]);
                 for (size_t i = 0; i < nalgs; i++) {
                     test_self_consistency(libctx, algorithms[i], comp_propq);
-                    test_cross_encap_default_encaps(libctx, algorithms[i],
-                                                    comp_propq);
+                    cross_std_peers(libctx, &std_peers, algorithms[i],
+                                    comp_propq, 0);
                 }
                 printf("\n");
             } else {

@@ -277,17 +277,6 @@ static inline const char *hybrid_test_roles_env(unsigned roles, char *buf,
     return buf;
 }
 
-/* "provider=<first provider of `roles`>" into buf (HYBRID_TEST_PROPQ_MAX), for
- * a test that needs one key of a role rather than a pass per provider;
- * "provider=" (selects nothing) if the roles list none. Returns buf. */
-static inline char *hybrid_test_roles_propq(char *buf, unsigned roles)
-{
-    HYBRID_TEST_LIST l;
-
-    return hybrid_test_propq(buf, hybrid_test_roles_list(roles, &l) ? l.name[0]
-                                                                    : "", 0);
-}
-
 /* Room for every role provider, comma-separated: the union is one list (at
  * most HYBRID_TEST_LIST_BUF of names) plus a comma per name. */
 #define HYBRID_TEST_COMPONENT_LIST_MAX (2 * HYBRID_TEST_LIST_BUF)
@@ -368,19 +357,42 @@ static inline int hybrid_test_offers(OSSL_LIB_CTX *ctx, const char *alg,
     return r;
 }
 
-/* Whether any provider of `roles` offers key type `alg` in `ctx`. */
-static inline int hybrid_test_roles_offer(OSSL_LIB_CTX *ctx, unsigned roles,
-                                          const char *alg)
+/* "provider=<the first provider of `roles` that offers key type `alg` in
+ * `ctx`>" into buf (HYBRID_TEST_PROPQ_MAX); NULL if none does. For a test that
+ * needs one key of a role rather than a pass per provider. */
+static inline char *hybrid_test_roles_find(OSSL_LIB_CTX *ctx, unsigned roles,
+                                           const char *alg, char *buf)
 {
     HYBRID_TEST_LIST l;
-    char prop[HYBRID_TEST_PROPQ_MAX];
     size_t i;
 
     hybrid_test_roles_list(roles, &l);
     for (i = 0; i < l.n; i++)
-        if (hybrid_test_offers(ctx, alg, hybrid_test_propq(prop, l.name[i], 0)))
-            return 1;
-    return 0;
+        if (hybrid_test_offers(ctx, alg, hybrid_test_propq(buf, l.name[i], 0)))
+            return buf;
+    return NULL;
+}
+
+/* Whether any provider of `roles` offers key type `alg` in `ctx`. */
+static inline int hybrid_test_roles_offer(OSSL_LIB_CTX *ctx, unsigned roles,
+                                          const char *alg)
+{
+    char prop[HYBRID_TEST_PROPQ_MAX];
+
+    return hybrid_test_roles_find(ctx, roles, alg, prop) != NULL;
+}
+
+/* A key of type `alg` (one taking no further keygen parameters, e.g.
+ * "ML-KEM-768", "X25519") from the first provider of `roles` that offers it;
+ * NULL if none does or keygen fails. */
+static inline EVP_PKEY *hybrid_test_roles_keygen(OSSL_LIB_CTX *ctx,
+                                                 unsigned roles,
+                                                 const char *alg)
+{
+    char prop[HYBRID_TEST_PROPQ_MAX];
+
+    return hybrid_test_roles_find(ctx, roles, alg, prop) != NULL
+           ? EVP_PKEY_Q_keygen(ctx, prop, alg) : NULL;
 }
 
 /* A raw-concat (TLS key-share form) hybrid public key, imported into the

@@ -127,9 +127,7 @@ static EVP_PKEY *gen_kem(OSSL_LIB_CTX *ctx, const char *name)
  */
 static int make_kem_cert(OSSL_LIB_CTX *ctx, EVP_PKEY *kem, X509 **cert_out)
 {
-    char cl[HYBRID_TEST_PROPQ_MAX];
-    EVP_PKEY *ca = EVP_PKEY_Q_keygen(ctx, hybrid_test_roles_propq(cl, HYBRID_TEST_TRAD),
-                                     "ED25519");
+    EVP_PKEY *ca = hybrid_test_roles_keygen(ctx, HYBRID_TEST_TRAD, "ED25519");
     X509 *cert = NULL, *rt = NULL;
     unsigned char *der = NULL;
     const unsigned char *p;
@@ -256,9 +254,7 @@ static int cms_decrypt_der(OSSL_LIB_CTX *ctx, const unsigned char *der,
  */
 static int cms_kemri_supported(OSSL_LIB_CTX *ctx)
 {
-    char pq[HYBRID_TEST_PROPQ_MAX];
-    EVP_PKEY *kem = EVP_PKEY_Q_keygen(ctx, hybrid_test_roles_propq(pq, HYBRID_TEST_STD),
-                                      "ML-KEM-768");
+    EVP_PKEY *kem = hybrid_test_roles_keygen(ctx, HYBRID_TEST_STD, "ML-KEM-768");
     X509 *cert = NULL;
     CMS_ContentInfo *cms = NULL;
     BIO *in = NULL;
