@@ -82,9 +82,11 @@ done
 
 # hybrid is always paired with default (ML-KEM + classical come from there).
 export OPENSSL_MODULES="$MODULE_DIR"
-# A hermetic config: openssl `x509 -new` misreads a stock openssl.cnf's [default]
-# section as cert extensions, and some installs ship no cnf at all — /dev/null
-# sidesteps both and needs nothing from the environment.
+# A hermetic config: from OpenSSL 4.0 (openssl-x509(1), -extfile), `x509 -new`
+# without -extfile/-extensions reads `extensions` from the unnamed section of
+# the default config (stock 4.x openssl.cnf sets `extensions = default_skid_akid`,
+# adding SKID/AKID), and some installs ship no cnf at all — /dev/null sidesteps
+# both and needs nothing from the environment.
 export OPENSSL_CONF=/dev/null
 [ -n "$OPENSSL_LIBPATH" ] && export LD_LIBRARY_PATH="$OPENSSL_LIBPATH${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 
