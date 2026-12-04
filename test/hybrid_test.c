@@ -1255,6 +1255,34 @@ int main(int argc, char **argv)
 
     printf("Providers loaded successfully.\n\n");
 
+    /*
+     * The CLAUDE.md baseline: when the default provider is a standardized-PQ
+     * peer, every hybrid KEM it ships on this OpenSSL
+     * (hybrid_default_builtin_kems[], version-gated; empty below 3.5) must be
+     * among the rows crossed above. A peer that stops serving one, or a probe
+     * that stops finding it, fails here instead of silently shrinking the run.
+     */
+    for (size_t k = 0; k < std_peers.n; k++) {
+        if (strcmp(std_peers.name[k], "default") != 0)
+            continue;
+        for (size_t bi = 0; hybrid_default_builtin_kems[bi] != NULL; bi++) {
+            const char *nm = hybrid_default_builtin_kems[bi];
+            char label[HYBRID_TEST_LABEL_MAX];
+            size_t i;
+
+            snprintf(label, sizeof(label), "baseline row %s crossed", nm);
+            TEST_START(label);
+            for (i = 0; i < nalgs && strcmp(algorithms[i], nm) != 0; i++)
+                ;
+            if (i < nalgs)
+                TEST_PASS();
+            else
+                TEST_FAIL("the default provider ships it, but no "
+                          "standardized-PQ peer was found serving it");
+        }
+    }
+    printf("\n");
+
     for (size_t i = 0; i < nalgs; i++) {
         const char *alg = algorithms[i];
 
