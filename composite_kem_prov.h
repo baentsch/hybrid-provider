@@ -278,6 +278,11 @@ static const COMPOSITE_KEM_INFO composite_kem_table[] = {
 #define COMPOSITE_KEM_ALG_COUNT \
     (sizeof(composite_kem_table) / sizeof(composite_kem_table[0]))
 
+/* 1 iff composite KEM row *info can be served by this build (the standardized
+ * tier's ML-KEM private key is a seed; see COMPOSITE_SIG_ROW_SERVABLE). */
+#define COMPOSITE_KEM_ROW_SERVABLE(info) \
+    (OPENSSL_SEED_API_AVAILABLE || (info)->tier != COMPOSITE_KEM_TIER_STANDARD)
+
 /* --- Combiner + component KEM ops (composite_kem.c) ---
  *
  * The cryptographic core, independent of provider plumbing so it can be unit-

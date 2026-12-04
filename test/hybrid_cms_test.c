@@ -113,13 +113,18 @@ end:
  * signature not supported"). We probe the capability at runtime with native
  * ML-DSA-44 (always present with the default provider on 3.5+) rather than
  * hard-coding a version, so the hybrid `-noattr` expectation tracks whatever the
- * running library actually supports. The hybrid provider implements the
+ * running library actually supports. The probe is pinned to the default
+ * provider, the platform base: it asks how libcrypto's CMS routes md-less
+ * signing, and needs an ML-DSA that, like the hybrids, refuses an explicit
+ * digest. A more lenient ML-DSA (e.g. one that signs a CMS-supplied digest
+ * below 3.5) would make the probe pass where the hybrids correctly refuse. The hybrid provider implements the
  * message-signature API regardless (proven directly by the round-trip below), so
  * the moment the base library supports the path, the hybrid `-noattr` cases pass.
  */
 static int mdless_cms_noattr_supported(OSSL_LIB_CTX *libctx)
 {
-    EVP_PKEY_CTX *g = EVP_PKEY_CTX_new_from_name(libctx, "ML-DSA-44", NULL);
+    EVP_PKEY_CTX *g = EVP_PKEY_CTX_new_from_name(libctx, "ML-DSA-44",
+                                                 "provider=default");
     EVP_PKEY *pkey = NULL;
     X509 *cert = NULL;
     CMS_ContentInfo *cms = NULL;
