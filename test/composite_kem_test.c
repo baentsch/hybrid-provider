@@ -278,9 +278,11 @@ int main(int argc, char **argv)
         hybrid_test_libctx_free(ctx);
         return 1;
     }
-    hybrid_test_load_exp_peers(ctx);   /* best effort: peers as component sources */
+    /* Best effort: the role providers as component sources. */
+    hybrid_test_roles_load(ctx, HYBRID_TEST_ALL);
     ERR_clear_error();
-    if (!hybrid_test_require_std_roles(ctx, "composite_kem_test")) {
+    if (hybrid_test_roles_require(ctx, HYBRID_TEST_STD | HYBRID_TEST_TRAD,
+                                  "composite_kem_test", NULL) == 0) {
         hybrid_test_libctx_free(ctx);
         return 1;
     }
@@ -288,8 +290,8 @@ int main(int argc, char **argv)
     printf("composite (LAMPS) ML-KEM combiner tests\n");
     printf("=======================================\n");
     combiner_kats(ctx, katfile);
-    hybrid_test_pq_sources(&src);
-    hybrid_test_classic_providers(&classic);
+    hybrid_test_roles_list(HYBRID_TEST_STD | HYBRID_TEST_EXP, &src);
+    hybrid_test_roles_list(HYBRID_TEST_TRAD, &classic);
     for (c = 0; c < classic.n; c++) {
         trad_src = classic.name[c];
         hybrid_test_propq(tradprop, trad_src, 0);

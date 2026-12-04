@@ -111,42 +111,6 @@ static long advertised_codepoint(const ADV_SET *set, const char *name)
     return -1;
 }
 
-static const char *module_dir;
-
-/* The hybrid application context: default + hybrid, the hybrid provider's
- * components from a private context of default + the external peers (`comp`,
- * space-separated). Not ceding, so a row the default provider also serves is
- * still ours. */
-static OSSL_LIB_CTX *make_app_ctx(void)
-{
-    char comp[HYBRID_TEST_LIST_BUF * 3];
-    char cnf[HYBRID_TEST_PATH_MAX];
-    OSSL_LIB_CTX *libctx = NULL;
-    FILE *f;
-
-    if ((f = hybrid_test_tmpfile(cnf, sizeof(cnf), "hybrid_tls")) == NULL)
-        return NULL;
-    fprintf(f,
-            "openssl_conf = c\n"
-            "[c]\nproviders = p\n"
-            "[p]\ndefault = d\nhybrid = h\n"
-            "[d]\nactivate = 1\n"
-            "[h]\nmodule = %s/hybrid.so\nactivate = 1\n"
-            "cede-to-default = no\n"
-            "component-providers = %s\n"
-            "component-path = %s\n",
-            module_dir, hybrid_test_component_providers(comp, sizeof(comp)),
-            module_dir);
-    fclose(f);
-    if ((libctx = OSSL_LIB_CTX_new()) != NULL
-            && !OSSL_LIB_CTX_load_config(libctx, cnf)) {
-        OSSL_LIB_CTX_free(libctx);
-        libctx = NULL;
-    }
-    remove(cnf);
-    return libctx;
-}
-
 /* Keygen of `name` served by the hybrid provider: 1 if it works. */
 static int hybrid_keygen_ok(OSSL_LIB_CTX *libctx, const char *name)
 {
@@ -501,16 +465,13 @@ int main(void)
     size_t g, i, n_peer = 0;
     int rows = 0, tested = 0, inoperable = 0, with_peer = 0, rc = 1;
 
-    module_dir = getenv("OPENSSL_MODULES");
-    if (module_dir == NULL)
-        module_dir = ".";
     memset(peer, 0, sizeof(peer));
 
     printf("Hybrid provider TLS 1.3 handshake interop tests\n");
     printf("================================================\n");
 
     /* Peers: the standardized-PQ providers, then the experimental peers. */
-    if (hybrid_test_pq_sources(&pl) == 0) {
+    if (hybrid_test_roles_list(HYBRID_TEST_STD | HYBRID_TEST_EXP, &pl) == 0) {
         fprintf(stderr, "no usable HYBRID_TEST_STD_PQ_PEERS / "
                         "HYBRID_TEST_EXP_PEERS lists\n");
         return 1;
@@ -535,7 +496,7 @@ int main(void)
         OSSL_PROVIDER_get_capabilities(p, "TLS-GROUP", collect_group,
                                        &peer[i].adv);
     }
-    app = make_app_ctx();
+    app = hybrid_test_app_ctx("cede-to-default = no\n");
     if (app == NULL || (hyb = hybrid_test_load(app, "hybrid")) == NULL) {
         fprintf(stderr, "cannot set up the hybrid context (OPENSSL_MODULES "
                         "must name the build dir)\n");

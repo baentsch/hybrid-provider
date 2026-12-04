@@ -306,7 +306,7 @@ int main(void)
     }
     /* The peers are the origin of the non-default code points checked here
      * (e.g. the OQS-legacy groups); each must load. */
-    if (hybrid_test_require_exp_peers(ctx, "hybrid_capability_test", &peers) == 0) {
+    if (hybrid_test_roles_require(ctx, HYBRID_TEST_EXP, "hybrid_capability_test", &peers) == 0) {
         hybrid_test_libctx_free(ctx);
         return 1;
     }
@@ -450,7 +450,8 @@ int main(void)
             OSSL_PROVIDER_set_default_search_path(dctx, mods);
         }
         hybrid_test_load(actx, "default");
-        hybrid_test_load_exp_peers(actx);              /* loaded above, so present */
+        /* Best effort: the role providers as component sources. */
+        hybrid_test_roles_load(actx, HYBRID_TEST_ALL);
         hybrid_test_load(dctx, "default");
         enum_hybrid(actx, &ag, &as);
         enum_hybrid(dctx, &dg, &ds);

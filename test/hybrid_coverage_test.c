@@ -214,7 +214,7 @@ int main(void)
 
     missing = dflt_kem.missing;
 
-    if (hybrid_test_require_exp_peers(ctx, "hybrid_coverage_test", &peers) == 0) {
+    if (hybrid_test_roles_require(ctx, HYBRID_TEST_EXP, "hybrid_coverage_test", &peers) == 0) {
         missing++;                  /* the guard could not run: fail */
     } else {
         for (k = 0; k < peers.n; k++) {

@@ -122,7 +122,7 @@ static int load_providers(OSSL_LIB_CTX *libctx, PROVS *pv)
         HYBRID_TEST_LIST l;
         size_t i;
 
-        hybrid_test_exp_peers(&l);                      /* PQ halves; native >= 3.5 */
+        hybrid_test_roles_list(HYBRID_TEST_EXP, &l);                      /* PQ halves; native >= 3.5 */
         for (i = 0; ok && i < l.n; i++)
             if ((pv->comp[pv->n] = OSSL_PROVIDER_load(libctx, l.name[i]))
                     != NULL)

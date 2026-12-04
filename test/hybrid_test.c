@@ -1205,11 +1205,12 @@ int main(int argc, char **argv)
 
     /* The standardized-PQ peers (the default provider by default) the MLX
      * groups are crossed against: required. */
-    if (!hybrid_test_require_std_roles(libctx, "hybrid_interop_test")) {
+    if (hybrid_test_roles_require(libctx, HYBRID_TEST_STD | HYBRID_TEST_TRAD,
+                                  "hybrid_interop_test", NULL) == 0) {
         ERR_print_errors_fp(stderr);
         goto done;
     }
-    hybrid_test_std_pq_peers(&std_peers);
+    hybrid_test_roles_list(HYBRID_TEST_STD, &std_peers);
     for (size_t ti = 0; ti < HYBRID_KEM_ALG_COUNT; ti++) {
         const char *nm = hybrid_kem_table[ti].hybrid_name;
 
@@ -1266,7 +1267,7 @@ int main(int argc, char **argv)
 
         std_peer = std_peers.n > 0 ? std_peers.name[0] : "";
         hybrid_test_propq(std_prop, std_peer, 0);
-        hybrid_test_pq_sources(&peers);
+        hybrid_test_roles_list(HYBRID_TEST_STD | HYBRID_TEST_EXP, &peers);
         for (size_t p = 0; p < peers.n; p++) {
             OSSL_PROVIDER *prov = OSSL_PROVIDER_load(libctx, peers.name[p]);
             char comp_propq[HYBRID_TEST_PROPQ_MAX];
@@ -1305,7 +1306,7 @@ int main(int argc, char **argv)
         OSSL_PROVIDER *pp[HYBRID_TEST_LIST_MAX] = { NULL };
         size_t np;
 
-        hybrid_test_exp_peers(&peers);
+        hybrid_test_roles_list(HYBRID_TEST_EXP, &peers);
         for (np = 0; np < peers.n; np++)
             pp[np] = OSSL_PROVIDER_load(libctx, peers.name[np]);
         ERR_clear_error();
@@ -1362,7 +1363,7 @@ int main(int argc, char **argv)
         {
             HYBRID_TEST_LIST peers;
 
-            hybrid_test_pq_sources(&peers);
+            hybrid_test_roles_list(HYBRID_TEST_STD | HYBRID_TEST_EXP, &peers);
             for (size_t p = 0; p < peers.n; p++) {
                 OSSL_PROVIDER *prov = OSSL_PROVIDER_load(libctx, peers.name[p]);
                 char comp_propq[HYBRID_TEST_PROPQ_MAX];

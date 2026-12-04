@@ -611,7 +611,8 @@ int main(void)
         return 1;
     }
     /* oqsprovider is optional: rows needing it self-skip when it is absent. */
-    hybrid_test_load_exp_peers(ctx);   /* best effort: peers as component sources */
+    /* Best effort: the role providers as component sources. */
+    hybrid_test_roles_load(ctx, HYBRID_TEST_ALL);
     ERR_clear_error();
 
     printf("hybrid/composite component extraction & composition\n");

@@ -13,7 +13,7 @@
  * provider B, encapsulate in B, decapsulate in A, and require equal secrets.
  *
  * Fails when a configured peer is not on the module path
- * (hybrid_test_require_exp_peers).
+ * (hybrid_test_roles_require).
  */
 #include <stdio.h>
 #include <string.h>
@@ -232,7 +232,7 @@ int main(void)
         hybrid_test_libctx_free(ctx);
         return 1;
     }
-    if (hybrid_test_require_exp_peers(ctx, "hybrid_oqs_test", &peers) == 0) {
+    if (hybrid_test_roles_require(ctx, HYBRID_TEST_EXP, "hybrid_oqs_test", &peers) == 0) {
         hybrid_test_libctx_free(ctx);
         return 1;
     }

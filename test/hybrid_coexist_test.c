@@ -92,7 +92,7 @@ int main(void)
         hybrid_test_libctx_free(ctx);
         return 1;
     }
-    if (hybrid_test_require_exp_peers(ctx, "hybrid_coexist_test", &peers) == 0) {
+    if (hybrid_test_roles_require(ctx, HYBRID_TEST_EXP, "hybrid_coexist_test", &peers) == 0) {
         hybrid_test_libctx_free(ctx);
         return 1;
     }

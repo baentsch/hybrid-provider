@@ -23,7 +23,7 @@
  *        and the reverse direction, for every peer provider that serves it. The
  *        default provider has no hybrid signatures.
  *
- * Fails when a configured peer cannot load (hybrid_test_require_exp_peers). Per
+ * Fails when a configured peer cannot load (hybrid_test_roles_require). Per
  * algorithm, a name no second peer offers self-skips; one a peer offers must
  * cross (hybrid_test_offers).
  */
@@ -109,7 +109,7 @@ static void check_kem(OSSL_LIB_CTX *ctx, const char *alg)
     size_t k;
     int any = 0;
 
-    hybrid_test_pq_sources(&kp);
+    hybrid_test_roles_list(HYBRID_TEST_STD | HYBRID_TEST_EXP, &kp);
     for (k = 0; k < kp.n; k++) {
         char prop[HYBRID_TEST_PROPQ_MAX];
 
@@ -216,12 +216,13 @@ int main(void)
         OSSL_PROVIDER_set_default_search_path(ctx, mods);
     if (hybrid_test_load(ctx, "default") == NULL
             || hybrid_test_load(ctx, "hybrid") == NULL
-            || !hybrid_test_require_std_roles(ctx, "hybrid_matrix_test")) {
+            || hybrid_test_roles_require(ctx, HYBRID_TEST_STD | HYBRID_TEST_TRAD,
+                                         "hybrid_matrix_test", NULL) == 0) {
         fprintf(stderr, "failed to load default/hybrid/role providers\n");
         hybrid_test_libctx_free(ctx);
         return 1;
     }
-    if (hybrid_test_require_exp_peers(ctx, "hybrid_matrix_test", &peers) == 0) {
+    if (hybrid_test_roles_require(ctx, HYBRID_TEST_EXP, "hybrid_matrix_test", &peers) == 0) {
         hybrid_test_libctx_free(ctx);
         return 1;
     }

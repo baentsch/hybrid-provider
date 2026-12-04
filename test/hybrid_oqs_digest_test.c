@@ -561,7 +561,7 @@ int main(void)
     HYBRID_TEST_LIST peers;
     size_t k;
 
-    if (hybrid_test_exp_peers(&peers) == 0) {
+    if (hybrid_test_roles_list(HYBRID_TEST_EXP, &peers) == 0) {
         fprintf(stderr, "FAIL: no usable HYBRID_TEST_EXP_PEERS list\n");
         return 1;
     }

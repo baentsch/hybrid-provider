@@ -436,7 +436,8 @@ int main(void)
         hybrid_test_libctx_free(ctx);
         return 1;
     }
-    have_peers = hybrid_test_load_exp_peers(ctx) > 0;
+    hybrid_test_roles_load(ctx, HYBRID_TEST_STD | HYBRID_TEST_TRAD);
+    have_peers = hybrid_test_roles_load(ctx, HYBRID_TEST_EXP) > 0;
     ERR_clear_error();
     noattr_supported = mdless_cms_noattr_supported(ctx);
 

@@ -410,14 +410,14 @@ reach its peer has tested nothing: `hybrid_matrix_test`, `hybrid_oqs_test`,
 `hybrid_encode_test`, `hybrid_kem_encode_test`, `hybrid_coverage_test`,
 `hybrid_capability_test`, `hybrid_compctx_test`, `hybrid_coexist_test`,
 `hybrid_oqs_digest_test`, `hybrid_tls_test`, `hybrid_cert_tls_test`
-(`hybrid_test_require_exp_peers` in `test/prov_util.h`; the standardized-PQ
-and classical providers likewise via `hybrid_test_require_std_roles`). `hybrid_replace_test` and
+(`hybrid_test_roles_require(ctx, HYBRID_TEST_EXP, …)` in `test/prov_util.h`;
+every role helper there takes a mask of `HYBRID_TEST_STD` / `_EXP` / `_TRAD`). `hybrid_replace_test` and
 the `tls-compctx` and `sig-interop` scenarios are specifically about
 oqsprovider and require it by name. Within them, a row a peer doesn't offer is
 skipped for that peer (its algorithm set varies by version and build); a row it
 offers must work, since a failing keygen or operation there is a FAIL
 (`hybrid_test_offers`). Tests that only need the peers as component sources load
-them best-effort (`hybrid_test_load_exp_peers`) and self-skip rows whose components
+them best-effort (`hybrid_test_roles_load(ctx, HYBRID_TEST_ALL)`) and self-skip rows whose components
 are absent.
 Every CI job that runs them builds oqsprovider as a required step. Locally,
 `test/setup_oqs_interop.sh` builds it and links it into the build directory.

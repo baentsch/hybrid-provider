@@ -484,7 +484,7 @@ int main(int argc, char **argv)
     }
     if (modulepath != NULL)
         OSSL_PROVIDER_set_default_search_path(libctx, modulepath);
-    hybrid_test_exp_peers(&peers);   /* per-alg availability is discovered below */
+    hybrid_test_roles_list(HYBRID_TEST_EXP, &peers);   /* per-alg availability is discovered below */
     for (k = 0; k < peers.n; k++)
         n_loaded += (peer_prov[k] = OSSL_PROVIDER_load(libctx, peers.name[k]))
                     != NULL;

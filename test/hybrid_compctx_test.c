@@ -42,40 +42,6 @@ static int tests, passed, failed;
 #define TEST_PASS()   do { passed++; printf("PASS\n"); } while (0)
 #define TEST_FAIL(m)  do { failed++; printf("FAIL: %s\n", m); ERR_print_errors_fp(stdout); } while (0)
 
-static const char *module_dir;
-
-/* App context: default + hybrid only; hybrid sources components from a private
- * context of all role providers (prov_util.h). */
-static OSSL_LIB_CTX *make_app_ctx(void)
-{
-    char peers[HYBRID_TEST_LIST_BUF];
-
-    char cnf[HYBRID_TEST_PATH_MAX];
-    OSSL_LIB_CTX *libctx = NULL;
-    FILE *f;
-
-    if ((f = hybrid_test_tmpfile(cnf, sizeof(cnf), "hybrid_compctx")) == NULL)
-        return NULL;
-    fprintf(f,
-            "openssl_conf = c\n"
-            "[c]\nproviders = p\n"
-            "[p]\ndefault = d\nhybrid = h\n"
-            "[d]\nactivate = 1\n"
-            "[h]\nmodule = %s/hybrid.so\nactivate = 1\n"
-            "component-providers = %s\n"
-            "component-path = %s\n",
-            module_dir, hybrid_test_component_providers(peers, sizeof(peers)), module_dir);
-    fclose(f);
-
-    if ((libctx = OSSL_LIB_CTX_new()) != NULL
-            && !OSSL_LIB_CTX_load_config(libctx, cnf)) {
-        OSSL_LIB_CTX_free(libctx);
-        libctx = NULL;
-    }
-    remove(cnf);
-    return libctx;
-}
-
 static int make_self_signed(OSSL_LIB_CTX *libctx, EVP_PKEY **pk, X509 **crt)
 {
     EVP_PKEY *pkey = EVP_PKEY_Q_keygen(libctx, NULL, "EC", "P-256");
@@ -244,18 +210,14 @@ int main(void)
     size_t i, k, n, total = 0;
     int rc = 1;
 
-    module_dir = getenv("OPENSSL_MODULES");
-    if (module_dir == NULL)
-        module_dir = ".";
-
     printf("hybrid private-component-context test (peer-only PQ over TLS)\n");
     printf("=============================================================\n");
 
-    if (hybrid_test_exp_peers(&peers) == 0) {
+    if (hybrid_test_roles_list(HYBRID_TEST_EXP, &peers) == 0) {
         fprintf(stderr, "no usable HYBRID_TEST_EXP_PEERS list\n");
         goto end;
     }
-    if ((app = make_app_ctx()) == NULL) {
+    if ((app = hybrid_test_app_ctx(NULL)) == NULL) {
         fprintf(stderr, "context setup failed\n");
         goto end;
     }

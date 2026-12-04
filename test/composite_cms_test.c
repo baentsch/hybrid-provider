@@ -484,15 +484,18 @@ int main(void)
         hybrid_test_libctx_free(ctx);
         return 1;
     }
-    have_peers = hybrid_test_load_exp_peers(ctx) > 0;
+    hybrid_test_roles_load(ctx, HYBRID_TEST_STD | HYBRID_TEST_TRAD);
+    have_peers = hybrid_test_roles_load(ctx, HYBRID_TEST_EXP) > 0;
     ERR_clear_error();
 
     printf("composite signatures in CMS SignedData\n");
     printf("=======================================\n");
-    /* Drive the whole composite inventory from the master table. The standardized
-     * (ML-DSA) combos run against the default provider; the experimental ones need
-     * a peer that serves them and are skipped without one. Each combo additionally self-skips if
-     * its components are unavailable (e.g. the standardized tier below 3.5). */
+    /* Drive the whole composite inventory from the master table. The role
+     * providers are loaded as component sources (prov_util.h): standardized
+     * (ML-DSA) combos take ML-DSA from a standardized-PQ provider, experimental
+     * ones need an experimental peer that serves them and are skipped without
+     * one. Each combo additionally self-skips if its components are unavailable
+     * (e.g. the standardized tier below 3.5). */
     for (i = 0; i < COMPOSITE_SIG_ALG_COUNT; i++) {
         const COMPOSITE_SIG_INFO *info = &composite_sig_table[i];
 

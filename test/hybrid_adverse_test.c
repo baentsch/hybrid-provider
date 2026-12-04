@@ -535,7 +535,7 @@ static void phase_foreign_key_io(void)
         return;
     }
     /* The peer providers are the genuine "third providers" when present. */
-    hybrid_test_exp_peers(&peers);
+    hybrid_test_roles_list(HYBRID_TEST_EXP, &peers);
     for (i = 0; i < peers.n; i++)
         provs[np++] = OSSL_PROVIDER_load(ctx, peers.name[i]);
     ERR_clear_error();

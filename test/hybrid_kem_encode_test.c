@@ -298,7 +298,7 @@ int main(void)
     /* The peer providers (HYBRID_TEST_EXP_PEERS) are the peers of the interop
      * section AND the source of the experimental composite tier's PQ half:
      * required, so a missing one fails the test rather than skipping. */
-    if (hybrid_test_require_exp_peers(ctx, "hybrid_kem_encode_test", &peers) == 0) {
+    if (hybrid_test_roles_require(ctx, HYBRID_TEST_EXP, "hybrid_kem_encode_test", &peers) == 0) {
         hybrid_test_libctx_free(ctx);
         return 1;
     }

@@ -128,7 +128,7 @@ static EVP_PKEY *gen_kem(OSSL_LIB_CTX *ctx, const char *name)
 static int make_kem_cert(OSSL_LIB_CTX *ctx, EVP_PKEY *kem, X509 **cert_out)
 {
     char cl[HYBRID_TEST_PROPQ_MAX];
-    EVP_PKEY *ca = EVP_PKEY_Q_keygen(ctx, hybrid_test_classic_propq(cl),
+    EVP_PKEY *ca = EVP_PKEY_Q_keygen(ctx, hybrid_test_roles_propq(cl, HYBRID_TEST_TRAD),
                                      "ED25519");
     X509 *cert = NULL, *rt = NULL;
     unsigned char *der = NULL;
@@ -257,7 +257,7 @@ static int cms_decrypt_der(OSSL_LIB_CTX *ctx, const unsigned char *der,
 static int cms_kemri_supported(OSSL_LIB_CTX *ctx)
 {
     char pq[HYBRID_TEST_PROPQ_MAX];
-    EVP_PKEY *kem = EVP_PKEY_Q_keygen(ctx, hybrid_test_std_pq_propq(pq),
+    EVP_PKEY *kem = EVP_PKEY_Q_keygen(ctx, hybrid_test_roles_propq(pq, HYBRID_TEST_STD),
                                       "ML-KEM-768");
     X509 *cert = NULL;
     CMS_ContentInfo *cms = NULL;
@@ -382,7 +382,8 @@ int main(void)
         OSSL_PROVIDER_set_default_search_path(ctx, mods);
     if (hybrid_test_load(ctx, "default") == NULL
             || hybrid_test_load(ctx, "hybrid") == NULL
-            || !hybrid_test_require_std_roles(ctx, "hybrid_cms_kem_test")) {
+            || hybrid_test_roles_require(ctx, HYBRID_TEST_STD | HYBRID_TEST_TRAD,
+                                         "hybrid_cms_kem_test", NULL) == 0) {
         fprintf(stderr, "failed to load default/hybrid/role providers\n");
         hybrid_test_libctx_free(ctx);
         return 1;
@@ -390,7 +391,8 @@ int main(void)
     /* Optional: both experimental tiers below take their PQ half (Frodo/BIKE/HQC)
      * from oqsprovider — the composite experimental combos and the experimental
      * hybrid-family rows alike; absent it, those rows self-skip. */
-    hybrid_test_load_exp_peers(ctx);   /* best effort: peers as component sources */
+    /* Best effort: the role providers as component sources. */
+    hybrid_test_roles_load(ctx, HYBRID_TEST_ALL);
     ERR_clear_error();
 
     kemri_supported = cms_kemri_supported(ctx);

@@ -89,7 +89,7 @@ static const COMPOSITE_SIG_INFO *find_info(const char *name)
  */
 static int pq_available(OSSL_LIB_CTX *ctx, const char *pq_alg)
 {
-    return hybrid_test_std_pq_offers(ctx, pq_alg);
+    return hybrid_test_roles_offer(ctx, HYBRID_TEST_STD, pq_alg);
 }
 
 /*
@@ -492,7 +492,8 @@ int main(int argc, char **argv)
         OSSL_PROVIDER_set_default_search_path(ctx, mods);
     if (hybrid_test_load(ctx, "default") == NULL
             || hybrid_test_load(ctx, "hybrid") == NULL
-            || !hybrid_test_require_std_roles(ctx, "composite_kat_test")) {
+            || hybrid_test_roles_require(ctx, HYBRID_TEST_STD | HYBRID_TEST_TRAD,
+                                         "composite_kat_test", NULL) == 0) {
         fprintf(stderr, "failed to load default/hybrid/role providers\n");
         hybrid_test_libctx_free(ctx);
         return 1;

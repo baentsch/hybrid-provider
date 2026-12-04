@@ -251,9 +251,11 @@ int main(void)
         hybrid_test_libctx_free(ctx);
         return 1;
     }
-    hybrid_test_load_exp_peers(ctx);   /* best effort: peers as component sources */
+    /* Best effort: the role providers as component sources. */
+    hybrid_test_roles_load(ctx, HYBRID_TEST_ALL);
     ERR_clear_error();
-    if (!hybrid_test_require_std_roles(ctx, "composite_sig_test")) {
+    if (hybrid_test_roles_require(ctx, HYBRID_TEST_STD | HYBRID_TEST_TRAD,
+                                  "composite_sig_test", NULL) == 0) {
         hybrid_test_libctx_free(ctx);
         return 1;
     }
@@ -264,8 +266,8 @@ int main(void)
     /* Every combo against every provider serving its PQ half (the
      * standardized-PQ providers, then the experimental peers), for every
      * classical provider (prov_util.h roles). */
-    hybrid_test_pq_sources(&src);
-    hybrid_test_classic_providers(&classic);
+    hybrid_test_roles_list(HYBRID_TEST_STD | HYBRID_TEST_EXP, &src);
+    hybrid_test_roles_list(HYBRID_TEST_TRAD, &classic);
     for (c = 0; c < classic.n; c++) {
         trad_src = classic.name[c];
         hybrid_test_propq(tradprop, trad_src, 0);

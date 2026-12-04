@@ -171,7 +171,8 @@ int main(int argc, char **argv)
         hybrid_test_libctx_free(ctx);
         return 1;
     }
-    hybrid_test_load_exp_peers(ctx);   /* best effort: peers as component sources */
+    /* Best effort: the role providers as component sources. */
+    hybrid_test_roles_load(ctx, HYBRID_TEST_ALL);
 
     /*
      * Part 1 (informational, not asserted): the per-algorithm cert-size / timing
