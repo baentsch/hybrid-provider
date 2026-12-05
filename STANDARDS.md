@@ -523,18 +523,23 @@ runtime-declared form (arbitrary PQ/PQ pairs, no static row) arrives with
 ## 4. Future work — could be served
 
 Specs that combine classical + PQ and fit the EVP-composition model but are **not
-yet implemented**. Candidates, strongest fit first:
+yet implemented**. No such spec is open at present. The one open future-work item is
+a mechanism, not a spec (see [Tracking](#tracking)).
 
-| Spec | What it adds | Why it fits |
-|---|---|---|
-| **Dual / parallel hybrid X.509** — `draft-truskovsky-lamps-pq-hybrid-x509`, `draft-sun-lamps-hybrid-scheme`, ITU-T X.509 "catalyst" (`subjectAltPublicKeyInfo` / `altSignature*`) | Two independent signatures in one certificate | The *other* hybrid-cert philosophy vs. our single composite signature; architecturally adjacent |
+**Out of scope** (not an OpenSSL-provider concern):
 
-Each candidate above is tracked as a GitHub issue for later implementation (see
-[Tracking](#tracking)).
+- *Different transport:* RFC 10042 (PQ/T hybrid KEX for SSH — same primitives,
+  SSH wire), RFC 9370 (IKEv2 multiple key exchanges).
+- *Dual / parallel hybrid X.509:* `draft-truskovsky-lamps-pq-hybrid-x509`,
+  `draft-sun-lamps-hybrid-scheme`, ITU-T X.509 "catalyst"
+  (`subjectAltPublicKeyInfo` / `altSignature*`). These put two independent,
+  ordinary signatures in one certificate, and public `X509`/`EVP` APIs already
+  verify each half with existing signers. The hybrid guarantee needs path
+  validation to require both signatures (RFC 9955, stripping). That belongs in
+  libcrypto's X.509 logic, and providers have no hook there. Decided in
+  [#111](https://github.com/baentsch/hybrid-provider/issues/111).
 
-**Out of scope** (different transport, not an OpenSSL-provider concern): RFC 10042
-(PQ/T hybrid KEX for SSH — same primitives, SSH wire), RFC 9370 (IKEv2 multiple
-key exchanges). **Informational anchors:** RFC 9958 (PQC for Engineers),
+**Informational anchors:** RFC 9958 (PQC for Engineers),
 RFC 9955 (hybrid-signature taxonomy — concatenation / nesting / fusion, and the
 stripping / non-separability considerations; explicitly covers PQ/PQ pairs; ex
 `draft-ietf-pquip-hybrid-signature-spectrums`), NIST SP 800-227 / SP 800-56C
@@ -546,7 +551,6 @@ Each future-work item above is tracked as an issue:
 
 | Issue | Scope |
 |---|---|
-| [#111](https://github.com/baentsch/hybrid-provider/issues/111) Dual / parallel hybrid X.509 certificates | Scope decision + prototype for `subjectAltPublicKeyInfo` / catalyst-style dual-sig certs |
 | [#112](https://github.com/baentsch/hybrid-provider/issues/112) Runtime "define-a-hybrid" config mechanism | cnf-declared experimental hybrids for arbitrary component pairs (operation-only; private IDs optional; §3.4) |
 
 ---
