@@ -226,7 +226,7 @@ int main(void)
     }
     /* This test is specifically the drop-in replacement of oqsprovider's own
      * hybrids (its in-repo OQS_CEDE_HYBRIDS lever), so its peer is oqsprovider
-     * by name, not the HYBRID_TEST_PEERS list. */
+     * by name, not the HYBRID_TEST_EXP_PEERS list. */
     if (hybrid_test_require_peer(ctx, "oqsprovider", "hybrid_replace_test")
             == NULL) {
         hybrid_test_libctx_free(ctx);

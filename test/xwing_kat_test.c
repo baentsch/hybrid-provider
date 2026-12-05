@@ -242,8 +242,8 @@ static const char *check_seed_only(OSSL_LIB_CTX *ctx, const EVP_PKEY *key,
     /* A genuine expanded key (ML-KEM-768 dk || X25519 scalar, the provider's
      * concatenated layout) from standalone component keys, so that only the
      * seed-only refusal, not a malformed-key check, can reject it. */
-    mk = EVP_PKEY_Q_keygen(ctx, "provider=default", "ML-KEM-768");
-    xk = EVP_PKEY_Q_keygen(ctx, "provider=default", "X25519");
+    mk = hybrid_test_roles_keygen(ctx, HYBRID_TEST_STD, "ML-KEM-768");
+    xk = hybrid_test_roles_keygen(ctx, HYBRID_TEST_TRAD, "X25519");
     if (mk == NULL || xk == NULL
             || EVP_PKEY_get_octet_string_param(mk, OSSL_PKEY_PARAM_PRIV_KEY,
                                                prv, MLKEM768_PRV, &len) <= 0
@@ -644,7 +644,7 @@ static void check_dup(OSSL_LIB_CTX *ctx)
     unsigned char ct[MLKEM768_CT + X25519_PRV];
     unsigned char eseed[HYBRID_XWING_ESEED_LEN] = { 0 };
     size_t len = 0, ctlen = sizeof(ct), sslen = sizeof(ss);
-    EVP_PKEY *m = EVP_PKEY_Q_keygen(ctx, "provider=default", "ML-KEM-768");
+    EVP_PKEY *m = hybrid_test_roles_keygen(ctx, HYBRID_TEST_STD, "ML-KEM-768");
     EVP_PKEY *md = m == NULL ? NULL : EVP_PKEY_dup(m);
     EVP_PKEY *k = NULL, *d = NULL;
     EVP_PKEY_CTX *g = NULL, *ec = NULL;
@@ -940,8 +940,10 @@ int main(int argc, char **argv)
     if (mods != NULL)
         OSSL_PROVIDER_set_default_search_path(ctx, mods);
     if (hybrid_test_load(ctx, "default") == NULL
-            || hybrid_test_load(ctx, "hybrid") == NULL) {
-        fprintf(stderr, "failed to load default/hybrid providers\n");
+            || hybrid_test_load(ctx, "hybrid") == NULL
+            || hybrid_test_roles_require(ctx, HYBRID_TEST_STD | HYBRID_TEST_TRAD,
+                                         "xwing_kat_test", NULL) == 0) {
+        fprintf(stderr, "failed to load default/hybrid/role providers\n");
         hybrid_test_libctx_free(ctx);
         return 1;
     }

@@ -6,7 +6,7 @@
  * also be served by the hybrid provider (i.e. present in HYBRID_KEM_LIST /
  * HYBRID_SIG_LIST). The origins scanned:
  *
- *   - every peer provider in HYBRID_TEST_PEERS (prov_util.h; e.g. oqsprovider):
+ *   - every peer provider in HYBRID_TEST_EXP_PEERS (prov_util.h; e.g. oqsprovider):
  *     its hybrid KEMs and signatures (the classical+PQ families).
  *   - the OpenSSL default provider: its built-in MLX hybrid KEMs. This is the
  *     safety net for OpenSSL growing the standardized MLX family — it is exactly
@@ -193,7 +193,7 @@ int main(void)
      * ones, so it is scanned with the narrower is_mlx_hybrid_name predicate. */
     struct scan dflt_kem = {"KEM", "default provider", in_kem_table,
                             is_mlx_hybrid_name, 0, 0};
-    HYBRID_TEST_PEER_LIST peers;
+    HYBRID_TEST_LIST peers;
     size_t k;
     int missing;
 
@@ -214,7 +214,7 @@ int main(void)
 
     missing = dflt_kem.missing;
 
-    if (hybrid_test_require_peers(ctx, "hybrid_coverage_test", &peers) == 0) {
+    if (hybrid_test_roles_require(ctx, HYBRID_TEST_EXP, "hybrid_coverage_test", &peers) == 0) {
         missing++;                  /* the guard could not run: fail */
     } else {
         for (k = 0; k < peers.n; k++) {

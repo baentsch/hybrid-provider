@@ -13,12 +13,11 @@
  * algorithm (SSL_get_peer_signature_type_nid == the algorithm's NID).
  *
  * APPLICATION CONTEXT: the app libctx loads only `default` + `hybrid`; the
- * hybrid provider sources its PQ components from a PRIVATE "default <peers>"
- * component context (component-providers/component-path), where the peers are
- * the external PQ-providing providers named by HYBRID_TEST_PEERS (prov_util.h;
- * default from the CMake cache variable of the same name):
- *   - ML-DSA hybrids and the LAMPS composite combos resolve from the default
- *     provider directly;
+ * hybrid provider sources its components from a PRIVATE component context
+ * (component-providers/component-path) of all role providers (prov_util.h:
+ * classical, standardized PQ, experimental peers):
+ *   - ML-DSA hybrids and the LAMPS composite combos take ML-DSA from a
+ *     standardized-PQ provider;
  *   - hybrids over research PQ signatures (Falcon, MAYO, UOV, SNOVA, MQOM2, ...)
  *     take their PQ component from whichever peer serves it, inside the private
  *     context, so no peer enters the app libctx.
@@ -69,44 +68,6 @@
                                 * provider was built without composite) */
 
 static int tests, passed, failed, skipped;
-
-/*
- * App libctx: default + hybrid only, with the hybrid provider configured to
- * source its PQ components from a private "default <peers>" context (`comp`).
- * This keeps the peers out of the app libctx (see the file header / issue #14) so
- * the hybrid provider is the sole TLS-SIGALG advertiser for the shared hybrid
- * names. module_dir defaults to OPENSSL_MODULES (where ctest points it).
- */
-static OSSL_LIB_CTX *make_app_ctx(const char *comp)
-{
-    const char *module_dir = getenv("OPENSSL_MODULES");
-    char cnf[HYBRID_TEST_PATH_MAX];
-    OSSL_LIB_CTX *libctx = NULL;
-    FILE *f;
-
-    if (module_dir == NULL)
-        module_dir = ".";
-    if ((f = hybrid_test_tmpfile(cnf, sizeof(cnf), "hybrid_cert_tls")) == NULL)
-        return NULL;
-    fprintf(f,
-            "openssl_conf = c\n"
-            "[c]\nproviders = p\n"
-            "[p]\ndefault = d\nhybrid = h\n"
-            "[d]\nactivate = 1\n"
-            "[h]\nmodule = %s/hybrid.so\nactivate = 1\n"
-            "component-providers = default %s\n"
-            "component-path = %s\n",
-            module_dir, comp, module_dir);
-    fclose(f);
-
-    if ((libctx = OSSL_LIB_CTX_new()) != NULL
-            && !OSSL_LIB_CTX_load_config(libctx, cnf)) {
-        OSSL_LIB_CTX_free(libctx);
-        libctx = NULL;
-    }
-    remove(cnf);
-    return libctx;
-}
 
 /* Generate a keypair + self-signed cert signed with that key (one-shot). */
 static int make_cert(OSSL_LIB_CTX *libctx, const char *propq, const char *alg,
@@ -175,7 +136,7 @@ typedef struct {
     size_t n_sigalg;
 } PEER;
 
-static PEER peer[HYBRID_TEST_MAX_PEERS];
+static PEER peer[HYBRID_TEST_LIST_MAX];
 static size_t n_peer;
 
 static const char *row_name(const char *advertised)
@@ -406,15 +367,18 @@ done:
 
 int main(void)
 {
-    HYBRID_TEST_PEER_LIST ext;
-    char comp[sizeof(ext.buf)] = "";
+    HYBRID_TEST_LIST ext;
     OSSL_LIB_CTX *ctx = NULL;
     size_t i;
     int rc = 1;
 
-    /* The external peers: required, each in its own context with default. */
-    if (hybrid_test_peers(&ext) == 0) {
-        fprintf(stderr, "no usable HYBRID_TEST_PEERS list\n");
+    /* The peers (standardized-PQ providers, then experimental peers):
+     * required, each in its own context on the default provider as the
+     * platform base. One that advertises no hybrid sigalg is simply never
+     * selected. */
+    if (hybrid_test_roles_list(HYBRID_TEST_STD | HYBRID_TEST_EXP, &ext) == 0) {
+        fprintf(stderr, "no usable HYBRID_TEST_STD_PQ_PEERS / "
+                        "HYBRID_TEST_EXP_PEERS lists\n");
         return 1;
     }
     for (i = 0; i < ext.n; i++) {
@@ -429,18 +393,16 @@ int main(void)
             goto end;
         hybrid_test_propq(pr->propq, OSSL_PROVIDER_get0_name(p), 0);
         OSSL_PROVIDER_get_capabilities(p, "TLS-SIGALG", collect_sigalg, pr);
-        OPENSSL_strlcat(comp, pr->name, sizeof(comp));
-        OPENSSL_strlcat(comp, " ", sizeof(comp));
     }
     /*
      * The app libctx holds default + hybrid only; the hybrid provider sources
-     * its PQ base from a private "default <peers>" component context (see
-     * make_app_ctx() and the file header). Keeping the peers out of the app
+     * its PQ base from a private component context of all role providers (see
+     * hybrid_test_app_ctx() and the file header). Keeping the peers out of the app
      * libctx makes hybrid the sole TLS-SIGALG advertiser for the shared hybrid
      * names, so every hybrid (OV_Is included) classifies as a TLS cert
      * (issue #14). Rows still self-skip when their base is genuinely absent.
      */
-    if ((ctx = make_app_ctx(comp)) == NULL) {
+    if ((ctx = hybrid_test_app_ctx(NULL)) == NULL) {
         fprintf(stderr, "failed to build app libctx (default + hybrid)\n");
         ERR_print_errors_fp(stderr);
         goto end;

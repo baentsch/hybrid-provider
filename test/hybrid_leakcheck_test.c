@@ -38,7 +38,7 @@
 #include <openssl/core_names.h>
 #include <openssl/err.h>
 #include "hybrid_prov.h"
-#include "prov_util.h"     /* hybrid_test_load_peers, hybrid_test_libctx_free */
+#include "prov_util.h"     /* hybrid_test_roles_load, hybrid_test_libctx_free */
 #ifdef HYBRID_COMPOSITE
 # include "composite_prov.h"
 # include "composite_kem_prov.h"
@@ -261,7 +261,8 @@ int main(void)
         OSSL_LIB_CTX_free(ctx);
         return 1;
     }
-    hybrid_test_load_peers(ctx);   /* best effort: peers as component sources */
+    /* Best effort: the role providers as component sources. */
+    hybrid_test_roles_load(ctx, HYBRID_TEST_ALL);
 
     printf("Leak-check: exercise + free every provider allocation path\n");
     printf("==========================================================\n");

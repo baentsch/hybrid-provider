@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  *
  * M3 acceptance test: cross-provider KEM interop between the hybrid provider
- * and every peer provider (HYBRID_TEST_PEERS, prov_util.h; e.g. oqsprovider)
+ * and every peer provider (HYBRID_TEST_EXP_PEERS, prov_util.h; e.g. oqsprovider)
  * that serves the OQS-legacy ML-KEM hybrids.
  *
  * These algorithms have no default-provider equivalent, so the peers are the
@@ -13,7 +13,7 @@
  * provider B, encapsulate in B, decapsulate in A, and require equal secrets.
  *
  * Fails when a configured peer is not on the module path
- * (hybrid_test_require_peers).
+ * (hybrid_test_roles_require).
  */
 #include <stdio.h>
 #include <string.h>
@@ -26,51 +26,6 @@
 
 static int tests = 0, passed = 0, failed = 0, skipped = 0;
 
-/*
- * Import an encoded (raw-concat) public key into `prop`'s provider.
- *
- * The hybrid provider accepts fromdata(ENCODED_PUBLIC_KEY) directly. A peer may
- * not (oqsprovider only accepts its prefixed PUB_KEY via fromdata), so for a
- * peer we fall back to the
- * canonical TLS-keyshare path: generate a throwaway key of the algorithm and
- * overwrite its public part via EVP_PKEY_set1_encoded_public_key (encaps uses
- * only the public component).
- */
-static EVP_PKEY *import_encoded_pub(OSSL_LIB_CTX *ctx, const char *alg,
-                                    const char *prop,
-                                    const unsigned char *enc, size_t enclen)
-{
-    EVP_PKEY_CTX *c = EVP_PKEY_CTX_new_from_name(ctx, alg, prop);
-    EVP_PKEY *pk = NULL;
-    OSSL_PARAM p[2];
-
-    p[0] = OSSL_PARAM_construct_octet_string(
-        OSSL_PKEY_PARAM_ENCODED_PUBLIC_KEY, (void *)enc, enclen);
-    p[1] = OSSL_PARAM_construct_end();
-
-    if (c != NULL && EVP_PKEY_fromdata_init(c) > 0
-        && EVP_PKEY_fromdata(c, &pk, EVP_PKEY_PUBLIC_KEY, p) > 0) {
-        EVP_PKEY_CTX_free(c);
-        return pk;
-    }
-    EVP_PKEY_CTX_free(c);
-    ERR_clear_error();
-    pk = NULL;
-
-    /* Fallback: temp keygen + set1_encoded_public_key. */
-    c = EVP_PKEY_CTX_new_from_name(ctx, alg, prop);
-    if (c == NULL || EVP_PKEY_keygen_init(c) <= 0
-        || EVP_PKEY_keygen(c, &pk) <= 0) {
-        EVP_PKEY_CTX_free(c);
-        return NULL;
-    }
-    EVP_PKEY_CTX_free(c);
-    if (EVP_PKEY_set1_encoded_public_key(pk, enc, enclen) <= 0) {
-        EVP_PKEY_free(pk);
-        return NULL;
-    }
-    return pk;
-}
 
 /* Generate in provider A, encapsulate in provider B, decapsulate in A. */
 static void cross(OSSL_LIB_CTX *ctx, const char *alg,
@@ -94,7 +49,7 @@ static void cross(OSSL_LIB_CTX *ctx, const char *alg,
     if (enclen == 0)
         goto fail;
 
-    pubB = import_encoded_pub(ctx, alg, propB, enc, enclen);
+    pubB = hybrid_test_import_encoded_pub(ctx, alg, propB, enc, enclen);
     if (pubB == NULL)
         goto fail;
 
@@ -265,7 +220,7 @@ int main(void)
 {
     OSSL_LIB_CTX *ctx = OSSL_LIB_CTX_new();
     const char *mods = getenv("OPENSSL_MODULES");
-    HYBRID_TEST_PEER_LIST peers;
+    HYBRID_TEST_LIST peers;
     size_t i, k;
 
     if (mods != NULL)
@@ -277,7 +232,7 @@ int main(void)
         hybrid_test_libctx_free(ctx);
         return 1;
     }
-    if (hybrid_test_require_peers(ctx, "hybrid_oqs_test", &peers) == 0) {
+    if (hybrid_test_roles_require(ctx, HYBRID_TEST_EXP, "hybrid_oqs_test", &peers) == 0) {
         hybrid_test_libctx_free(ctx);
         return 1;
     }

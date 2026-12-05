@@ -127,7 +127,7 @@ static EVP_PKEY *gen_kem(OSSL_LIB_CTX *ctx, const char *name)
  */
 static int make_kem_cert(OSSL_LIB_CTX *ctx, EVP_PKEY *kem, X509 **cert_out)
 {
-    EVP_PKEY *ca = EVP_PKEY_Q_keygen(ctx, "provider=default", "ED25519");
+    EVP_PKEY *ca = hybrid_test_roles_keygen(ctx, HYBRID_TEST_TRAD, "ED25519");
     X509 *cert = NULL, *rt = NULL;
     unsigned char *der = NULL;
     const unsigned char *p;
@@ -247,14 +247,14 @@ static int cms_decrypt_der(OSSL_LIB_CTX *ctx, const unsigned char *der,
  * RSA/EC/DH by name and defaults everything else to key transport. KEMRI and the
  * EVP_PKEY_encapsulate_init() auto-probe that selects it arrived in 3.6.0 (the
  * OSSL_PKEY_PARAM_CMS_RI_TYPE provider hint came later in 4.0, and is not what we
- * rely on). So probe the capability at runtime with native ML-KEM-768 (always
- * present with the default provider on 3.5+) rather than hard-coding a version:
+ * rely on). So probe the capability at runtime with native ML-KEM-768 (from
+ * the first standardized-PQ provider, e.g. the default provider on 3.5+) rather than hard-coding a version:
  * if a KEMRI EnvelopedData round-trip succeeds for native ML-KEM, our composite
  * KEM rides the same path.
  */
 static int cms_kemri_supported(OSSL_LIB_CTX *ctx)
 {
-    EVP_PKEY *kem = EVP_PKEY_Q_keygen(ctx, "provider=default", "ML-KEM-768");
+    EVP_PKEY *kem = hybrid_test_roles_keygen(ctx, HYBRID_TEST_STD, "ML-KEM-768");
     X509 *cert = NULL;
     CMS_ContentInfo *cms = NULL;
     BIO *in = NULL;
@@ -377,15 +377,18 @@ int main(void)
     if (mods != NULL)
         OSSL_PROVIDER_set_default_search_path(ctx, mods);
     if (hybrid_test_load(ctx, "default") == NULL
-            || hybrid_test_load(ctx, "hybrid") == NULL) {
-        fprintf(stderr, "failed to load default/hybrid providers\n");
+            || hybrid_test_load(ctx, "hybrid") == NULL
+            || hybrid_test_roles_require(ctx, HYBRID_TEST_STD | HYBRID_TEST_TRAD,
+                                         "hybrid_cms_kem_test", NULL) == 0) {
+        fprintf(stderr, "failed to load default/hybrid/role providers\n");
         hybrid_test_libctx_free(ctx);
         return 1;
     }
     /* Optional: both experimental tiers below take their PQ half (Frodo/BIKE/HQC)
      * from oqsprovider — the composite experimental combos and the experimental
      * hybrid-family rows alike; absent it, those rows self-skip. */
-    hybrid_test_load_peers(ctx);   /* best effort: peers as component sources */
+    /* Best effort: the role providers as component sources. */
+    hybrid_test_roles_load(ctx, HYBRID_TEST_ALL);
     ERR_clear_error();
 
     kemri_supported = cms_kemri_supported(ctx);

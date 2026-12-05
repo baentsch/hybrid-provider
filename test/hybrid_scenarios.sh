@@ -115,6 +115,10 @@ USE_CONFIG=0                # drive openssl via generated cnf instead of flags
 CONFIG_FILE=""
 COMMAND=""
 COMPONENT_PROVIDERS=""      # e.g. "default oqsprovider" for component-providers key
+# Experimental peers (the C tests' role list, prov_util.h): HYBRID_TEST_EXP_PEERS
+# from the environment, else --exp-peers-default (the build's default), else
+# oqsprovider. tls-compctx sources the PQ bases from them and crosses with them.
+EXP_PEERS_DEFAULT="oqsprovider"
 
 pass=0; fail=0; skip=0
 
@@ -137,11 +141,12 @@ Commands:
   tls         Run TLS 1.3 handshake interop for each selected group.
   tls-compctx Run TLS 1.3 interop for Frodo/BIKE/HQC groups using the hybrid
               provider's private component context (component-providers key in
-              openssl.cnf) so it sources the PQ base from oqsprovider without
-              oqsprovider's groups colliding in the application libctx. Tests
-              hybrid-vs-oqsprovider both directions. Fails when oqsprovider
-              is not on the module path. Requires --module-dir to contain both
-              the hybrid and oqsprovider provider modules.
+              openssl.cnf) so it sources the PQ base from the experimental peers
+              (HYBRID_TEST_EXP_PEERS, else --exp-peers-default) without their
+              groups colliding in the application libctx. A group a peer also
+              serves is tested hybrid-vs-peer both directions; one no peer
+              serves (PQ-only peers) hybrid-vs-hybrid. Fails when a peer is
+              not on the module path.
   sig-certs   Drive PQ-hybrid / composite signature algorithms through the
               openssl CLI end to end: genpkey -> self-signed cert -> verify ->
               x509 -text -> CMS sign/verify. Algorithms are enumerated from the
@@ -167,7 +172,10 @@ Options (override config-file values):
   --component-providers "P1 P2"
                             providers loaded into the hybrid provider's own
                             libctx (component-providers config key), e.g.
-                            "default oqsprovider". Required for tls-compctx.
+                            "default oqsprovider".
+  --exp-peers-default "P1 P2"
+                            experimental peers for tls-compctx when
+                            HYBRID_TEST_EXP_PEERS is unset (default: oqsprovider)
   --port N                  base TCP port             (default: $PORT)
   --config FILE             read KEY=value settings from FILE
   --use-config              drive openssl via a generated cnf, not flags
@@ -200,6 +208,7 @@ while [ $# -gt 0 ]; do
         --classic-provider)   CLASSIC_PROVIDER="$2"; shift 2;;
         --extra-provider)     EXTRA_PROVIDERS="$EXTRA_PROVIDERS $2"; shift 2;;
         --component-providers) COMPONENT_PROVIDERS="$2"; shift 2;;
+        --exp-peers-default)  EXP_PEERS_DEFAULT="$2"; shift 2;;
         --groups)             GROUP_LIST="$2"; shift 2;;
         --port)               PORT="$2"; shift 2;;
         --config)             shift 2;;          # already handled
@@ -414,13 +423,15 @@ handshake() {
     kill "$srvpid" 2>/dev/null || true; wait "$srvpid" 2>/dev/null || true
 
     local ng
-    ng="$(grep -iE "Negotiated .*group" "$clilog" | head -1 | sed 's/.*: *//')"
+    # `|| true`: under pipefail a failed handshake has no such line, and the
+    # script would end here silently instead of reporting the FAIL below.
+    ng="$(grep -iE "Negotiated .*group" "$clilog" | head -1 | sed 's/.*: *//')" || true
     if grep -qiE "Cipher is TLS_" "$clilog" \
        && ! grep -qiE "handshake failure|alert|:error:" "$clilog"; then
         ok "$group  server=$sside client=$cside${ng:+  (group: $ng)}"
     else
         no "$group  server=$sside client=$cside"
-        grep -iE "error|alert|fail" "$clilog" | head -2 | sed 's/^/        /'
+        grep -iE "error|alert|fail" "$clilog" | head -2 | sed 's/^/        /' || true
     fi
 }
 
@@ -438,32 +449,38 @@ cmd_tls() {
 
 # ========================================================================
 # tls-compctx — Frodo/BIKE/HQC via the hybrid provider's private component
-# context (component-providers key).  The hybrid provider sources the PQ base
-# from oqsprovider in its OWN libctx, so the application context holds only
-# default + hybrid; oqsprovider's group registrations don't collide, and
+# context (component-providers key). The hybrid provider sources the PQ base
+# from the experimental peers in its OWN libctx, so the application context
+# holds only default + hybrid; a peer's group registrations don't collide, and
 # these groups resolve unambiguously to the hybrid implementation.
-# The peer (the non-hybrid side) uses oqsprovider directly.
+# A group a peer also serves under the same name is crossed with that peer in
+# both directions. A group no peer serves (PQ-only peers, e.g. oqsprovider with
+# OQS_CEDE_HYBRIDS, which leave the hybrids to this provider) has no same-name
+# side: it is handshaken hybrid <-> hybrid, which still exercises the private
+# context. A peer module missing from the module path is a FAIL.
 # ========================================================================
 cmd_tls_compctx() {
-    # oqsprovider module must exist on the module path.
-    if [ ! -f "$MODULE_DIR/oqsprovider.$SOEXT" ]; then
-        no "oqsprovider.$SOEXT not found in $MODULE_DIR: tls-compctx needs it as the interop peer"
-        return
-    fi
+    local peers="${HYBRID_TEST_EXP_PEERS:-$EXP_PEERS_DEFAULT}" p
+    for p in $peers; do
+        if [ ! -f "$MODULE_DIR/$p.$SOEXT" ]; then
+            no "$p.$SOEXT not found in $MODULE_DIR: tls-compctx needs every experimental peer"
+            return
+        fi
+    done
 
-    hdr "TLS 1.3 Frodo/BIKE/HQC — hybrid (compctx) vs oqsprovider"
+    hdr "TLS 1.3 Frodo/BIKE/HQC — hybrid (compctx) vs experimental peers ($peers)"
 
     # Override settings for this command: the hybrid side uses the private
-    # component context; the oqsprovider side uses oqsprovider directly.
+    # component context; a peer side uses that peer directly.
     local saved_extra saved_comp saved_pq saved_use
     saved_extra="$EXTRA_PROVIDERS"
     saved_comp="$COMPONENT_PROVIDERS"
     saved_pq="$PQ_PROVIDER"
     saved_use="$USE_CONFIG"
 
-    COMPONENT_PROVIDERS="default oqsprovider"
-    EXTRA_PROVIDERS=""        # hybrid's component ctx loads oqsprovider privately;
-                              # don't expose it in the application context
+    COMPONENT_PROVIDERS="default $peers"
+    EXTRA_PROVIDERS=""        # hybrid's component ctx loads the peers privately;
+                              # don't expose them in the application context
     PQ_PROVIDER="default"     # application-context component query (irrelevant —
                               # overridden by the private ctx, but must be set)
     USE_CONFIG=1              # component-providers only works via openssl.cnf
@@ -472,12 +489,16 @@ cmd_tls_compctx() {
         echo "could not generate server certificate" >&2; exit 1
     fi
 
-    local g
+    local g crossed
     for g in $COMPCTX_GROUPS; do
-        # hybrid server, oqsprovider client
-        handshake_compctx "$g" hybrid oqs
-        # oqsprovider server, hybrid client
-        handshake_compctx "$g" oqs hybrid
+        crossed=0
+        for p in $peers; do
+            peer_serves_kem "$p" "$g" || continue
+            crossed=1
+            handshake_compctx "$g" hybrid "$p"
+            handshake_compctx "$g" "$p" hybrid
+        done
+        [ "$crossed" = 1 ] || handshake_compctx "$g" hybrid hybrid
     done
 
     EXTRA_PROVIDERS="$saved_extra"
@@ -486,17 +507,24 @@ cmd_tls_compctx() {
     USE_CONFIG="$saved_use"
 }
 
-# One handshake for tls-compctx. $1=group  $2=server ("hybrid"|"oqs")
-#   $3=client ("hybrid"|"oqs").
+# Whether provider $1 alone (no cnf) serves KEM $2 under that very name.
+peer_serves_kem() {
+    OPENSSL_CONF=/dev/null "$OPENSSL_BIN" list -kem-algorithms -provider "$1" \
+        2>/dev/null | grep -qiwF -- "$2"
+}
+
+# One handshake for tls-compctx. $1=group  $2=server  $3=client, each "hybrid"
+#   or a peer provider name.
 # hybrid side: loaded via the generated cnf (has component-providers key).
-# oqs side: only default + oqsprovider, no hybrid.
+# peer side: only default + that peer, no hybrid.
 handshake_compctx() {
     local group="$1" sside="$2" cside="$3"
     local port=$((PORT + PORT_SEQ)); PORT_SEQ=$((PORT_SEQ + 1))
     local sprov scnf cprov ccnf srvlog clilog rc=0
     srvlog="$WORKDIR/srv_cc.log"; clilog="$WORKDIR/cli_cc.log"
 
-    local oqs_prov_flags="-provider default -provider oqsprovider"
+    local speer_flags="-provider default -provider $sside"
+    local cpeer_flags="-provider default -provider $cside"
 
     # Hybrid side: the provider MUST be configured entirely through a cnf, never
     # via -provider CLI flags. The component-providers / component-path keys that
@@ -517,17 +545,17 @@ activate = 1
 [hybrid_sect]
 module = $MODULE_DIR/hybrid.$SOEXT
 activate = 1
-component-providers = default oqsprovider
+component-providers = $COMPONENT_PROVIDERS
 component-path = $MODULE_DIR
 CNFEOF
     fi
     # Hybrid side: providers activated ENTIRELY via the cnf (no -provider CLI
     # flags). The cnf's [hybrid_sect] carries the component-providers key, which
     # the hybrid provider reads at init to build its private component libctx
-    # (default + oqsprovider). The outer/app libctx therefore contains ONLY
-    # default + hybrid — no oqsprovider group-name collision — and the Frodo/
+    # (default + the peers). The outer/app libctx therefore contains ONLY
+    # default + hybrid — no peer group-name collision — and the Frodo/
     # BIKE/HQC groups resolve unambiguously to the hybrid provider.
-    # oqs side: no cnf (OPENSSL_CONF=/dev/null), providers via CLI flags only.
+    # peer side: no cnf (OPENSSL_CONF=/dev/null), providers via CLI flags only.
     if [ "$sside" = "hybrid" ]; then
         OPENSSL_CONF="$compctx_cnf" "$OPENSSL_BIN" s_server -accept "$port" \
             -cert "$WORKDIR/server.crt" -key "$WORKDIR/server.key" -tls1_3 \
@@ -535,7 +563,7 @@ CNFEOF
             >"$srvlog" 2>&1 &
     else
         OPENSSL_CONF=/dev/null "$OPENSSL_BIN" s_server -accept "$port" \
-            $oqs_prov_flags -groups "$group" \
+            $speer_flags -groups "$group" \
             -cert "$WORKDIR/server.crt" -key "$WORKDIR/server.key" -tls1_3 \
             -www -quiet \
             >"$srvlog" 2>&1 &
@@ -555,20 +583,22 @@ CNFEOF
             >"$clilog" 2>&1 || rc=$?
     else
         echo Q | OPENSSL_CONF=/dev/null "$OPENSSL_BIN" s_client \
-            $oqs_prov_flags -groups "$group" \
+            $cpeer_flags -groups "$group" \
             -connect "localhost:$port" -tls1_3 \
             >"$clilog" 2>&1 || rc=$?
     fi
     kill "$srvpid" 2>/dev/null || true; wait "$srvpid" 2>/dev/null || true
 
     local ng
-    ng="$(grep -iE "Negotiated .*group" "$clilog" | head -1 | sed 's/.*: *//')"
+    # `|| true`: under pipefail a failed handshake has no such line, and the
+    # script would end here silently instead of reporting the FAIL below.
+    ng="$(grep -iE "Negotiated .*group" "$clilog" | head -1 | sed 's/.*: *//')" || true
     if grep -qiE "Cipher is TLS_" "$clilog" \
        && ! grep -qiE "handshake failure|alert|:error:" "$clilog"; then
         ok "$group  server=$sside client=$cside${ng:+  (group: $ng)}"
     else
         no "$group  server=$sside client=$cside"
-        grep -iE "error|alert|fail" "$clilog" | head -2 | sed 's/^/        /'
+        grep -iE "error|alert|fail" "$clilog" | head -2 | sed 's/^/        /' || true
     fi
 }
 

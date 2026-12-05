@@ -9,7 +9,7 @@
  *
  * This test keeps them from drifting: it enumerates the TLS-GROUP capabilities
  * actually advertised by the default provider and the peer providers
- * (HYBRID_TEST_PEERS, prov_util.h; their live, authoritative code points) and asserts our table matches, for every group an
+ * (HYBRID_TEST_EXP_PEERS, prov_util.h; their live, authoritative code points) and asserts our table matches, for every group an
  * origin provider advertises. Groups nobody else advertises are skipped (nothing
  * to compare against). The hybrid provider is deliberately NOT consulted -- that
  * would just echo our own table.
@@ -292,7 +292,7 @@ int main(void)
     OSSL_LIB_CTX *ctx = OSSL_LIB_CTX_new();
     const char *mods = getenv("OPENSSL_MODULES");
     OSSL_PROVIDER *dflt;
-    HYBRID_TEST_PEER_LIST peers;
+    HYBRID_TEST_LIST peers;
     size_t i;
     int tests = 0, passed = 0, failed = 0, skipped = 0;
 
@@ -306,7 +306,7 @@ int main(void)
     }
     /* The peers are the origin of the non-default code points checked here
      * (e.g. the OQS-legacy groups); each must load. */
-    if (hybrid_test_require_peers(ctx, "hybrid_capability_test", &peers) == 0) {
+    if (hybrid_test_roles_require(ctx, HYBRID_TEST_EXP, "hybrid_capability_test", &peers) == 0) {
         hybrid_test_libctx_free(ctx);
         return 1;
     }
@@ -450,7 +450,8 @@ int main(void)
             OSSL_PROVIDER_set_default_search_path(dctx, mods);
         }
         hybrid_test_load(actx, "default");
-        hybrid_test_load_peers(actx);              /* loaded above, so present */
+        /* Best effort: the role providers as component sources. */
+        hybrid_test_roles_load(actx, HYBRID_TEST_ALL);
         hybrid_test_load(dctx, "default");
         enum_hybrid(actx, &ag, &as);
         enum_hybrid(dctx, &dg, &ds);

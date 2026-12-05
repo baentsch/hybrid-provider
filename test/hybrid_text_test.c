@@ -209,7 +209,8 @@ int main(void)
     }
     /* Best-effort: supplies the non-native PQ bases (Falcon/MAYO/…) and, below
      * OpenSSL 3.5, ML-DSA/ML-KEM. */
-    hybrid_test_load_peers(ctx);   /* best effort: peers as component sources */
+    /* Best effort: the role providers as component sources. */
+    hybrid_test_roles_load(ctx, HYBRID_TEST_ALL);
     ERR_clear_error();
 
     printf("pkey -text (TEXT) encoder coverage\n");

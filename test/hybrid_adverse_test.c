@@ -522,8 +522,8 @@ static EVP_PKEY *peer_only_key(OSSL_LIB_CTX *ctx, const char *peer,
 static void phase_foreign_key_io(void)
 {
     OSSL_LIB_CTX *ctx = fresh_ctx(1);   /* ceding on: hybrid withdraws MLX etc. */
-    OSSL_PROVIDER *provs[2 + HYBRID_TEST_MAX_PEERS] = { NULL };
-    HYBRID_TEST_PEER_LIST peers;
+    OSSL_PROVIDER *provs[2 + HYBRID_TEST_LIST_MAX] = { NULL };
+    HYBRID_TEST_LIST peers;
     EVP_PKEY *ec = NULL;
     size_t i;
     int np = 2;
@@ -535,7 +535,7 @@ static void phase_foreign_key_io(void)
         return;
     }
     /* The peer providers are the genuine "third providers" when present. */
-    hybrid_test_peers(&peers);
+    hybrid_test_roles_list(HYBRID_TEST_EXP, &peers);
     for (i = 0; i < peers.n; i++)
         provs[np++] = OSSL_PROVIDER_load(ctx, peers.name[i]);
     ERR_clear_error();
