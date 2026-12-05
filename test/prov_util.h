@@ -357,6 +357,61 @@ static inline int hybrid_test_offers(OSSL_LIB_CTX *ctx, const char *alg,
     return r;
 }
 
+struct hybrid_test_find_prov {
+    const char *name;
+    OSSL_PROVIDER *prov;
+};
+
+static inline int hybrid_test_find_prov_cb(OSSL_PROVIDER *p, void *arg)
+{
+    struct hybrid_test_find_prov *f = arg;
+
+    if (strcmp(OSSL_PROVIDER_get0_name(p), f->name) != 0)
+        return 1;
+    f->prov = p;
+    return 0;
+}
+
+/*
+ * Whether the provider named `prov`, loaded in `ctx`, itself registers `alg`
+ * (case-insensitively, any of its names) for operation `op` (OSSL_OP_KEM,
+ * OSSL_OP_SIGNATURE, ...). Asked of the provider's own algorithm table, not by
+ * a fetch, so the answer does not depend on property queries or on what a
+ * test's probe makes of the name.
+ *
+ * A same-name check uses it to tell the two reasons a peer may cross nothing
+ * apart. A peer that registers none of our hybrid names (a PQ-only build, e.g.
+ * oqsprovider with OQS_CEDE_HYBRIDS, which leaves the hybrids to this
+ * provider) has no counterpart to cross: SKIP. A peer that registers them but
+ * did not cross means the cross is broken: FAIL.
+ */
+static inline int hybrid_test_registers(OSSL_LIB_CTX *ctx, const char *prov,
+                                        int op, const char *alg)
+{
+    struct hybrid_test_find_prov f = { prov, NULL };
+    const OSSL_ALGORITHM *algs, *a;
+    const char *s, *e;
+    size_t n, len = strlen(alg);
+    int no_cache = 0, found = 0;
+
+    OSSL_PROVIDER_do_all(ctx, hybrid_test_find_prov_cb, &f);
+    if (f.prov == NULL
+            || (algs = OSSL_PROVIDER_query_operation(f.prov, op,
+                                                     &no_cache)) == NULL)
+        return 0;
+    for (a = algs; a->algorithm_names != NULL && !found; a++) {
+        for (s = a->algorithm_names; !found; s = e + 1) {
+            e = strchr(s, ':');
+            n = e != NULL ? (size_t)(e - s) : strlen(s);
+            found = n == len && OPENSSL_strncasecmp(s, alg, n) == 0;
+            if (e == NULL)
+                break;
+        }
+    }
+    OSSL_PROVIDER_unquery_operation(f.prov, op, algs);
+    return found;
+}
+
 /* "provider=<the first provider of `roles` that offers key type `alg` in
  * `ctx`>" into buf (HYBRID_TEST_PROPQ_MAX); NULL if none does. For a test that
  * needs one key of a role rather than a pass per provider. */

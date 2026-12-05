@@ -33,7 +33,10 @@
  *   M  the message itself.
  *
  * Fails when a configured peer is unavailable: an interop test that cannot
- * reach its peer has tested nothing.
+ * reach its peer has tested nothing. A peer that registers none of our hybrid
+ * signatures (PQ-only, e.g. oqsprovider with OQS_CEDE_HYBRIDS, which leaves the
+ * hybrids to this provider) has no counterpart to cross and is skipped, saying
+ * so; one that registers them but crosses none fails.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -474,7 +477,7 @@ static int run_peer(const char *mods)
     OSSL_LIB_CTX *octx, *hctx;
     HYBRID_TEST_DIGESTS ds;
     SIDE o, h;
-    int crossed = 0;
+    int crossed = 0, registered = 0;
     size_t i, lo = 0, hi = 0, pick[2], npick;
 
     if ((octx = new_side_ctx(mods, 0)) == NULL) {
@@ -515,6 +518,7 @@ static int run_peer(const char *mods)
         const char *alg = hybrid_sig_table[i].hybrid_name;
         EVP_PKEY *probe = keygen(&o, alg);
 
+        registered += hybrid_test_registers(octx, peer, OSSL_OP_SIGNATURE, alg);
         if (probe != NULL) {
             check_cross(alg, &o, &h, &ds, pick, npick);
             crossed = 1;
@@ -526,16 +530,21 @@ static int run_peer(const char *mods)
     }
     if (!crossed) {
         /* Nothing crossed. Fine where this build serves no hybrid signature
-         * (KEM-only OpenSSL); otherwise the cross never ran, so fail rather
-         * than pass on skips alone. */
+         * (KEM-only OpenSSL), or where the peer registers none of ours
+         * (PQ-only peer: no counterpart); otherwise the cross never ran, so
+         * fail rather than pass on skips alone. */
         EVP_SIGNATURE *any = HYBRID_SIG_ALG_COUNT > 0
             ? EVP_SIGNATURE_fetch(hctx, hybrid_sig_table[0].hybrid_name, HPROP)
             : NULL;
 
         tests++;
-        if (any != NULL) {
-            printf("  FAIL: hybrid signatures are served but none crossed "
-                   "with %s\n", peer);
+        if (any != NULL && registered == 0) {
+            printf("  %s registers none of our hybrid signatures (PQ-only "
+                   "peer): nothing to cross\n", peer);
+            tests--;
+        } else if (any != NULL) {
+            printf("  FAIL: %s registers %d of our hybrid signatures but none "
+                   "crossed\n", peer, registered);
             failed++;
         } else {
             printf("  no hybrid signature served here: nothing to cross\n");

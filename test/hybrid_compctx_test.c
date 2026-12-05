@@ -17,8 +17,16 @@
  * For each peer we verify, for every group it advertises that only the private
  * context makes operable, (a) the group resolves to the hybrid provider even
  * with no property query, and (b) a full TLS 1.3 handshake against the pure
- * peer succeeds with matching keying material. Fails if a configured peer cannot
- * load, or if no peer yields such a group.
+ * peer succeeds with matching keying material.
+ *
+ * Peers that advertise none of our groups (PQ-only, e.g. oqsprovider with
+ * OQS_CEDE_HYBRIDS, which leaves the hybrids to this provider) have no
+ * same-name side to handshake with. The private context must still make the
+ * peer-sourced groups work, so the set is then derived from the hybrid
+ * provider's own advertisement (same filters) and each group is handshaken
+ * hybrid <-> hybrid.
+ *
+ * Fails if a configured peer cannot load, or if neither yields such a group.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -185,6 +193,33 @@ static int can_keygen(OSSL_LIB_CTX *ctx, const char *name)
     return ok;
 }
 
+/*
+ * The private-context groups `p` advertises, into groups[] (pointing into
+ * adv[], valid until the next call); returns their number. *owned counts the
+ * TLS-enabled advertised groups that are ours (resolve to hybrid) before the
+ * default-only filter, i.e. whether `p` shares any group name with us at all.
+ */
+static size_t derive_groups(OSSL_PROVIDER *p, OSSL_LIB_CTX *app,
+                            OSSL_LIB_CTX *defonly, const char **groups,
+                            size_t *owned)
+{
+    size_t i, n = 0;
+
+    nadv = 0;
+    OSSL_PROVIDER_get_capabilities(p, "TLS-GROUP", collect_groups, NULL);
+    for (i = 0; i < (size_t)nadv; i++) {
+        if (adv[i].min_tls == -1)                   /* not TLS-enabled */
+            continue;
+        if (!resolves_to_hybrid(app, adv[i].name))  /* not hybrid-owned */
+            continue;
+        (*owned)++;
+        if (can_keygen(defonly, adv[i].name))       /* default serves it */
+            continue;
+        groups[n++] = adv[i].name;                  /* adv[] outlives use */
+    }
+    return n;
+}
+
 int main(void)
 {
     OSSL_LIB_CTX *app = NULL, *defonly = NULL;
@@ -207,7 +242,7 @@ int main(void)
      * negotiate stays in the set and fails the test.
      */
     const char *groups[HYBRID_MAX_GROUPS];
-    size_t i, k, n, total = 0;
+    size_t i, k, n, total = 0, owned = 0;
     int rc = 1;
 
     printf("hybrid private-component-context test (peer-only PQ over TLS)\n");
@@ -254,18 +289,8 @@ int main(void)
             failed++;
             continue;
         }
-        /* Enumerate the peer's advertised TLS groups (name + min TLS version). */
-        nadv = 0;
-        OSSL_PROVIDER_get_capabilities(pp, "TLS-GROUP", collect_groups, NULL);
-        for (n = 0, i = 0; i < (size_t)nadv; i++) {
-            if (adv[i].min_tls == -1)                   /* not TLS-enabled */
-                continue;
-            if (!resolves_to_hybrid(app, adv[i].name))  /* not hybrid-owned */
-                continue;
-            if (can_keygen(defonly, adv[i].name))       /* default serves it */
-                continue;
-            groups[n++] = adv[i].name;                  /* adv[] outlives use */
-        }
+        /* The peer's advertised TLS groups (name + min TLS version). */
+        n = derive_groups(pp, app, defonly, groups, &owned);
         total += n;
         printf("\n[%s: %zu private-ctx groups]\n", pn, n);
 
@@ -303,13 +328,42 @@ int main(void)
         hybrid_test_libctx_free(pctx);
     }
 
+    /*
+     * No peer advertises any group of ours: PQ-only peers, no same-name side.
+     * Derive the set from our own advertisement instead and handshake hybrid
+     * <-> hybrid, so the private context is still exercised. Only when every
+     * peer loaded: a missing peer has already failed above.
+     */
+    if (owned == 0 && failed == 0) {
+        struct hybrid_test_find_prov f = { "hybrid", NULL };
+
+        OSSL_PROVIDER_do_all(app, hybrid_test_find_prov_cb, &f);
+        n = f.prov != NULL ? derive_groups(f.prov, app, defonly, groups, &owned)
+                           : 0;
+        total += n;
+        printf("\n[no peer advertises any of our groups (PQ-only peers): "
+               "%zu private-ctx groups, hybrid <-> hybrid]\n", n);
+        for (i = 0; i < n; i++) {
+            char t[HYBRID_TEST_LABEL_MAX];
+
+            snprintf(t, sizeof(t), "%s: hybrid server <-> hybrid client (TLS)",
+                     groups[i]);
+            TEST_START(t);
+            if (handshake(app, NULL, app, NULL, groups[i]))
+                TEST_PASS();
+            else
+                TEST_FAIL("handshake / keying-material mismatch");
+        }
+    }
+
     /* A non-empty derived set is part of the contract: an empty set would make
      * every assertion above vacuous and hide a broken advertisement or probe. */
     TEST_START("derived a non-empty private-ctx group set from the peers");
     if (total > 0)
         TEST_PASS();
     else
-        TEST_FAIL("no private-ctx hybrid groups derived from any peer");
+        TEST_FAIL("no private-ctx hybrid groups derived from any peer or "
+                  "from our own advertisement");
 
     printf("\nResults: %d/%d passed", passed, tests);
     if (failed) printf(" (%d FAILED)", failed);

@@ -85,7 +85,7 @@ TLS-share `ENCODED_PUBLIC_KEY` exchange path for the OQS-legacy ML-KEM hybrids;
 — Drop-in proof: with oqsprovider in PQ-only mode (`OQS_CEDE_HYBRIDS`), hybrid must serve every hybrid; fails if oqs present but not ceding.
 #### 7. hybrid_compctx_test
 
-— Private component context so Frodo/BIKE/HQC bases come from hybrid's own libctx (no app group collision) and work over TLS; needs oqs.
+— Private component context so Frodo/BIKE/HQC bases come from hybrid's own libctx (no app group collision) and work over TLS. The bases come from the experimental peers (`HYBRID_TEST_EXP_PEERS`, default `oqsprovider`); each group a peer also advertises is handshaken against it, both directions. When no peer advertises any of our groups (PQ-only peers, e.g. `OQS_CEDE_HYBRIDS`), the groups come from hybrid's own advertisement and are handshaken hybrid↔hybrid. Fails if a configured peer cannot load or no group is derived.
 #### 8. hybrid_encode_test
 
 — SPKI/PKCS8 key-encoder interop: hybrid-written DER decoded and verified by oqsprovider and vice versa (signature families).
@@ -106,7 +106,7 @@ TLS-share `ENCODED_PUBLIC_KEY` exchange path for the OQS-legacy ML-KEM hybrids;
 — KEM key-file SPKI+PKCS8 round-trip vs oqsprovider (`HYBRID_KEM_ENCODERS`); under composite also self-round-trips composite KEM files.
 #### 14. hybrid_coexist_test
 
-— Fetch-only coexistence over the whole hybrid inventory (M8 drop-in contract); proves hybrid↔default/oqs coexistence without a PQ base.
+— Fetch-only coexistence over the whole hybrid inventory (M8 drop-in contract); proves hybrid↔default/peer coexistence without a PQ base. Every name a peer registers must resolve to it under `provider=<peer>`; with PQ-only peers (none registers any of our names) the peer side is skipped, saying so.
 #### 15. hybrid_param_test
 
 — Raw `EVP_PKEY` `OSSL_PARAM` export/import round-trip and gettable-param parity across the full tables (distinct from the DER encoders).
@@ -175,7 +175,7 @@ TLS-share `ENCODED_PUBLIC_KEY` exchange path for the OQS-legacy ML-KEM hybrids;
 — Allocation-failure injection: each provider-site allocation (keygen, operation round-trip, key file, provider load) is failed in turn; the run must fail closed (no corrupted signature verifies, no signature verifies under another context string, no wrong secret) with no provider block leaked. Signature rows that bind context strings also sign under one through a copied operation context.
 #### 44. hybrid_oqs_digest_test
 
-— Hybrid digest-sign under a caller digest vs each peer in `HYBRID_TEST_EXP_PEERS` (default `oqsprovider`), each provider in its own library context. For every hybrid the peer serves, both directions, under the shortest and the longest digest the library provides that a hybrid takes and CMS can name (picked at run time; any such digest feeds the same code, so only its length can matter): one-shot and streamed (update/final, as CMS before 3.5 signs) digest-sign crosses under the same digest; a CMS SignedData (signed attributes, detached content, self-signed signer certificate) made by either provider verifies with the other and fails over different content, with the hybrid side's keys pinned to this provider; no digest crosses. Fails if hybrid signatures are served but none crossed, or none crossed through CMS (per peer). Fails if a configured peer cannot load.
+— Hybrid digest-sign under a caller digest vs each peer in `HYBRID_TEST_EXP_PEERS` (default `oqsprovider`), each provider in its own library context. For every hybrid the peer serves, both directions, under the shortest and the longest digest the library provides that a hybrid takes and CMS can name (picked at run time; any such digest feeds the same code, so only its length can matter): one-shot and streamed (update/final, as CMS before 3.5 signs) digest-sign crosses under the same digest; a CMS SignedData (signed attributes, detached content, self-signed signer certificate) made by either provider verifies with the other and fails over different content, with the hybrid side's keys pinned to this provider; no digest crosses. Fails if the peer registers hybrid signatures of ours but none crossed, or none crossed through CMS (per peer); a peer that registers none (PQ-only) is skipped, saying so. Fails if a configured peer cannot load.
 
 ### Benchmarks (guard-only smoke under `ctest`)
 
@@ -221,7 +221,7 @@ the functional suite without them (the fast inner loop). See design.md
 
 #### 34. hybrid_scenarios_tls_compctx
 
-— CLI (`s_server`/`s_client`) TLS interop for Frodo/BIKE/HQC hybrids via the private component context vs a pure-oqs peer.
+— CLI (`s_server`/`s_client`) TLS interop for Frodo/BIKE/HQC hybrids via the private component context, the bases sourced from the experimental peers (`HYBRID_TEST_EXP_PEERS`, else the build default): vs each peer that serves the group, both directions; hybrid↔hybrid where none does (PQ-only peers). Fails if a peer module is missing.
 #### 35. hybrid_scenarios_sig_certs
 
 — CLI end-to-end for hybrid + composite sigs: `genpkey` → self-signed cert → verify → `x509 -text` → CMS sign/verify.

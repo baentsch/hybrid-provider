@@ -272,6 +272,19 @@ set_target_properties(hybrid-provider PROPERTIES
 
 # Test executable
 enable_testing()
+
+# Provider roles for the tests (issue #221; test/prov_util.h): space-separated
+# provider names as OSSL_PROVIDER_load takes them, on OPENSSL_MODULES. These are
+# the single defaults (compiled into the test executables, passed to the
+# CLI harness); override per run with the environment variable of the
+# same name, e.g. HYBRID_TEST_STD_PQ_PEERS="default libwolfprov".
+set(HYBRID_TEST_EXP_PEERS "oqsprovider" CACHE STRING
+    "Experimental PQ peer providers for the tests")
+set(HYBRID_TEST_STD_PQ_PEERS "default" CACHE STRING
+    "Standardized PQ (ML-KEM/ML-DSA/SLH-DSA) providers for the tests")
+set(HYBRID_TEST_CLASSIC_PROVIDERS "default" CACHE STRING
+    "Classical-component providers for the tests")
+
 add_executable(hybrid_test test/hybrid_test.c)
 target_include_directories(hybrid_test PRIVATE ${OPENSSL_INCLUDE_DIR} ${CMAKE_SOURCE_DIR})
 target_link_libraries(hybrid_test PRIVATE OpenSSL::Crypto)
@@ -823,9 +836,10 @@ endif()
 # so we simply do not register these on Windows.
 if(OPENSSL_CLI AND NOT WIN32)
     # TLS interop for Frodo/BIKE/HQC hybrids via the hybrid provider's private
-    # component context, against a pure-oqsprovider peer (both directions). The
-    # multi-process complement to in-process hybrid_compctx_test. Self-skips
-    # (exit 0) when oqsprovider.so is not on the module path.
+    # component context, sourced from and crossed with the experimental peers
+    # (HYBRID_TEST_EXP_PEERS; both directions where a peer serves the group,
+    # hybrid <-> hybrid where none does). The multi-process complement to
+    # in-process hybrid_compctx_test. Fails when a peer module is missing.
     # Each harness invocation gets its OWN base TCP port (the script bumps from
     # there per handshake, a handful at most), 1000 apart so the blocks never
     # overlap -- that lets all three run concurrently under `ctest -j` with no
@@ -836,6 +850,7 @@ if(OPENSSL_CLI AND NOT WIN32)
                 --libpath ${_ossl_libdir}
                 --module-dir ${CMAKE_BINARY_DIR}
                 --port 14433
+                --exp-peers-default "${HYBRID_TEST_EXP_PEERS}"
                 tls-compctx)
 
     # CLI end-to-end coverage for the hybrid + composite SIGNATURE algorithms:
@@ -1049,16 +1064,8 @@ if(HYBRID_FUZZ)
     endif()
 endif()
 
-# Provider roles for the tests (issue #221; test/prov_util.h): space-separated
-# provider names as OSSL_PROVIDER_load takes them, on OPENSSL_MODULES. These are
-# the single defaults; override per run with the environment variable of the
-# same name, e.g. HYBRID_TEST_STD_PQ_PEERS="default libwolfprov".
-set(HYBRID_TEST_EXP_PEERS "oqsprovider" CACHE STRING
-    "Experimental PQ peer providers for the tests")
-set(HYBRID_TEST_STD_PQ_PEERS "default" CACHE STRING
-    "Standardized PQ (ML-KEM/ML-DSA/SLH-DSA) providers for the tests")
-set(HYBRID_TEST_CLASSIC_PROVIDERS "default" CACHE STRING
-    "Classical-component providers for the tests")
+# The role defaults (HYBRID_TEST_*_PEERS / _PROVIDERS, defined with the tests
+# above) reach every test executable as compile definitions.
 get_property(_hp_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
 foreach(_t ${_hp_targets})
     get_target_property(_type ${_t} TYPE)
