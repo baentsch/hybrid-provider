@@ -211,7 +211,14 @@ class Corpus:
         return any(e.split('=', 1)[0] == name for e in self.providers.split())
 
     def _write_cnf(self, hybrid_path):
-        """Generate the provider cnf from --providers / --propquery / params."""
+        """Generate the provider cnf from --providers / --propquery / params.
+
+        Safe with `x509 -new` on OpenSSL 4.0.4+/4.1.0+: per openssl-x509(1)
+        (-extfile) and openssl/openssl#33083, omitting -extfile/-extensions
+        reads `extensions` from the unnamed (default) section of OPENSSL_CONF
+        and adds nothing when absent (pre-#33083 4.0.x treated that section
+        as the extension list — the folklore #174 was about).
+        """
         names = [e.split('=', 1)[0] for e in self.providers.split()]
         lines = ['openssl_conf = c', '[c]', 'providers = p']
         if self.propq:
@@ -367,20 +374,6 @@ class Corpus:
     def oss_output(self, *args):
         r = self.oss(*args, check=False, capture=True)
         return r.stdout if r.returncode == 0 else ''
-
-    def ossp(self, subcmd, *args):
-        """Null cnf + explicit -provider default/hybrid (for generate's x509 -new)."""
-        env = {**os.environ, 'OPENSSL_CONF': os.devnull}
-        try:
-            return subprocess.run(
-                [self.openssl_bin, subcmd, '-provider', 'default',
-                 '-provider', 'hybrid'] + list(args),
-                env=env, capture_output=True, text=True, check=True)
-        except (subprocess.CalledProcessError, OSError):
-            return subprocess.CompletedProcess(args, 1, stdout='', stderr='')
-
-    def ossp_ok(self, subcmd, *args):
-        return self.ossp(subcmd, *args).returncode == 0
 
     def _openssl_version(self):
         try:
@@ -986,11 +979,13 @@ class Corpus:
     def _gen_cms(self):
         ca_key = os.path.join(self.workdir, 'ca.key')
         ca_crt = os.path.join(self.workdir, 'ca.crt')
-        if not self.ossp_ok('genpkey', '-algorithm', 'ED25519', '-out', ca_key) \
-                or not self.ossp_ok('x509', '-new', '-key', ca_key, '-subj',
-                                    '/CN=hybrid-cms-kem-ca', '-days', '3650',
-                                    '-out', ca_crt):
-            self.note('cms generate: cannot create Ed25519 CA cert')
+        if not self.oss_ok('genpkey', '-algorithm', 'ED25519', '-out', ca_key) \
+                or not self.oss_ok('x509', '-new', '-key', ca_key, '-subj',
+                                   '/CN=hybrid-cms-kem-ca', '-days', '3650',
+                                   '-out', ca_crt):
+            # Fail hard: a silent note+return made 0/0 CMS look clean when
+            # --providers had no Ed25519 source (see PR #227 review).
+            self.no('cms generate: cannot create Ed25519 CA cert')
             return
         pt = os.path.join(self.outdir, PLAINTEXT_FILE)
         with open(pt, 'w') as f:
@@ -999,30 +994,31 @@ class Corpus:
         for alg in self._hybrid_algs('-kem-algorithms'):
             key = os.path.join(self.workdir, f'{alg}.ckey')
             pub = os.path.join(self.workdir, f'{alg}.cpub')
-            if not self.ossp_ok('genpkey', '-algorithm', alg, '-out', key):
+            if not self.oss_ok('genpkey', '-algorithm', alg, '-out', key):
                 continue
-            if not self.ossp_ok('pkey', '-in', key, '-pubout', '-outform', 'DER',
-                                '-out', pub):
+            if not self.oss_ok('pkey', '-in', key, '-pubout', '-outform', 'DER',
+                               '-out', pub):
                 continue
             oid = self._oid_of(pub)
             if not oid:
                 continue
             n += 1
             base = os.path.join(self.outdir, f'id-{alg}-{oid}')
-            self.ossp_ok('pkey', '-in', key, '-outform', 'DER',
-                         '-out', base + SUF_PRIV)
+            self.oss_ok('pkey', '-in', key, '-outform', 'DER',
+                        '-out', base + SUF_PRIV)
             ee = base + SUF_EE
             kemri = base + SUF_KEMRI
-            if not self.ossp_ok('x509', '-new', '-force_pubkey', pub, '-CA',
-                                ca_crt, '-CAkey', ca_key, '-subj', f'/CN=ee-{oid}',
-                                '-days', '365', '-out', ee, '-outform', 'DER') \
-                    or not self.ossp_ok('cms', '-encrypt', '-recip', ee,
-                                        '-aes-256-cbc', '-binary', '-in', pt,
-                                        '-outform', 'DER', '-out', kemri):
+            if not self.oss_ok('x509', '-new', '-force_pubkey', pub, '-CA',
+                               ca_crt, '-CAkey', ca_key, '-subj', f'/CN=ee-{oid}',
+                               '-days', '365', '-out', ee, '-outform', 'DER') \
+                    or not self.oss_ok('cms', '-encrypt', '-recip', ee,
+                                       '-aes-256-cbc', '-binary', '-in', pt,
+                                       '-outform', 'DER', '-out', kemri):
                 self.no(f'{alg} ({oid}) could not produce EE cert / EnvelopedData')
                 continue
-            r = self.ossp('cms', '-decrypt', '-inform', 'DER', '-in', kemri,
-                          '-inkey', base + SUF_PRIV, '-keyform', 'DER')
+            r = self.oss('cms', '-decrypt', '-inform', 'DER', '-in', kemri,
+                         '-inkey', base + SUF_PRIV, '-keyform', 'DER',
+                         check=False, capture=True)
             if r.returncode == 0 and r.stdout == PLAINTEXT:
                 p += 1
             else:
