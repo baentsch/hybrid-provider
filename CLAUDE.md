@@ -59,6 +59,14 @@ Specifically, the following interop tests MUST pass:
    hybrid signatures in the default provider, signature algorithms are tested
    for sign/verify round-trip within the hybrid provider itself.
 
+**No silent skips or notes**: never turn a failing step into a skip or an
+informational note to get a green run. A test may skip only when a probe finds
+a prerequisite missing (OpenSSL version, component capability, peer provider
+not installed); every skip and note prints its reason and carries a one-line
+comment saying which probe triggers it; summaries count skips, and a run that
+exercised nothing fails. A PR that adds a skip or note justifies it in its
+description. See CONTRIBUTING.md "Skips and notes in tests".
+
 ## Project Structure
 
 ```
