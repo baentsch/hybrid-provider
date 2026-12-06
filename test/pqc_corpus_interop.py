@@ -213,9 +213,11 @@ class Corpus:
     def _write_cnf(self, hybrid_path):
         """Generate the provider cnf from --providers / --propquery / params.
 
-        Safe with `x509 -new` on OpenSSL 4.0+: per openssl-x509(1) (-extfile),
-        omitting -extfile/-extensions reads `extensions` from the unnamed
-        (default) section of OPENSSL_CONF and adds nothing when absent.
+        Safe with `x509 -new` on OpenSSL 4.0.4+/4.1.0+: per openssl-x509(1)
+        (-extfile) and openssl/openssl#33083, omitting -extfile/-extensions
+        reads `extensions` from the unnamed (default) section of OPENSSL_CONF
+        and adds nothing when absent (pre-#33083 4.0.x treated that section
+        as the extension list — the folklore #174 was about).
         """
         names = [e.split('=', 1)[0] for e in self.providers.split()]
         lines = ['openssl_conf = c', '[c]', 'providers = p']
@@ -981,7 +983,9 @@ class Corpus:
                 or not self.oss_ok('x509', '-new', '-key', ca_key, '-subj',
                                    '/CN=hybrid-cms-kem-ca', '-days', '3650',
                                    '-out', ca_crt):
-            self.note('cms generate: cannot create Ed25519 CA cert')
+            # Fail hard: a silent note+return made 0/0 CMS look clean when
+            # --providers had no Ed25519 source (see PR #227 review).
+            self.no('cms generate: cannot create Ed25519 CA cert')
             return
         pt = os.path.join(self.outdir, PLAINTEXT_FILE)
         with open(pt, 'w') as f:
