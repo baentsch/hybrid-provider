@@ -134,7 +134,7 @@ static int sigalg_oracle_cb(const OSSL_PARAM params[], void *arg)
  * with — see the file header). Flags are OR-ed into the per-row oracle below. */
 static void probe_default_caps(OSSL_LIB_CTX *ctx, int *kem_flags, int *sig_flags)
 {
-    OSSL_PROVIDER *def = OSSL_PROVIDER_load(ctx, "default");
+    OSSL_PROVIDER *def = OSSL_PROVIDER_load(ctx, HYBRID_TEST_PLATFORM);
 
     if (def == NULL)
         return;
@@ -157,7 +157,7 @@ static OSSL_LIB_CTX *load(const char *mods, int cede)
     setenv("HYBRID_CEDE_TO_DEFAULT", cede ? "1" : "0", 1);
     if (mods != NULL)
         OSSL_PROVIDER_set_default_search_path(ctx, mods);
-    if (hybrid_test_load(ctx, "default") == NULL
+    if (hybrid_test_load_platform(ctx) == NULL
             || hybrid_test_load(ctx, "hybrid") == NULL) {
         hybrid_test_libctx_free(ctx);
         return NULL;
@@ -191,7 +191,8 @@ int main(void)
     for (i = 0; i < HYBRID_KEM_ALG_COUNT; i++) {
         const char *nm = hybrid_kem_table[i].hybrid_name;
 
-        kem_in_default[i] = kem_resolves(ctx, nm, "provider=default") || kem_cap[i];
+        kem_in_default[i] = kem_resolves(ctx, nm, HYBRID_TEST_PLATFORM_PROPQ)
+                            || kem_cap[i];
         served += kem_in_default[i];
         /* A row this build cannot serve (seed-only below 3.5) is withdrawn
          * whatever the cede setting. */
@@ -202,7 +203,8 @@ int main(void)
     for (i = 0; i < HYBRID_SIG_ALG_COUNT; i++) {
         const char *nm = hybrid_sig_table[i].hybrid_name;
 
-        sig_in_default[i] = sig_resolves(ctx, nm, "provider=default") || sig_cap[i];
+        sig_in_default[i] = sig_resolves(ctx, nm, HYBRID_TEST_PLATFORM_PROPQ)
+                            || sig_cap[i];
         served += sig_in_default[i];
         OK(sig_resolves(ctx, nm, "provider=hybrid"),
            "SIG %s: provider=hybrid must resolve with cede off", nm);

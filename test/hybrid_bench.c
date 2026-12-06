@@ -393,7 +393,9 @@ static const char *served_by(OSSL_LIB_CTX *libctx, const char *name,
     return ok ? prov : NULL;
 }
 
-/* The peer providers (HYBRID_TEST_EXP_PEERS, prov_util.h), loaded in main(). */
+/* The peer providers, standardized-PQ first, then experimental
+ * (HYBRID_TEST_STD_PQ_PEERS, HYBRID_TEST_EXP_PEERS; prov_util.h), loaded in
+ * main(). */
 static HYBRID_TEST_LIST peers;
 
 /* The first peer provider that serves `name` natively, else NULL. */
@@ -407,30 +409,22 @@ static const char *peer_native(OSSL_LIB_CTX *libctx, const char *name)
     return NULL;
 }
 
-/* The native peer for a KEM: default's built-in group if it has one, else a
- * peer provider's own hybrid, else NULL (no peer -> row skipped in the report). */
-static const char *kem_native_peer(OSSL_LIB_CTX *libctx, const char *name)
-{
-    const char *p = served_by(libctx, name, "default");
-
-    return p != NULL ? p : peer_native(libctx, name);
-}
-
 /*
  * Informational side-by-side print (NOT asserted -- the guard is the separate
- * sum-of-components pass): the native peer (default's built-in MLX for the
- * standardized groups, else a peer provider's own hybrid) next to the hybrid
- * provider.
+ * sum-of-components pass): the native peer (the first role peer serving the
+ * hybrid, e.g. the default provider's built-in MLX for the standardized
+ * groups) next to the hybrid provider.
  */
 static void compare_kem(OSSL_LIB_CTX *libctx, const char *alg,
                         const char *native, int it)
 {
     char lbl[HYBRID_TEST_LABEL_MAX], prop[HYBRID_TEST_PROPQ_MAX];
     char comp[HYBRID_TEST_PROPQ_MAX];
-    int from_default = (strcmp(native, "default") == 0);
 
     hybrid_test_propq(prop, native, 0);
-    hybrid_test_propq(comp, native, !from_default);
+    /* Optional: the native peer need not serve both components (a PQ-only
+     * peer has no classical half), so the other one comes from elsewhere. */
+    hybrid_test_propq(comp, native, 1);
     printf("%s:\n", alg);
     snprintf(lbl, sizeof(lbl), "  %s (native)", native);
     bench_kem(libctx, alg, prop, NULL, lbl, it, NULL);
@@ -477,14 +471,16 @@ int main(int argc, char **argv)
     setenv("HYBRID_CEDE_TO_DEFAULT", "0", 1);
 
     libctx = OSSL_LIB_CTX_new();
-    if (libctx == NULL || (dflt_prov = OSSL_PROVIDER_load(libctx, "default"))
-                              == NULL) {
+    if (libctx == NULL
+            || (dflt_prov = OSSL_PROVIDER_load(libctx, HYBRID_TEST_PLATFORM))
+                   == NULL) {
         fprintf(stderr, "cannot init libctx/default\n");
         return 1;
     }
     if (modulepath != NULL)
         OSSL_PROVIDER_set_default_search_path(libctx, modulepath);
-    hybrid_test_roles_list(HYBRID_TEST_EXP, &peers);   /* per-alg availability is discovered below */
+    /* Per-algorithm availability is discovered below. */
+    hybrid_test_roles_list(HYBRID_TEST_STD | HYBRID_TEST_EXP, &peers);
     for (k = 0; k < peers.n; k++)
         n_loaded += (peer_prov[k] = OSSL_PROVIDER_load(libctx, peers.name[k]))
                     != NULL;
@@ -504,7 +500,7 @@ int main(int argc, char **argv)
            "Part 2 (asserted): the sum-of-components guard.\n");
 
     /* Part 1 iterates the provider's OWN hybrid tables and discovers each row's
-     * native peer at runtime (see kem_native_peer) -- no algorithm is named here;
+     * native peer at runtime (see peer_native) -- no algorithm is named here;
      * rows with no peer on this OpenSSL are simply not printed. It is purely
      * informational (nothing here is asserted), and re-running the whole inventory
      * -- native peer AND hybrid, incl. the slow keygen loops -- for both sides is
@@ -516,7 +512,7 @@ int main(int argc, char **argv)
         printf("\n[KEM: hybrid vs native peer]\n");
         for (i = 0; i < HYBRID_KEM_ALG_COUNT; i++) {
             const char *name = hybrid_kem_table[i].hybrid_name;
-            const char *peer = kem_native_peer(libctx, name);
+            const char *peer = peer_native(libctx, name);
 
             if (peer != NULL)
                 compare_kem(libctx, name, peer, it);

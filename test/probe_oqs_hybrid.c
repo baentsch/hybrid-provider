@@ -23,6 +23,11 @@
 #include <openssl/err.h>
 #include "prov_util.h"   /* hybrid_test_load, hybrid_test_libctx_free */
 
+/* The probe's subject, by name, not from a role list: it measures
+ * oqsprovider's own hybrid layout (see above). */
+#define PROBED "oqsprovider"
+#define PROBED_PROPQ "provider=" PROBED
+
 static size_t octet_size(EVP_PKEY *k, const char *pname)
 {
     size_t len = 0;
@@ -34,7 +39,7 @@ static size_t octet_size(EVP_PKEY *k, const char *pname)
 static void probe(OSSL_LIB_CTX *ctx, const char *alg,
                   size_t classic_pub, size_t pq_pub)
 {
-    EVP_PKEY_CTX *g = EVP_PKEY_CTX_new_from_name(ctx, alg, "provider=oqsprovider");
+    EVP_PKEY_CTX *g = EVP_PKEY_CTX_new_from_name(ctx, alg, PROBED_PROPQ);
     EVP_PKEY *k = NULL;
 
     printf("=== %s (classic_pub=%zu pq_pub=%zu; concat=%zu, +4prefix=%zu) ===\n",
@@ -53,7 +58,7 @@ static void probe(OSSL_LIB_CTX *ctx, const char *alg,
            octet_size(k, OSSL_PKEY_PARAM_PRIV_KEY));
 
     {
-        EVP_PKEY_CTX *e = EVP_PKEY_CTX_new_from_pkey(ctx, k, "provider=oqsprovider");
+        EVP_PKEY_CTX *e = EVP_PKEY_CTX_new_from_pkey(ctx, k, PROBED_PROPQ);
         size_t ctlen = 0, sslen = 0;
         if (e != NULL && EVP_PKEY_encapsulate_init(e, NULL) > 0)
             EVP_PKEY_encapsulate(e, NULL, &ctlen, NULL, &sslen);
@@ -74,13 +79,13 @@ int main(void)
 
     if (mods != NULL)
         OSSL_PROVIDER_set_default_search_path(ctx, mods);
-    if (hybrid_test_load(ctx, "default") == NULL) {
+    if (hybrid_test_load_platform(ctx) == NULL) {
         fprintf(stderr, "failed to load 'default' provider\n");
         ERR_print_errors_fp(stderr);
         hybrid_test_libctx_free(ctx);
         return 1;
     }
-    if (hybrid_test_load(ctx, "oqsprovider") == NULL) {
+    if (hybrid_test_load(ctx, PROBED) == NULL) {
         fprintf(stderr, "failed to load 'oqsprovider' provider\n");
         ERR_print_errors_fp(stderr);
         hybrid_test_libctx_free(ctx);

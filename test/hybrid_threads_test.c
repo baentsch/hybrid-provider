@@ -114,7 +114,8 @@ static int load_providers(OSSL_LIB_CTX *libctx, PROVS *pv)
     if (module_path != NULL)
         OSSL_PROVIDER_set_default_search_path(libctx, module_path);
     COMP_LOCK();
-    ok = (pv->comp[pv->n] = OSSL_PROVIDER_load(libctx, "default")) != NULL;
+    ok = (pv->comp[pv->n] = OSSL_PROVIDER_load(libctx, HYBRID_TEST_PLATFORM))
+         != NULL;
     if (ok)
         pv->n++;
 #if OPENSSL_VERSION_NUMBER < 0x30500000L

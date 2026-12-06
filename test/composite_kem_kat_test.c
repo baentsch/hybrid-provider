@@ -76,13 +76,6 @@ static const COMPOSITE_KEM_INFO *find_info(const char *name)
     return NULL;
 }
 
-/* Whether a standardized-PQ provider (HYBRID_TEST_STD_PQ_PEERS, prov_util.h)
- * offers this combo's PQ component. */
-static int pq_available_std(OSSL_LIB_CTX *ctx, const char *pq_alg)
-{
-    return hybrid_test_roles_offer(ctx, HYBRID_TEST_STD, pq_alg);
-}
-
 /*
  * Column offsets of a composite_kem_kat.txt vector row: the name, then the
  * FIELDS of regen_composite_kem_kat.py in order. The file's "#! columns:"
@@ -236,7 +229,7 @@ static void check(OSSL_LIB_CTX *ctx, const KAT *k, X509 *cacert)
         failed++;
         return;
     }
-    if (!pq_available_std(ctx, info->pq_alg)) {
+    if (!hybrid_test_roles_offer(ctx, HYBRID_TEST_STD, info->pq_alg)) {
         printf("SKIP (%s unavailable)\n", info->pq_alg);
         skipped++; tests--;
         return;
@@ -321,7 +314,7 @@ int main(int argc, char **argv)
 
     if (mods != NULL)
         OSSL_PROVIDER_set_default_search_path(ctx, mods);
-    if (hybrid_test_load(ctx, "default") == NULL
+    if (hybrid_test_load_platform(ctx) == NULL
             || hybrid_test_load(ctx, "hybrid") == NULL
             || hybrid_test_roles_require(ctx, HYBRID_TEST_STD | HYBRID_TEST_TRAD,
                                          "composite_kem_kat_test", NULL) == 0) {
@@ -406,7 +399,8 @@ int main(int argc, char **argv)
             const COMPOSITE_KEM_INFO *info = find_info(k.name);
 
             if (!cacert_checked && info != NULL
-                    && pq_available_std(ctx, info->pq_alg)) {
+                    && hybrid_test_roles_offer(ctx, HYBRID_TEST_STD,
+                                               info->pq_alg)) {
                 cacert_checked = 1;
                 check_cacert(cacert);
             }

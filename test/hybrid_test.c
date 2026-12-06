@@ -1209,7 +1209,7 @@ int main(int argc, char **argv)
     }
 
     /* Load default provider first */
-    dflt_prov = OSSL_PROVIDER_load(libctx, "default");
+    dflt_prov = OSSL_PROVIDER_load(libctx, HYBRID_TEST_PLATFORM);
     if (dflt_prov == NULL) {
         fprintf(stderr, "Failed to load default provider\n");
         ERR_print_errors_fp(stderr);
@@ -1263,7 +1263,7 @@ int main(int argc, char **argv)
      * that stops finding it, fails here instead of silently shrinking the run.
      */
     for (size_t k = 0; k < std_peers.n; k++) {
-        if (strcmp(std_peers.name[k], "default") != 0)
+        if (strcmp(std_peers.name[k], HYBRID_TEST_PLATFORM) != 0)
             continue;
         for (size_t bi = 0; hybrid_default_builtin_kems[bi] != NULL; bi++) {
             const char *nm = hybrid_default_builtin_kems[bi];

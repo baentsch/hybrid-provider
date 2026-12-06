@@ -140,7 +140,7 @@ static void check_conf_params_load(const char *mods)
     params[0] = OSSL_PARAM_construct_utf8_string(
                     "cede-to-default", (char *)"no", 0);
     params[1] = OSSL_PARAM_construct_end();
-    if (hybrid_test_load(ctx_no, "default") == NULL
+    if (hybrid_test_load_platform(ctx_no) == NULL
             || hybrid_test_track(ctx_no, OSSL_PROVIDER_load_ex(ctx_no, "hybrid",
                                                                params)) == NULL) {
         printf("FAIL (load_ex)\n");
@@ -154,7 +154,7 @@ static void check_conf_params_load(const char *mods)
      * withdraws the MLX group the default provider already serves. */
     if (mods != NULL)
         OSSL_PROVIDER_set_default_search_path(ctx_def, mods);
-    if (hybrid_test_load(ctx_def, "default") == NULL
+    if (hybrid_test_load_platform(ctx_def) == NULL
             || hybrid_test_load(ctx_def, "hybrid") == NULL) {
         printf("FAIL (control load)\n");
         ERR_print_errors_fp(stdout);
@@ -190,7 +190,7 @@ int main(void)
 
     if (mods != NULL)
         OSSL_PROVIDER_set_default_search_path(ctx, mods);
-    if (hybrid_test_load(ctx, "default") == NULL
+    if (hybrid_test_load_platform(ctx) == NULL
             || hybrid_test_load(ctx, "hybrid") == NULL) {
         fprintf(stderr, "failed to load default/hybrid providers\n");
         hybrid_test_libctx_free(ctx);

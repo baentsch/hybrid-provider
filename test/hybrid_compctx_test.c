@@ -270,7 +270,7 @@ int main(void)
      */
     defonly = OSSL_LIB_CTX_new();
     if (defonly == NULL
-            || hybrid_test_load(defonly, "default") == NULL
+            || hybrid_test_load_platform(defonly) == NULL
             || hybrid_test_load(defonly, "hybrid") == NULL) {
         fprintf(stderr, "default-only probe context setup failed\n");
         ERR_print_errors_fp(stderr);
@@ -282,7 +282,7 @@ int main(void)
         OSSL_LIB_CTX *pctx = OSSL_LIB_CTX_new();
         OSSL_PROVIDER *pp = NULL;
 
-        if (pctx == NULL || hybrid_test_load(pctx, "default") == NULL
+        if (pctx == NULL || hybrid_test_load_platform(pctx) == NULL
                 || (pp = hybrid_test_require_peer(pctx, pn,
                                                   "hybrid_compctx_test")) == NULL) {
             hybrid_test_libctx_free(pctx);

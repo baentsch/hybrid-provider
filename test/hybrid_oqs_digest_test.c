@@ -88,7 +88,7 @@ static OSSL_LIB_CTX *new_side_ctx(const char *mods, int with_hybrid)
         return NULL;
     if (mods != NULL)
         OSSL_PROVIDER_set_default_search_path(c, mods);
-    if (hybrid_test_load(c, "default") == NULL
+    if (hybrid_test_load_platform(c) == NULL
             || hybrid_test_require_peer(c, peer, "hybrid_oqs_digest_test")
                == NULL)
         goto err;

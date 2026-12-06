@@ -124,7 +124,7 @@ static void ensure_init(void)
     mods = getenv("OPENSSL_MODULES");
     if (mods != NULL)
         OSSL_PROVIDER_set_default_search_path(g_libctx, mods);
-    if (OSSL_PROVIDER_load(g_libctx, "default") == NULL
+    if (OSSL_PROVIDER_load(g_libctx, HYBRID_TEST_PLATFORM) == NULL
             || OSSL_PROVIDER_load(g_libctx, "hybrid") == NULL) {
         fprintf(stderr, "failed to load default/hybrid providers "
                         "(set OPENSSL_MODULES to the build dir)\n");

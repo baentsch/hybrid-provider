@@ -44,6 +44,14 @@
 #include "composite_prov.h"   /* COMPOSITE_SIG_LIST master table (always compiled) */
 #include "prov_util.h"   /* hybrid_test_load, hybrid_test_libctx_free */
 
+/* The provider replaced, by name, not from a role list: the test is the
+ * drop-in replacement of oqsprovider's own hybrids, through its
+ * OQS_CEDE_HYBRIDS lever (test/patches/oqsprovider-cede-hybrids.patch). A
+ * provider in HYBRID_TEST_EXP_PEERS has no such lever unless it is that
+ * oqsprovider. */
+#define REPLACED "oqsprovider"
+#define REPLACED_PROPQ "provider=" REPLACED
+
 static int tests = 0, passed = 0, failed = 0, skipped = 0;
 
 /*
@@ -218,16 +226,13 @@ int main(void)
     if (mods != NULL)
         OSSL_PROVIDER_set_default_search_path(ctx, mods);
 
-    if (hybrid_test_load(ctx, "default") == NULL
+    if (hybrid_test_load_platform(ctx) == NULL
         || hybrid_test_load(ctx, "hybrid") == NULL) {
         fprintf(stderr, "failed to load default/hybrid providers\n");
         hybrid_test_libctx_free(ctx);
         return 1;
     }
-    /* This test is specifically the drop-in replacement of oqsprovider's own
-     * hybrids (its in-repo OQS_CEDE_HYBRIDS lever), so its peer is oqsprovider
-     * by name, not the HYBRID_TEST_EXP_PEERS list. */
-    if (hybrid_test_require_peer(ctx, "oqsprovider", "hybrid_replace_test")
+    if (hybrid_test_require_peer(ctx, REPLACED, "hybrid_replace_test")
             == NULL) {
         hybrid_test_libctx_free(ctx);
         return 1;
@@ -242,8 +247,8 @@ int main(void)
      * this means the cede patch is missing or has drifted -- a real regression
      * for the drop-in, so FAIL (do not skip): the weekly drift watcher must go
      * red rather than silently pass an untested drop-in. */
-    if (provider_serves(ctx, "SecP256r1MLKEM512", "provider=oqsprovider", 1)
-        || provider_serves(ctx, "p256_mldsa44", "provider=oqsprovider", 0)) {
+    if (provider_serves(ctx, "SecP256r1MLKEM512", REPLACED_PROPQ, 1)
+        || provider_serves(ctx, "p256_mldsa44", REPLACED_PROPQ, 0)) {
         printf("FAIL: oqsprovider still serves hybrids -- OQS_CEDE_HYBRIDS not "
                "honored\n");
         printf("(oqsprovider not built with the cede patch, or the patch drifted "
@@ -255,7 +260,7 @@ int main(void)
 
     /* Precondition 2: it still serves the standalone PQ bases we compose over
      * (FrodoKEM/Falcon exist only in oqsprovider, at every OpenSSL version). */
-    if (!provider_serves(ctx, "frodo640aes", "provider=oqsprovider", 1)) {
+    if (!provider_serves(ctx, "frodo640aes", REPLACED_PROPQ, 1)) {
         printf("oqsprovider no longer serves standalone PQ (frodo640aes) -- FAIL\n");
         hybrid_test_libctx_free(ctx);
         return 1;

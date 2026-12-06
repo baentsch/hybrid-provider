@@ -90,7 +90,7 @@ int main(void)
 
     if (mods != NULL)
         OSSL_PROVIDER_set_default_search_path(ctx, mods);
-    if (hybrid_test_load(ctx, "default") == NULL
+    if (hybrid_test_load_platform(ctx) == NULL
             || hybrid_test_load(ctx, "hybrid") == NULL) {
         fprintf(stderr, "failed to load default/hybrid providers\n");
         hybrid_test_libctx_free(ctx);
@@ -101,10 +101,15 @@ int main(void)
         return 1;
     }
 
-    /* Does the default provider ship PQ (ML-KEM) at all? (No on 3.4.) If so, the
-     * standardized MLX groups must be the shared-with-default names below. */
+    /* The subject here is the platform provider itself, not a role: with the
+     * cede-to-default lever off, its own hybrids must coexist with ours by
+     * name (prov_util.h, HYBRID_TEST_PLATFORM). The peers' side is the role
+     * loop below.
+     * Does it ship PQ (ML-KEM) at all? (No on 3.4.) If so, the standardized
+     * MLX groups must be the shared-with-platform names below. */
     {
-        EVP_KEM *k = EVP_KEM_fetch(ctx, "ML-KEM-768", "?provider=default");
+        EVP_KEM *k = EVP_KEM_fetch(ctx, "ML-KEM-768",
+                                   "?" HYBRID_TEST_PLATFORM_PROPQ);
         default_has_pq = (k != NULL);
         EVP_KEM_free(k);
         ERR_clear_error();
@@ -119,7 +124,7 @@ int main(void)
     for (i = 0; i < HYBRID_KEM_ALG_COUNT; i++) {
         const char *nm = hybrid_kem_table[i].hybrid_name;
         const char *h = kem_prov(ctx, nm, "provider=hybrid");
-        const char *d = kem_prov(ctx, nm, "provider=default");
+        const char *d = kem_prov(ctx, nm, HYBRID_TEST_PLATFORM_PROPQ);
 
         if (!HYBRID_KEM_ROW_SERVABLE(i)) {
             OK(h == NULL, "KEM %s: seed-only, must not be served below 3.5", nm);
@@ -128,7 +133,7 @@ int main(void)
         OK(name_is(h, "hybrid"), "KEM %s: ?provider=hybrid -> %s (want hybrid)",
            nm, h ? h : "(none)");
         if (d != NULL) {
-            OK(name_is(d, "default"),
+            OK(name_is(d, HYBRID_TEST_PLATFORM),
                "KEM %s: ?provider=default -> %s (want default)", nm, d);
             shared++;
         } else {
@@ -155,7 +160,7 @@ int main(void)
     for (i = 0; i < HYBRID_SIG_ALG_COUNT; i++) {
         const char *nm = hybrid_sig_table[i].hybrid_name;
         const char *h = sig_prov(ctx, nm, "provider=hybrid");
-        const char *d = sig_prov(ctx, nm, "provider=default");
+        const char *d = sig_prov(ctx, nm, HYBRID_TEST_PLATFORM_PROPQ);
 
         OK(name_is(h, "hybrid"), "SIG %s: ?provider=hybrid -> %s (want hybrid)",
            nm, h ? h : "(none)");

@@ -387,7 +387,7 @@ int main(void)
 
         pr->name = ext.name[i];
         if ((pr->ctx = OSSL_LIB_CTX_new()) == NULL
-                || hybrid_test_load(pr->ctx, "default") == NULL
+                || hybrid_test_load_platform(pr->ctx) == NULL
                 || (p = hybrid_test_require_peer(pr->ctx, pr->name,
                                                  "hybrid_cert_tls_test")) == NULL)
             goto end;

@@ -123,8 +123,11 @@ end:
  */
 static int mdless_cms_noattr_supported(OSSL_LIB_CTX *libctx)
 {
+    /* The platform's ML-DSA, not a role's: this probes libcrypto's CMS path
+     * with the reference implementation, and a role's ML-DSA may be the more
+     * lenient kind described above (prov_util.h, HYBRID_TEST_PLATFORM). */
     EVP_PKEY_CTX *g = EVP_PKEY_CTX_new_from_name(libctx, "ML-DSA-44",
-                                                 "provider=default");
+                                                 HYBRID_TEST_PLATFORM_PROPQ);
     EVP_PKEY *pkey = NULL;
     X509 *cert = NULL;
     CMS_ContentInfo *cms = NULL;
@@ -435,7 +438,7 @@ int main(void)
 
     if (mods != NULL)
         OSSL_PROVIDER_set_default_search_path(ctx, mods);
-    if (hybrid_test_load(ctx, "default") == NULL
+    if (hybrid_test_load_platform(ctx) == NULL
             || hybrid_test_load(ctx, "hybrid") == NULL) {
         fprintf(stderr, "failed to load default/hybrid providers\n");
         hybrid_test_libctx_free(ctx);

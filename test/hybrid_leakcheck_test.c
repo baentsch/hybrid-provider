@@ -253,7 +253,7 @@ int main(void)
     if (ctx != NULL && mods != NULL)
         OSSL_PROVIDER_set_default_search_path(ctx, mods);
     if (ctx == NULL
-            || (dflt = OSSL_PROVIDER_load(ctx, "default")) == NULL
+            || (dflt = OSSL_PROVIDER_load(ctx, HYBRID_TEST_PLATFORM)) == NULL
             || (hyb = OSSL_PROVIDER_load(ctx, "hybrid")) == NULL) {
         fprintf(stderr, "failed to load default/hybrid providers\n");
         OSSL_PROVIDER_unload(hyb);

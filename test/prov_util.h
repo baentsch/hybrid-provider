@@ -71,6 +71,33 @@ static inline OSSL_PROVIDER *hybrid_test_load(OSSL_LIB_CTX *ctx,
     return hybrid_test_track(ctx, OSSL_PROVIDER_load(ctx, name));
 }
 
+/*
+ * The platform provider: what OpenSSL itself needs in every test context,
+ * whatever the algorithm sources are. That is the DRBG, digests,
+ * encoders/decoders, and the X.509, CMS and libssl machinery (certificate
+ * signing, transcript hashes). It is OpenSSL's default provider, the one
+ * provider every build ships. The role lists below cannot stand in for it.
+ * A role names an algorithm source, which may be any provider (a PQ-only
+ * oqsprovider, wolfProvider) that supplies none of the platform. A role
+ * provider is preferred over the platform by property query, never loaded
+ * instead of it.
+ *
+ * Tests about the default provider itself name it through the same
+ * constant. Three properties belong to that provider and to no role:
+ *   - the hybrid provider's cede-to-default lever (hybrid_prov.c cedes to the
+ *     provider loaded as "default");
+ *   - the CLAUDE.md baseline of its built-in hybrids;
+ *   - TLS code-point parity with it.
+ * This is the only place the name is spelled.
+ */
+#define HYBRID_TEST_PLATFORM "default"
+#define HYBRID_TEST_PLATFORM_PROPQ "provider=" HYBRID_TEST_PLATFORM
+
+static inline OSSL_PROVIDER *hybrid_test_load_platform(OSSL_LIB_CTX *ctx)
+{
+    return hybrid_test_load(ctx, HYBRID_TEST_PLATFORM);
+}
+
 /* Unload ctx's recorded providers, newest first (a composing provider before
  * the providers it composes from). The libctx stays usable. */
 static inline void hybrid_test_unload_all(OSSL_LIB_CTX *ctx)
@@ -132,9 +159,9 @@ static inline OSSL_PROVIDER *hybrid_test_require_peer(OSSL_LIB_CTX *ctx,
  * provider names (as OSSL_PROVIDER_load takes them) in its environment variable,
  * else the build's default HYBRID_TEST_DEFAULT_<variable> from the CMake cache
  * variable of the same name (the single place the defaults live; see
- * hybrid_test_role()). The platform base every context loads
- * (digests, certificate signing, DRBG) stays the default provider: a role
- * provider is preferred over it by name, not loaded instead of it.
+ * hybrid_test_role()). Every context also loads the platform provider
+ * (HYBRID_TEST_PLATFORM, above): a role provider is preferred over it by name,
+ * not loaded instead of it.
  */
 #define HYBRID_TEST_LIST_MAX 8
 /* Room for a whole list; also bounds any one provider name. */
@@ -322,7 +349,7 @@ static inline OSSL_LIB_CTX *hybrid_test_app_ctx(const char *extra)
     fprintf(f,
             "openssl_conf = c\n"
             "[c]\nproviders = p\n"
-            "[p]\ndefault = d\nhybrid = h\n"
+            "[p]\n" HYBRID_TEST_PLATFORM " = d\nhybrid = h\n"
             "[d]\nactivate = 1\n"
             "[h]\nmodule = %s/hybrid.so\nactivate = 1\n"
             "%s"

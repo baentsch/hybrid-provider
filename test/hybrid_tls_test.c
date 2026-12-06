@@ -488,7 +488,7 @@ int main(void)
         /* Each peer in its own context, on the default provider as the
          * platform base (certificate, digests). */
         if ((peer[i].ctx = OSSL_LIB_CTX_new()) == NULL
-                || hybrid_test_load(peer[i].ctx, "default") == NULL
+                || hybrid_test_load_platform(peer[i].ctx) == NULL
                 || (p = hybrid_test_require_peer(peer[i].ctx, peer[i].name,
                                                  "hybrid_tls_test")) == NULL)
             goto end;

@@ -445,7 +445,7 @@ int main(int argc, char **argv)
         return 1;
     if (mods != NULL)
         OSSL_PROVIDER_set_default_search_path(lc, mods);
-    hybrid_test_load(lc, "default");
+    hybrid_test_load_platform(lc);
     /* Best effort: the role providers as component sources. */
     hybrid_test_roles_load(lc, HYBRID_TEST_ALL);
     ERR_clear_error();

@@ -166,7 +166,7 @@ int main(int argc, char **argv)
     }
     bench_set_budget_ms(g_budget_ms);       /* shared with the guard timers */
     if (ctx == NULL
-            || hybrid_test_load(ctx, "default") == NULL
+            || hybrid_test_load_platform(ctx) == NULL
             || hybrid_test_load(ctx, "hybrid") == NULL) {
         fprintf(stderr, "provider load failed\n");
         hybrid_test_libctx_free(ctx);
@@ -216,9 +216,18 @@ int main(int argc, char **argv)
             }
         }
 
-        printf("  --- reference (single algorithm, default provider) ---\n");
-        for (i = 0; i < sizeof(refs) / sizeof(refs[0]); i++)
-            bench_one(ctx, refs[i].name, "ref", "provider=default");
+        printf("  --- reference (single algorithm, first role provider "
+               "serving it) ---\n");
+        for (i = 0; i < sizeof(refs) / sizeof(refs[0]); i++) {
+            char prop[HYBRID_TEST_PROPQ_MAX];
+
+            if (hybrid_test_roles_find(ctx, HYBRID_TEST_ALL, refs[i].name,
+                                       prop) != NULL)
+                bench_one(ctx, refs[i].name, "ref", prop);
+            else
+                printf("  %-30s %-4s  SKIPPED (no role provider serves it)\n",
+                       refs[i].name, "ref");
+        }
     }
 
     /*
