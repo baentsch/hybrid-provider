@@ -27,6 +27,7 @@
 #include "composite_prov.h"
 #include "cert_util.h"   /* hybrid_test_cert_set_cn */
 #include "prov_util.h"   /* hybrid_test_load, hybrid_test_libctx_free */
+#include "avail_util.h"  /* hybrid_test_skip_unavailable */
 
 static int tests, passed, failed, skipped;
 
@@ -196,11 +197,17 @@ static void check(OSSL_LIB_CTX *ctx, const COMPOSITE_SIG_INFO *info)
            info->tier == COMPOSITE_TIER_EXPERIMENTAL ? "(exp)" : "(std)");
     fflush(stdout);
 
+    if (hybrid_test_skip_unavailable(ctx, ctx, info->name)) {
+        skipped++; tests--;
+        goto done;
+    }
+    /* Prerequisites probed above: a keygen failure is a FAIL. */
     gctx = EVP_PKEY_CTX_new_from_name(ctx, info->name, "provider=hybrid");
     if (gctx == NULL || EVP_PKEY_keygen_init(gctx) <= 0
             || EVP_PKEY_keygen(gctx, &key) <= 0) {
-        printf("SKIP (components unavailable)\n");
-        skipped++; tests--; ERR_clear_error();
+        printf("FAIL (keygen)\n");
+        ERR_print_errors_fp(stdout);
+        failed++;
         goto done;
     }
 

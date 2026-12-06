@@ -201,26 +201,16 @@ static int have_alg(OSSL_LIB_CTX *ctx, const char *name, const char *propq)
 static char tradprop[HYBRID_TEST_PROPQ_MAX];
 static const char *trad_src = "";
 
-/* Key type of the classical half: the table names the scheme ("RSA-OAEP"),
- * keygen and the availability probe need the key type ("RSA"). */
-static const char *trad_keytype(const COMPOSITE_KEM_INFO *info)
-{
-    if (strcmp(info->trad_alg, "EC") == 0
-            || strcmp(info->trad_alg, "X25519") == 0
-            || strcmp(info->trad_alg, "X448") == 0)
-        return info->trad_alg;
-    return "RSA";
-}
-
 static EVP_PKEY *gen_trad(OSSL_LIB_CTX *ctx, const COMPOSITE_KEM_INFO *info)
 {
-    const char *propq = tradprop, *kt = trad_keytype(info);
+    const char *propq = tradprop;
 
-    if (strcmp(kt, "EC") == 0)
-        return EVP_PKEY_Q_keygen(ctx, propq, kt, info->trad_group);
-    if (strcmp(kt, "RSA") == 0)
-        return EVP_PKEY_Q_keygen(ctx, propq, kt, (size_t)info->trad_rsa_bits);
-    return EVP_PKEY_Q_keygen(ctx, propq, kt);
+    if (strcmp(info->trad_alg, "EC") == 0)
+        return EVP_PKEY_Q_keygen(ctx, propq, "EC", info->trad_group);
+    if (strcmp(info->trad_alg, "X25519") == 0
+            || strcmp(info->trad_alg, "X448") == 0)
+        return EVP_PKEY_Q_keygen(ctx, propq, info->trad_alg);
+    return EVP_PKEY_Q_keygen(ctx, propq, "RSA", (size_t)info->trad_rsa_bits);
 }
 
 /* Check 2 — encaps/decaps self-consistency for one combo, its PQ half from
@@ -244,12 +234,8 @@ static void roundtrip(OSSL_LIB_CTX *ctx, const COMPOSITE_KEM_INFO *info,
         skipped++; tests--;
         return;
     }
-    if (!have_alg(ctx, trad_keytype(info), tradprop)) {
-        printf("SKIP (%s offers no %s)\n", trad_src, trad_keytype(info));
-        skipped++; tests--;
-        return;
-    }
-    /* Both halves are offered (probed above): a keygen failure is a FAIL. */
+    /* The PQ half is offered (probed above) and the classical provider must
+     * serve the classical half: a keygen failure is a FAIL. */
     pq = EVP_PKEY_Q_keygen(ctx, pqprop, info->pq_alg);
     trad = gen_trad(ctx, info);
     if (pq == NULL || trad == NULL) {

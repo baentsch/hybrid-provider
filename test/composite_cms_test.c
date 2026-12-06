@@ -52,6 +52,7 @@
 #include "cert_util.h"   /* hybrid_test_cert_set_cn */
 #include "prov_util.h"   /* hybrid_test_load, hybrid_test_libctx_free */
 #include "key_util.h"    /* hybrid_test_mandatory_digest/_other_digest */
+#include "avail_util.h"  /* hybrid_test_skip_unavailable */
 
 /* The two RFC 5652 sec. 5.4 SignerInfo modes. */
 typedef enum { SI_SIGNED_ATTRS, SI_NOATTR } SIGNER_MODE;
@@ -230,9 +231,15 @@ static void check_wrong_digest(OSSL_LIB_CTX *libctx,
     printf("  %-28s CMS refuses %s (%s) ... ", alg, wrong,
            mode == SI_NOATTR ? "-noattr" : "signed attrs");
     fflush(stdout);
+    if (hybrid_test_skip_unavailable(libctx, libctx, alg)) {
+        skipped++; tests--;
+        goto done;
+    }
+    /* Prerequisites probed above: a keygen failure is a FAIL. */
     if (!make_cert(libctx, alg, &pkey, &cert)) {
-        printf("SKIP (components unavailable)\n");
-        skipped++; tests--; ERR_clear_error();
+        printf("FAIL (key or cert)\n");
+        ERR_print_errors_fp(stdout);
+        failed++;
         goto done;
     }
     in = BIO_new_mem_buf(content, sizeof(content) - 1);
@@ -286,9 +293,15 @@ static void check(OSSL_LIB_CTX *libctx, const char *alg, SIGNER_MODE mode)
                                   : "Table 1 digest, signed attrs");
     fflush(stdout);
 
+    if (hybrid_test_skip_unavailable(libctx, libctx, alg)) {
+        skipped++; tests--;
+        goto done;
+    }
+    /* Prerequisites probed above: a keygen failure is a FAIL. */
     if (!make_cert(libctx, alg, &pkey, &cert)) {
-        printf("SKIP (components unavailable)\n");
-        skipped++; tests--; ERR_clear_error();
+        printf("FAIL (key or cert)\n");
+        ERR_print_errors_fp(stdout);
+        failed++;
         goto done;
     }
 
@@ -403,10 +416,16 @@ static void check_message_api(OSSL_LIB_CTX *libctx, const char *alg)
     printf("  %-28s message-API sign/verify (stream) ... ", alg);
     fflush(stdout);
 
+    if (hybrid_test_skip_unavailable(libctx, libctx, alg)) {
+        skipped++; tests--;
+        goto done;
+    }
+    /* Prerequisites probed above: a keygen failure is a FAIL. */
     if (g == NULL || EVP_PKEY_keygen_init(g) <= 0
             || EVP_PKEY_keygen(g, &pkey) <= 0) {
-        printf("SKIP (components unavailable)\n");
-        skipped++; tests--; ERR_clear_error();
+        printf("FAIL (keygen)\n");
+        ERR_print_errors_fp(stdout);
+        failed++;
         goto done;
     }
 

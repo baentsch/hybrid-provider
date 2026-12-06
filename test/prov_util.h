@@ -623,4 +623,23 @@ static inline size_t hybrid_test_roles_load(OSSL_LIB_CTX *ctx, unsigned roles)
     return n;
 }
 
+/*
+ * A libctx loading the same role providers as the hybrid provider's private
+ * component context in hybrid_test_app_ctx(), for probing which components it
+ * can fetch (avail_util.h). Best effort per provider, like the private context
+ * itself. Free with hybrid_test_libctx_free(). NULL on failure.
+ */
+static inline OSSL_LIB_CTX *hybrid_test_component_mirror(void)
+{
+    OSSL_LIB_CTX *mirror = OSSL_LIB_CTX_new();
+    const char *mods = getenv("OPENSSL_MODULES");
+
+    if (mirror == NULL)
+        return NULL;
+    OSSL_PROVIDER_set_default_search_path(mirror, mods != NULL ? mods : ".");
+    hybrid_test_roles_load(mirror, HYBRID_TEST_ALL);
+    ERR_clear_error();
+    return mirror;
+}
+
 #endif /* HYBRID_TEST_PROV_UTIL_H */

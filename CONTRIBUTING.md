@@ -134,7 +134,10 @@ skip has to earn its place:
   version below a feature's floor, a capability the components do not offer, or
   a peer provider that is not installed. A failing step the test depends on
   (keygen, a CA certificate, an encrypt) is a **failure**, never a skip or an
-  informational note.
+  informational note. Before generating a key, probe with
+  `hybrid_test_skip_unavailable()` ([test/avail_util.h](test/avail_util.h)): it
+  skips only a row the provider does not serve in this build or one whose
+  version-dependent component no loaded provider offers.
 - **Say why, every time.** The output names the reason (`SKIP: <alg>: <probe>
   says ...`), and a one-line comment beside the skip says which probe triggers
   it and why a failure is not the right outcome there.

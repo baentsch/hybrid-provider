@@ -63,6 +63,7 @@
 # include "composite_prov.h"
 # include "composite_kem_prov.h"
 #endif
+#include "avail_util.h"  /* hybrid_test_skip_unavailable */
 
 #define PROPQ HYBRID_TEST_PROPQ
 #define EXPECT HYBRID_TEST_EXPECT
@@ -227,9 +228,15 @@ static void check_sig(OSSL_LIB_CTX *ctx, const char *alg, SIG_FAMILY fam)
     printf("  %-34s sig negatives ... ", alg);
     fflush(stdout);
     tests++;
-    if ((k = hybrid_test_keygen(ctx, alg)) == NULL) {
-        printf("SKIP (components unavailable)\n");
+    if (hybrid_test_skip_unavailable(ctx, ctx, alg)) {
         skipped++; tests--;
+        return;
+    }
+    /* Prerequisites probed above: a keygen failure is a FAIL. */
+    if ((k = hybrid_test_keygen(ctx, alg)) == NULL) {
+        printf("FAIL (keygen)\n");
+        ERR_print_errors_fp(stdout);
+        failed++;
         return;
     }
     EXPECT((pub = hybrid_test_reimport(ctx, alg, k,
@@ -685,9 +692,15 @@ static void check_kem(OSSL_LIB_CTX *ctx, const char *alg)
     printf("  %-34s KEM negatives ... ", alg);
     fflush(stdout);
     tests++;
-    if ((k = hybrid_test_keygen(ctx, alg)) == NULL) {
-        printf("SKIP (components unavailable)\n");
+    if (hybrid_test_skip_unavailable(ctx, ctx, alg)) {
         skipped++; tests--;
+        return;
+    }
+    /* Prerequisites probed above: a keygen failure is a FAIL. */
+    if ((k = hybrid_test_keygen(ctx, alg)) == NULL) {
+        printf("FAIL (keygen)\n");
+        ERR_print_errors_fp(stdout);
+        failed++;
         return;
     }
     EXPECT((pub = hybrid_test_reimport(ctx, alg, k,
@@ -800,9 +813,15 @@ static void check_kem_point_form(OSSL_LIB_CTX *ctx,
     printf("  %-34s tradCT point form ... ", row->name);
     fflush(stdout);
     tests++;
-    if ((k = hybrid_test_keygen(ctx, row->name)) == NULL) {
-        printf("SKIP (components unavailable)\n");
+    if (hybrid_test_skip_unavailable(ctx, ctx, row->name)) {
         skipped++; tests--;
+        return;
+    }
+    /* Prerequisites probed above: a keygen failure is a FAIL. */
+    if ((k = hybrid_test_keygen(ctx, row->name)) == NULL) {
+        printf("FAIL (keygen)\n");
+        ERR_print_errors_fp(stdout);
+        failed++;
         return;
     }
     EXPECT((c = EVP_PKEY_CTX_new_from_pkey(ctx, k, PROPQ)) != NULL
