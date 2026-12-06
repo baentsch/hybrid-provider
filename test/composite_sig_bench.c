@@ -33,8 +33,6 @@
 #include "cert_util.h"   /* hybrid_test_cert_set_cn */
 #include "prov_util.h"   /* hybrid_test_load, hybrid_test_libctx_free */
 
-#define CERT_VALIDITY_SECS (60L * 60 * 24 * 365)
-
 #define KEYGEN_MIN_ITERS 2
 #define KEYGEN_MAX_ITERS 50
 #define OP_MIN_ITERS     5
@@ -59,7 +57,8 @@ static X509 *make_cert(OSSL_LIB_CTX *ctx, EVP_PKEY *key)
             && X509_set_version(cert, X509_VERSION_3)
             && ASN1_INTEGER_set(X509_get_serialNumber(cert), 1)
             && X509_gmtime_adj(X509_getm_notBefore(cert), 0) != NULL
-            && X509_gmtime_adj(X509_getm_notAfter(cert), CERT_VALIDITY_SECS) != NULL
+            && X509_gmtime_adj(X509_getm_notAfter(cert),
+                               HYBRID_TEST_CERT_VALIDITY_SECS) != NULL
             && X509_set_pubkey(cert, key)
             && hybrid_test_cert_set_cn(cert, "composite"))
         return cert;
