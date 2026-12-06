@@ -1141,3 +1141,24 @@ if(HYBRID_COVERAGE)
         COMMENT "Deleting .gcda coverage counters"
         VERBATIM)
 endif()
+
+# ---------------------------------------------------------------------------
+# Skipped tests report as skipped, not passed (CONTRIBUTING.md "Skips and notes
+# in tests"). The exit code lives in test/prov_util.h (HYBRID_TEST_SKIP); read
+# it from there, give it to every registered test as SKIP_RETURN_CODE, and pass
+# it to the script harnesses in the environment.
+# ---------------------------------------------------------------------------
+file(STRINGS "${CMAKE_SOURCE_DIR}/test/prov_util.h" _hp_skip_line
+     REGEX "^#define HYBRID_TEST_SKIP [0-9]+$")
+string(REGEX REPLACE "^#define HYBRID_TEST_SKIP ([0-9]+)$" "\\1"
+       HYBRID_TEST_SKIP_CODE "${_hp_skip_line}")
+if(NOT HYBRID_TEST_SKIP_CODE MATCHES "^[0-9]+$")
+    message(FATAL_ERROR "test/prov_util.h: no '#define HYBRID_TEST_SKIP <n>' line")
+endif()
+get_property(_hp_all_tests DIRECTORY PROPERTY TESTS)
+if(_hp_all_tests)
+    set_tests_properties(${_hp_all_tests} PROPERTIES
+        SKIP_RETURN_CODE ${HYBRID_TEST_SKIP_CODE})
+    set_property(TEST ${_hp_all_tests} APPEND PROPERTY
+        ENVIRONMENT "HYBRID_TEST_SKIP=${HYBRID_TEST_SKIP_CODE}")
+endif()

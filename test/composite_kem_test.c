@@ -319,5 +319,5 @@ int main(int argc, char **argv)
     printf("\nResults: %d/%d passed, %d failed, %d skipped\n",
            passed, tests, failed, skipped);
     hybrid_test_libctx_free(ctx);
-    return failed == 0 ? 0 : 1;
+    return hybrid_test_exit(passed, failed, skipped);
 }

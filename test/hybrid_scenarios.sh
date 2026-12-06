@@ -834,4 +834,11 @@ case "$COMMAND" in tls|tls-compctx|sig-certs|sig-interop|all)
     echo "  stay off by default (HYBRID_KEM_ENCODERS), so KEM round-trips remain"
     echo "  in-process only ('hybrid_test')."
     [ "$fail" -eq 0 ] || exit 1
+    # CONTRIBUTING.md "Skips and notes in tests": a run that exercised nothing
+    # is not a pass. Under ctest HYBRID_TEST_SKIP (test/prov_util.h) is set, so
+    # an all-skipped run reports as skipped; standalone it just lists the skips.
+    if [ "$pass" -eq 0 ]; then
+        [ "$skip" -gt 0 ] || { echo "  FAIL: nothing exercised"; exit 1; }
+        [ -z "${HYBRID_TEST_SKIP:-}" ] || exit "$HYBRID_TEST_SKIP"
+    fi
 esac

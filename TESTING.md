@@ -19,6 +19,14 @@ LD_LIBRARY_PATH=/path/to/openssl/lib OPENSSL_MODULES=. ./hybrid_tls_test
 
 (Both run under `ctest` as well; `ctest` runs the whole suite.)
 
+A test whose prerequisites are all missing (an OpenSSL below its floor, no
+provider serving its components) exits `HYBRID_TEST_SKIP` (defined in
+[test/prov_util.h](test/prov_util.h)); `ctest` lists it under "did not run"
+as *Skipped*, never as passed. A test that skipped some rows and passed others
+passes and counts the skips in its `Results:` line; one that exercised nothing
+and skipped nothing fails. See CONTRIBUTING.md
+["Skips and notes in tests"](CONTRIBUTING.md#skips-and-notes-in-tests).
+
 `hybrid_test` verifies:
 
 - **KEM self-consistency** — generate, encapsulate, decapsulate within the

@@ -426,7 +426,7 @@ int main(void)
     printf("\nResults: %d/%d passed, %d failed, %d skipped\n",
            passed, tests, failed, skipped);
 
-    rc = failed == 0 ? 0 : 1;
+    rc = hybrid_test_exit(passed, failed, skipped);
 end:
     for (i = 0; i < n_peer; i++)
         hybrid_test_libctx_free(peer[i].ctx);

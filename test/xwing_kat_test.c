@@ -957,7 +957,7 @@ int main(int argc, char **argv)
         printf(OPENSSL_SEED_API_AVAILABLE ? "FAIL (X-Wing not served)\n"
                                      : "SKIP (X-Wing needs OpenSSL 3.5+)\n");
         hybrid_test_libctx_free(ctx);
-        return OPENSSL_SEED_API_AVAILABLE ? 1 : 0;
+        return OPENSSL_SEED_API_AVAILABLE ? 1 : HYBRID_TEST_SKIP;
     }
 
     /* The reconstruction #defines above must be compile-time constants, so they
@@ -1014,5 +1014,5 @@ int main(int argc, char **argv)
            passed, tests, failed, skipped);
 
     hybrid_test_libctx_free(ctx);
-    return failed == 0 ? 0 : 1;
+    return hybrid_test_exit(passed, failed, skipped);
 }

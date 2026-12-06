@@ -292,5 +292,5 @@ int main(void)
     if (failed)
         printf(" (%d FAILED)", failed);
     printf("\n");
-    return failed == 0 ? 0 : 1;
+    return hybrid_test_exit(passed, failed, skipped);
 }

@@ -1295,5 +1295,5 @@ int main(void)
 
     OSSL_LIB_CTX_free(dctx);
     hybrid_test_libctx_free(ctx);
-    return failed == 0 ? 0 : 1;
+    return hybrid_test_exit(passed, failed, skipped);
 }

@@ -35,7 +35,7 @@
 # include "composite_kem_prov.h"   /* composite KEM master table (names + pq_alg) */
 #endif
 
-static int tests, passed, failed;
+static int tests, passed, failed, skipped;
 
 /*
  * The key-file-encodable hybrid KEMs are exactly the rows carrying an assigned
@@ -348,8 +348,10 @@ int main(void)
             }
         }
     } else {
+        /* build option, not a failure: KEM encoders are opt-in */
         printf("hybrid <-> peer KEM key-file interop -- SKIPPING "
                "(built without HYBRID_KEM_ENCODERS)\n");
+        skipped++;
     }
 
 #ifdef HYBRID_COMPOSITE
@@ -372,8 +374,9 @@ int main(void)
     }
 #endif /* HYBRID_COMPOSITE */
 
-    printf("\nResults: %d/%d passed, %d failed\n", passed, tests, failed);
+    printf("\nResults: %d/%d passed, %d failed, %d skipped\n", passed, tests,
+           failed, skipped);
 
     hybrid_test_libctx_free(ctx);
-    return failed == 0 ? 0 : 1;
+    return hybrid_test_exit(passed, failed, skipped);
 }
