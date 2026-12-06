@@ -121,6 +121,33 @@ static inline void hybrid_test_libctx_free(OSSL_LIB_CTX *ctx)
 }
 
 /*
+ * Exit status of a skipped test. CMakeLists.txt reads the value from this line
+ * and sets it as every test's SKIP_RETURN_CODE, so ctest reports the test as
+ * skipped rather than passed (77 is the automake/ctest convention).
+ */
+#define HYBRID_TEST_SKIP 77
+
+/*
+ * A test main's exit status (CONTRIBUTING.md "Skips and notes in tests"): any
+ * failure fails; a run with at least one pass passes (its summary line has
+ * already counted the skips); a run that only skipped exits HYBRID_TEST_SKIP;
+ * a run that exercised nothing and skipped nothing fails.
+ */
+static inline int hybrid_test_exit(int passed, int failed, int skipped)
+{
+    if (failed > 0)
+        return 1;
+    if (passed > 0)
+        return 0;
+    if (skipped > 0) {
+        printf("SKIP: nothing exercised here (%d skipped)\n", skipped);
+        return HYBRID_TEST_SKIP;
+    }
+    printf("FAIL: nothing exercised (0 passed, 0 skipped)\n");
+    return 1;
+}
+
+/*
  * A required peer provider. A test whose purpose is interop with external
  * providers fails, not skips, without one: a run that cannot reach its peer has
  * tested nothing. Loads (tracked) or reports why on stderr; NULL means fail.

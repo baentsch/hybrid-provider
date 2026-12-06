@@ -468,5 +468,5 @@ int main(int argc, char **argv)
     printf("checked %d hybrids, skipped %d (components unavailable), %d mismatches\n",
            checked, skipped, fails);
     hybrid_test_libctx_free(lc);
-    return fails == 0 ? 0 : 1;
+    return hybrid_test_exit(checked, fails, skipped);
 }

@@ -680,5 +680,5 @@ int main(void)
            " (%d dup checks limited by a component provider)\n",
            passed, tests, failed, skipped, limited);
     hybrid_test_libctx_free(ctx);
-    return failed == 0 ? 0 : 1;
+    return hybrid_test_exit(passed, failed, skipped);
 }

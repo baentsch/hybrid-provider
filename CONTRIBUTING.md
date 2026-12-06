@@ -140,6 +140,9 @@ skip has to earn its place:
   it and why a failure is not the right outcome there.
 - **Keep skips countable.** A suite's summary reports how many checks it
   skipped, and a run that exercised nothing (0 of 0) fails instead of passing.
+  End a test `main` with `hybrid_test_exit(passed, failed, skipped)`
+  ([test/prov_util.h](test/prov_util.h)): a run that only skipped exits
+  `HYBRID_TEST_SKIP`, which `ctest` reports as *Skipped*.
 - **Prefer a test that cannot skip.** If a skip would hide the only coverage of
   a path, write the test against a prerequisite that is always present instead.
 - **Tests against a required peer fail closed.** When a peer is a hard
