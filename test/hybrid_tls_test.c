@@ -6,12 +6,12 @@
  * row that has a TLS code point, on every OpenSSL version this provider builds
  * for.
  *
- * The peers are the default provider plus the external PQ-providing providers
- * named by HYBRID_TEST_PEERS (prov_util.h; default from the CMake cache variable
- * of the same name). The hybrid side is an application context holding only
+ * The peers are the standardized-PQ providers (HYBRID_TEST_STD_PQ_PEERS) and
+ * the experimental peers (HYBRID_TEST_EXP_PEERS); see the provider roles in
+ * prov_util.h. The hybrid side is an application context holding only
  * `default` + `hybrid`; the hybrid provider sources its components from a
- * private "default <peers>" context (as hybrid_compctx_test does), so a peer's
- * same-named groups never enter it and the group resolves to the hybrid
+ * private context of all role providers (as hybrid_compctx_test does), so a
+ * peer's same-named groups never enter it and the group resolves to the hybrid
  * provider. For each row:
  *   - the hybrid provider advertises the row at the table's code point exactly
  *     when its components are operable here (a mismatch either way fails);
@@ -109,40 +109,6 @@ static long advertised_codepoint(const ADV_SET *set, const char *name)
         if (strcmp(set->e[i].name, name) == 0)
             return (long)set->e[i].id;
     return -1;
-}
-
-static const char *module_dir;
-
-/* The hybrid application context: default + hybrid, the hybrid provider's
- * components from a private context of default + the external peers (`comp`,
- * space-separated). Not ceding, so a row the default provider also serves is
- * still ours. */
-static OSSL_LIB_CTX *make_app_ctx(const char *comp)
-{
-    char cnf[HYBRID_TEST_PATH_MAX];
-    OSSL_LIB_CTX *libctx = NULL;
-    FILE *f;
-
-    if ((f = hybrid_test_tmpfile(cnf, sizeof(cnf), "hybrid_tls")) == NULL)
-        return NULL;
-    fprintf(f,
-            "openssl_conf = c\n"
-            "[c]\nproviders = p\n"
-            "[p]\ndefault = d\nhybrid = h\n"
-            "[d]\nactivate = 1\n"
-            "[h]\nmodule = %s/hybrid.so\nactivate = 1\n"
-            "cede-to-default = no\n"
-            "component-providers = default %s\n"
-            "component-path = %s\n",
-            module_dir, comp, module_dir);
-    fclose(f);
-    if ((libctx = OSSL_LIB_CTX_new()) != NULL
-            && !OSSL_LIB_CTX_load_config(libctx, cnf)) {
-        OSSL_LIB_CTX_free(libctx);
-        libctx = NULL;
-    }
-    remove(cnf);
-    return libctx;
 }
 
 /* Keygen of `name` served by the hybrid provider: 1 if it works. */
@@ -494,46 +460,43 @@ int main(void)
     OSSL_LIB_CTX *app = NULL;
     OSSL_PROVIDER *hyb = NULL;
     ADV_SET adv_hyb = { .n = 0 };
-    HYBRID_TEST_PEER_LIST ext;
-    PEER peer[HYBRID_TEST_MAX_PEERS + 1];
-    char comp[sizeof(ext.buf)] = "";
+    HYBRID_TEST_LIST pl;
+    PEER peer[HYBRID_TEST_LIST_MAX];
     size_t g, i, n_peer = 0;
     int rows = 0, tested = 0, inoperable = 0, with_peer = 0, rc = 1;
 
-    module_dir = getenv("OPENSSL_MODULES");
-    if (module_dir == NULL)
-        module_dir = ".";
     memset(peer, 0, sizeof(peer));
 
     printf("Hybrid provider TLS 1.3 handshake interop tests\n");
     printf("================================================\n");
 
-    if (hybrid_test_peers(&ext) == 0) {
-        fprintf(stderr, "no usable HYBRID_TEST_PEERS list\n");
+    /* Peers: the standardized-PQ providers, then the experimental peers. */
+    if (hybrid_test_roles_list(HYBRID_TEST_STD | HYBRID_TEST_EXP, &pl) == 0) {
+        fprintf(stderr, "no usable HYBRID_TEST_STD_PQ_PEERS / "
+                        "HYBRID_TEST_EXP_PEERS lists\n");
         return 1;
     }
-    /* Peers: the default provider, then each external peer. */
-    peer[n_peer++].name = "default";
-    for (i = 0; i < ext.n; i++) {
-        peer[n_peer++].name = ext.name[i];
-        OPENSSL_strlcat(comp, ext.name[i], sizeof(comp));
-        OPENSSL_strlcat(comp, " ", sizeof(comp));
+    printf("peers:");
+    for (i = 0; i < pl.n; i++) {
+        peer[n_peer++].name = pl.name[i];
+        printf(" %s", pl.name[i]);
     }
-    printf("peers: default%s%s\n", ext.n ? ", " : "", comp);
+    printf("\n");
     for (i = 0; i < n_peer; i++) {
-        OSSL_PROVIDER *pd, *p;
+        OSSL_PROVIDER *p;
 
+        /* Each peer in its own context, on the default provider as the
+         * platform base (certificate, digests). */
         if ((peer[i].ctx = OSSL_LIB_CTX_new()) == NULL
-                || (pd = hybrid_test_load(peer[i].ctx, "default")) == NULL
-                || (p = i == 0 ? pd : hybrid_test_require_peer(peer[i].ctx,
-                                          peer[i].name, "hybrid_tls_test"))
-                   == NULL)
+                || hybrid_test_load_platform(peer[i].ctx) == NULL
+                || (p = hybrid_test_require_peer(peer[i].ctx, peer[i].name,
+                                                 "hybrid_tls_test")) == NULL)
             goto end;
         hybrid_test_propq(peer[i].propq, OSSL_PROVIDER_get0_name(p), 1);
         OSSL_PROVIDER_get_capabilities(p, "TLS-GROUP", collect_group,
                                        &peer[i].adv);
     }
-    app = make_app_ctx(comp);
+    app = hybrid_test_app_ctx("cede-to-default = no\n");
     if (app == NULL || (hyb = hybrid_test_load(app, "hybrid")) == NULL) {
         fprintf(stderr, "cannot set up the hybrid context (OPENSSL_MODULES "
                         "must name the build dir)\n");

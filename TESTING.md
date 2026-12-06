@@ -388,21 +388,36 @@ for it.
 
 ## Interop tests need oqsprovider
 
-The interop tests take their peer providers from `HYBRID_TEST_PEERS`
-(space-separated provider names; CMake cache default `oqsprovider`, overridable
-per run by the environment variable of the same name). A test whose purpose is
-interop with those peers **fails** if one cannot load, because a run that cannot
+The tests take the providers they compose with or interoperate against from
+three role lists (issue #221; `test/prov_util.h`), each a space-separated list of
+provider names with a CMake cache default, overridable per run by the
+environment variable of the same name:
+
+| Role | Variable | Default | Used as |
+|---|---|---|---|
+| experimental peers | `HYBRID_TEST_EXP_PEERS` | `oqsprovider` | research PQ components; same-name interop peer |
+| standardized PQ | `HYBRID_TEST_STD_PQ_PEERS` | `default` | ML-KEM / ML-DSA / SLH-DSA components; interop peer for the standardized hybrids |
+| classical | `HYBRID_TEST_CLASSIC_PROVIDERS` | `default` | EC, X25519/X448, RSA, Ed25519/Ed448 components |
+
+Every test context still loads `default` as the platform base (digests,
+certificate signing, DRBG); a role provider is preferred over it by name. For
+example, below 3.5 `HYBRID_TEST_STD_PQ_PEERS=oqsprovider` crosses the MLX groups
+against oqsprovider.
+
+A test whose purpose is
+interop with the experimental peers **fails** if one cannot load, because a run that cannot
 reach its peer has tested nothing: `hybrid_matrix_test`, `hybrid_oqs_test`,
 `hybrid_encode_test`, `hybrid_kem_encode_test`, `hybrid_coverage_test`,
 `hybrid_capability_test`, `hybrid_compctx_test`, `hybrid_coexist_test`,
 `hybrid_oqs_digest_test`, `hybrid_tls_test`, `hybrid_cert_tls_test`
-(`hybrid_test_require_peers` in `test/prov_util.h`). `hybrid_replace_test` and
+(`hybrid_test_roles_require(ctx, HYBRID_TEST_EXP, …)` in `test/prov_util.h`;
+every role helper there takes a mask of `HYBRID_TEST_STD` / `_EXP` / `_TRAD`). `hybrid_replace_test` and
 the `tls-compctx` and `sig-interop` scenarios are specifically about
 oqsprovider and require it by name. Within them, a row a peer doesn't offer is
 skipped for that peer (its algorithm set varies by version and build); a row it
 offers must work, since a failing keygen or operation there is a FAIL
 (`hybrid_test_offers`). Tests that only need the peers as component sources load
-them best-effort (`hybrid_test_load_peers`) and self-skip rows whose components
+them best-effort (`hybrid_test_roles_load(ctx, HYBRID_TEST_ALL)`) and self-skip rows whose components
 are absent.
 Every CI job that runs them builds oqsprovider as a required step. Locally,
 `test/setup_oqs_interop.sh` builds it and links it into the build directory.
@@ -700,8 +715,9 @@ runtime variables `HYBRID_CEDE_TO_DEFAULT` and `HYBRID_LOG` are in
 | `BENCH_DEBUG` | all three benches | Print the OpenSSL error stack for configurations that are skipped (component/algorithm unavailable), to tell a genuine failure from an expected skip. |
 | `BENCH_COMPONENTS` | the composition-overhead guard | Print each component's standalone encaps/decaps before the summed row, so a near-free addend (e.g. ML-KEM next to HQC) is visible as such. See [Benchmark](#benchmark). |
 | `HYBRID_BENCH_GUARD_ONLY` | all three benches | Skip the informational Part 1 report (which re-runs the whole inventory, incl. slow keygen loops) and run only the asserted composition-overhead guard. Set automatically by the ctest registrations so the CI wall-clock reflects just the regression check; unset for a full manual report. |
-| `COMPOSITE_TRAD_PROPQ` | `composite_kem_test` | Property query for sourcing the composite's classical (traditional) half; default `provider=default`, e.g. `provider=fips`. Mirrors the provider's config-driven `alg1-propquery` rather than hard-wiring the classical provider. |
-| `HYBRID_TEST_PEERS` | `hybrid_tls_test`, `hybrid_cert_tls_test` | Space-separated external PQ-providing peer providers (as `OSSL_PROVIDER_load` names them, on `OPENSSL_MODULES`) the TLS interop tests handshake against, e.g. `oqsprovider libwolfprov`. Default from the CMake cache variable of the same name (`oqsprovider`). Each must load, or the test fails. |
+| `HYBRID_TEST_EXP_PEERS` | interop and component-source tests | Experimental PQ peer providers (see the provider roles above), e.g. `oqsprovider libwolfprov`. Default `oqsprovider`. |
+| `HYBRID_TEST_STD_PQ_PEERS` | interop and component-source tests | Standardized-PQ providers, e.g. `default libwolfprov`. Default `default`. |
+| `HYBRID_TEST_CLASSIC_PROVIDERS` | composite and component-source tests | Classical-component providers (replaces the former `COMPOSITE_TRAD_PROPQ`), e.g. `default fips`. Default `default`. |
 | `OQS_CEDE_HYBRIDS` | `hybrid_replace_test` | oqsprovider's own lever (set by the test before loading it) to withdraw its hybrids so the hybrid provider serves them over oqsprovider's PQ primitives. See [Drop-in replacement over a PQ-only oqsprovider](#drop-in-replacement-over-a-pq-only-oqsprovider-hybrid_replace_test). |
 
 `OPENSSL_MODULES` / `LD_LIBRARY_PATH` are the standard OpenSSL module-search-path

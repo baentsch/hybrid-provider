@@ -137,10 +137,10 @@ static OSSL_LIB_CTX *make_dec_ctx(const char *mods, int with_peers)
                "[d]\nactivate = 1\n"
                "[h]\nactivate = 1\n");
     if (with_peers) {
-        char peers[HYBRID_TEST_PEERS_BUF];
+        char peers[HYBRID_TEST_COMPONENT_LIST_MAX];
 
-        fprintf(f, "component-providers = default %s\n",
-                hybrid_test_peer_names(peers, sizeof(peers)));
+        fprintf(f, "component-providers = %s\n",
+                hybrid_test_component_providers(peers, sizeof(peers)));
     }
     if (with_peers && mods != NULL)
         fprintf(f, "component-path = %s\n", mods);
@@ -1197,13 +1197,14 @@ int main(void)
 
     if (mods != NULL)
         OSSL_PROVIDER_set_default_search_path(ctx, mods);
-    if (hybrid_test_load(ctx, "default") == NULL
+    if (hybrid_test_load_platform(ctx) == NULL
             || hybrid_test_load(ctx, "hybrid") == NULL) {
         fprintf(stderr, "failed to load default/hybrid providers\n");
         hybrid_test_libctx_free(ctx);
         return 1;
     }
-    with_peers = hybrid_test_load_peers(ctx) > 0;
+    hybrid_test_roles_load(ctx, HYBRID_TEST_STD | HYBRID_TEST_TRAD);
+    with_peers = hybrid_test_roles_load(ctx, HYBRID_TEST_EXP) > 0;
     ERR_clear_error();
     if ((dctx = make_dec_ctx(mods, with_peers)) == NULL) {
         fprintf(stderr, "failed to set up the decode context\n");

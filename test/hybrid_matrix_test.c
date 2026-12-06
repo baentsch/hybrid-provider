@@ -8,21 +8,22 @@
  * The other interop tests exercise a representative subset; this one is driven
  * directly by the master tables (HYBRID_KEM_LIST / HYBRID_SIG_LIST), so EVERY
  * hybrid KEM and signature is checked against every peer that serves it
- * (HYBRID_TEST_PEERS, prov_util.h) and nothing can be
+ * (HYBRID_TEST_EXP_PEERS, prov_util.h) and nothing can be
  * silently omitted. It is the machine-checkable form of issue #3 work item 2
  * ("cross-check the full hybrid matrix — names, OIDs, code points, wire formats").
  *
  *   KEM: generate in A, encapsulate in B, decapsulate in A, both directions;
  *        shared secrets must match. The peers B are every provider that also
- *        implements the name: the peer providers for the non-standardized
- *        hybrids, the default provider for the standardized MLX groups, so every
- *        KEM name is crossed against each real second peer.
+ *        implements the name: the experimental peers for the non-standardized
+ *        hybrids, the standardized-PQ providers (e.g. default) for the
+ *        standardized MLX groups, so every KEM name is crossed against each real
+ *        second peer.
  *   SIG: for each hybrid signature, hybrid signs + encodes its SPKI, the peer
  *        decodes the SPKI and verifies (proving SPKI + signature wire formats),
  *        and the reverse direction, for every peer provider that serves it. The
  *        default provider has no hybrid signatures.
  *
- * Fails when a configured peer cannot load (hybrid_test_require_peers). Per
+ * Fails when a configured peer cannot load (hybrid_test_roles_require). Per
  * algorithm, a name no second peer offers self-skips; one a peer offers must
  * cross (hybrid_test_offers).
  */
@@ -39,54 +40,6 @@
 
 static int tests, passed, failed, skipped;
 
-/* Import a raw-concat encoded public key into `prop`'s provider (see
- * hybrid_oqs_test for the peer-import fallback rationale). */
-static EVP_PKEY *import_encoded_pub(OSSL_LIB_CTX *ctx, const char *alg,
-                                    const char *prop,
-                                    const unsigned char *enc, size_t enclen)
-{
-    /* The raw-concat public key imports under different param names depending on
-     * the peer: oqsprovider's hybrids take "encoded-pub-key", the default
-     * provider's MLX KEM takes "pub" (and rejects mutating a generated key). Try
-     * both fromdata forms, then fall back to set1_encoded_public_key. */
-    static const char *pnames[] = {
-        OSSL_PKEY_PARAM_ENCODED_PUBLIC_KEY, OSSL_PKEY_PARAM_PUB_KEY,
-    };
-    EVP_PKEY *pk = NULL;
-    EVP_PKEY_CTX *c;
-    size_t i;
-
-    for (i = 0; i < sizeof(pnames) / sizeof(pnames[0]); i++) {
-        OSSL_PARAM p[2];
-
-        c = EVP_PKEY_CTX_new_from_name(ctx, alg, prop);
-        p[0] = OSSL_PARAM_construct_octet_string(pnames[i],
-                                                 (void *)enc, enclen);
-        p[1] = OSSL_PARAM_construct_end();
-        if (c != NULL && EVP_PKEY_fromdata_init(c) > 0
-                && EVP_PKEY_fromdata(c, &pk, EVP_PKEY_PUBLIC_KEY
-                                     | OSSL_KEYMGMT_SELECT_DOMAIN_PARAMETERS,
-                                     p) > 0) {
-            EVP_PKEY_CTX_free(c);
-            return pk;
-        }
-        EVP_PKEY_CTX_free(c);
-        ERR_clear_error();
-        pk = NULL;
-    }
-    c = EVP_PKEY_CTX_new_from_name(ctx, alg, prop);
-    if (c == NULL || EVP_PKEY_keygen_init(c) <= 0
-            || EVP_PKEY_keygen(c, &pk) <= 0) {
-        EVP_PKEY_CTX_free(c);
-        return NULL;
-    }
-    EVP_PKEY_CTX_free(c);
-    if (EVP_PKEY_set1_encoded_public_key(pk, enc, enclen) <= 0) {
-        EVP_PKEY_free(pk);
-        return NULL;
-    }
-    return pk;
-}
 
 /* One KEM cross: gen in A, encaps in B, decaps in A; secrets must match. */
 static int kem_cross(OSSL_LIB_CTX *ctx, const char *alg,
@@ -102,7 +55,7 @@ static int kem_cross(OSSL_LIB_CTX *ctx, const char *alg,
     if (g == NULL || EVP_PKEY_keygen_init(g) <= 0 || EVP_PKEY_keygen(g, &kA) <= 0)
         goto end;
     if ((enclen = EVP_PKEY_get1_encoded_public_key(kA, &enc)) == 0
-            || (pubB = import_encoded_pub(ctx, alg, propB, enc, enclen)) == NULL)
+            || (pubB = hybrid_test_import_encoded_pub(ctx, alg, propB, enc, enclen)) == NULL)
         goto end;
     e = EVP_PKEY_CTX_new_from_pkey(ctx, pubB, propB);
     if (e == NULL || EVP_PKEY_encapsulate_init(e, NULL) <= 0
@@ -125,7 +78,7 @@ end:
     return ok;
 }
 
-static HYBRID_TEST_PEER_LIST peers;
+static HYBRID_TEST_LIST peers;
 
 /* Cross one KEM against one peer provider, both directions. */
 static void kem_with(OSSL_LIB_CTX *ctx, const char *alg, const char *peer)
@@ -149,24 +102,21 @@ static void kem_with(OSSL_LIB_CTX *ctx, const char *alg, const char *peer)
 
 static void check_kem(OSSL_LIB_CTX *ctx, const char *alg)
 {
-    /* Cross against every provider that also implements this name: the peer
-     * providers for the non-standardized hybrids, the default provider for the
-     * standardized MLX groups. */
+    /* Cross against every provider that also implements this name: the
+     * standardized-PQ providers (e.g. the default provider's MLX groups) and the
+     * experimental peers (prov_util.h roles). */
+    HYBRID_TEST_LIST kp;
     size_t k;
     int any = 0;
 
-    for (k = 0; k < peers.n; k++) {
+    hybrid_test_roles_list(HYBRID_TEST_STD | HYBRID_TEST_EXP, &kp);
+    for (k = 0; k < kp.n; k++) {
         char prop[HYBRID_TEST_PROPQ_MAX];
 
-        hybrid_test_propq(prop, peers.name[k], 0);
-        if (hybrid_test_offers(ctx, alg, prop)) {
-            kem_with(ctx, alg, peers.name[k]);
+        if (hybrid_test_offers(ctx, alg, hybrid_test_propq(prop, kp.name[k], 0))) {
+            kem_with(ctx, alg, kp.name[k]);
             any = 1;
         }
-    }
-    if (hybrid_test_offers(ctx, alg, "provider=default")) {
-        kem_with(ctx, alg, "default");
-        any = 1;
     }
     if (!any) {
         printf("  %-24s KEM hybrid<->(none)       (both dirs) ... "
@@ -264,13 +214,15 @@ int main(void)
 
     if (mods != NULL)
         OSSL_PROVIDER_set_default_search_path(ctx, mods);
-    if (hybrid_test_load(ctx, "default") == NULL
-            || hybrid_test_load(ctx, "hybrid") == NULL) {
-        fprintf(stderr, "failed to load default/hybrid providers\n");
+    if (hybrid_test_load_platform(ctx) == NULL
+            || hybrid_test_load(ctx, "hybrid") == NULL
+            || hybrid_test_roles_require(ctx, HYBRID_TEST_STD | HYBRID_TEST_TRAD,
+                                         "hybrid_matrix_test", NULL) == 0) {
+        fprintf(stderr, "failed to load default/hybrid/role providers\n");
         hybrid_test_libctx_free(ctx);
         return 1;
     }
-    if (hybrid_test_require_peers(ctx, "hybrid_matrix_test", &peers) == 0) {
+    if (hybrid_test_roles_require(ctx, HYBRID_TEST_EXP, "hybrid_matrix_test", &peers) == 0) {
         hybrid_test_libctx_free(ctx);
         return 1;
     }

@@ -9,7 +9,7 @@
  *
  * This test keeps them from drifting: it enumerates the TLS-GROUP capabilities
  * actually advertised by the default provider and the peer providers
- * (HYBRID_TEST_PEERS, prov_util.h; their live, authoritative code points) and asserts our table matches, for every group an
+ * (HYBRID_TEST_EXP_PEERS, prov_util.h; their live, authoritative code points) and asserts our table matches, for every group an
  * origin provider advertises. Groups nobody else advertises are skipped (nothing
  * to compare against). The hybrid provider is deliberately NOT consulted -- that
  * would just echo our own table.
@@ -292,30 +292,36 @@ int main(void)
     OSSL_LIB_CTX *ctx = OSSL_LIB_CTX_new();
     const char *mods = getenv("OPENSSL_MODULES");
     OSSL_PROVIDER *dflt;
-    HYBRID_TEST_PEER_LIST peers;
+    HYBRID_TEST_LIST peers;
     size_t i;
     int tests = 0, passed = 0, failed = 0, skipped = 0;
 
     if (mods != NULL)
         OSSL_PROVIDER_set_default_search_path(ctx, mods);
-    dflt = hybrid_test_load(ctx, "default");
+    dflt = hybrid_test_load_platform(ctx);
     if (dflt == NULL) {
         fprintf(stderr, "cannot load default provider\n");
         hybrid_test_libctx_free(ctx);
         return 1;
     }
-    /* The peers are the origin of the non-default code points checked here
-     * (e.g. the OQS-legacy groups); each must load. */
-    if (hybrid_test_require_peers(ctx, "hybrid_capability_test", &peers) == 0) {
+    /* The role peers (standardized-PQ and experimental) are the origin of the
+     * code points checked here (e.g. the OQS-legacy groups); each must load. */
+    if (hybrid_test_roles_require(ctx, HYBRID_TEST_STD | HYBRID_TEST_EXP,
+                                  "hybrid_capability_test", &peers) == 0) {
         hybrid_test_libctx_free(ctx);
         return 1;
     }
 
     /* Collect the authoritative code points from the origin providers:
-     * TLS groups from default + every peer, TLS sigalgs from every peer. */
+     * TLS groups from the platform + every peer, TLS sigalgs from every peer.
+     * The platform's groups are OpenSSL's own IANA assignments, authoritative
+     * whether or not it is also listed as a role. */
     OSSL_PROVIDER_get_capabilities(dflt, "TLS-GROUP", collect, NULL);
     for (i = 0; i < peers.n; i++) {
         OSSL_PROVIDER *p = hybrid_test_load(ctx, peers.name[i]);  /* loaded */
+
+        if (p == dflt)
+            continue;                       /* its groups: collected above */
 
         OSSL_PROVIDER_get_capabilities(p, "TLS-GROUP", collect, NULL);
         OSSL_PROVIDER_get_capabilities(p, "TLS-SIGALG", collect, NULL);
@@ -449,9 +455,10 @@ int main(void)
             OSSL_PROVIDER_set_default_search_path(actx, mods);
             OSSL_PROVIDER_set_default_search_path(dctx, mods);
         }
-        hybrid_test_load(actx, "default");
-        hybrid_test_load_peers(actx);              /* loaded above, so present */
-        hybrid_test_load(dctx, "default");
+        hybrid_test_load_platform(actx);
+        /* Best effort: the role providers as component sources. */
+        hybrid_test_roles_load(actx, HYBRID_TEST_ALL);
+        hybrid_test_load_platform(dctx);
         enum_hybrid(actx, &ag, &as);
         enum_hybrid(dctx, &dg, &ds);
 

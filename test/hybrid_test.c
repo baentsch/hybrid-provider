@@ -2,8 +2,9 @@
  * Copyright 2026 hybrid-provider contributors
  * SPDX-License-Identifier: Apache-2.0
  *
- * Interoperability tests for the hybrid provider against
- * the OpenSSL default provider's built-in hybrid KEMs.
+ * Interoperability tests for the hybrid provider against the same-name hybrid
+ * KEMs of the standardized-PQ peers (HYBRID_TEST_STD_PQ_PEERS, prov_util.h; by
+ * default the OpenSSL default provider's built-in MLX groups).
  */
 
 #include <stdio.h>
@@ -213,18 +214,24 @@ export_pubkey(EVP_PKEY *pkey, size_t *outlen)
     return buf;
 }
 
+/* The standardized-PQ peer of the current pass (HYBRID_TEST_STD_PQ_PEERS,
+ * prov_util.h; the default provider by default): its name and "provider=<name>",
+ * set by main() for the cross-provider tests below. */
+static const char *std_peer = "";
+static char std_prop[HYBRID_TEST_PROPQ_MAX];
+
 /*
  * Test 2: Cross-provider encapsulate/decapsulate.
  *
  * Generate keypair with hybrid provider, export public key,
- * import into default provider, encapsulate with default,
+ * import into the standardized-PQ peer, encapsulate there,
  * decapsulate with hybrid. Compare shared secrets.
  */
 static int test_cross_encap_default_encaps(OSSL_LIB_CTX *libctx,
                                             const char *algname,
                                             const char *comp_propq)
 {
-    char label[160];
+    char label[HYBRID_TEST_LABEL_MAX];
     EVP_PKEY_CTX *gctx = NULL, *ectx = NULL, *dctx = NULL;
     EVP_PKEY_CTX *import_ctx = NULL;
     EVP_PKEY *hybrid_key = NULL, *default_key = NULL;
@@ -235,11 +242,11 @@ static int test_cross_encap_default_encaps(OSSL_LIB_CTX *libctx,
 
     if (comp_propq != NULL)
         snprintf(label, sizeof(label),
-                 "cross-encap (default encaps) %s (components %s)",
-                 algname, comp_propq);
+                 "cross-encap (%s encaps) %s (components %s)",
+                 std_peer, algname, comp_propq);
     else
         snprintf(label, sizeof(label),
-                 "cross-encap (default encaps) %s", algname);
+                 "cross-encap (%s encaps) %s", std_peer, algname);
     TEST_START(label);
 
     /* Generate keypair with hybrid provider */
@@ -266,42 +273,28 @@ static int test_cross_encap_default_encaps(OSSL_LIB_CTX *libctx,
         goto err;
     }
 
-    /* Import public key into default provider */
-    import_ctx = EVP_PKEY_CTX_new_from_name(libctx, algname, "provider=default");
-    if (import_ctx == NULL) {
-        TEST_FAIL("default provider CTX creation failed");
+    /* Import public key into the standardized-PQ peer */
+    default_key = hybrid_test_import_encoded_pub(libctx, algname, std_prop,
+                                                 pubraw, publen);
+    if (default_key == NULL) {
+        TEST_FAIL("import into the standardized-PQ peer failed");
         goto err;
     }
-    {
-        OSSL_PARAM iparams[2];
-        iparams[0] = OSSL_PARAM_construct_octet_string(
-            OSSL_PKEY_PARAM_PUB_KEY, pubraw, publen);
-        iparams[1] = OSSL_PARAM_construct_end();
 
-        if (EVP_PKEY_fromdata_init(import_ctx) <= 0
-            || EVP_PKEY_fromdata(import_ctx, &default_key,
-                                 OSSL_KEYMGMT_SELECT_PUBLIC_KEY
-                                 | OSSL_KEYMGMT_SELECT_DOMAIN_PARAMETERS,
-                                 iparams) <= 0) {
-            TEST_FAIL("import into default provider failed");
-            goto err;
-        }
-    }
-
-    /* Encapsulate with default provider */
-    ectx = EVP_PKEY_CTX_new_from_pkey(libctx, default_key, "provider=default");
+    /* Encapsulate with the peer */
+    ectx = EVP_PKEY_CTX_new_from_pkey(libctx, default_key, std_prop);
     if (ectx == NULL || EVP_PKEY_encapsulate_init(ectx, NULL) <= 0) {
-        TEST_FAIL("default encapsulate_init failed");
+        TEST_FAIL("std-PQ peer encapsulate_init failed");
         goto err;
     }
     if (EVP_PKEY_encapsulate(ectx, NULL, &ctlen, NULL, &ss_enc_len) <= 0) {
-        TEST_FAIL("default encapsulate size query failed");
+        TEST_FAIL("std-PQ peer encapsulate size query failed");
         goto err;
     }
     ctext = OPENSSL_malloc(ctlen);
     ss_enc = OPENSSL_malloc(ss_enc_len);
     if (EVP_PKEY_encapsulate(ectx, ctext, &ctlen, ss_enc, &ss_enc_len) <= 0) {
-        TEST_FAIL("default encapsulate failed");
+        TEST_FAIL("std-PQ peer encapsulate failed");
         goto err;
     }
 
@@ -352,7 +345,7 @@ err:
 static int test_cross_encap_hybrid_encaps(OSSL_LIB_CTX *libctx,
                                            const char *algname)
 {
-    char label[128];
+    char label[HYBRID_TEST_LABEL_MAX];
     EVP_PKEY_CTX *gctx = NULL, *ectx = NULL, *dctx = NULL;
     EVP_PKEY_CTX *import_ctx = NULL;
     EVP_PKEY *default_key = NULL, *hybrid_pub = NULL;
@@ -361,23 +354,24 @@ static int test_cross_encap_hybrid_encaps(OSSL_LIB_CTX *libctx,
     size_t publen = 0, ctlen = 0, ss_enc_len = 0, ss_dec_len = 0;
     int ret = 0;
 
-    snprintf(label, sizeof(label), "cross-encap (hybrid encaps) %s", algname);
+    snprintf(label, sizeof(label), "cross-encap (hybrid encaps, %s decaps) %s",
+             std_peer, algname);
     TEST_START(label);
 
-    /* Generate keypair with default provider */
-    gctx = EVP_PKEY_CTX_new_from_name(libctx, algname, "provider=default");
+    /* Generate keypair with the standardized-PQ peer */
+    gctx = EVP_PKEY_CTX_new_from_name(libctx, algname, std_prop);
     if (gctx == NULL || EVP_PKEY_keygen_init(gctx) <= 0
         || EVP_PKEY_keygen(gctx, &default_key) <= 0) {
-        TEST_FAIL("default keygen failed");
+        TEST_FAIL("std-PQ peer keygen failed");
         goto err;
     }
     EVP_PKEY_CTX_free(gctx);
     gctx = NULL;
 
-    /* Export public key from default */
+    /* Export public key from the peer */
     pubraw = export_pubkey(default_key, &publen);
     if (pubraw == NULL) {
-        TEST_FAIL("export pubkey from default failed");
+        TEST_FAIL("export pubkey from std-PQ peer failed");
         goto err;
     }
 
@@ -420,19 +414,19 @@ static int test_cross_encap_hybrid_encaps(OSSL_LIB_CTX *libctx,
         goto err;
     }
 
-    /* Decapsulate with default provider */
-    dctx = EVP_PKEY_CTX_new_from_pkey(libctx, default_key, "provider=default");
+    /* Decapsulate with the peer */
+    dctx = EVP_PKEY_CTX_new_from_pkey(libctx, default_key, std_prop);
     if (dctx == NULL || EVP_PKEY_decapsulate_init(dctx, NULL) <= 0) {
-        TEST_FAIL("default decapsulate_init failed");
+        TEST_FAIL("std-PQ peer decapsulate_init failed");
         goto err;
     }
     if (EVP_PKEY_decapsulate(dctx, NULL, &ss_dec_len, ctext, ctlen) <= 0) {
-        TEST_FAIL("default decapsulate size query failed");
+        TEST_FAIL("std-PQ peer decapsulate size query failed");
         goto err;
     }
     ss_dec = OPENSSL_malloc(ss_dec_len);
     if (EVP_PKEY_decapsulate(dctx, ss_dec, &ss_dec_len, ctext, ctlen) <= 0) {
-        TEST_FAIL("default decapsulate failed");
+        TEST_FAIL("std-PQ peer decapsulate failed");
         goto err;
     }
 
@@ -682,9 +676,9 @@ err:
 #ifdef HYBRID_COMPOSITE
 /*
  * Composite KEMs self-skip when their components are unavailable: the ML-KEM half
- * needs the default provider's native ML-KEM (3.5+), so the standardized tier is
- * not registered below 3.5, and the experimental tier's PQ half (Frodo/BIKE/HQC)
- * needs a peer provider. Resolve the PQ component from ANY loaded provider and confirm
+ * needs a standardized-PQ provider's ML-KEM (the default provider's from 3.5;
+ * the standardized tier is not registered below 3.5), and the experimental
+ * tier's PQ half (Frodo/BIKE/HQC) needs an experimental peer. Resolve the PQ component from ANY loaded provider and confirm
  * the composite itself is registered (keygen) before running the shared KEM tests,
  * so an unbuilt combo prints SKIP rather than FAIL. Mirrors the self-skip the
  * former composite_kem_prov_test did per combo.
@@ -1162,21 +1156,45 @@ err:
 }
 #endif /* HYBRID_HAVE_CTX_STR */
 
+/*
+ * Cross `alg` against every standardized-PQ peer that serves it by name: the
+ * peer encapsulates to the hybrid provider's key (components resolved with
+ * comp_propq, NULL: unpinned) and, if `both`, the hybrid provider
+ * encapsulates to the peer's. Sets std_peer / std_prop per peer. Returns how
+ * many peers were crossed (0: none serves `alg`).
+ */
+static int cross_std_peers(OSSL_LIB_CTX *libctx, const HYBRID_TEST_LIST *peers,
+                           const char *alg, const char *comp_propq, int both)
+{
+    int n = 0;
+
+    for (size_t k = 0; k < peers->n; k++) {
+        std_peer = peers->name[k];
+        if (!hybrid_test_offers(libctx, alg,
+                                hybrid_test_propq(std_prop, std_peer, 0)))
+            continue;
+        test_cross_encap_default_encaps(libctx, alg, comp_propq);
+        if (both)
+            test_cross_encap_hybrid_encaps(libctx, alg);
+        n++;
+    }
+    return n;
+}
+
 int main(int argc, char **argv)
 {
+    HYBRID_TEST_LIST std_peers;
     OSSL_LIB_CTX *libctx = NULL;
     OSSL_PROVIDER *hybrid_prov = NULL, *dflt_prov = NULL;
     const char *modulepath;
     int exit_code = 1;
 
-    /* The default-provider built-in MLX KEMs, collected from the master table
-     * rather than relisted here (issue #78). */
+    /* The hybrid KEMs a standardized-PQ peer also serves by name (the default
+     * provider's MLX groups on 3.5+, or e.g. oqsprovider's below), collected
+     * from the master table at run time, once the role providers are loaded
+     * (issue #78, #221). */
     const char *algorithms[HYBRID_KEM_ALG_COUNT];
     size_t nalgs = 0;
-
-    for (size_t ti = 0; ti < HYBRID_KEM_ALG_COUNT; ti++)
-        if (hybrid_kem_is_default_builtin(hybrid_kem_table[ti].hybrid_name))
-            algorithms[nalgs++] = hybrid_kem_table[ti].hybrid_name;
 
     /* Use OPENSSL_MODULES env or build dir */
     modulepath = getenv("OPENSSL_MODULES");
@@ -1191,7 +1209,7 @@ int main(int argc, char **argv)
     }
 
     /* Load default provider first */
-    dflt_prov = OSSL_PROVIDER_load(libctx, "default");
+    dflt_prov = OSSL_PROVIDER_load(libctx, HYBRID_TEST_PLATFORM);
     if (dflt_prov == NULL) {
         fprintf(stderr, "Failed to load default provider\n");
         ERR_print_errors_fp(stderr);
@@ -1210,7 +1228,60 @@ int main(int argc, char **argv)
         goto done;
     }
 
+    /* The standardized-PQ peers (the default provider by default) the MLX
+     * groups are crossed against: required. */
+    if (hybrid_test_roles_require(libctx, HYBRID_TEST_STD | HYBRID_TEST_TRAD,
+                                  "hybrid_interop_test", NULL) == 0) {
+        ERR_print_errors_fp(stderr);
+        goto done;
+    }
+    hybrid_test_roles_list(HYBRID_TEST_STD, &std_peers);
+    for (size_t ti = 0; ti < HYBRID_KEM_ALG_COUNT; ti++) {
+        const char *nm = hybrid_kem_table[ti].hybrid_name;
+
+        if (!HYBRID_KEM_ROW_SERVABLE(ti)
+                || hybrid_kem_combiner[ti] != HYBRID_COMBINER_CONCAT)
+            continue;               /* only raw-concat rows have a same-name peer */
+        for (size_t k = 0; k < std_peers.n; k++) {
+            char prop[HYBRID_TEST_PROPQ_MAX];
+
+            if (hybrid_test_offers(libctx, nm,
+                                   hybrid_test_propq(prop, std_peers.name[k], 0))) {
+                algorithms[nalgs++] = nm;
+                break;
+            }
+        }
+    }
+
     printf("Providers loaded successfully.\n\n");
+
+    /*
+     * The CLAUDE.md baseline: when the default provider is a standardized-PQ
+     * peer, every hybrid KEM it ships on this OpenSSL
+     * (hybrid_default_builtin_kems[], version-gated; empty below 3.5) must be
+     * among the rows crossed above. A peer that stops serving one, or a probe
+     * that stops finding it, fails here instead of silently shrinking the run.
+     */
+    for (size_t k = 0; k < std_peers.n; k++) {
+        if (strcmp(std_peers.name[k], HYBRID_TEST_PLATFORM) != 0)
+            continue;
+        for (size_t bi = 0; hybrid_default_builtin_kems[bi] != NULL; bi++) {
+            const char *nm = hybrid_default_builtin_kems[bi];
+            char label[HYBRID_TEST_LABEL_MAX];
+            size_t i;
+
+            snprintf(label, sizeof(label), "baseline row %s crossed", nm);
+            TEST_START(label);
+            for (i = 0; i < nalgs && strcmp(algorithms[i], nm) != 0; i++)
+                ;
+            if (i < nalgs)
+                TEST_PASS();
+            else
+                TEST_FAIL("the default provider ships it, but no "
+                          "standardized-PQ peer was found serving it");
+        }
+    }
+    printf("\n");
 
     for (size_t i = 0; i < nalgs; i++) {
         const char *alg = algorithms[i];
@@ -1218,24 +1289,25 @@ int main(int argc, char **argv)
         printf("[%s]\n", alg);
         test_self_consistency(libctx, alg, NULL);
         test_key_roundtrip(libctx, alg);
-        test_cross_encap_default_encaps(libctx, alg, NULL);
-        test_cross_encap_hybrid_encaps(libctx, alg);
+        if (cross_std_peers(libctx, &std_peers, alg, NULL, 1) == 0)
+            printf("  cross-encap %s: SKIP (no standardized-PQ peer serves it)\n",
+                   alg);
         test_kem_negative(libctx, alg);
         printf("\n");
     }
 
     /*
-     * Optional: compose the ML-KEM component from each peer provider
-     * (HYBRID_TEST_PEERS, prov_util.h) that ships its own ML-KEM, instead of the
-     * default provider. This exercises cross-provider composition and proves
-     * that a peer-sourced ML-KEM interoperates with OpenSSL's native MLX hybrid
-     * (requires 3.5+). Skipped (not failed) for a peer that is absent or has no
-     * ML-KEM.
+     * Optional: compose the ML-KEM component from each PQ source
+     * (standardized-PQ providers and experimental peers, prov_util.h) that
+     * ships its own ML-KEM, pinned by name. This exercises cross-provider
+     * composition and proves that each source's ML-KEM interoperates with
+     * every standardized-PQ peer's same-name hybrid. Skipped
+     * (not failed) for a source that is absent or has no ML-KEM.
      */
     {
-        HYBRID_TEST_PEER_LIST peers;
+        HYBRID_TEST_LIST peers;
 
-        hybrid_test_peers(&peers);
+        hybrid_test_roles_list(HYBRID_TEST_STD | HYBRID_TEST_EXP, &peers);
         for (size_t p = 0; p < peers.n; p++) {
             OSSL_PROVIDER *prov = OSSL_PROVIDER_load(libctx, peers.name[p]);
             char comp_propq[HYBRID_TEST_PROPQ_MAX];
@@ -1245,8 +1317,8 @@ int main(int argc, char **argv)
                 printf("[%s ML-KEM composition]\n", peers.name[p]);
                 for (size_t i = 0; i < nalgs; i++) {
                     test_self_consistency(libctx, algorithms[i], comp_propq);
-                    test_cross_encap_default_encaps(libctx, algorithms[i],
-                                                    comp_propq);
+                    cross_std_peers(libctx, &std_peers, algorithms[i],
+                                    comp_propq, 0);
                 }
                 printf("\n");
             } else {
@@ -1270,11 +1342,11 @@ int main(int argc, char **argv)
      * self-skip.
      */
     {
-        HYBRID_TEST_PEER_LIST peers;
-        OSSL_PROVIDER *pp[HYBRID_TEST_MAX_PEERS] = { NULL };
+        HYBRID_TEST_LIST peers;
+        OSSL_PROVIDER *pp[HYBRID_TEST_LIST_MAX] = { NULL };
         size_t np;
 
-        hybrid_test_peers(&peers);
+        hybrid_test_roles_list(HYBRID_TEST_EXP, &peers);
         for (np = 0; np < peers.n; np++)
             pp[np] = OSSL_PROVIDER_load(libctx, peers.name[np]);
         ERR_clear_error();
@@ -1295,8 +1367,8 @@ int main(int argc, char **argv)
 
     /* --- Signature tests --- */
     {
-        /* Hybrids whose PQ base the default provider ships built-in (ML-DSA on
-         * 3.5+), so these run without a peer — collected from the master
+        /* Hybrids over a standardized PQ base (ML-DSA, built into the default
+         * provider on 3.5+), so these run without an experimental peer — collected from the master
          * sig table rather than relisted here (issue #78). */
         const char *sig_algorithms[HYBRID_SIG_ALG_COUNT];
         size_t nsigs = 0;
@@ -1320,17 +1392,18 @@ int main(int argc, char **argv)
         }
 
         /*
-         * Optional: compose the ML-DSA component from an alternative provider.
-         * The default provider has no hybrid signatures, so there is no
-         * cross-provider interop to test (as there is for KEMs); instead we
-         * verify that an ML-DSA sourced from each peer provider
-         * (HYBRID_TEST_PEERS) composes and round-trips (sign/verify) correctly. Each block is
-         * skipped (not failed) when its provider or ML-DSA is unavailable.
+         * Optional: compose the ML-DSA component from each PQ source
+         * (standardized-PQ providers and experimental peers, prov_util.h),
+         * pinned by name. No standardized provider has hybrid signatures, so
+         * there is no cross-provider interop to test (as there is for KEMs);
+         * instead we verify that each source's ML-DSA composes and round-trips
+         * (sign/verify) correctly. Skipped (not failed) for a source that is
+         * absent or has no ML-DSA.
          */
         {
-            HYBRID_TEST_PEER_LIST peers;
+            HYBRID_TEST_LIST peers;
 
-            hybrid_test_peers(&peers);
+            hybrid_test_roles_list(HYBRID_TEST_STD | HYBRID_TEST_EXP, &peers);
             for (size_t p = 0; p < peers.n; p++) {
                 OSSL_PROVIDER *prov = OSSL_PROVIDER_load(libctx, peers.name[p]);
                 char comp_propq[HYBRID_TEST_PROPQ_MAX];

@@ -604,14 +604,15 @@ int main(void)
 
     if (mods != NULL)
         OSSL_PROVIDER_set_default_search_path(ctx, mods);
-    if (hybrid_test_load(ctx, "default") == NULL
+    if (hybrid_test_load_platform(ctx) == NULL
             || hybrid_test_load(ctx, "hybrid") == NULL) {
         fprintf(stderr, "failed to load default/hybrid providers\n");
         hybrid_test_libctx_free(ctx);
         return 1;
     }
     /* oqsprovider is optional: rows needing it self-skip when it is absent. */
-    hybrid_test_load_peers(ctx);   /* best effort: peers as component sources */
+    /* Best effort: the role providers as component sources. */
+    hybrid_test_roles_load(ctx, HYBRID_TEST_ALL);
     ERR_clear_error();
 
     printf("hybrid/composite component extraction & composition\n");
@@ -639,10 +640,20 @@ int main(void)
               hybrid_sig_table[i].alg2_name, hybrid_sig_table[i].alg1_name,
               hybrid_sig_table[i].alg1_group, 0);
 #ifdef HYBRID_COMPOSITE
-    for (i = 0; i < COMPOSITE_SIG_ALG_COUNT; i++)
+    for (i = 0; i < COMPOSITE_SIG_ALG_COUNT; i++) {
+        /* A row this build withdraws is not served, whichever provider could
+         * supply its components (e.g. ML-DSA from a non-default provider below
+         * 3.5): same rule as the provider's (COMPOSITE_SIG_ROW_SERVABLE). */
+        if (!COMPOSITE_SIG_ROW_SERVABLE(&composite_sig_table[i])) {
+            printf("  %-24s (%-9s) ... SKIP (tier not served by this build)\n",
+                   composite_sig_table[i].name, "composite");
+            skipped++;
+            continue;
+        }
         check(ctx, composite_sig_table[i].name, COMPOSITE,
               composite_sig_table[i].pq_alg, composite_sig_table[i].trad_alg,
               composite_sig_table[i].trad_group, 0);
+    }
 #endif
 
     printf("\nResults: %d/%d passed, %d failed, %d skipped\n",

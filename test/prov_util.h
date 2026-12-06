@@ -18,6 +18,8 @@
 #include <openssl/provider.h>
 #include <openssl/evp.h>
 #include <openssl/err.h>
+#include <openssl/core_names.h>
+#include "tmp_util.h"     /* hybrid_test_tmpfile, HYBRID_TEST_PATH_MAX */
 
 /*
  * Explicitly loaded providers, recorded per libctx so they are unloaded before
@@ -69,6 +71,33 @@ static inline OSSL_PROVIDER *hybrid_test_load(OSSL_LIB_CTX *ctx,
     return hybrid_test_track(ctx, OSSL_PROVIDER_load(ctx, name));
 }
 
+/*
+ * The platform provider: what OpenSSL itself needs in every test context,
+ * whatever the algorithm sources are. That is the DRBG, digests,
+ * encoders/decoders, and the X.509, CMS and libssl machinery (certificate
+ * signing, transcript hashes). It is OpenSSL's default provider, the one
+ * provider every build ships. The role lists below cannot stand in for it.
+ * A role names an algorithm source, which may be any provider (a PQ-only
+ * oqsprovider, wolfProvider) that supplies none of the platform. A role
+ * provider is preferred over the platform by property query, never loaded
+ * instead of it.
+ *
+ * Tests about the default provider itself name it through the same
+ * constant. Three properties belong to that provider and to no role:
+ *   - the hybrid provider's cede-to-default lever (hybrid_prov.c cedes to the
+ *     provider loaded as "default");
+ *   - the CLAUDE.md baseline of its built-in hybrids;
+ *   - TLS code-point parity with it.
+ * This is the only place the name is spelled.
+ */
+#define HYBRID_TEST_PLATFORM "default"
+#define HYBRID_TEST_PLATFORM_PROPQ "provider=" HYBRID_TEST_PLATFORM
+
+static inline OSSL_PROVIDER *hybrid_test_load_platform(OSSL_LIB_CTX *ctx)
+{
+    return hybrid_test_load(ctx, HYBRID_TEST_PLATFORM);
+}
+
 /* Unload ctx's recorded providers, newest first (a composing provider before
  * the providers it composes from). The libctx stays usable. */
 static inline void hybrid_test_unload_all(OSSL_LIB_CTX *ctx)
@@ -111,55 +140,123 @@ static inline OSSL_PROVIDER *hybrid_test_require_peer(OSSL_LIB_CTX *ctx,
 }
 
 /*
- * The external PQ-providing peer providers a generic interop test runs against:
- * the space-separated provider names (as OSSL_PROVIDER_load takes them) in the
- * environment variable HYBRID_TEST_PEERS, else the build's default
- * HYBRID_TEST_DEFAULT_PEERS, defined from the CMake cache variable
- * HYBRID_TEST_PEERS (the single place the default list lives). Returns the
- * count (0 if none, or on overflow, which the caller treats as a setup failure).
+ * Provider roles (issue #221). A test names no provider for these roles; it
+ * asks for the configured list of the role:
+ *
+ *   experimental peers   HYBRID_TEST_EXP_PEERS       research PQ (Frodo, BIKE,
+ *                                                     HQC, Falcon, MAYO, ...):
+ *                                                     component source and
+ *                                                     same-name interop peer
+ *   standardized PQ      HYBRID_TEST_STD_PQ_PEERS    ML-KEM / ML-DSA / SLH-DSA:
+ *                                                     component source and peer
+ *                                                     for the standardized
+ *                                                     hybrids (MLX groups)
+ *   classical            HYBRID_TEST_CLASSIC_PROVIDERS  EC, X25519/X448, RSA,
+ *                                                     Ed25519/Ed448 components
+ *
+ * A role is a bit (HYBRID_TEST_STD, _EXP, _TRAD; combine with |), and every
+ * helper below takes a mask of them. Each role's list is the space-separated
+ * provider names (as OSSL_PROVIDER_load takes them) in its environment variable,
+ * else the build's default HYBRID_TEST_DEFAULT_<variable> from the CMake cache
+ * variable of the same name (the single place the defaults live; see
+ * hybrid_test_role()). Every context also loads the platform provider
+ * (HYBRID_TEST_PLATFORM, above): a role provider is preferred over it by name,
+ * not loaded instead of it.
  */
-#define HYBRID_TEST_MAX_PEERS 8
-/* Room for the whole peer list; also bounds any one peer name. */
-#define HYBRID_TEST_PEERS_BUF 256
+#define HYBRID_TEST_LIST_MAX 8
+/* Room for a whole list; also bounds any one provider name. */
+#define HYBRID_TEST_LIST_BUF 256
 /* A property query naming one provider: "?provider=" + a name + NUL. */
-#define HYBRID_TEST_PROPQ_MAX (sizeof("?provider=") + HYBRID_TEST_PEERS_BUF)
+#define HYBRID_TEST_PROPQ_MAX (sizeof("?provider=") + HYBRID_TEST_LIST_BUF)
 /* A test message naming an algorithm and a provider plus fixed text
  * (snprintf truncates anything longer). */
 #define HYBRID_TEST_LABEL_MAX (HYBRID_TEST_PROPQ_MAX + 128)
 typedef struct {
-    char buf[HYBRID_TEST_PEERS_BUF];
-    const char *name[HYBRID_TEST_MAX_PEERS];
+    char buf[HYBRID_TEST_LIST_BUF];
+    const char *name[HYBRID_TEST_LIST_MAX];
     size_t n;
-} HYBRID_TEST_PEER_LIST;
+} HYBRID_TEST_LIST;
 
-static inline size_t hybrid_test_peers(HYBRID_TEST_PEER_LIST *l)
+/* Parse the list from env var `env`, else `dflt` (NULL: none). Returns the
+ * count; 0 if empty, or on overflow (the caller treats it as a setup failure). */
+static inline size_t hybrid_test_list(HYBRID_TEST_LIST *l, const char *env,
+                                      const char *dflt)
 {
-    const char *env = getenv("HYBRID_TEST_PEERS");
+    const char *v = getenv(env);
     char *p;
 
     l->n = 0;
-    if (env == NULL || *env == '\0') {
-#ifdef HYBRID_TEST_DEFAULT_PEERS
-        env = HYBRID_TEST_DEFAULT_PEERS;
-#else
+    if (v == NULL || *v == '\0')
+        v = dflt;
+    if (v == NULL || strlen(v) >= sizeof(l->buf))
         return 0;
-#endif
-    }
-    if (strlen(env) >= sizeof(l->buf))
-        return 0;
-    memcpy(l->buf, env, strlen(env) + 1);
+    memcpy(l->buf, v, strlen(v) + 1);
     for (p = l->buf; *p != '\0';) {
         while (*p == ' ' || *p == ',')
             *p++ = '\0';
         if (*p == '\0')
             break;
-        if (l->n == HYBRID_TEST_MAX_PEERS)
+        if (l->n == HYBRID_TEST_LIST_MAX)
             return l->n = 0;
         l->name[l->n++] = p;
         while (*p != '\0' && *p != ' ' && *p != ',')
             p++;
     }
     return l->n;
+}
+
+/* Role bits; a mask of them selects the union of their lists. */
+#define HYBRID_TEST_STD  1u     /* standardized PQ  */
+#define HYBRID_TEST_EXP  2u     /* experimental PQ  */
+#define HYBRID_TEST_TRAD 4u     /* classical        */
+#define HYBRID_TEST_ALL  (HYBRID_TEST_STD | HYBRID_TEST_EXP | HYBRID_TEST_TRAD)
+
+/* The role table: each role's bit, environment variable and build default, in
+ * the order a union lists them. i-th entry, NULL past the end. */
+typedef struct {
+    unsigned bit;
+    const char *env;
+    const char *dflt;
+} HYBRID_TEST_ROLE;
+
+static inline const HYBRID_TEST_ROLE *hybrid_test_role(size_t i)
+{
+    static const HYBRID_TEST_ROLE roles[] = {
+        { HYBRID_TEST_STD,  "HYBRID_TEST_STD_PQ_PEERS",
+          HYBRID_TEST_DEFAULT_STD_PQ_PEERS },
+        { HYBRID_TEST_EXP,  "HYBRID_TEST_EXP_PEERS",
+          HYBRID_TEST_DEFAULT_EXP_PEERS },
+        { HYBRID_TEST_TRAD, "HYBRID_TEST_CLASSIC_PROVIDERS",
+          HYBRID_TEST_DEFAULT_CLASSIC_PROVIDERS },
+    };
+
+    return i < sizeof(roles) / sizeof(roles[0]) ? &roles[i] : NULL;
+}
+
+/* Append the names of `src` to `dst` that it does not hold yet. 0 on
+ * overflow. */
+static inline int hybrid_test_list_merge(HYBRID_TEST_LIST *dst,
+                                         const HYBRID_TEST_LIST *src)
+{
+    size_t i, j, off = 0;
+
+    for (j = 0; j < dst->n; j++)
+        off = (size_t)(dst->name[j] - dst->buf) + strlen(dst->name[j]) + 1;
+    for (i = 0; i < src->n; i++) {
+        size_t len = strlen(src->name[i]) + 1;
+        int dup = 0;
+
+        for (j = 0; j < dst->n && !dup; j++)
+            dup = strcmp(dst->name[j], src->name[i]) == 0;
+        if (dup)
+            continue;
+        if (dst->n == HYBRID_TEST_LIST_MAX || off + len > sizeof(dst->buf))
+            return 0;
+        memcpy(dst->buf + off, src->name[i], len);
+        dst->name[dst->n++] = dst->buf + off;
+        off += len;
+    }
+    return 1;
 }
 
 /* "provider=<name>" (optional: "?provider=<name>") into buf of
@@ -171,33 +268,103 @@ static inline char *hybrid_test_propq(char *buf, const char *name, int optional)
     return buf;
 }
 
-/*
- * Every provider a test may source a PQ component from: the default provider
- * first, then the peers. This is the one place the default provider is named
- * as a PQ source. Returns the count (0 on overflow).
- */
-static inline size_t hybrid_test_pq_sources(HYBRID_TEST_PEER_LIST *l)
+/* The providers of every role in `roles` (role-table order, no duplicates).
+ * Returns the count; 0 if none, or on overflow (a setup failure). */
+static inline size_t hybrid_test_roles_list(unsigned roles, HYBRID_TEST_LIST *l)
 {
-    HYBRID_TEST_PEER_LIST p;
-    size_t i, off;
+    const HYBRID_TEST_ROLE *r;
+    HYBRID_TEST_LIST one;
+    size_t i;
 
-    hybrid_test_peers(&p);
     l->n = 0;
-    if (p.n + 1 > HYBRID_TEST_MAX_PEERS)
-        return 0;
-    memcpy(l->buf, "default", sizeof("default"));
-    l->name[l->n++] = l->buf;
-    off = sizeof("default");
-    for (i = 0; i < p.n; i++) {
-        size_t len = strlen(p.name[i]) + 1;
-
-        if (off + len > sizeof(l->buf))
+    for (i = 0; (r = hybrid_test_role(i)) != NULL; i++) {
+        if ((roles & r->bit) == 0)
+            continue;
+        hybrid_test_list(&one, r->env, r->dflt);
+        if (!hybrid_test_list_merge(l, &one))
             return l->n = 0;
-        memcpy(l->buf + off, p.name[i], len);
-        l->name[l->n++] = l->buf + off;
-        off += len;
     }
     return l->n;
+}
+
+/* The environment variables of the roles in `roles`, for messages. */
+static inline const char *hybrid_test_roles_env(unsigned roles, char *buf,
+                                                size_t bufsz)
+{
+    const HYBRID_TEST_ROLE *r;
+    size_t i;
+
+    buf[0] = '\0';
+    for (i = 0; (r = hybrid_test_role(i)) != NULL; i++)
+        if ((roles & r->bit) != 0) {
+            if (buf[0] != '\0')
+                OPENSSL_strlcat(buf, "/", bufsz);
+            OPENSSL_strlcat(buf, r->env, bufsz);
+        }
+    return buf;
+}
+
+/* Room for every role provider, comma-separated: the union is one list (at
+ * most HYBRID_TEST_LIST_BUF of names) plus a comma per name. */
+#define HYBRID_TEST_COMPONENT_LIST_MAX (2 * HYBRID_TEST_LIST_BUF)
+
+/* Every role provider into buf (HYBRID_TEST_COMPONENT_LIST_MAX), comma-
+ * separated, for a cnf "component-providers = ..." line: the hybrid provider's
+ * private component context. Comma-terminated, so a lone "default" is not read
+ * as a reference to the cnf's implicit "default" section. Returns buf. */
+static inline const char *hybrid_test_component_providers(char *buf,
+                                                          size_t bufsz)
+{
+    HYBRID_TEST_LIST all;
+    size_t i;
+
+    buf[0] = '\0';
+    hybrid_test_roles_list(HYBRID_TEST_ALL, &all);
+    for (i = 0; i < all.n; i++) {
+        OPENSSL_strlcat(buf, all.name[i], bufsz);
+        OPENSSL_strlcat(buf, ",", bufsz);
+    }
+    return buf;
+}
+
+/*
+ * The application context of a test that keeps the role providers out of the
+ * app libctx: default + the hybrid provider (module from OPENSSL_MODULES, else
+ * "."), loaded from a temporary cnf that gives the hybrid provider a private
+ * component context of every role provider. `extra` adds lines to the hybrid
+ * section (e.g. "cede-to-default = no\n"), or NULL. NULL on failure.
+ */
+static inline OSSL_LIB_CTX *hybrid_test_app_ctx(const char *extra)
+{
+    const char *mods = getenv("OPENSSL_MODULES");
+    char comp[HYBRID_TEST_COMPONENT_LIST_MAX];
+    char cnf[HYBRID_TEST_PATH_MAX];
+    OSSL_LIB_CTX *libctx = NULL;
+    FILE *f;
+
+    if (mods == NULL)
+        mods = ".";
+    if ((f = hybrid_test_tmpfile(cnf, sizeof(cnf), "hybrid_app")) == NULL)
+        return NULL;
+    fprintf(f,
+            "openssl_conf = c\n"
+            "[c]\nproviders = p\n"
+            "[p]\n" HYBRID_TEST_PLATFORM " = d\nhybrid = h\n"
+            "[d]\nactivate = 1\n"
+            "[h]\nmodule = %s/hybrid.so\nactivate = 1\n"
+            "%s"
+            "component-providers = %s\n"
+            "component-path = %s\n",
+            mods, extra != NULL ? extra : "",
+            hybrid_test_component_providers(comp, sizeof(comp)), mods);
+    if (fclose(f) != 0
+            || (libctx = OSSL_LIB_CTX_new()) == NULL
+            || !OSSL_LIB_CTX_load_config(libctx, cnf)) {
+        OSSL_LIB_CTX_free(libctx);
+        libctx = NULL;
+    }
+    remove(cnf);
+    return libctx;
 }
 
 /*
@@ -217,38 +384,173 @@ static inline int hybrid_test_offers(OSSL_LIB_CTX *ctx, const char *alg,
     return r;
 }
 
-/*
- * Load every configured peer into `ctx`, best effort: for tests that use the
- * peers only as component sources (research PQ algorithms) and self-skip rows
- * whose components are absent. Returns how many loaded.
- */
-static inline size_t hybrid_test_load_peers(OSSL_LIB_CTX *ctx)
-{
-    HYBRID_TEST_PEER_LIST l;
-    size_t i, n = 0;
+struct hybrid_test_find_prov {
+    const char *name;
+    OSSL_PROVIDER *prov;
+};
 
-    hybrid_test_peers(&l);
-    for (i = 0; i < l.n; i++)
-        n += hybrid_test_load(ctx, l.name[i]) != NULL;
-    ERR_clear_error();
-    return n;
+static inline int hybrid_test_find_prov_cb(OSSL_PROVIDER *p, void *arg)
+{
+    struct hybrid_test_find_prov *f = arg;
+
+    if (strcmp(OSSL_PROVIDER_get0_name(p), f->name) != 0)
+        return 1;
+    f->prov = p;
+    return 0;
 }
 
 /*
- * Load every configured peer into `ctx`, required (interop tests: see
- * hybrid_test_require_peer). Fills `l` for the caller to iterate; returns the
- * peer count, 0 (reported) if the list is empty or any peer fails to load.
+ * Whether the provider named `prov`, loaded in `ctx`, itself registers `alg`
+ * (case-insensitively, any of its names) for operation `op` (OSSL_OP_KEM,
+ * OSSL_OP_SIGNATURE, ...). Asked of the provider's own algorithm table, not by
+ * a fetch, so the answer does not depend on property queries or on what a
+ * test's probe makes of the name.
+ *
+ * A same-name check uses it to tell the two reasons a peer may cross nothing
+ * apart. A peer that registers none of our hybrid names (a PQ-only build, e.g.
+ * oqsprovider with OQS_CEDE_HYBRIDS, which leaves the hybrids to this
+ * provider) has no counterpart to cross: SKIP. A peer that registers them but
+ * did not cross means the cross is broken: FAIL.
+ */
+static inline int hybrid_test_registers(OSSL_LIB_CTX *ctx, const char *prov,
+                                        int op, const char *alg)
+{
+    struct hybrid_test_find_prov f = { prov, NULL };
+    const OSSL_ALGORITHM *algs, *a;
+    const char *s, *e;
+    size_t n, len = strlen(alg);
+    int no_cache = 0, found = 0;
+
+    OSSL_PROVIDER_do_all(ctx, hybrid_test_find_prov_cb, &f);
+    if (f.prov == NULL
+            || (algs = OSSL_PROVIDER_query_operation(f.prov, op,
+                                                     &no_cache)) == NULL)
+        return 0;
+    for (a = algs; a->algorithm_names != NULL && !found; a++) {
+        for (s = a->algorithm_names; !found; s = e + 1) {
+            e = strchr(s, ':');
+            n = e != NULL ? (size_t)(e - s) : strlen(s);
+            found = n == len && OPENSSL_strncasecmp(s, alg, n) == 0;
+            if (e == NULL)
+                break;
+        }
+    }
+    OSSL_PROVIDER_unquery_operation(f.prov, op, algs);
+    return found;
+}
+
+/* "provider=<the first provider of `roles` that offers key type `alg` in
+ * `ctx`>" into buf (HYBRID_TEST_PROPQ_MAX); NULL if none does. For a test that
+ * needs one key of a role rather than a pass per provider. */
+static inline char *hybrid_test_roles_find(OSSL_LIB_CTX *ctx, unsigned roles,
+                                           const char *alg, char *buf)
+{
+    HYBRID_TEST_LIST l;
+    size_t i;
+
+    hybrid_test_roles_list(roles, &l);
+    for (i = 0; i < l.n; i++)
+        if (hybrid_test_offers(ctx, alg, hybrid_test_propq(buf, l.name[i], 0)))
+            return buf;
+    return NULL;
+}
+
+/* Whether any provider of `roles` offers key type `alg` in `ctx`. */
+static inline int hybrid_test_roles_offer(OSSL_LIB_CTX *ctx, unsigned roles,
+                                          const char *alg)
+{
+    char prop[HYBRID_TEST_PROPQ_MAX];
+
+    return hybrid_test_roles_find(ctx, roles, alg, prop) != NULL;
+}
+
+/* A key of type `alg` (one taking no further keygen parameters, e.g.
+ * "ML-KEM-768", "X25519") from the first provider of `roles` that offers it;
+ * NULL if none does or keygen fails. */
+static inline EVP_PKEY *hybrid_test_roles_keygen(OSSL_LIB_CTX *ctx,
+                                                 unsigned roles,
+                                                 const char *alg)
+{
+    char prop[HYBRID_TEST_PROPQ_MAX];
+
+    return hybrid_test_roles_find(ctx, roles, alg, prop) != NULL
+           ? EVP_PKEY_Q_keygen(ctx, prop, alg) : NULL;
+}
+
+/* A raw-concat (TLS key-share form) hybrid public key, imported into the
+ * provider `prop` selects. NULL if it refuses every form. */
+static inline EVP_PKEY *hybrid_test_import_encoded_pub(OSSL_LIB_CTX *ctx,
+                                                       const char *alg,
+                                                       const char *prop,
+                                                       const unsigned char *enc,
+                                                       size_t enclen)
+{
+    /* The raw-concat public key imports under different param names depending on
+     * the provider: e.g. oqsprovider's hybrids take "encoded-pub-key", the
+     * default provider's MLX KEM takes "pub" (and rejects mutating a generated
+     * key). Try both fromdata forms, then fall back to the TLS key-share path:
+     * set1_encoded_public_key on a fresh key (encaps uses only the public
+     * part). */
+    static const char *pnames[] = {
+        OSSL_PKEY_PARAM_ENCODED_PUBLIC_KEY, OSSL_PKEY_PARAM_PUB_KEY,
+    };
+    EVP_PKEY *pk = NULL;
+    EVP_PKEY_CTX *c;
+    size_t i;
+
+    for (i = 0; i < sizeof(pnames) / sizeof(pnames[0]); i++) {
+        OSSL_PARAM p[2];
+
+        c = EVP_PKEY_CTX_new_from_name(ctx, alg, prop);
+        p[0] = OSSL_PARAM_construct_octet_string(pnames[i],
+                                                 (void *)enc, enclen);
+        p[1] = OSSL_PARAM_construct_end();
+        if (c != NULL && EVP_PKEY_fromdata_init(c) > 0
+                && EVP_PKEY_fromdata(c, &pk, EVP_PKEY_PUBLIC_KEY
+                                     | OSSL_KEYMGMT_SELECT_DOMAIN_PARAMETERS,
+                                     p) > 0) {
+            EVP_PKEY_CTX_free(c);
+            return pk;
+        }
+        EVP_PKEY_CTX_free(c);
+        ERR_clear_error();
+        pk = NULL;
+    }
+    c = EVP_PKEY_CTX_new_from_name(ctx, alg, prop);
+    if (c == NULL || EVP_PKEY_keygen_init(c) <= 0
+            || EVP_PKEY_keygen(c, &pk) <= 0) {
+        EVP_PKEY_CTX_free(c);
+        return NULL;
+    }
+    EVP_PKEY_CTX_free(c);
+    if (EVP_PKEY_set1_encoded_public_key(pk, enc, enclen) <= 0) {
+        EVP_PKEY_free(pk);
+        return NULL;
+    }
+    return pk;
+}
+
+/*
+ * Load every provider of `roles` into `ctx`, required (interop tests: see
+ * hybrid_test_require_peer). Fills `l` (may be NULL) for the caller to iterate;
+ * returns the count, 0 (reported) if the roles list none or one fails to load.
  * Every CI job that runs such a test builds the default peers as a required
  * step (test/setup_oqs_interop.sh builds oqsprovider).
  */
-static inline size_t hybrid_test_require_peers(OSSL_LIB_CTX *ctx,
+static inline size_t hybrid_test_roles_require(OSSL_LIB_CTX *ctx,
+                                               unsigned roles,
                                                const char *test,
-                                               HYBRID_TEST_PEER_LIST *l)
+                                               HYBRID_TEST_LIST *l)
 {
+    HYBRID_TEST_LIST own;
+    char env[HYBRID_TEST_LIST_BUF];
     size_t i;
 
-    if (hybrid_test_peers(l) == 0) {
-        fprintf(stderr, "FAIL: %s: no usable HYBRID_TEST_PEERS list\n", test);
+    if (l == NULL)
+        l = &own;
+    if (hybrid_test_roles_list(roles, l) == 0) {
+        fprintf(stderr, "FAIL: %s: no usable %s list\n", test,
+                hybrid_test_roles_env(roles, env, sizeof(env)));
         return 0;
     }
     for (i = 0; i < l->n; i++)
@@ -257,20 +559,21 @@ static inline size_t hybrid_test_require_peers(OSSL_LIB_CTX *ctx,
     return l->n;
 }
 
-/* The configured peers, space-separated, for a cnf "component-providers =
- * default <peers>" line ("" if none). Returns buf. */
-static inline const char *hybrid_test_peer_names(char *buf, size_t bufsz)
+/*
+ * Load every provider of `roles` into `ctx`, best effort: for tests that use
+ * them only as component sources and self-skip rows whose components are
+ * absent. Returns how many loaded.
+ */
+static inline size_t hybrid_test_roles_load(OSSL_LIB_CTX *ctx, unsigned roles)
 {
-    HYBRID_TEST_PEER_LIST l;
-    size_t i;
+    HYBRID_TEST_LIST l;
+    size_t i, n = 0;
 
-    buf[0] = '\0';
-    hybrid_test_peers(&l);
-    for (i = 0; i < l.n; i++) {
-        OPENSSL_strlcat(buf, l.name[i], bufsz);
-        OPENSSL_strlcat(buf, " ", bufsz);
-    }
-    return buf;
+    hybrid_test_roles_list(roles, &l);
+    for (i = 0; i < l.n; i++)
+        n += hybrid_test_load(ctx, l.name[i]) != NULL;
+    ERR_clear_error();
+    return n;
 }
 
 #endif /* HYBRID_TEST_PROV_UTIL_H */

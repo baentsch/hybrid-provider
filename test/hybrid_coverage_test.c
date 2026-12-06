@@ -6,9 +6,10 @@
  * also be served by the hybrid provider (i.e. present in HYBRID_KEM_LIST /
  * HYBRID_SIG_LIST). The origins scanned:
  *
- *   - every peer provider in HYBRID_TEST_PEERS (prov_util.h; e.g. oqsprovider):
+ *   - every peer provider in HYBRID_TEST_EXP_PEERS (prov_util.h; e.g. oqsprovider):
  *     its hybrid KEMs and signatures (the classical+PQ families).
- *   - the OpenSSL default provider: its built-in MLX hybrid KEMs. This is the
+ *   - every standardized-PQ provider in HYBRID_TEST_STD_PQ_PEERS (by default
+ *     the OpenSSL default provider): its MLX hybrid KEMs. This is the
  *     safety net for OpenSSL growing the standardized MLX family — it is exactly
  *     what would have caught curveSM2MLKEM768 (added in OpenSSL 4.0) earlier
  *     (issue #116).
@@ -29,8 +30,7 @@
  *     that embeds "MLKEM" but is not the bare ML-KEM primitive itself.
  * No standalone PQ or classical algorithm matches either rule.
  *
- * A configured peer that cannot load fails the test; the default-provider scan
- * always runs.
+ * A configured provider of either role that cannot load fails the test.
  */
 #include <stdio.h>
 #include <string.h>
@@ -179,42 +179,44 @@ static void peer_sig_cb(EVP_SIGNATURE *sig, void *arg)
         EVP_SIGNATURE_names_do_all(sig, name_cb, arg);
 }
 
-static void dflt_kem_cb(EVP_KEM *kem, void *arg)
-{
-    if (prov_is(EVP_KEM_get0_provider(kem), "default"))
-        EVP_KEM_names_do_all(kem, name_cb, arg);
-}
-
 int main(void)
 {
     OSSL_LIB_CTX *ctx = OSSL_LIB_CTX_new();
     const char *mods = getenv("OPENSSL_MODULES");
-    /* The default provider offers only MLX hybrids, never the classical-prefixed
-     * ones, so it is scanned with the narrower is_mlx_hybrid_name predicate. */
-    struct scan dflt_kem = {"KEM", "default provider", in_kem_table,
-                            is_mlx_hybrid_name, 0, 0};
-    HYBRID_TEST_PEER_LIST peers;
+    HYBRID_TEST_LIST peers;
     size_t k;
-    int missing;
+    int missing = 0;
 
     if (mods != NULL)
         OSSL_PROVIDER_set_default_search_path(ctx, mods);
-    if (hybrid_test_load(ctx, "default") == NULL
+    if (hybrid_test_load_platform(ctx) == NULL
             || hybrid_test_load(ctx, "hybrid") == NULL) {
         fprintf(stderr, "failed to load default/hybrid providers\n");
         hybrid_test_libctx_free(ctx);
         return 1;
     }
 
-    printf("default-provider MLX coverage guard\n");
-    printf("===================================\n");
-    EVP_KEM_do_all_provided(ctx, dflt_kem_cb, &dflt_kem);
-    printf("Checked %d default-provider MLX hybrid names; %d missing.\n\n",
-           dflt_kem.checked, dflt_kem.missing);
+    /* A standardized-PQ peer offers the MLX hybrids (the default provider's
+     * built-ins), never the classical-prefixed ones, so it is scanned with the
+     * narrower is_mlx_hybrid_name predicate. */
+    if (hybrid_test_roles_require(ctx, HYBRID_TEST_STD, "hybrid_coverage_test",
+                                  &peers) == 0) {
+        missing++;                  /* the guard could not run: fail */
+    } else {
+        for (k = 0; k < peers.n; k++) {
+            struct scan sk = {"KEM", peers.name[k], in_kem_table,
+                              is_mlx_hybrid_name, 0, 0};
 
-    missing = dflt_kem.missing;
+            printf("%s MLX coverage guard\n", peers.name[k]);
+            printf("==============================\n");
+            EVP_KEM_do_all_provided(ctx, peer_kem_cb, &sk);
+            printf("Checked %d %s MLX hybrid names; %d missing.\n\n",
+                   sk.checked, peers.name[k], sk.missing);
+            missing += sk.missing;
+        }
+    }
 
-    if (hybrid_test_require_peers(ctx, "hybrid_coverage_test", &peers) == 0) {
+    if (hybrid_test_roles_require(ctx, HYBRID_TEST_EXP, "hybrid_coverage_test", &peers) == 0) {
         missing++;                  /* the guard could not run: fail */
     } else {
         for (k = 0; k < peers.n; k++) {

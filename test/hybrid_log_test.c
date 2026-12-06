@@ -35,6 +35,7 @@
 #include <openssl/evp.h>
 #include "../hybrid_prov.h"
 #include "tmp_util.h"     /* hybrid_test_tmpfile */
+#include "prov_util.h"    /* HYBRID_TEST_PLATFORM */
 
 #define CAP_FILE "hybrid_log_test.captured"
 #define DROP_MARKER "not advertising TLS group"
@@ -63,7 +64,7 @@ static long enumerate_capturing_stderr(const char *mods, char *out, size_t outsz
         goto done;
     if (mods != NULL)
         OSSL_PROVIDER_set_default_search_path(ctx, mods);
-    if ((dflt = OSSL_PROVIDER_load(ctx, "default")) == NULL
+    if ((dflt = OSSL_PROVIDER_load(ctx, HYBRID_TEST_PLATFORM)) == NULL
             || (hyb = OSSL_PROVIDER_load(ctx, "hybrid")) == NULL)
         goto done;
 
@@ -167,7 +168,7 @@ static int kem_hybrid(OSSL_LIB_CTX *c, const char *a)
 
 static int kem_default(OSSL_LIB_CTX *c, const char *a)
 {
-    return kem_roundtrip(c, a, "provider=default");
+    return kem_roundtrip(c, a, HYBRID_TEST_PLATFORM_PROPQ);
 }
 
 /* keygen + sign + verify of signature `alg` from the hybrid provider. */
@@ -235,9 +236,11 @@ static void close_ctx(OSSL_LIB_CTX *ctx, OSSL_PROVIDER *dflt,
     OSSL_LIB_CTX_free(ctx);
 }
 
-/* Set HYBRID_LOG to `v` (NULL: unset), then replace *ctx by a fresh default +
- * hybrid context: the provider reads HYBRID_LOG when it is first loaded into a
- * library context (a reload into the same one does not re-run its init). With
+/* Set HYBRID_LOG to `v` (NULL: unset), then replace *ctx by a fresh platform +
+ * hybrid context. No role providers: this test checks the log lines, and each
+ * names the one provider that served a component, here the platform. The
+ * provider reads HYBRID_LOG when it is first loaded into a library context (a
+ * reload into the same one does not re-run its init). With
  * `conf` non-NULL the providers come from a temporary cnf whose hybrid section
  * sets the "log" key to it (*dflt and *hyb then stay NULL: the context owns
  * them). Returns 0 on failure, *ctx then NULL or unusable. */
@@ -260,15 +263,16 @@ static int set_log(const char *mods, const char *v, const char *conf,
     if (mods != NULL)
         OSSL_PROVIDER_set_default_search_path(*ctx, mods);
     if (conf == NULL)
-        return (*dflt = OSSL_PROVIDER_load(*ctx, "default")) != NULL
+        return (*dflt = OSSL_PROVIDER_load(*ctx, HYBRID_TEST_PLATFORM)) != NULL
                && (*hyb = OSSL_PROVIDER_load(*ctx, "hybrid")) != NULL;
     /* No "module" line: the provider is found on the search path set above,
      * under its name, with the platform's own module suffix. */
     if ((f = hybrid_test_tmpfile(cnf, sizeof(cnf), "hybrid_log_test")) == NULL)
         return 0;
     fprintf(f, "openssl_conf = c\n[c]\nproviders = p\n"
-               "[p]\ndefault = d\nhybrid = h\n[d]\nactivate = 1\n"
-               "[h]\nactivate = 1\n%s = %s\n", HYBRID_CONF_LOG, conf);
+               "[p]\n" HYBRID_TEST_PLATFORM " = d\nhybrid = h\n"
+               "[d]\nactivate = 1\n[h]\nactivate = 1\n%s = %s\n",
+            HYBRID_CONF_LOG, conf);
     ok = fclose(f) == 0 && OSSL_LIB_CTX_load_config(*ctx, cnf)
          && OSSL_PROVIDER_available(*ctx, "hybrid");
     remove(cnf);
@@ -331,7 +335,7 @@ static void ops_tests(const char *mods, int *tests, int *passed, int *failed)
             char what[160];
 
             expect_line(want, sizeof(want), kops[i], kem, names, groups,
-                        ki->n_comp, "default");
+                        ki->n_comp, HYBRID_TEST_PLATFORM);
             snprintf(what, sizeof(what), "HYBRID_LOG=ops: %s %s line names each "
                      "component's provider", kops[i], kem);
             if (!report(tests, passed, failed, what, strstr(buf, want) != NULL))
@@ -370,7 +374,7 @@ static void ops_tests(const char *mods, int *tests, int *passed, int *failed)
         /* The "log" config key, for an environment the operator does not
          * control; HYBRID_LOG, when set, still wins. */
         expect_line(want, sizeof(want), "keygen", kem, names, groups,
-                    ki->n_comp, "default");
+                    ki->n_comp, HYBRID_TEST_PLATFORM);
         if (!set_log(mods, NULL, "ops", &ctx, &dflt, &hyb))
             goto end;
         capture(kem_hybrid, ctx, kem, buf, sizeof(buf));
@@ -397,7 +401,7 @@ static void ops_tests(const char *mods, int *tests, int *passed, int *failed)
             char what[160];
 
             expect_line(want, sizeof(want), sops[i], sig, names, groups, 2,
-                        "default");
+                        HYBRID_TEST_PLATFORM);
             snprintf(what, sizeof(what), "HYBRID_LOG=ops: %s %s line names each "
                      "component's provider", sops[i], sig);
             if (!report(tests, passed, failed, what, strstr(buf, want) != NULL))

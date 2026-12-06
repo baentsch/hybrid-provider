@@ -23,6 +23,7 @@
 #include <openssl/crypto.h>
 #include <openssl/provider.h>
 #include "tmp_util.h"           /* hybrid_test_tmpfile */
+#include "prov_util.h"          /* HYBRID_TEST_PLATFORM */
 
 static int test_count, pass_count, fail_count;
 
@@ -37,9 +38,10 @@ static const char *module_dir;
 #define BOGUS_PROVIDER "no-such-component-provider"
 
 /*
- * Create a unique temporary openssl.cnf loading default + hybrid, with optional
- * extra hybrid-section lines (e.g. the propquery keys). With activate == 0 the
- * hybrid section is only registered, for a later explicit OSSL_PROVIDER_load().
+ * Create a unique temporary openssl.cnf loading the platform + hybrid, with
+ * optional extra hybrid-section lines (e.g. the propquery keys). With
+ * activate == 0 the hybrid section is only registered, for a later explicit
+ * OSSL_PROVIDER_load().
  * Its path goes to path[pathsz]; the caller removes the file. Returns 1 on
  * success (no file is left behind on failure).
  */
@@ -53,7 +55,7 @@ static int make_cnf(char *path, size_t pathsz, const char *hybrid_extra,
     fprintf(f,
             "openssl_conf = c\n"
             "[c]\nproviders = p\n"
-            "[p]\ndefault = d\nhybrid = h\n"
+            "[p]\n" HYBRID_TEST_PLATFORM " = d\nhybrid = h\n"
             "[d]\nactivate = 1\n"
             "[h]\nmodule = %s/hybrid.so\n%s%s",
             module_dir, activate ? "activate = 1\n" : "",
@@ -155,10 +157,13 @@ int main(void)
     if (keygen_ok("") == 1) TEST_PASS();
     else TEST_FAIL("baseline keygen should succeed");
 
-    /* Both components explicitly from default via config. */
+    /* Both components explicitly from the platform via config. The routing is
+     * under test, not the source: the platform is the one provider this cnf
+     * loads beside hybrid (prov_util.h, HYBRID_TEST_PLATFORM). */
     TEST_START("pq+classic = provider=default -> keygen succeeds");
-    if (keygen_ok("alg2-propquery = provider=default\n"
-                  "alg1-propquery = provider=default\n") == 1) TEST_PASS();
+    if (keygen_ok("alg2-propquery = " HYBRID_TEST_PLATFORM_PROPQ "\n"
+                  "alg1-propquery = " HYBRID_TEST_PLATFORM_PROPQ "\n") == 1)
+        TEST_PASS();
     else TEST_FAIL("explicit default routing should succeed");
 
     /* Force only the PQ component to the hybrid provider (which has no
@@ -177,7 +182,7 @@ int main(void)
      * OpenSSL's provider-config parser treats a value naming a section as a
      * section reference, and "default" is the cnf's implicit top section.) */
     TEST_START("component-providers = default, -> hybrid active");
-    if (hybrid_active("component-providers = default,\n") == 1)
+    if (hybrid_active("component-providers = " HYBRID_TEST_PLATFORM ",\n") == 1)
         TEST_PASS();
     else TEST_FAIL("private component context with default should activate");
 

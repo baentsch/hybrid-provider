@@ -201,7 +201,7 @@ int main(void)
 
     if (mods != NULL)
         OSSL_PROVIDER_set_default_search_path(ctx, mods);
-    if (hybrid_test_load(ctx, "default") == NULL
+    if (hybrid_test_load_platform(ctx) == NULL
             || hybrid_test_load(ctx, "hybrid") == NULL) {
         fprintf(stderr, "failed to load default/hybrid providers\n");
         hybrid_test_libctx_free(ctx);
@@ -209,7 +209,8 @@ int main(void)
     }
     /* Best-effort: supplies the non-native PQ bases (Falcon/MAYO/…) and, below
      * OpenSSL 3.5, ML-DSA/ML-KEM. */
-    hybrid_test_load_peers(ctx);   /* best effort: peers as component sources */
+    /* Best effort: the role providers as component sources. */
+    hybrid_test_roles_load(ctx, HYBRID_TEST_ALL);
     ERR_clear_error();
 
     printf("pkey -text (TEXT) encoder coverage\n");

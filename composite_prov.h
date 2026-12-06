@@ -381,6 +381,13 @@ static const COMPOSITE_SIG_INFO composite_sig_table[] = {
 #define COMPOSITE_SIG_ALG_COUNT \
     (sizeof(composite_sig_table) / sizeof(composite_sig_table[0]))
 
+/* 1 iff composite signature row *info can be served by this build: the
+ * standardized tier's private key is the ML-DSA seed, which needs OpenSSL's
+ * seed API, so that tier is withdrawn below it (hybrid_prov.c). The provider
+ * and the tests both ask this. */
+#define COMPOSITE_SIG_ROW_SERVABLE(info) \
+    (OPENSSL_SEED_API_AVAILABLE || (info)->tier != COMPOSITE_TIER_STANDARD)
+
 /* Per-algorithm keymgmt dispatch tables (composite_keymgmt.c) + the shared
  * signature dispatch (composite_sig.c), bound to names in composite_prov.c. */
 #define COMPOSITE_KMGMT_EXTERN(cf, ...) \

@@ -8,7 +8,7 @@
  * the hybrid provider, encode the public key as SubjectPublicKeyInfo (DER) via
  * the hybrid provider's encoder, then decode that SPKI with a peer provider and
  * use the resulting peer key to verify the hybrid provider's signature, for
- * every peer in HYBRID_TEST_PEERS (prov_util.h) that serves the algorithm.
+ * every peer in HYBRID_TEST_EXP_PEERS (prov_util.h) that serves the algorithm.
  *
  * Success proves the SPKI byte format AND the signature wire format both match
  * the peer's. Private keys are crossed both ways as PKCS#8, and as raw keymgmt
@@ -27,7 +27,7 @@
 
 static int tests, passed, failed, skipped;
 
-/* The peer provider currently crossed against (HYBRID_TEST_PEERS, prov_util.h):
+/* The peer provider currently crossed against (HYBRID_TEST_EXP_PEERS, prov_util.h):
  * its name for messages and "provider=<name>" for fetches. Set per peer by
  * main(). */
 static const char *peer = "";
@@ -407,18 +407,18 @@ int main(void)
 {
     OSSL_LIB_CTX *ctx = OSSL_LIB_CTX_new();
     const char *mods = getenv("OPENSSL_MODULES");
-    HYBRID_TEST_PEER_LIST peers;
+    HYBRID_TEST_LIST peers;
     size_t i, k;
 
     if (mods != NULL)
         OSSL_PROVIDER_set_default_search_path(ctx, mods);
-    if (hybrid_test_load(ctx, "default") == NULL
+    if (hybrid_test_load_platform(ctx) == NULL
         || hybrid_test_load(ctx, "hybrid") == NULL) {
         fprintf(stderr, "failed to load default/hybrid\n");
         hybrid_test_libctx_free(ctx);
         return 1;
     }
-    if (hybrid_test_require_peers(ctx, "hybrid_encode_test", &peers) == 0) {
+    if (hybrid_test_roles_require(ctx, HYBRID_TEST_EXP, "hybrid_encode_test", &peers) == 0) {
         hybrid_test_libctx_free(ctx);
         return 1;
     }

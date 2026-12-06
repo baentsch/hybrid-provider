@@ -194,21 +194,16 @@ static int have_alg(OSSL_LIB_CTX *ctx, const char *name, const char *propq)
     return ok;
 }
 
-/* Property query selecting the provider for the classical component. Defaults to
- * the default provider, but is overridable (e.g. COMPOSITE_TRAD_PROPQ=
- * "provider=fips") so the classical half can be sourced elsewhere — mirroring the
- * real provider's config-driven alg1-propquery, which is not hard-wired to
- * the default provider either. */
-static const char *trad_propq(void)
-{
-    const char *p = getenv("COMPOSITE_TRAD_PROPQ");
-
-    return p != NULL ? p : "provider=default";
-}
+/* The classical provider of the current pass (HYBRID_TEST_CLASSIC_PROVIDERS,
+ * prov_util.h): "provider=<name>" and the name, set by main(). Mirrors the real
+ * provider's config-driven alg1-propquery, which is not hard-wired to the
+ * default provider either. */
+static char tradprop[HYBRID_TEST_PROPQ_MAX];
+static const char *trad_src = "";
 
 static EVP_PKEY *gen_trad(OSSL_LIB_CTX *ctx, const COMPOSITE_KEM_INFO *info)
 {
-    const char *propq = trad_propq();
+    const char *propq = tradprop;
 
     if (strcmp(info->trad_alg, "EC") == 0)
         return EVP_PKEY_Q_keygen(ctx, propq, "EC", info->trad_group);
@@ -230,8 +225,8 @@ static void roundtrip(OSSL_LIB_CTX *ctx, const COMPOSITE_KEM_INFO *info,
     size_t ctlen = 0, ss1len = 0, ss2len = 0;
 
     tests++;
-    printf("  %-22s encaps/decaps round-trip, PQ from %s ... ", info->name,
-           src);
+    printf("  %-22s encaps/decaps, PQ from %s, classical from %s ... ",
+           info->name, src, trad_src);
     fflush(stdout);
 
     if (!have_alg(ctx, info->pq_alg, pqprop)) {
@@ -247,11 +242,11 @@ static void roundtrip(OSSL_LIB_CTX *ctx, const COMPOSITE_KEM_INFO *info,
         goto done;
     }
     if (!composite_kem_encaps(info, pq, trad, ctx, pqprop,
-                              "provider=default", &ct, &ctlen, &ss1, &ss1len)) {
+                              tradprop, &ct, &ctlen, &ss1, &ss1len)) {
         printf("FAIL (encaps)\n"); failed++; goto done;
     }
     if (!composite_kem_decaps(info, pq, trad, ctx, pqprop,
-                              "provider=default", ct, ctlen, &ss2, &ss2len)) {
+                              tradprop, ct, ctlen, &ss2, &ss2len)) {
         printf("FAIL (decaps)\n"); failed++; goto done;
     }
     if (ss1len == COMPOSITE_KEM_SS_BYTES && ss1len == ss2len
@@ -273,40 +268,51 @@ int main(int argc, char **argv)
     OSSL_LIB_CTX *ctx = OSSL_LIB_CTX_new();
     const char *mods = getenv("OPENSSL_MODULES");
     const char *katfile = argc > 1 ? argv[1] : "composite_kem_kat.txt";
-    HYBRID_TEST_PEER_LIST src;
-    size_t i, k;
+    HYBRID_TEST_LIST src, classic;
+    size_t i, k, c;
 
     if (mods != NULL)
         OSSL_PROVIDER_set_default_search_path(ctx, mods);
-    if (hybrid_test_load(ctx, "default") == NULL) {
+    if (hybrid_test_load_platform(ctx) == NULL) {
         fprintf(stderr, "failed to load default provider\n");
         hybrid_test_libctx_free(ctx);
         return 1;
     }
-    hybrid_test_load_peers(ctx);   /* best effort: peers as component sources */
+    /* Best effort: the role providers as component sources. */
+    hybrid_test_roles_load(ctx, HYBRID_TEST_ALL);
     ERR_clear_error();
+    if (hybrid_test_roles_require(ctx, HYBRID_TEST_STD | HYBRID_TEST_TRAD,
+                                  "composite_kem_test", NULL) == 0) {
+        hybrid_test_libctx_free(ctx);
+        return 1;
+    }
 
     printf("composite (LAMPS) ML-KEM combiner tests\n");
     printf("=======================================\n");
     combiner_kats(ctx, katfile);
-    hybrid_test_pq_sources(&src);
-    for (i = 0; i < COMPOSITE_KEM_ALG_COUNT; i++) {
-        const COMPOSITE_KEM_INFO *info = &composite_kem_table[i];
-        int any = 0;
+    hybrid_test_roles_list(HYBRID_TEST_STD | HYBRID_TEST_EXP, &src);
+    hybrid_test_roles_list(HYBRID_TEST_TRAD, &classic);
+    for (c = 0; c < classic.n; c++) {
+        trad_src = classic.name[c];
+        hybrid_test_propq(tradprop, trad_src, 0);
+        for (i = 0; i < COMPOSITE_KEM_ALG_COUNT; i++) {
+            const COMPOSITE_KEM_INFO *info = &composite_kem_table[i];
+            int any = 0;
 
-        for (k = 0; k < src.n; k++) {
-            char prop[HYBRID_TEST_PROPQ_MAX];
+            for (k = 0; k < src.n; k++) {
+                char prop[HYBRID_TEST_PROPQ_MAX];
 
-            if (!hybrid_test_offers(ctx, info->pq_alg,
-                                    hybrid_test_propq(prop, src.name[k], 0)))
-                continue;
-            roundtrip(ctx, info, prop, src.name[k]);
-            any = 1;
-        }
-        if (!any) {
-            printf("  %-22s SKIP (no provider serves %s)\n", info->name,
-                   info->pq_alg);
-            skipped++;
+                if (!hybrid_test_offers(ctx, info->pq_alg,
+                                        hybrid_test_propq(prop, src.name[k], 0)))
+                    continue;
+                roundtrip(ctx, info, prop, src.name[k]);
+                any = 1;
+            }
+            if (!any) {
+                printf("  %-22s SKIP (no provider serves %s)\n", info->name,
+                       info->pq_alg);
+                skipped++;
+            }
         }
     }
 

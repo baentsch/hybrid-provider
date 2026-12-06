@@ -77,6 +77,9 @@ typedef struct {
     int         loaded;
 } PROV;
 
+/* A fixed catalogue, not the role lists (prov_util.h): this tool compares these
+ * known providers, and each row carries facts a role list cannot (the module
+ * file, the query name, whether it ships native MLX groups). */
 static PROV provs[] = {
     { "default",     "default",     "default (OpenSSL master)", NULL,             1, 0, 0, 0 },
     { "libwolfprov", "wolfprov",    "wolfProvider",             "libwolfprov.so", 1, 0, 0, 0 },

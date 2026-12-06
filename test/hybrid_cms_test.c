@@ -42,7 +42,7 @@
  * half: the standardized (ML-DSA) hybrids use the default provider's ML-DSA
  * (3.5+), so no peer is needed; the non-standardized PQ signatures
  * (Falcon, MAYO, OV, SNOVA, MQOM, ...) need a peer provider that serves them
- * (HYBRID_TEST_PEERS, prov_util.h) and are skipped without one. Each algorithm self-skips if its components are unavailable (e.g. on 3.4).
+ * (HYBRID_TEST_EXP_PEERS, prov_util.h) and are skipped without one. Each algorithm self-skips if its components are unavailable (e.g. on 3.4).
  */
 #include <stdio.h>
 #include <string.h>
@@ -113,13 +113,21 @@ end:
  * signature not supported"). We probe the capability at runtime with native
  * ML-DSA-44 (always present with the default provider on 3.5+) rather than
  * hard-coding a version, so the hybrid `-noattr` expectation tracks whatever the
- * running library actually supports. The hybrid provider implements the
+ * running library actually supports. The probe is pinned to the default
+ * provider, the platform base: it asks how libcrypto's CMS routes md-less
+ * signing, and needs an ML-DSA that, like the hybrids, refuses an explicit
+ * digest. A more lenient ML-DSA (e.g. one that signs a CMS-supplied digest
+ * below 3.5) would make the probe pass where the hybrids correctly refuse. The hybrid provider implements the
  * message-signature API regardless (proven directly by the round-trip below), so
  * the moment the base library supports the path, the hybrid `-noattr` cases pass.
  */
 static int mdless_cms_noattr_supported(OSSL_LIB_CTX *libctx)
 {
-    EVP_PKEY_CTX *g = EVP_PKEY_CTX_new_from_name(libctx, "ML-DSA-44", NULL);
+    /* The platform's ML-DSA, not a role's: this probes libcrypto's CMS path
+     * with the reference implementation, and a role's ML-DSA may be the more
+     * lenient kind described above (prov_util.h, HYBRID_TEST_PLATFORM). */
+    EVP_PKEY_CTX *g = EVP_PKEY_CTX_new_from_name(libctx, "ML-DSA-44",
+                                                 HYBRID_TEST_PLATFORM_PROPQ);
     EVP_PKEY *pkey = NULL;
     X509 *cert = NULL;
     CMS_ContentInfo *cms = NULL;
@@ -430,13 +438,14 @@ int main(void)
 
     if (mods != NULL)
         OSSL_PROVIDER_set_default_search_path(ctx, mods);
-    if (hybrid_test_load(ctx, "default") == NULL
+    if (hybrid_test_load_platform(ctx) == NULL
             || hybrid_test_load(ctx, "hybrid") == NULL) {
         fprintf(stderr, "failed to load default/hybrid providers\n");
         hybrid_test_libctx_free(ctx);
         return 1;
     }
-    have_peers = hybrid_test_load_peers(ctx) > 0;
+    hybrid_test_roles_load(ctx, HYBRID_TEST_STD | HYBRID_TEST_TRAD);
+    have_peers = hybrid_test_roles_load(ctx, HYBRID_TEST_EXP) > 0;
     ERR_clear_error();
     noattr_supported = mdless_cms_noattr_supported(ctx);
 

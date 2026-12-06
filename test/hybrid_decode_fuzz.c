@@ -44,7 +44,7 @@
 #include <openssl/provider.h>
 
 #include "hybrid_prov.h"
-#include "prov_util.h"     /* hybrid_test_load_peers */
+#include "prov_util.h"     /* hybrid_test_roles_load */
 #ifdef HYBRID_COMPOSITE
 # include "composite_prov.h"
 # include "composite_kem_prov.h"
@@ -83,7 +83,7 @@ static void ensure_init(void)
     if (mods != NULL)
         OSSL_PROVIDER_set_default_search_path(g_libctx, mods);
 
-    if (OSSL_PROVIDER_load(g_libctx, "default") == NULL
+    if (OSSL_PROVIDER_load(g_libctx, HYBRID_TEST_PLATFORM) == NULL
             || OSSL_PROVIDER_load(g_libctx, "hybrid") == NULL) {
         fprintf(stderr, "failed to load default/hybrid providers "
                         "(set OPENSSL_MODULES to the build dir)\n");
@@ -91,7 +91,7 @@ static void ensure_init(void)
         exit(1);
     }
     /* Optional peers as component sources; absence is not fatal. */
-    hybrid_test_load_peers(g_libctx);
+    hybrid_test_roles_load(g_libctx, HYBRID_TEST_ALL);
     ERR_clear_error();
 }
 

@@ -902,24 +902,20 @@ static OSSL_ALGORITHM *hybrid_filter_algs(const HYBRID_CEDE_SET *set,
  * on <3.5 mark every standardized composite signature and every standardized
  * composite ML-KEM (both seed-based, tier STANDARD) as ceded. That leaves the
  * experimental tiers — which serialize the raw private key (present since 3.0) —
- * advertised. Compiles to nothing on >=3.5. Independent of cede-to-default: these
+ * advertised. A no-op on >=3.5 (every row servable). Independent of cede-to-default: these
  * are withdrawn because we cannot honor them, not because the default provider
  * serves them.
  */
 static void hybrid_withdraw_seedless_composites(HYBRID_CEDE_SET *set)
 {
-#if !OPENSSL_SEED_API_AVAILABLE
     size_t i;
 
     for (i = 0; i < COMPOSITE_SIG_ALG_COUNT; i++)
-        if (composite_sig_table[i].tier == COMPOSITE_TIER_STANDARD)
+        if (!COMPOSITE_SIG_ROW_SERVABLE(&composite_sig_table[i]))
             cede_set_add(set, composite_sig_table[i].name);
     for (i = 0; i < COMPOSITE_KEM_ALG_COUNT; i++)
-        if (composite_kem_table[i].tier == COMPOSITE_KEM_TIER_STANDARD)
+        if (!COMPOSITE_KEM_ROW_SERVABLE(&composite_kem_table[i]))
             cede_set_add(set, composite_kem_table[i].name);
-#else
-    (void)set;
-#endif
 }
 #endif /* HYBRID_COMPOSITE */
 
@@ -1233,8 +1229,7 @@ int OSSL_provider_init(const OSSL_CORE_HANDLE *handle,
 
                 if (cin->oid == NULL)
                     continue;
-                if (!OPENSSL_SEED_API_AVAILABLE
-                        && cin->tier == COMPOSITE_TIER_STANDARD)
+                if (!COMPOSITE_SIG_ROW_SERVABLE(cin))
                     continue;
                 (void)c_obj_create(handle, cin->oid, cin->name, cin->name);
                 (void)c_obj_add_sigid(handle, cin->name, cin->prehash,
@@ -1251,8 +1246,7 @@ int OSSL_provider_init(const OSSL_CORE_HANDLE *handle,
             for (ki = 0; ki < COMPOSITE_KEM_ALG_COUNT; ki++) {
                 const COMPOSITE_KEM_INFO *kin = &composite_kem_table[ki];
 
-                if (!OPENSSL_SEED_API_AVAILABLE
-                        && kin->tier == COMPOSITE_KEM_TIER_STANDARD)
+                if (!COMPOSITE_KEM_ROW_SERVABLE(kin))
                     continue;
                 (void)c_obj_create(handle, kin->oid, kin->name, kin->name);
             }

@@ -535,10 +535,11 @@ static int load_providers(const char *mods, const char *alg)
         goto end;
     if (mods != NULL)
         OSSL_PROVIDER_set_default_search_path(ctx, mods);
-    if (hybrid_test_load(ctx, "default") == NULL
+    if (hybrid_test_load_platform(ctx) == NULL
             || hybrid_test_load(ctx, "hybrid") == NULL)
         goto end;
-    hybrid_test_load_peers(ctx);   /* best effort: peers as component sources */
+    /* Best effort: the role providers as component sources. */
+    hybrid_test_roles_load(ctx, HYBRID_TEST_ALL);
     k = hybrid_test_keygen(ctx, alg);
     r = RUN_OK;
 end:
@@ -596,7 +597,7 @@ static void check_seeded(const char *mods, int exhaustive)
         return;
     if (mods != NULL)
         OSSL_PROVIDER_set_default_search_path(sctx, mods);
-    if (hybrid_test_load(sctx, "default") != NULL
+    if (hybrid_test_load_platform(sctx) != NULL
             && hybrid_test_load(sctx, "hybrid") != NULL)
         for (i = 0; i < HYBRID_KEM_ALG_COUNT; i++)
             if (HYBRID_KEM_ROW_SEEDED(i) && HYBRID_KEM_ROW_SERVABLE(i))
@@ -623,13 +624,14 @@ int main(void)
         return 1;
     if (mods != NULL)
         OSSL_PROVIDER_set_default_search_path(ctx, mods);
-    if (hybrid_test_load(ctx, "default") == NULL
+    if (hybrid_test_load_platform(ctx) == NULL
             || hybrid_test_load(ctx, "hybrid") == NULL) {
         fprintf(stderr, "failed to load default/hybrid providers\n");
         hybrid_test_libctx_free(ctx);
         return 1;
     }
-    hybrid_test_load_peers(ctx);   /* best effort: peers as component sources */
+    /* Best effort: the role providers as component sources. */
+    hybrid_test_roles_load(ctx, HYBRID_TEST_ALL);
     ERR_clear_error();
     if (prov_live == 0) {
         /* Provider init allocates; zero means its sites carry no __FILE__

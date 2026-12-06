@@ -83,17 +83,13 @@ static const COMPOSITE_SIG_INFO *find_info(const char *name)
 /*
  * Is this combo's PQ component available? Probed per row from the table
  * (info->pq_alg) rather than hardwired to one ML-DSA level, so the gate tracks
- * whichever PQ algorithms the default provider actually offers (none on 3.4, and
+ * whichever PQ algorithms the standardized-PQ providers (HYBRID_TEST_STD_PQ_PEERS,
+ * prov_util.h) actually offer (none on 3.4 with the default provider, and
  * correctly distinguishing e.g. ML-DSA-44 vs -65 vs -87 as they land).
  */
 static int pq_available(OSSL_LIB_CTX *ctx, const char *pq_alg)
 {
-    EVP_PKEY_CTX *c = EVP_PKEY_CTX_new_from_name(ctx, pq_alg, "provider=default");
-    int ok = c != NULL && EVP_PKEY_keygen_init(c) > 0;
-
-    EVP_PKEY_CTX_free(c);
-    ERR_clear_error();
-    return ok;
+    return hybrid_test_roles_offer(ctx, HYBRID_TEST_STD, pq_alg);
 }
 
 /*
@@ -494,9 +490,11 @@ int main(int argc, char **argv)
 
     if (mods != NULL)
         OSSL_PROVIDER_set_default_search_path(ctx, mods);
-    if (hybrid_test_load(ctx, "default") == NULL
-            || hybrid_test_load(ctx, "hybrid") == NULL) {
-        fprintf(stderr, "failed to load default/hybrid providers\n");
+    if (hybrid_test_load_platform(ctx) == NULL
+            || hybrid_test_load(ctx, "hybrid") == NULL
+            || hybrid_test_roles_require(ctx, HYBRID_TEST_STD | HYBRID_TEST_TRAD,
+                                         "composite_kat_test", NULL) == 0) {
+        fprintf(stderr, "failed to load default/hybrid/role providers\n");
         hybrid_test_libctx_free(ctx);
         return 1;
     }

@@ -28,10 +28,13 @@
  *     "?provider=default" independently resolves to default (coexistence, no
  *     clobber); where it does not (all hybrid sigs, OQS-legacy KEMs), default
  *     does not resolve it (no accidental default registration);
- *   - for every peer provider in HYBRID_TEST_PEERS (prov_util.h; each required),
+ *   - for every peer provider in HYBRID_TEST_EXP_PEERS (prov_util.h; each required),
  *     "provider=<peer>" independently resolves to that peer for every name it
- *     shares with us, and at least one peer shares a name (else the peer side
- *     of coexistence would be untested).
+ *     registers (asked of its own algorithm table, hybrid_test_registers).
+ *     If no peer registers any of our names (PQ-only peers, e.g. oqsprovider
+ *     with OQS_CEDE_HYBRIDS, which leave the hybrids to this provider), there
+ *     is nothing to coexist with by name and the peer side is skipped, saying
+ *     so; a peer that registers names but resolves none still fails.
  *
  * Fetch-only: no keygen, so it needs no PQ base and covers the whole inventory
  * (Frodo/BIKE/HQC included) without a peer; the peers are loaded to
@@ -81,26 +84,32 @@ int main(void)
     OSSL_LIB_CTX *ctx = OSSL_LIB_CTX_new();
     const char *mods = getenv("OPENSSL_MODULES");
     int default_has_pq, shared = 0, hybrid_only = 0, peer_resolved = 0;
-    HYBRID_TEST_PEER_LIST peers;
+    int peer_registered = 0;
+    HYBRID_TEST_LIST peers;
     size_t i, k;
 
     if (mods != NULL)
         OSSL_PROVIDER_set_default_search_path(ctx, mods);
-    if (hybrid_test_load(ctx, "default") == NULL
+    if (hybrid_test_load_platform(ctx) == NULL
             || hybrid_test_load(ctx, "hybrid") == NULL) {
         fprintf(stderr, "failed to load default/hybrid providers\n");
         hybrid_test_libctx_free(ctx);
         return 1;
     }
-    if (hybrid_test_require_peers(ctx, "hybrid_coexist_test", &peers) == 0) {
+    if (hybrid_test_roles_require(ctx, HYBRID_TEST_EXP, "hybrid_coexist_test", &peers) == 0) {
         hybrid_test_libctx_free(ctx);
         return 1;
     }
 
-    /* Does the default provider ship PQ (ML-KEM) at all? (No on 3.4.) If so, the
-     * standardized MLX groups must be the shared-with-default names below. */
+    /* The subject here is the platform provider itself, not a role: with the
+     * cede-to-default lever off, its own hybrids must coexist with ours by
+     * name (prov_util.h, HYBRID_TEST_PLATFORM). The peers' side is the role
+     * loop below.
+     * Does it ship PQ (ML-KEM) at all? (No on 3.4.) If so, the standardized
+     * MLX groups must be the shared-with-platform names below. */
     {
-        EVP_KEM *k = EVP_KEM_fetch(ctx, "ML-KEM-768", "?provider=default");
+        EVP_KEM *k = EVP_KEM_fetch(ctx, "ML-KEM-768",
+                                   "?" HYBRID_TEST_PLATFORM_PROPQ);
         default_has_pq = (k != NULL);
         EVP_KEM_free(k);
         ERR_clear_error();
@@ -115,7 +124,7 @@ int main(void)
     for (i = 0; i < HYBRID_KEM_ALG_COUNT; i++) {
         const char *nm = hybrid_kem_table[i].hybrid_name;
         const char *h = kem_prov(ctx, nm, "provider=hybrid");
-        const char *d = kem_prov(ctx, nm, "provider=default");
+        const char *d = kem_prov(ctx, nm, HYBRID_TEST_PLATFORM_PROPQ);
 
         if (!HYBRID_KEM_ROW_SERVABLE(i)) {
             OK(h == NULL, "KEM %s: seed-only, must not be served below 3.5", nm);
@@ -124,7 +133,7 @@ int main(void)
         OK(name_is(h, "hybrid"), "KEM %s: ?provider=hybrid -> %s (want hybrid)",
            nm, h ? h : "(none)");
         if (d != NULL) {
-            OK(name_is(d, "default"),
+            OK(name_is(d, HYBRID_TEST_PLATFORM),
                "KEM %s: ?provider=default -> %s (want default)", nm, d);
             shared++;
         } else {
@@ -136,10 +145,14 @@ int main(void)
             const char *o;
 
             hybrid_test_propq(prop, peers.name[k], 0);
-            if ((o = kem_prov(ctx, nm, prop)) != NULL) {
-                OK(name_is(o, peers.name[k]), "KEM %s: %s -> %s", nm, prop, o);
-                peer_resolved++;
-            }
+            if (hybrid_test_registers(ctx, peers.name[k], OSSL_OP_KEM, nm))
+                peer_registered++;
+            else
+                continue;
+            o = kem_prov(ctx, nm, prop);
+            OK(name_is(o, peers.name[k]), "KEM %s: %s registers it, %s -> %s",
+               nm, peers.name[k], prop, o ? o : "(none)");
+            peer_resolved += o != NULL;
         }
     }
 
@@ -147,7 +160,7 @@ int main(void)
     for (i = 0; i < HYBRID_SIG_ALG_COUNT; i++) {
         const char *nm = hybrid_sig_table[i].hybrid_name;
         const char *h = sig_prov(ctx, nm, "provider=hybrid");
-        const char *d = sig_prov(ctx, nm, "provider=default");
+        const char *d = sig_prov(ctx, nm, HYBRID_TEST_PLATFORM_PROPQ);
 
         OK(name_is(h, "hybrid"), "SIG %s: ?provider=hybrid -> %s (want hybrid)",
            nm, h ? h : "(none)");
@@ -162,18 +175,27 @@ int main(void)
             const char *o;
 
             hybrid_test_propq(prop, peers.name[k], 0);
-            if ((o = sig_prov(ctx, nm, prop)) != NULL) {
-                OK(name_is(o, peers.name[k]), "SIG %s: %s -> %s (want %s)",
-                   nm, prop, o, peers.name[k]);
-                peer_resolved++;
-            }
+            if (hybrid_test_registers(ctx, peers.name[k], OSSL_OP_SIGNATURE, nm))
+                peer_registered++;
+            else
+                continue;
+            o = sig_prov(ctx, nm, prop);
+            OK(name_is(o, peers.name[k]), "SIG %s: %s registers it, %s -> %s",
+               nm, peers.name[k], prop, o ? o : "(none)");
+            peer_resolved += o != NULL;
         }
     }
 
-    /* Peers are loaded, so the peer side of coexistence must be exercised,
-     * not vacuously skipped for every name. */
-    OK(peer_resolved > 0, "no peer provider shares any of our names: the peer "
-       "side of coexistence is untested");
+    /* Peers are loaded, so the peer side of coexistence must be exercised
+     * wherever a peer registers our names. A peer that registers none (PQ-only,
+     * e.g. OQS_CEDE_HYBRIDS) has nothing to coexist with by name: say so
+     * rather than pass silently or fail. */
+    if (peer_registered == 0)
+        printf("  SKIP: no peer registers any of our names (PQ-only peers): "
+               "the peer side of coexistence has nothing to cross\n");
+    else
+        OK(peer_resolved > 0, "peers register %d of our names but none "
+           "resolves to them", peer_registered);
     /* Sanity: if default ships PQ, the coexistence path must actually be
      * exercised (the MLX groups are shared) — not vacuously hybrid-only. */
     if (default_has_pq)

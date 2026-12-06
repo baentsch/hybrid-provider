@@ -28,7 +28,8 @@
  * byte-compatible with the reference across bytes this provider did not
  * produce — which self-consistent encaps/decaps cannot establish.
  *
- * Needs ML-KEM from the default provider (3.5+); each combo self-skips otherwise.
+ * Needs ML-KEM from a standardized-PQ provider (3.5+ default); each combo
+ * self-skips otherwise.
  */
 #define _POSIX_C_SOURCE 200809L
 #include <stdio.h>
@@ -73,16 +74,6 @@ static const COMPOSITE_KEM_INFO *find_info(const char *name)
         if (strcmp(composite_kem_table[i].name, name) == 0)
             return &composite_kem_table[i];
     return NULL;
-}
-
-static int pq_available_in_default(OSSL_LIB_CTX *ctx, const char *pq_alg)
-{
-    EVP_PKEY_CTX *c = EVP_PKEY_CTX_new_from_name(ctx, pq_alg, "provider=default");
-    int ok = c != NULL && EVP_PKEY_keygen_init(c) > 0;
-
-    EVP_PKEY_CTX_free(c);
-    ERR_clear_error();
-    return ok;
 }
 
 /*
@@ -238,7 +229,7 @@ static void check(OSSL_LIB_CTX *ctx, const KAT *k, X509 *cacert)
         failed++;
         return;
     }
-    if (!pq_available_in_default(ctx, info->pq_alg)) {
+    if (!hybrid_test_roles_offer(ctx, HYBRID_TEST_STD, info->pq_alg)) {
         printf("SKIP (%s unavailable)\n", info->pq_alg);
         skipped++; tests--;
         return;
@@ -323,9 +314,11 @@ int main(int argc, char **argv)
 
     if (mods != NULL)
         OSSL_PROVIDER_set_default_search_path(ctx, mods);
-    if (hybrid_test_load(ctx, "default") == NULL
-            || hybrid_test_load(ctx, "hybrid") == NULL) {
-        fprintf(stderr, "failed to load default/hybrid providers\n");
+    if (hybrid_test_load_platform(ctx) == NULL
+            || hybrid_test_load(ctx, "hybrid") == NULL
+            || hybrid_test_roles_require(ctx, HYBRID_TEST_STD | HYBRID_TEST_TRAD,
+                                         "composite_kem_kat_test", NULL) == 0) {
+        fprintf(stderr, "failed to load default/hybrid/role providers\n");
         hybrid_test_libctx_free(ctx);
         return 1;
     }
@@ -406,7 +399,8 @@ int main(int argc, char **argv)
             const COMPOSITE_KEM_INFO *info = find_info(k.name);
 
             if (!cacert_checked && info != NULL
-                    && pq_available_in_default(ctx, info->pq_alg)) {
+                    && hybrid_test_roles_offer(ctx, HYBRID_TEST_STD,
+                                               info->pq_alg)) {
                 cacert_checked = 1;
                 check_cacert(cacert);
             }

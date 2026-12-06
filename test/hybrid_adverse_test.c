@@ -119,7 +119,8 @@ static void phase_ssl_ctx_new(int cede)
     const char *tag = cede ? "cede on" : "cede off";
 
     if (ctx == NULL
-            || (provs[0] = OSSL_PROVIDER_load(ctx, "default")) == NULL
+            || (provs[0] = OSSL_PROVIDER_load(ctx, HYBRID_TEST_PLATFORM))
+                   == NULL
             || (provs[1] = OSSL_PROVIDER_load(ctx, "hybrid")) == NULL) {
         OK(0, "phase A (%s): load default+hybrid", tag);
         drop(ctx, provs, 2);
@@ -175,7 +176,7 @@ static void phase_load_before_default(void)
        "first (%zu/%zu)", retained, servable);
 
     /* Now load default afterwards; the two coexist without disturbing hybrid. */
-    provs[1] = OSSL_PROVIDER_load(ctx, "default");
+    provs[1] = OSSL_PROVIDER_load(ctx, HYBRID_TEST_PLATFORM);
     OK(provs[1] != NULL, "phase B: default loads after hybrid");
     OK(kem_resolves(ctx, hybrid_kem_table[0].hybrid_name, "provider=hybrid"),
        "phase B: hybrid still resolves after default is loaded");
@@ -192,7 +193,9 @@ static void phase_double_activation(void)
     OSSL_PROVIDER *provs[2] = { NULL, NULL };
     OSSL_PROVIDER *h1, *h2;
 
-    if (ctx == NULL || (provs[0] = OSSL_PROVIDER_load(ctx, "default")) == NULL) {
+    if (ctx == NULL
+            || (provs[0] = OSSL_PROVIDER_load(ctx, HYBRID_TEST_PLATFORM))
+                   == NULL) {
         OK(0, "phase C: libctx/default");
         drop(ctx, provs, 1);
         return;
@@ -327,7 +330,8 @@ static void phase_no_overlap_and_cede_soundness(void)
     int overlap = 0, cede_unsound = 0;
 
     if (on == NULL
-            || (on_provs[0] = OSSL_PROVIDER_load(on, "default")) == NULL
+            || (on_provs[0] = OSSL_PROVIDER_load(on, HYBRID_TEST_PLATFORM))
+                   == NULL
             || (on_provs[1] = OSSL_PROVIDER_load(on, "hybrid")) == NULL) {
         OK(0, "phase F/G: load default+hybrid (cede on)");
         drop(on, on_provs, 2);
@@ -343,9 +347,13 @@ static void phase_no_overlap_and_cede_soundness(void)
 
     /* A second context with ceding OFF gives the oracle "does the default even
      * serve this name?" independently of ceding: with ceding off, hybrid always
-     * serves the name, and provider=default tells us whether default does. */
+     * serves the name, and provider=default tells us whether default does.
+     * The default provider is the subject, not a role: it is what the lever
+     * cedes to (prov_util.h, HYBRID_TEST_PLATFORM). */
     off = fresh_ctx(0);
-    if (off == NULL || (off_provs[0] = OSSL_PROVIDER_load(off, "default")) == NULL
+    if (off == NULL
+            || (off_provs[0] = OSSL_PROVIDER_load(off, HYBRID_TEST_PLATFORM))
+                   == NULL
             || (off_provs[1] = OSSL_PROVIDER_load(off, "hybrid")) == NULL) {
         OK(0, "phase F/G: load default+hybrid (cede off)");
         drop(on, on_provs, 2);
@@ -357,7 +365,7 @@ static void phase_no_overlap_and_cede_soundness(void)
     for (i = 0; i < HYBRID_KEM_ALG_COUNT; i++) {
         const HYBRID_KEM_INFO *r = &hybrid_kem_table[i];
         int hyb = kem_resolves(on, r->hybrid_name, "provider=hybrid");
-        int def = kem_resolves(off, r->hybrid_name, "provider=default");
+        int def = kem_resolves(off, r->hybrid_name, HYBRID_TEST_PLATFORM_PROPQ);
         unsigned int cp = (unsigned int)r->tls_codepoint;
 
         /* Withdrawn because this build cannot serve it, not ceded. */
@@ -366,7 +374,7 @@ static void phase_no_overlap_and_cede_soundness(void)
         if (hyb) {
             /* Retained: default must NOT serve the same name, nor advertise the
              * same TLS code point. */
-            if (kem_resolves(on, r->hybrid_name, "provider=default")
+            if (kem_resolves(on, r->hybrid_name, HYBRID_TEST_PLATFORM_PROPQ)
                     || (cp != 0 && default_has_cp(cp))) {
                 overlap++;
                 printf("    OVERLAP KEM %s (cp 0x%04x) retained yet default "
@@ -389,13 +397,14 @@ static void phase_no_overlap_and_cede_soundness(void)
     for (i = 0; i < HYBRID_SIG_ALG_COUNT; i++) {
         const HYBRID_SIG_INFO *r = &hybrid_sig_table[i];
         int hyb = sig_resolves(on, r->hybrid_name, "provider=hybrid");
-        int def = sig_resolves(off, r->hybrid_name, "provider=default");
+        int def = sig_resolves(off, r->hybrid_name, HYBRID_TEST_PLATFORM_PROPQ);
         unsigned int cp = (unsigned int)r->tls_codepoint;
 
         if (hyb) {
-            int def_name = sig_resolves(on, r->hybrid_name, "provider=default");
+            int def_name = sig_resolves(on, r->hybrid_name,
+                                        HYBRID_TEST_PLATFORM_PROPQ);
             int def_oid = r->oid != NULL
-                && sig_resolves(on, r->oid, "provider=default");
+                && sig_resolves(on, r->oid, HYBRID_TEST_PLATFORM_PROPQ);
 
             if (def_name || def_oid || (cp != 0 && default_has_cp(cp))) {
                 overlap++;
@@ -407,7 +416,7 @@ static void phase_no_overlap_and_cede_soundness(void)
             /* Ceded: served by default under the name, the OID or the TLS
              * code point, as for KEMs above. */
             int def_oid = r->oid != NULL
-                && sig_resolves(off, r->oid, "provider=default");
+                && sig_resolves(off, r->oid, HYBRID_TEST_PLATFORM_PROPQ);
 
             if (!def && !def_oid && !(cp != 0 && default_has_cp(cp))) {
                 cede_unsound++;
@@ -485,8 +494,8 @@ static int keymgmt_in(OSSL_LIB_CTX *ctx, const char *alg, const char *prop)
     return r;
 }
 
-/* A key of a signature type only `peer` serves (not default, not hybrid) and
- * can write as SubjectPublicKeyInfo; NULL if the peer has none. */
+/* A key of a signature type only `peer` serves (not the platform, not hybrid)
+ * and can write as SubjectPublicKeyInfo; NULL if the peer has none. */
 static EVP_PKEY *peer_only_key(OSSL_LIB_CTX *ctx, const char *peer,
                                const char **used)
 {
@@ -504,7 +513,7 @@ static EVP_PKEY *peer_only_key(OSSL_LIB_CTX *ctx, const char *peer,
     for (i = 0; i < ps.n && k == NULL; i++) {
         OSSL_ENCODER *enc;
 
-        if (keymgmt_in(ctx, ps.name[i], "provider=default")
+        if (keymgmt_in(ctx, ps.name[i], HYBRID_TEST_PLATFORM_PROPQ)
                 || keymgmt_in(ctx, ps.name[i], "provider=hybrid")
                 || (enc = OSSL_ENCODER_fetch(ctx, ps.name[i], encprop)) == NULL) {
             ERR_clear_error();
@@ -522,20 +531,22 @@ static EVP_PKEY *peer_only_key(OSSL_LIB_CTX *ctx, const char *peer,
 static void phase_foreign_key_io(void)
 {
     OSSL_LIB_CTX *ctx = fresh_ctx(1);   /* ceding on: hybrid withdraws MLX etc. */
-    OSSL_PROVIDER *provs[2 + HYBRID_TEST_MAX_PEERS] = { NULL };
-    HYBRID_TEST_PEER_LIST peers;
+    OSSL_PROVIDER *provs[2 + HYBRID_TEST_LIST_MAX] = { NULL };
+    HYBRID_TEST_LIST peers;
     EVP_PKEY *ec = NULL;
     size_t i;
     int np = 2;
 
-    if (ctx == NULL || (provs[0] = OSSL_PROVIDER_load(ctx, "default")) == NULL
+    if (ctx == NULL
+            || (provs[0] = OSSL_PROVIDER_load(ctx, HYBRID_TEST_PLATFORM))
+                   == NULL
             || (provs[1] = OSSL_PROVIDER_load(ctx, "hybrid")) == NULL) {
         OK(0, "phase H: load default+hybrid");
         drop(ctx, provs, np);
         return;
     }
     /* The peer providers are the genuine "third providers" when present. */
-    hybrid_test_peers(&peers);
+    hybrid_test_roles_list(HYBRID_TEST_EXP, &peers);
     for (i = 0; i < peers.n; i++)
         provs[np++] = OSSL_PROVIDER_load(ctx, peers.name[i]);
     ERR_clear_error();
