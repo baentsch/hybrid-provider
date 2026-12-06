@@ -201,16 +201,26 @@ static int have_alg(OSSL_LIB_CTX *ctx, const char *name, const char *propq)
 static char tradprop[HYBRID_TEST_PROPQ_MAX];
 static const char *trad_src = "";
 
+/* Key type of the classical half: the table names the scheme ("RSA-OAEP"),
+ * keygen and the availability probe need the key type ("RSA"). */
+static const char *trad_keytype(const COMPOSITE_KEM_INFO *info)
+{
+    if (strcmp(info->trad_alg, "EC") == 0
+            || strcmp(info->trad_alg, "X25519") == 0
+            || strcmp(info->trad_alg, "X448") == 0)
+        return info->trad_alg;
+    return "RSA";
+}
+
 static EVP_PKEY *gen_trad(OSSL_LIB_CTX *ctx, const COMPOSITE_KEM_INFO *info)
 {
-    const char *propq = tradprop;
+    const char *propq = tradprop, *kt = trad_keytype(info);
 
-    if (strcmp(info->trad_alg, "EC") == 0)
-        return EVP_PKEY_Q_keygen(ctx, propq, "EC", info->trad_group);
-    if (strcmp(info->trad_alg, "X25519") == 0
-            || strcmp(info->trad_alg, "X448") == 0)
-        return EVP_PKEY_Q_keygen(ctx, propq, info->trad_alg);
-    return EVP_PKEY_Q_keygen(ctx, propq, "RSA", (size_t)info->trad_rsa_bits);
+    if (strcmp(kt, "EC") == 0)
+        return EVP_PKEY_Q_keygen(ctx, propq, kt, info->trad_group);
+    if (strcmp(kt, "RSA") == 0)
+        return EVP_PKEY_Q_keygen(ctx, propq, kt, (size_t)info->trad_rsa_bits);
+    return EVP_PKEY_Q_keygen(ctx, propq, kt);
 }
 
 /* Check 2 — encaps/decaps self-consistency for one combo, its PQ half from
@@ -234,11 +244,17 @@ static void roundtrip(OSSL_LIB_CTX *ctx, const COMPOSITE_KEM_INFO *info,
         skipped++; tests--;
         return;
     }
+    if (!have_alg(ctx, trad_keytype(info), tradprop)) {
+        printf("SKIP (%s offers no %s)\n", trad_src, trad_keytype(info));
+        skipped++; tests--;
+        return;
+    }
+    /* Both halves are offered (probed above): a keygen failure is a FAIL. */
     pq = EVP_PKEY_Q_keygen(ctx, pqprop, info->pq_alg);
     trad = gen_trad(ctx, info);
     if (pq == NULL || trad == NULL) {
-        printf("SKIP (component keygen failed)\n");
-        skipped++; tests--;
+        printf("FAIL (%s keygen)\n", pq == NULL ? info->pq_alg : info->trad_alg);
+        failed++;
         goto done;
     }
     if (!composite_kem_encaps(info, pq, trad, ctx, pqprop,

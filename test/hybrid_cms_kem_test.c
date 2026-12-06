@@ -289,7 +289,7 @@ end:
  * (ML-KEM for a standardized composite, Frodo/BIKE/HQC for an experimental
  * composite, or the alg2 PQ KEM for a hybrid row). */
 static void check(OSSL_LIB_CTX *ctx, const char *name, const char *pq_alg,
-                  int kemri_supported)
+                  int kemri_supported, int encoder_optional)
 {
     EVP_PKEY *kem = NULL, *kem_wrong = NULL;
     X509 *cert = NULL;
@@ -314,10 +314,25 @@ static void check(OSSL_LIB_CTX *ctx, const char *name, const char *pq_alg,
         skipped++; tests--;
         return;
     }
-    if ((kem = gen_kem(ctx, name)) == NULL
-            || !make_kem_cert(ctx, kem, &cert)) {
-        printf("SKIP (keygen/cert failed)\n");
-        skipped++; tests--; ERR_clear_error();
+    /* Hybrid-family SPKI encoders are a build option (HYBRID_KEM_ENCODERS);
+     * composite ones always ship with HYBRID_COMPOSITE, so there a missing
+     * encoder fails at make_kem_cert below. */
+    if (encoder_optional && !hybrid_test_spki_encoder(ctx, name)) {
+        printf("SKIP (no SPKI encoder: built without HYBRID_KEM_ENCODERS)\n");
+        skipped++; tests--;
+        return;
+    }
+    /* Prerequisites probed above: a keygen or cert failure is a FAIL. */
+    if ((kem = gen_kem(ctx, name)) == NULL) {
+        printf("FAIL (keygen)\n");
+        ERR_print_errors_fp(stdout);
+        failed++;
+        goto done;
+    }
+    if (!make_kem_cert(ctx, kem, &cert)) {
+        printf("FAIL (recipient cert)\n");
+        ERR_print_errors_fp(stdout);
+        failed++;
         goto done;
     }
 
@@ -402,15 +417,15 @@ int main(void)
      * OID arc, PQ from oqsprovider) — the same SPKI+KEMRI path over different PQ. */
     for (i = 0; i < COMPOSITE_KEM_ALG_COUNT; i++)
         check(ctx, composite_kem_table[i].name,
-              composite_kem_table[i].pq_alg, kemri_supported);
+              composite_kem_table[i].pq_alg, kemri_supported, 0);
 
     /* Experiment: a *hybrid*-family KEM (concatenation, NOT a LAMPS composite)
      * can equally be a CMS KEMRI recipient — the limit was never the KEM, only a
      * cert-representable key. Exercise every hybrid row that carries an X.509 key
      * OID but no TLS group (oid != NULL && tls_codepoint == 0): the experimental
      * private-arc rows meant as standalone-key hybrids. These self-skip unless the
-     * build enabled HYBRID_KEM_ENCODERS (else X509_set_pubkey has no SPKI encoder
-     * -> keygen/cert step fails -> SKIP) and oqsprovider supplies the PQ half.
+     * build enabled HYBRID_KEM_ENCODERS (probed: no SPKI encoder -> SKIP) and a
+     * provider supplies the PQ half.
      *
      * The recipient cert is file-based: make_kem_cert() round-trips it through DER
      * so the recipient pubkey is rebuilt from its SubjectPublicKeyInfo via the
@@ -428,7 +443,7 @@ int main(void)
                 && strcmp(hybrid_kem_table[i].hybrid_name,
                           HYBRID_XWING_NAME) != 0)
             check(ctx, hybrid_kem_table[i].hybrid_name,
-                  hybrid_kem_table[i].component[1].name, kemri_supported);
+                  hybrid_kem_table[i].component[1].name, kemri_supported, 1);
 
     printf("\nResults: %d/%d passed, %d failed, %d skipped\n",
            passed, tests, failed, skipped);

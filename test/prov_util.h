@@ -19,6 +19,7 @@
 #include <openssl/evp.h>
 #include <openssl/err.h>
 #include <openssl/core_names.h>
+#include <openssl/encoder.h>
 #include "tmp_util.h"     /* hybrid_test_tmpfile, HYBRID_TEST_PATH_MAX */
 
 /*
@@ -409,6 +410,25 @@ static inline int hybrid_test_offers(OSSL_LIB_CTX *ctx, const char *alg,
     EVP_KEYMGMT_free(km);
     ERR_clear_error();
     return r;
+}
+
+/*
+ * Whether the hybrid provider itself encodes `alg` keys to SubjectPublicKeyInfo
+ * (DER). For the hybrid KEM family that is the HYBRID_KEM_ENCODERS build option.
+ * A provider-strict OSSL_ENCODER_fetch, not an OSSL_ENCODER_CTX_new_for_pkey +
+ * get_num_encoders count: the count is fooled when oqsprovider is co-loaded,
+ * because oqs registers same-named KEM encoders and OpenSSL 4.x includes them
+ * even under a "provider=hybrid" query (issue #84).
+ */
+static inline int hybrid_test_spki_encoder(OSSL_LIB_CTX *ctx, const char *alg)
+{
+    OSSL_ENCODER *e = OSSL_ENCODER_fetch(
+        ctx, alg, "provider=hybrid,output=der,structure=SubjectPublicKeyInfo");
+    int present = e != NULL;
+
+    ERR_clear_error();
+    OSSL_ENCODER_free(e);
+    return present;
 }
 
 struct hybrid_test_find_prov {
