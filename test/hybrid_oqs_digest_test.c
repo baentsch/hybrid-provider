@@ -340,7 +340,8 @@ static int leg_init(LEG *l, const char *alg, const SIDE *s, const SIDE *v,
             || !X509_set_version(l->x, X509_VERSION_3)
             || !ASN1_INTEGER_set(X509_get_serialNumber(l->x), 1)
             || X509_gmtime_adj(X509_getm_notBefore(l->x), 0) == NULL
-            || X509_gmtime_adj(X509_getm_notAfter(l->x), 86400L) == NULL
+            || X509_gmtime_adj(X509_getm_notAfter(l->x),
+                               HYBRID_TEST_CERT_VALIDITY_SECS) == NULL
             || !X509_set_pubkey(l->x, l->sk)
             || !hybrid_test_cert_set_cn(l->x, "hybrid-cms-cross")
             || X509_sign(l->x, l->sk, NULL) == 0

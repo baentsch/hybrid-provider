@@ -139,7 +139,8 @@ static int make_kem_cert(OSSL_LIB_CTX *ctx, EVP_PKEY *kem, X509 **cert_out)
             || !X509_set_version(cert, X509_VERSION_3)
             || !ASN1_INTEGER_set(X509_get_serialNumber(cert), 1)
             || X509_gmtime_adj(X509_getm_notBefore(cert), 0) == NULL
-            || X509_gmtime_adj(X509_getm_notAfter(cert), 31536000L) == NULL
+            || X509_gmtime_adj(X509_getm_notAfter(cert),
+                               HYBRID_TEST_CERT_VALIDITY_SECS) == NULL
             || !X509_set_pubkey(cert, kem)          /* drives the KEM SPKI encoder */
             || !hybrid_test_cert_set_cn(cert, "hybrid-cms-kem")
             || X509_sign(cert, ca, NULL) == 0)      /* Ed25519: one-shot, md NULL */
