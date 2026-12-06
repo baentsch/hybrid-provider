@@ -124,6 +124,28 @@ those checkbox controls, and the dynamic-analysis suite above is the chosen
 primary assurance. Revisit this decision if the provider is ever hardened toward
 production use.
 
+## Skips and notes in tests
+
+A skipped check looks like a passing one, so turning a failure into a skip or a
+note is the easiest way to make a suite green without testing anything. Every
+skip has to earn its place:
+
+- **Skip only for a missing prerequisite that a probe detected:** an OpenSSL
+  version below a feature's floor, a capability the components do not offer, or
+  a peer provider that is not installed. A failing step the test depends on
+  (keygen, a CA certificate, an encrypt) is a **failure**, never a skip or an
+  informational note.
+- **Say why, every time.** The output names the reason (`SKIP: <alg>: <probe>
+  says ...`), and a one-line comment beside the skip says which probe triggers
+  it and why a failure is not the right outcome there.
+- **Keep skips countable.** A suite's summary reports how many checks it
+  skipped, and a run that exercised nothing (0 of 0) fails instead of passing.
+- **Prefer a test that cannot skip.** If a skip would hide the only coverage of
+  a path, write the test against a prerequisite that is always present instead.
+- **Tests against a required peer fail closed.** When a peer is a hard
+  requirement (the oqsprovider-interop tests), its absence is a failure;
+  per-row skips cover only algorithms that peer does not offer.
+
 ## Project layout
 
 The source is a flat set of dispatch files, one per provider operation.
@@ -339,6 +361,8 @@ Open a pull request against
 [`baentsch/hybrid-provider`](https://github.com/baentsch/hybrid-provider). Keep
 `ctest` green (including the composite and oqsprovider-interop tests when their
 prerequisites are present), and keep the docs in step with the code — the tables,
-the README inventory and design.md are expected to agree.
+the README inventory and design.md are expected to agree. A PR that adds a skip
+or a note to a test says in its description why it is needed (see
+[Skips and notes in tests](#skips-and-notes-in-tests)).
 
 All participants are expected to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
