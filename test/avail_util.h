@@ -52,35 +52,55 @@ static inline int hybrid_test_is_classical(const char *keytype)
 }
 
 /*
- * The version-dependent component names of row `alg` (any family: every
- * component that is not always-present classical), into gated[]; returns their
- * count, 0 for a name not in the tables.
+ * The component names of row `alg` (any family) into all[]; returns their
+ * count, 0 for a name not in the tables. Row names are unique across the
+ * tables, so the first match is the row. A composite row lists only its PQ
+ * half: its traditional half is always classical.
+ */
+static inline size_t hybrid_test_row_components(const char *alg,
+                                                const char *all[HYBRID_MAX_COMP])
+{
+    size_t i, k;
+
+    for (i = 0; i < HYBRID_KEM_ALG_COUNT; i++)
+        if (strcasecmp(alg, hybrid_kem_table[i].hybrid_name) == 0) {
+            for (k = 0; k < hybrid_kem_table[i].n_comp; k++)
+                all[k] = hybrid_kem_table[i].component[k].name;
+            return k;
+        }
+    for (i = 0; i < HYBRID_SIG_ALG_COUNT; i++)
+        if (strcasecmp(alg, hybrid_sig_table[i].hybrid_name) == 0) {
+            all[0] = hybrid_sig_table[i].alg1_name;
+            all[1] = hybrid_sig_table[i].alg2_name;
+            return 2;
+        }
+#ifdef HYBRID_COMPOSITE_PROV_H
+    for (i = 0; i < COMPOSITE_SIG_ALG_COUNT; i++)
+        if (strcasecmp(alg, composite_sig_table[i].name) == 0) {
+            all[0] = composite_sig_table[i].pq_alg;
+            return 1;
+        }
+#endif
+#ifdef HYBRID_COMPOSITE_KEM_PROV_H
+    for (i = 0; i < COMPOSITE_KEM_ALG_COUNT; i++)
+        if (strcasecmp(alg, composite_kem_table[i].name) == 0) {
+            all[0] = composite_kem_table[i].pq_alg;
+            return 1;
+        }
+#endif
+    return 0;
+}
+
+/*
+ * The version-dependent component names of row `alg` (every component that is
+ * not always-present classical), into gated[]; returns their count.
  */
 static inline size_t hybrid_test_gated_components(const char *alg,
                                                const char *gated[HYBRID_MAX_COMP])
 {
     const char *all[HYBRID_MAX_COMP];
-    size_t i, k, n = 0, m = 0;
+    size_t i, m = 0, n = hybrid_test_row_components(alg, all);
 
-    for (i = 0; n == 0 && i < HYBRID_KEM_ALG_COUNT; i++)
-        if (strcasecmp(alg, hybrid_kem_table[i].hybrid_name) == 0)
-            for (k = 0; k < hybrid_kem_table[i].n_comp; k++)
-                all[n++] = hybrid_kem_table[i].component[k].name;
-    for (i = 0; n == 0 && i < HYBRID_SIG_ALG_COUNT; i++)
-        if (strcasecmp(alg, hybrid_sig_table[i].hybrid_name) == 0) {
-            all[n++] = hybrid_sig_table[i].alg1_name;
-            all[n++] = hybrid_sig_table[i].alg2_name;
-        }
-#ifdef HYBRID_COMPOSITE_PROV_H
-    for (i = 0; n == 0 && i < COMPOSITE_SIG_ALG_COUNT; i++)
-        if (strcasecmp(alg, composite_sig_table[i].name) == 0)
-            all[n++] = composite_sig_table[i].pq_alg;
-#endif
-#ifdef HYBRID_COMPOSITE_KEM_PROV_H
-    for (i = 0; n == 0 && i < COMPOSITE_KEM_ALG_COUNT; i++)
-        if (strcasecmp(alg, composite_kem_table[i].name) == 0)
-            all[n++] = composite_kem_table[i].pq_alg;
-#endif
     for (i = 0; i < n; i++)
         if (!hybrid_test_is_classical(all[i]))
             gated[m++] = all[i];

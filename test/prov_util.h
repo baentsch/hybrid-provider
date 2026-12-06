@@ -356,22 +356,34 @@ static inline const char *hybrid_test_component_providers(char *buf,
 }
 
 /*
+ * Where the tests' provider modules are: OPENSSL_MODULES (ctest sets it to the
+ * build directory for each test), else ".". The tests write their own cnf, so
+ * this one input sets both a module's path and the hybrid provider's
+ * component-path.
+ */
+static inline const char *hybrid_test_modules_dir(void)
+{
+    const char *mods = getenv("OPENSSL_MODULES");
+
+    return mods != NULL ? mods : ".";
+}
+
+/*
  * The application context of a test that keeps the role providers out of the
- * app libctx: default + the hybrid provider (module from OPENSSL_MODULES, else
- * "."), loaded from a temporary cnf that gives the hybrid provider a private
- * component context of every role provider. `extra` adds lines to the hybrid
- * section (e.g. "cede-to-default = no\n"), or NULL. NULL on failure.
+ * app libctx: default + the hybrid provider (module from
+ * hybrid_test_modules_dir()), loaded from a temporary cnf that gives the
+ * hybrid provider a private component context of every role provider.
+ * `extra` adds lines to the hybrid section (e.g. "cede-to-default = no\n"), or
+ * NULL. NULL on failure.
  */
 static inline OSSL_LIB_CTX *hybrid_test_app_ctx(const char *extra)
 {
-    const char *mods = getenv("OPENSSL_MODULES");
+    const char *mods = hybrid_test_modules_dir();
     char comp[HYBRID_TEST_COMPONENT_LIST_MAX];
     char cnf[HYBRID_TEST_PATH_MAX];
     OSSL_LIB_CTX *libctx = NULL;
     FILE *f;
 
-    if (mods == NULL)
-        mods = ".";
     if ((f = hybrid_test_tmpfile(cnf, sizeof(cnf), "hybrid_app")) == NULL)
         return NULL;
     fprintf(f,
@@ -626,17 +638,18 @@ static inline size_t hybrid_test_roles_load(OSSL_LIB_CTX *ctx, unsigned roles)
 /*
  * A libctx loading the same role providers as the hybrid provider's private
  * component context in hybrid_test_app_ctx(), for probing which components it
- * can fetch (avail_util.h). Best effort per provider, like the private context
- * itself. Free with hybrid_test_libctx_free(). NULL on failure.
+ * can fetch (avail_util.h): built from the same inputs as that cnf's
+ * component-providers (the role list) and component-path
+ * (hybrid_test_modules_dir()). Best effort per provider, like the private
+ * context itself. Free with hybrid_test_libctx_free(). NULL on failure.
  */
 static inline OSSL_LIB_CTX *hybrid_test_component_mirror(void)
 {
     OSSL_LIB_CTX *mirror = OSSL_LIB_CTX_new();
-    const char *mods = getenv("OPENSSL_MODULES");
 
     if (mirror == NULL)
         return NULL;
-    OSSL_PROVIDER_set_default_search_path(mirror, mods != NULL ? mods : ".");
+    OSSL_PROVIDER_set_default_search_path(mirror, hybrid_test_modules_dir());
     hybrid_test_roles_load(mirror, HYBRID_TEST_ALL);
     ERR_clear_error();
     return mirror;
