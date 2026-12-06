@@ -13,6 +13,9 @@
 #include <openssl/x509.h>
 #include <openssl/objects.h>
 
+/* Test certificates are valid from signing time for one year (365 days). */
+#define HYBRID_TEST_CERT_VALIDITY_SECS (365L * 24 * 60 * 60)
+
 /*
  * Set a (self-signed) certificate's subject AND issuer distinguished name to a
  * single CN=<cn>, portably and const-correctly.

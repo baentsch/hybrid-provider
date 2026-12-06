@@ -44,94 +44,12 @@
 #include "cert_util.h"        /* hybrid_test_cert_set_cn */
 #include "tmp_util.h"         /* hybrid_test_tmpfile */
 #include "prov_util.h"        /* hybrid_test_load, hybrid_test_libctx_free */
+#include "tls_util.h"         /* hybrid_test_tls_handshake */
 
 static int tests, passed, failed;
 #define TEST_START(n) do { tests++; printf("  %s ... ", n); fflush(stdout); } while (0)
 #define TEST_PASS()   do { passed++; printf("PASS\n"); } while (0)
 #define TEST_FAIL(m)  do { failed++; printf("FAIL: %s\n", m); ERR_print_errors_fp(stdout); } while (0)
-
-static int make_self_signed(OSSL_LIB_CTX *libctx, EVP_PKEY **pk, X509 **crt)
-{
-    EVP_PKEY *pkey = EVP_PKEY_Q_keygen(libctx, NULL, "EC", "P-256");
-    X509 *cert = NULL;
-
-    if (pkey == NULL || (cert = X509_new_ex(libctx, NULL)) == NULL)
-        goto err;
-    if (!X509_set_version(cert, X509_VERSION_3)
-            || !ASN1_INTEGER_set(X509_get_serialNumber(cert), 1)
-            || X509_gmtime_adj(X509_getm_notBefore(cert), 0) == NULL
-            || X509_gmtime_adj(X509_getm_notAfter(cert), 31536000L) == NULL
-            || !X509_set_pubkey(cert, pkey))
-        goto err;
-    if (!hybrid_test_cert_set_cn(cert, "compctx")
-            || !X509_sign(cert, pkey, EVP_sha256()))
-        goto err;
-    *pk = pkey; *crt = cert;
-    return 1;
-err:
-    EVP_PKEY_free(pkey); X509_free(cert);
-    return 0;
-}
-
-/* TLS 1.3 handshake for one group; server in sctxlib, client in cctxlib. */
-static int handshake(OSSL_LIB_CTX *slib, const char *sprop,
-                     OSSL_LIB_CTX *clib, const char *cprop, const char *group)
-{
-    SSL_CTX *sctx = NULL, *cctx = NULL;
-    SSL *srv = NULL, *cli = NULL;
-    BIO *c2s = NULL, *s2c = NULL;
-    EVP_PKEY *pkey = NULL; X509 *cert = NULL;
-    unsigned char skm[32], ckm[32];
-    static const char label[] = "compctx";
-    int i, ret = 0;
-
-    if (!make_self_signed(slib, &pkey, &cert))
-        goto end;
-    sctx = SSL_CTX_new_ex(slib, sprop, TLS_server_method());
-    cctx = SSL_CTX_new_ex(clib, cprop, TLS_client_method());
-    if (sctx == NULL || cctx == NULL
-            || SSL_CTX_use_certificate(sctx, cert) <= 0
-            || SSL_CTX_use_PrivateKey(sctx, pkey) <= 0
-            || !SSL_CTX_set_min_proto_version(sctx, TLS1_3_VERSION)
-            || !SSL_CTX_set_max_proto_version(sctx, TLS1_3_VERSION)
-            || !SSL_CTX_set_min_proto_version(cctx, TLS1_3_VERSION)
-            || !SSL_CTX_set_max_proto_version(cctx, TLS1_3_VERSION)
-            || !SSL_CTX_set1_groups_list(sctx, group)
-            || !SSL_CTX_set1_groups_list(cctx, group))
-        goto end;
-    SSL_CTX_set_verify(cctx, SSL_VERIFY_NONE, NULL);
-
-    srv = SSL_new(sctx); cli = SSL_new(cctx);
-    if (srv == NULL || cli == NULL)
-        goto end;
-    SSL_set_accept_state(srv); SSL_set_connect_state(cli);
-    c2s = BIO_new(BIO_s_mem()); s2c = BIO_new(BIO_s_mem());
-    if (c2s == NULL || s2c == NULL || !BIO_up_ref(c2s) || !BIO_up_ref(s2c))
-        goto end;
-    SSL_set_bio(cli, s2c, c2s);
-    SSL_set_bio(srv, c2s, s2c);
-
-    for (i = 0; i < 50; i++) {
-        int cf = SSL_is_init_finished(cli), sf = SSL_is_init_finished(srv);
-        if (cf && sf) break;
-        if (!cf) { int r = SSL_do_handshake(cli), e = SSL_get_error(cli, r);
-            if (r <= 0 && e != SSL_ERROR_WANT_READ && e != SSL_ERROR_WANT_WRITE) goto end; }
-        if (!sf) { int r = SSL_do_handshake(srv), e = SSL_get_error(srv, r);
-            if (r <= 0 && e != SSL_ERROR_WANT_READ && e != SSL_ERROR_WANT_WRITE) goto end; }
-    }
-    if (!SSL_is_init_finished(cli) || !SSL_is_init_finished(srv))
-        goto end;
-    if (SSL_export_keying_material(srv, skm, sizeof(skm), label, sizeof(label)-1, NULL, 0, 0) != 1
-            || SSL_export_keying_material(cli, ckm, sizeof(ckm), label, sizeof(label)-1, NULL, 0, 0) != 1
-            || memcmp(skm, ckm, sizeof(skm)) != 0)
-        goto end;
-    ret = 1;
-end:
-    SSL_free(srv); SSL_free(cli);
-    SSL_CTX_free(sctx); SSL_CTX_free(cctx);
-    EVP_PKEY_free(pkey); X509_free(cert);
-    return ret;
-}
 
 /*
  * Runtime derivation of the group set (issue #78 follow-up). Rather than
@@ -297,7 +215,7 @@ int main(void)
         /* The hybrid provider must have loaded the peer into its private ctx;
          * if not (module not found), keygen fails and the tests report it. */
         for (i = 0; i < n; i++) {
-            char t[HYBRID_TEST_LABEL_MAX];
+            char t[HYBRID_TEST_LABEL_MAX], why[HYBRID_TEST_TLS_WHY_MAX];
 
             /* (a) group resolves to hybrid in the app ctx with NO propq */
             snprintf(t, sizeof(t), "%s: resolves to hybrid (no propq, no "
@@ -312,18 +230,20 @@ int main(void)
             snprintf(t, sizeof(t), "%s: hybrid server <-> %s client (TLS)",
                      groups[i], pn);
             TEST_START(t);
-            if (handshake(app, NULL, pctx, NULL, groups[i]))
+            if (hybrid_test_tls_handshake(app, NULL, pctx, NULL, groups[i], 0,
+                                          why, sizeof(why)))
                 TEST_PASS();
             else
-                TEST_FAIL("handshake / keying-material mismatch");
+                TEST_FAIL(why);
 
             snprintf(t, sizeof(t), "%s: %s server <-> hybrid client (TLS)",
                      groups[i], pn);
             TEST_START(t);
-            if (handshake(pctx, NULL, app, NULL, groups[i]))
+            if (hybrid_test_tls_handshake(pctx, NULL, app, NULL, groups[i], 0,
+                                          why, sizeof(why)))
                 TEST_PASS();
             else
-                TEST_FAIL("handshake / keying-material mismatch");
+                TEST_FAIL(why);
         }
         hybrid_test_libctx_free(pctx);
     }
@@ -344,15 +264,16 @@ int main(void)
         printf("\n[no peer advertises any of our groups (PQ-only peers): "
                "%zu private-ctx groups, hybrid <-> hybrid]\n", n);
         for (i = 0; i < n; i++) {
-            char t[HYBRID_TEST_LABEL_MAX];
+            char t[HYBRID_TEST_LABEL_MAX], why[HYBRID_TEST_TLS_WHY_MAX];
 
             snprintf(t, sizeof(t), "%s: hybrid server <-> hybrid client (TLS)",
                      groups[i]);
             TEST_START(t);
-            if (handshake(app, NULL, app, NULL, groups[i]))
+            if (hybrid_test_tls_handshake(app, NULL, app, NULL, groups[i], 0,
+                                          why, sizeof(why)))
                 TEST_PASS();
             else
-                TEST_FAIL("handshake / keying-material mismatch");
+                TEST_FAIL(why);
         }
     }
 
