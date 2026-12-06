@@ -43,6 +43,7 @@
 #include "cert_util.h"     /* hybrid_test_cert_set_cn */
 #include "tmp_util.h"      /* hybrid_test_tmpfile */
 #include "prov_util.h"     /* hybrid_test_load, hybrid_test_libctx_free */
+#include "tls_util.h"      /* hybrid_test_tls_handshake, _server_cert */
 
 static int test_count = 0;
 static int pass_count = 0;
@@ -150,163 +151,6 @@ static int kem_handled_by_provider(OSSL_LIB_CTX *libctx, const char *propq,
     return ok;
 }
 
-/* Generate an ephemeral EC P-256 self-signed cert in the given libctx. */
-static int make_self_signed(OSSL_LIB_CTX *libctx, EVP_PKEY **pkey_out,
-                            X509 **cert_out)
-{
-    EVP_PKEY *pkey = NULL;
-    X509 *cert = NULL;
-    int ok = 0;
-
-    pkey = EVP_PKEY_Q_keygen(libctx, NULL, "EC", "P-256");
-    if (pkey == NULL)
-        goto err;
-    if ((cert = X509_new_ex(libctx, NULL)) == NULL)
-        goto err;
-    if (!X509_set_version(cert, X509_VERSION_3)
-            || !ASN1_INTEGER_set(X509_get_serialNumber(cert), 1)
-            || X509_gmtime_adj(X509_getm_notBefore(cert), 0) == NULL
-            || X509_gmtime_adj(X509_getm_notAfter(cert), 31536000L) == NULL
-            || !X509_set_pubkey(cert, pkey))
-        goto err;
-    if (!hybrid_test_cert_set_cn(cert, "hybrid-test"))
-        goto err;
-    if (!X509_sign(cert, pkey, EVP_sha256()))
-        goto err;
-
-    *pkey_out = pkey;
-    *cert_out = cert;
-    return 1;
-err:
-    EVP_PKEY_free(pkey);
-    X509_free(cert);
-    return ok;
-}
-
-/*
- * Run a TLS 1.3 handshake for one group in one direction.
- *   srv_libctx/srv_propq  — libctx + property query for the server
- *   cli_libctx/cli_propq  — libctx + property query for the client
- * Returns 1 if the handshake completes, the negotiated group matches the
- * expected codepoint, and exported keying material matches on both ends.
- */
-static int run_handshake(OSSL_LIB_CTX *srv_libctx, const char *srv_propq,
-                         OSSL_LIB_CTX *cli_libctx, const char *cli_propq,
-                         const char *group, int expect_codepoint)
-{
-    SSL_CTX *sctx = NULL, *cctx = NULL;
-    SSL *server = NULL, *client = NULL;
-    BIO *c2s = NULL, *s2c = NULL;
-    EVP_PKEY *pkey = NULL;
-    X509 *cert = NULL;
-    unsigned char skm[32], ckm[32];
-    static const char label[] = "hybrid interop test";
-    int i, ret = 0;
-    const char *stage = "make_self_signed";
-
-    if (!make_self_signed(srv_libctx, &pkey, &cert))
-        goto end;
-
-    stage = "SSL_CTX_new_ex";
-    sctx = SSL_CTX_new_ex(srv_libctx, srv_propq, TLS_server_method());
-    cctx = SSL_CTX_new_ex(cli_libctx, cli_propq, TLS_client_method());
-    if (sctx == NULL || cctx == NULL)
-        goto end;
-
-    stage = "use_certificate/key";
-    if (SSL_CTX_use_certificate(sctx, cert) <= 0
-            || SSL_CTX_use_PrivateKey(sctx, pkey) <= 0)
-        goto end;
-
-    if (!SSL_CTX_set_min_proto_version(sctx, TLS1_3_VERSION)
-            || !SSL_CTX_set_max_proto_version(sctx, TLS1_3_VERSION)
-            || !SSL_CTX_set_min_proto_version(cctx, TLS1_3_VERSION)
-            || !SSL_CTX_set_max_proto_version(cctx, TLS1_3_VERSION))
-        goto end;
-
-    /* Restrict both ends to the single group under test. */
-    stage = "set1_groups_list";
-    if (!SSL_CTX_set1_groups_list(sctx, group)
-            || !SSL_CTX_set1_groups_list(cctx, group))
-        goto end;
-
-    SSL_CTX_set_verify(cctx, SSL_VERIFY_NONE, NULL);
-
-    server = SSL_new(sctx);
-    client = SSL_new(cctx);
-    if (server == NULL || client == NULL)
-        goto end;
-    SSL_set_accept_state(server);
-    SSL_set_connect_state(client);
-
-    /* Shared memory BIOs: data written by one end is read by the other. */
-    c2s = BIO_new(BIO_s_mem());
-    s2c = BIO_new(BIO_s_mem());
-    if (c2s == NULL || s2c == NULL)
-        goto end;
-    if (!BIO_up_ref(c2s) || !BIO_up_ref(s2c))
-        goto end;
-    SSL_set_bio(client, s2c, c2s); /* client reads s2c, writes c2s */
-    SSL_set_bio(server, c2s, s2c); /* server reads c2s, writes s2c */
-
-    for (i = 0; i < 50; i++) {
-        int cf = SSL_is_init_finished(client);
-        int sf = SSL_is_init_finished(server);
-
-        if (cf && sf)
-            break;
-        if (!cf) {
-            int r = SSL_do_handshake(client);
-            int e = SSL_get_error(client, r);
-            if (r <= 0 && e != SSL_ERROR_WANT_READ && e != SSL_ERROR_WANT_WRITE)
-                goto end;
-        }
-        if (!sf) {
-            int r = SSL_do_handshake(server);
-            int e = SSL_get_error(server, r);
-            if (r <= 0 && e != SSL_ERROR_WANT_READ && e != SSL_ERROR_WANT_WRITE)
-                goto end;
-        }
-    }
-
-    stage = "handshake_complete";
-    if (!SSL_is_init_finished(client) || !SSL_is_init_finished(server))
-        goto end;
-
-    /*
-     * SSL_get_negotiated_group() returns TLSEXT_nid_unknown (0x1000000) OR'd
-     * with the wire codepoint for groups that have no OpenSSL NID, as these
-     * hybrids do. Both peers must agree and the low 16 bits must be the
-     * expected codepoint.
-     */
-    stage = "negotiated_group";
-    if ((SSL_get_negotiated_group(server) & 0xFFFF) != expect_codepoint
-            || (SSL_get_negotiated_group(client) & 0xFFFF) != expect_codepoint)
-        goto end;
-
-    if (SSL_export_keying_material(server, skm, sizeof(skm),
-                                   label, sizeof(label) - 1, NULL, 0, 0) != 1
-            || SSL_export_keying_material(client, ckm, sizeof(ckm),
-                                   label, sizeof(label) - 1, NULL, 0, 0) != 1)
-        goto end;
-
-    if (memcmp(skm, ckm, sizeof(skm)) != 0)
-        goto end;
-
-    ret = 1;
-    stage = "ok";
-end:
-    if (ret != 1)
-        fprintf(stderr, "[stage=%s] ", stage);
-    SSL_free(server);
-    SSL_free(client);
-    SSL_CTX_free(sctx);
-    SSL_CTX_free(cctx);
-    EVP_PKEY_free(pkey);
-    X509_free(cert);
-    return ret;
-}
-
 /*
  * Flip a byte inside the ServerHello key_share ciphertext held in `buf`
  * (issue #46). A TLS 1.3 ServerHello carries exactly one KeyShareEntry inside
@@ -360,7 +204,7 @@ static int run_handshake_tampered(OSSL_LIB_CTX *srv_libctx, const char *srv_prop
     long plen;
     int i, ret = 0, tampered = 0;
 
-    if (!make_self_signed(srv_libctx, &pkey, &cert))
+    if (!hybrid_test_tls_server_cert(srv_libctx, &pkey, &cert))
         goto end;
     sctx = SSL_CTX_new_ex(srv_libctx, srv_propq, TLS_server_method());
     cctx = SSL_CTX_new_ex(cli_libctx, cli_propq, TLS_client_method());
@@ -436,14 +280,15 @@ static void hs(const char *fmt_name, const char *what,
                OSSL_LIB_CTX *sl, const char *sp, OSSL_LIB_CTX *cl,
                const char *cp, const char *group, int codepoint)
 {
-    char t[HYBRID_TEST_LABEL_MAX];
+    char t[HYBRID_TEST_LABEL_MAX], why[HYBRID_TEST_TLS_WHY_MAX];
 
     snprintf(t, sizeof(t), "%s: %s", fmt_name, what);
     TEST_START(t);
-    if (run_handshake(sl, sp, cl, cp, group, codepoint))
+    if (hybrid_test_tls_handshake(sl, sp, cl, cp, group, codepoint,
+                                  why, sizeof(why)))
         TEST_PASS();
     else
-        TEST_FAIL("handshake / keying-material mismatch");
+        TEST_FAIL(why);
 }
 
 /* One interop peer: a provider in its own context (with default for the
