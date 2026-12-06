@@ -21,15 +21,10 @@
 #   LIBOQS_PREFIX   Where liboqs is installed/detected (default: OPENSSL_PREFIX,
 #                   i.e. everything in one prefix — the local-dev default). CI
 #                   sets this to a separate dir so the pinned liboqs is cached
-#                   independently of the OpenSSL patch level. liboqs links
-#                   libcrypto (for AES/SHA), but only via the soname-stable
-#                   public EVP API — its imports are all @OPENSSL_3.0.0, and it
-#                   carries no RUNPATH — so one build resolves libcrypto.so.3 at
-#                   runtime against whichever OpenSSL 3.x is staged beside it and
-#                   need not be rebuilt per OpenSSL patch.
+#                   on its own (still built against OPENSSL_PREFIX).
 #   ONLY_LIBOQS     If "1", build/install liboqs into LIBOQS_PREFIX and stop
-#                   (no oqs-provider, no OpenSSL required). Used by CI to populate
-#                   the standalone liboqs cache before OpenSSL is staged.
+#                   (no oqs-provider). Used by CI to populate the standalone
+#                   liboqs cache before OpenSSL and liboqs share one prefix.
 #   BUILD_DIR       hybrid-provider build dir to drop oqsprovider.so into.
 #
 # Everything lives under the repo (.interop/, .local/, build/) — nothing in /tmp.
@@ -137,21 +132,27 @@ echo ">> openssl prefix: $OPENSSL_PREFIX"
 echo ">> liboqs prefix:  $LIBOQS_PREFIX"
 echo ">> interop dir:    $INTEROP"
 
-# OpenSSL is needed to build oqs-provider, but NOT to build liboqs — so the
-# ONLY_LIBOQS pre-build (which runs before OpenSSL is staged) skips this check.
-if [ "$ONLY_LIBOQS" != "1" ] && [ ! -d "$OPENSSL_PREFIX/include/openssl" ]; then
+# Both liboqs and oqs-provider are built against this OpenSSL.
+if [ ! -d "$OPENSSL_PREFIX/include/openssl" ]; then
     echo "!! No OpenSSL found at $OPENSSL_PREFIX (need 3.5+). Set OPENSSL_PREFIX." >&2
     exit 1
 fi
+
+# FindOpenSSL takes OPENSSL_ROOT_DIR's headers but searches its libraries only
+# under lib/, after the libdir pkg-config reports: with a lib64 install and a
+# host openssl.pc, it pairs these headers with the host's libcrypto. Point
+# pkg-config at this OpenSSL so both builds below link the one under test.
+export PKG_CONFIG_PATH="$OPENSSL_PREFIX/lib64/pkgconfig:$OPENSSL_PREFIX/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
 
 mkdir -p "$INTEROP"
 
 # --- liboqs ------------------------------------------------------------------
 # Rebuild liboqs into LIBOQS_PREFIX unless already installed there (a cache hit;
-# the CI cache key includes LIBOQS_REF, so "installed" implies the right ref).
-# liboqs links libcrypto only through the soname-stable @OPENSSL_3.0.0 EVP API
-# (see the LIBOQS_PREFIX note above), so its prefix caches independently of the
-# OpenSSL patch level.
+# the CI cache key includes LIBOQS_REF and the OpenSSL commit, so "installed"
+# implies the right pair). Built as normally deployed (OQS_USE_OPENSSL left at
+# its default, ON), against OPENSSL_PREFIX: otherwise liboqs compiles against
+# whatever OpenSSL the host has and can need symbols the OpenSSL under test
+# lacks (see PKG_CONFIG_PATH above).
 echo ">> liboqs ref:      $LIBOQS_REF"
 echo ">> oqs-provider ref: $OQSPROV_REF"
 if [ -f "$LIBOQS_PREFIX/include/oqs/oqs.h" ]; then
@@ -164,12 +165,13 @@ else
     checkout_ref "$LIBOQS_SRC" "$LIBOQS_REF"
     cmake -S "$LIBOQS_SRC" -B "$LIBOQS_SRC/_build" -GNinja \
         -DCMAKE_INSTALL_PREFIX="$LIBOQS_PREFIX" \
+        -DOPENSSL_ROOT_DIR="$OPENSSL_PREFIX" \
         -DBUILD_SHARED_LIBS=ON -DOQS_BUILD_ONLY_LIB=ON -DCMAKE_BUILD_TYPE=Release
     cmake --build "$LIBOQS_SRC/_build"
     cmake --install "$LIBOQS_SRC/_build"
 fi
 
-# ONLY_LIBOQS: populate the standalone liboqs cache and stop (no OpenSSL yet).
+# ONLY_LIBOQS: populate the standalone liboqs cache and stop.
 if [ "$ONLY_LIBOQS" = "1" ]; then
     echo ">> ONLY_LIBOQS=1 — liboqs ready in $LIBOQS_PREFIX; skipping oqs-provider"
     exit 0
