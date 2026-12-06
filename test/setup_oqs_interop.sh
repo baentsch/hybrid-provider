@@ -12,19 +12,12 @@
 # It clones liboqs + oqs-provider into .interop/ (gitignored) at LIBOQS_REF /
 # OQSPROV_REF (default: main for both), builds them against the OpenSSL install
 # at OPENSSL_PREFIX, and symlinks the resulting oqsprovider.so into $BUILD_DIR so
-# the test harness finds it via OPENSSL_MODULES.
+# the test harness finds it via OPENSSL_MODULES. liboqs is built by
+# setup_liboqs.sh (sourced here; see it for OPENSSL_PREFIX, LIBOQS_PREFIX and
+# LIBOQS_REF), so CI can cache it apart from oqs-provider.
 #
-#   OPENSSL_PREFIX  OpenSSL to build against (default: the repo's .local/, which
-#                   you build yourself first; 3.5+ recommended so the default
-#                   provider also offers the MLX hybrids — otherwise those tests
-#                   self-skip). No system OpenSSL is assumed.
-#   LIBOQS_PREFIX   Where liboqs is installed/detected (default: OPENSSL_PREFIX,
-#                   i.e. everything in one prefix — the local-dev default). CI
-#                   sets this to a separate dir so the pinned liboqs is cached
-#                   on its own (still built against OPENSSL_PREFIX).
-#   ONLY_LIBOQS     If "1", build/install liboqs into LIBOQS_PREFIX and stop
-#                   (no oqs-provider). Used by CI to populate the standalone
-#                   liboqs cache before OpenSSL and liboqs share one prefix.
+#   OPENSSL_PREFIX  3.5+ recommended, so the default provider also offers the
+#                   MLX hybrids (otherwise those tests self-skip).
 #   OQS_KEM_ENCODERS  oqs-provider's KEM key-file encoders: OFF (its default)
 #                   or ON, for a hybrid-provider build with HYBRID_KEM_ENCODERS=ON
 #                   (the KEM key-file interop tests). Each value has its own
@@ -34,15 +27,14 @@
 # Everything lives under the repo (.interop/, .local/, build/) — nothing in /tmp.
 set -euo pipefail
 
-REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-OPENSSL_PREFIX="${OPENSSL_PREFIX:-$REPO/.local}"
-LIBOQS_PREFIX="${LIBOQS_PREFIX:-$OPENSSL_PREFIX}"
-ONLY_LIBOQS="${ONLY_LIBOQS:-0}"
-INTEROP="$REPO/.interop"
+# liboqs: REPO, OPENSSL_PREFIX, LIBOQS_PREFIX, LIBOQS_REF, INTEROP and the
+# helpers fetch_checkout, use_openssl_prefix and build_liboqs.
+# shellcheck source=setup_liboqs.sh
+source "$(dirname "${BASH_SOURCE[0]}")/setup_liboqs.sh"
+
 BUILD_DIR="${BUILD_DIR:-$REPO/build}"
 OQS_KEM_ENCODERS="${OQS_KEM_ENCODERS:-OFF}"
 
-LIBOQS_SRC="$INTEROP/liboqs"
 OQSPROV_SRC="$INTEROP/oqs-provider"
 case "$OQS_KEM_ENCODERS" in
     OFF) OQSPROV_BUILD="$OQSPROV_SRC/_build" ;;
@@ -50,10 +42,9 @@ case "$OQS_KEM_ENCODERS" in
     *)   echo "!! OQS_KEM_ENCODERS must be ON or OFF" >&2; exit 1 ;;
 esac
 
-# Which liboqs / oqs-provider to build (branch, tag or commit). Default is main
-# for both (always mutually compatible). CI pins release/known-good refs for the
-# regular jobs and uses main for the weekly bleeding-edge job.
-LIBOQS_REF="${LIBOQS_REF:-main}"
+# Which oqs-provider to build (branch, tag or commit). Default is main, like
+# LIBOQS_REF (always mutually compatible). CI pins release/known-good refs for
+# the regular jobs and uses main for the weekly bleeding-edge job.
 OQSPROV_REF="${OQSPROV_REF:-main}"
 
 # In-repo OQS_CEDE_HYBRIDS lever, applied to oqs-provider until it lands upstream.
@@ -74,9 +65,7 @@ checkout_ref() {  # <dir> <ref>
             echo "!! (commit or stash them for a clean re-checkout)" >&2
         fi
     fi
-    git -C "$1" fetch --tags --force origin
-    git -C "$1" checkout --quiet "$2"
-    git -C "$1" pull --ff-only --quiet 2>/dev/null || true   # no-op on tag/commit
+    fetch_checkout "$1" "$2"
 }
 
 # Apply the in-repo OQS_CEDE_HYBRIDS patch unless oqsprovider already carries it.
@@ -97,94 +86,14 @@ apply_cede_patch() {  # <oqs-provider src dir>
     fi
 }
 
-# Guard a stale liboqs cache. The cache-skip below reuses whatever liboqs is
-# already installed in LIBOQS_PREFIX, regardless of LIBOQS_REF. Pairing an older
-# (usually tagged-release) liboqs with a newer oqs-provider is the common cause
-# of "OQS_SIG_alg_{snova,mqom}_... undeclared" build errors: liboqs renames the
-# NIST-onramp sigs between releases, and oqs-provider tracks the new names. Catch
-# the mismatch here rather than let the oqs-provider build fail cryptically.
-#   - LIBOQS_REF is a release tag (X.Y.Z): the installed version must match it
-#     exactly, else hard-fail (override with ALLOW_LIBOQS_MISMATCH=1).
-#   - LIBOQS_REF is a branch/commit (e.g. main) but a tagged *release* is cached:
-#     warn only — we can't know the right version without building, but a release
-#     paired with main is the exact foot-gun above.
-check_liboqs_cache_matches_ref() {
-    local cfg="$LIBOQS_PREFIX/include/oqs/oqsconfig.h"
-    [ -f "$cfg" ] || return 0    # no version header; let the build speak
-    local installed prerelease ref
-    installed="$(sed -n 's/.*OQS_VERSION_TEXT "\([^"]*\)".*/\1/p' "$cfg")"
-    prerelease="$(grep -c '^#define OQS_VERSION_PRE_RELEASE' "$cfg" || true)"
-    ref="${LIBOQS_REF#v}"
-    if printf '%s' "$ref" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$'; then
-        [ "$installed" = "$ref" ] && return 0
-        echo "!! liboqs cache mismatch: installed $installed != LIBOQS_REF $LIBOQS_REF" >&2
-        if [ "${ALLOW_LIBOQS_MISMATCH:-0}" = "1" ]; then
-            echo "!! proceeding anyway (ALLOW_LIBOQS_MISMATCH=1)" >&2
-            return 0
-        fi
-        echo "!! The cached liboqs in $LIBOQS_PREFIX was NOT rebuilt (oqs.h present)." >&2
-        echo "!! Force a rebuild to LIBOQS_REF, or override with ALLOW_LIBOQS_MISMATCH=1:" >&2
-        echo "!!     rm -rf $LIBOQS_PREFIX/include/oqs && ./test/setup_oqs_interop.sh" >&2
-        exit 1
-    elif [ "$prerelease" = "0" ]; then
-        echo "!! cached liboqs is tagged release $installed, but LIBOQS_REF=$LIBOQS_REF" >&2
-        echo "!! is a branch/commit. If the oqs-provider build fails with undeclared" >&2
-        echo "!! OQS_SIG_alg_{snova,mqom}_... symbols, this stale cache is why. Pin a" >&2
-        echo "!! matching pair (OQSPROV_REF for liboqs $installed; see" >&2
-        echo "!! .github/workflows/ci.yml) or force a liboqs rebuild:" >&2
-        echo "!!     rm -rf $LIBOQS_PREFIX/include/oqs && ./test/setup_oqs_interop.sh" >&2
-    fi
-}
-
 echo ">> repo:           $REPO"
 echo ">> openssl prefix: $OPENSSL_PREFIX"
-echo ">> liboqs prefix:  $LIBOQS_PREFIX"
 echo ">> interop dir:    $INTEROP"
 
-# Both liboqs and oqs-provider are built against this OpenSSL.
-if [ ! -d "$OPENSSL_PREFIX/include/openssl" ]; then
-    echo "!! No OpenSSL found at $OPENSSL_PREFIX (need 3.5+). Set OPENSSL_PREFIX." >&2
-    exit 1
-fi
-
-# FindOpenSSL takes OPENSSL_ROOT_DIR's headers but searches its libraries only
-# under lib/, after the libdir pkg-config reports: with a lib64 install and a
-# host openssl.pc, it pairs these headers with the host's libcrypto. Point
-# pkg-config at this OpenSSL so both builds below link the one under test.
-export PKG_CONFIG_PATH="$OPENSSL_PREFIX/lib64/pkgconfig:$OPENSSL_PREFIX/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
-
+use_openssl_prefix
+build_liboqs
 mkdir -p "$INTEROP"
-
-# --- liboqs ------------------------------------------------------------------
-# Rebuild liboqs into LIBOQS_PREFIX unless already installed there (a cache hit;
-# the CI cache key includes LIBOQS_REF and the OpenSSL commit, so "installed"
-# implies the right pair). Built as normally deployed (OQS_USE_OPENSSL left at
-# its default, ON), against OPENSSL_PREFIX: otherwise liboqs compiles against
-# whatever OpenSSL the host has and can need symbols the OpenSSL under test
-# lacks (see PKG_CONFIG_PATH above).
-echo ">> liboqs ref:      $LIBOQS_REF"
 echo ">> oqs-provider ref: $OQSPROV_REF"
-if [ -f "$LIBOQS_PREFIX/include/oqs/oqs.h" ]; then
-    echo ">> liboqs already installed in $LIBOQS_PREFIX (skipping rebuild)"
-    check_liboqs_cache_matches_ref
-else
-    if [ ! -d "$LIBOQS_SRC/.git" ]; then
-        git clone https://github.com/open-quantum-safe/liboqs.git "$LIBOQS_SRC"
-    fi
-    checkout_ref "$LIBOQS_SRC" "$LIBOQS_REF"
-    cmake -S "$LIBOQS_SRC" -B "$LIBOQS_SRC/_build" -GNinja \
-        -DCMAKE_INSTALL_PREFIX="$LIBOQS_PREFIX" \
-        -DOPENSSL_ROOT_DIR="$OPENSSL_PREFIX" \
-        -DBUILD_SHARED_LIBS=ON -DOQS_BUILD_ONLY_LIB=ON -DCMAKE_BUILD_TYPE=Release
-    cmake --build "$LIBOQS_SRC/_build"
-    cmake --install "$LIBOQS_SRC/_build"
-fi
-
-# ONLY_LIBOQS: populate the standalone liboqs cache and stop.
-if [ "$ONLY_LIBOQS" = "1" ]; then
-    echo ">> ONLY_LIBOQS=1 — liboqs ready in $LIBOQS_PREFIX; skipping oqs-provider"
-    exit 0
-fi
 
 # --- oqs-provider ------------------------------------------------------------
 if [ ! -d "$OQSPROV_SRC/.git" ]; then

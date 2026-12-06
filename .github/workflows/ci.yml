@@ -153,7 +153,8 @@ jobs:
       # liboqs and oqs-provider are both built against this leg's OpenSSL (as
       # deployed: liboqs uses libcrypto for its symmetric primitives), so each is
       # keyed on the OpenSSL commit and its own ref(s) and rebuilt only when one
-      # moves. Both keys also hash the build recipe (setup_oqs_interop.sh).
+      # moves. Each key also hashes its build recipe: liboqs only
+      # test/setup_liboqs.sh, oqs-provider that and test/setup_oqs_interop.sh.
       - name: Cache OpenSSL
         id: cache-ossl
         uses: actions/cache@v4
@@ -177,11 +178,11 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ env.OQS_INSTALL }}
-          key: liboqs-${{ runner.os }}-ossl-${{ steps.ossl.outputs.sha }}-liboqs-${{ env.LIBOQS_REF }}-${{ hashFiles('test/setup_oqs_interop.sh') }}
+          key: liboqs-${{ runner.os }}-ossl-${{ steps.ossl.outputs.sha }}-liboqs-${{ env.LIBOQS_REF }}-${{ hashFiles('test/setup_liboqs.sh') }}
 
       - name: Build liboqs (pinned)
         if: steps.cache-liboqs.outputs.cache-hit != 'true'
-        run: ONLY_LIBOQS=1 OPENSSL_PREFIX="$OSSL_INSTALL" LIBOQS_PREFIX="$OQS_INSTALL" ./test/setup_oqs_interop.sh
+        run: OPENSSL_PREFIX="$OSSL_INSTALL" LIBOQS_PREFIX="$OQS_INSTALL" ./test/setup_liboqs.sh
 
       # Merge the two cached installs into the single runtime prefix the build and
       # tests expect (headers, libs, oqsprovider all discoverable under $PREFIX).
@@ -208,7 +209,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ github.workspace }}/.interop/oqs-provider
-          key: oqsp-${{ runner.os }}-ossl-${{ steps.ossl.outputs.sha }}-liboqs-${{ env.LIBOQS_REF }}-oqsp-${{ env.OQSPROV_REF }}-kemenc-${{ matrix.kem_encoders }}-${{ hashFiles('test/setup_oqs_interop.sh') }}
+          key: oqsp-${{ runner.os }}-ossl-${{ steps.ossl.outputs.sha }}-liboqs-${{ env.LIBOQS_REF }}-oqsp-${{ env.OQSPROV_REF }}-kemenc-${{ matrix.kem_encoders }}-${{ hashFiles('test/setup_liboqs.sh', 'test/setup_oqs_interop.sh') }}
 
       # liboqs is already staged in $PREFIX (so the script skips it); this builds
       # oqs-provider (ninja no-ops the cached build) and symlinks oqsprovider.so.
@@ -403,11 +404,11 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ env.OQS_INSTALL }}
-          key: liboqs-${{ runner.os }}-ossl-${{ steps.ossl.outputs.sha }}-liboqs-${{ env.LIBOQS_REF }}-${{ hashFiles('test/setup_oqs_interop.sh') }}
+          key: liboqs-${{ runner.os }}-ossl-${{ steps.ossl.outputs.sha }}-liboqs-${{ env.LIBOQS_REF }}-${{ hashFiles('test/setup_liboqs.sh') }}
 
       - name: Build liboqs (pinned)
         if: steps.cache-liboqs.outputs.cache-hit != 'true'
-        run: ONLY_LIBOQS=1 OPENSSL_PREFIX="$OSSL_INSTALL" LIBOQS_PREFIX="$OQS_INSTALL" ./test/setup_oqs_interop.sh
+        run: OPENSSL_PREFIX="$OSSL_INSTALL" LIBOQS_PREFIX="$OQS_INSTALL" ./test/setup_liboqs.sh
 
       - name: Stage OpenSSL + liboqs into .local
         run: |
@@ -424,7 +425,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ github.workspace }}/.interop/oqs-provider
-          key: oqsp-${{ runner.os }}-ossl-${{ steps.ossl.outputs.sha }}-liboqs-${{ env.LIBOQS_REF }}-oqsp-${{ env.OQSPROV_REF }}-kemenc-OFF-ON-${{ hashFiles('test/setup_oqs_interop.sh') }}
+          key: oqsp-${{ runner.os }}-ossl-${{ steps.ossl.outputs.sha }}-liboqs-${{ env.LIBOQS_REF }}-oqsp-${{ env.OQSPROV_REF }}-kemenc-OFF-ON-${{ hashFiles('test/setup_liboqs.sh', 'test/setup_oqs_interop.sh') }}
 
       - name: Build oqs-provider (pinned)
         run: OPENSSL_PREFIX="$PREFIX" BUILD_DIR="$PWD/build" ./test/setup_oqs_interop.sh
@@ -533,11 +534,11 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ env.OQS_INSTALL }}
-          key: liboqs-${{ runner.os }}-ossl-${{ steps.ossl.outputs.sha }}-liboqs-${{ env.LIBOQS_REF }}-${{ hashFiles('test/setup_oqs_interop.sh') }}
+          key: liboqs-${{ runner.os }}-ossl-${{ steps.ossl.outputs.sha }}-liboqs-${{ env.LIBOQS_REF }}-${{ hashFiles('test/setup_liboqs.sh') }}
 
       - name: Build liboqs (pinned)
         if: steps.cache-liboqs.outputs.cache-hit != 'true'
-        run: ONLY_LIBOQS=1 OPENSSL_PREFIX="$OSSL_INSTALL" LIBOQS_PREFIX="$OQS_INSTALL" ./test/setup_oqs_interop.sh
+        run: OPENSSL_PREFIX="$OSSL_INSTALL" LIBOQS_PREFIX="$OQS_INSTALL" ./test/setup_liboqs.sh
 
       - name: Stage OpenSSL + liboqs into .local
         run: |
@@ -557,7 +558,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ github.workspace }}/.interop/oqs-provider
-          key: oqsp-${{ runner.os }}-ossl-${{ steps.ossl.outputs.sha }}-liboqs-${{ env.LIBOQS_REF }}-oqsp-${{ env.OQSPROV_REF }}-kemenc-ON-${{ hashFiles('test/setup_oqs_interop.sh') }}
+          key: oqsp-${{ runner.os }}-ossl-${{ steps.ossl.outputs.sha }}-liboqs-${{ env.LIBOQS_REF }}-oqsp-${{ env.OQSPROV_REF }}-kemenc-ON-${{ hashFiles('test/setup_liboqs.sh', 'test/setup_oqs_interop.sh') }}
 
       - name: Build oqs-provider (pinned)
         run: OQS_KEM_ENCODERS=ON OPENSSL_PREFIX="$PREFIX" BUILD_DIR="$PWD/build" ./test/setup_oqs_interop.sh
@@ -672,11 +673,11 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ env.OQS_INSTALL }}
-          key: liboqs-${{ runner.os }}-ossl-${{ steps.ossl.outputs.sha }}-liboqs-${{ env.LIBOQS_REF }}-${{ hashFiles('test/setup_oqs_interop.sh') }}
+          key: liboqs-${{ runner.os }}-ossl-${{ steps.ossl.outputs.sha }}-liboqs-${{ env.LIBOQS_REF }}-${{ hashFiles('test/setup_liboqs.sh') }}
 
       - name: Build liboqs (pinned)
         if: steps.cache-liboqs.outputs.cache-hit != 'true'
-        run: ONLY_LIBOQS=1 OPENSSL_PREFIX="$OSSL_INSTALL" LIBOQS_PREFIX="$OQS_INSTALL" ./test/setup_oqs_interop.sh
+        run: OPENSSL_PREFIX="$OSSL_INSTALL" LIBOQS_PREFIX="$OQS_INSTALL" ./test/setup_liboqs.sh
 
       - name: Stage OpenSSL + liboqs into .local
         run: |
@@ -694,7 +695,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ github.workspace }}/.interop/oqs-provider
-          key: oqsp-${{ runner.os }}-ossl-${{ steps.ossl.outputs.sha }}-liboqs-${{ env.LIBOQS_REF }}-oqsp-${{ env.OQSPROV_REF }}-kemenc-OFF-${{ hashFiles('test/setup_oqs_interop.sh') }}
+          key: oqsp-${{ runner.os }}-ossl-${{ steps.ossl.outputs.sha }}-liboqs-${{ env.LIBOQS_REF }}-oqsp-${{ env.OQSPROV_REF }}-kemenc-OFF-${{ hashFiles('test/setup_liboqs.sh', 'test/setup_oqs_interop.sh') }}
 
       - name: Build oqs-provider (pinned)
         run: OPENSSL_PREFIX="$PREFIX" BUILD_DIR="$PWD/build" ./test/setup_oqs_interop.sh
@@ -856,11 +857,11 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ env.OQS_INSTALL }}
-          key: liboqs-${{ runner.os }}-ossl-${{ steps.ossl.outputs.sha }}-liboqs-${{ env.LIBOQS_REF }}-${{ hashFiles('test/setup_oqs_interop.sh') }}
+          key: liboqs-${{ runner.os }}-ossl-${{ steps.ossl.outputs.sha }}-liboqs-${{ env.LIBOQS_REF }}-${{ hashFiles('test/setup_liboqs.sh') }}
 
       - name: Build liboqs (pinned)
         if: steps.cache-liboqs.outputs.cache-hit != 'true'
-        run: ONLY_LIBOQS=1 OPENSSL_PREFIX="$OSSL_INSTALL" LIBOQS_PREFIX="$OQS_INSTALL" ./test/setup_oqs_interop.sh
+        run: OPENSSL_PREFIX="$OSSL_INSTALL" LIBOQS_PREFIX="$OQS_INSTALL" ./test/setup_liboqs.sh
 
       - name: Stage OpenSSL + liboqs into .local
         run: |
@@ -877,7 +878,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ github.workspace }}/.interop/oqs-provider
-          key: oqsp-${{ runner.os }}-ossl-${{ steps.ossl.outputs.sha }}-liboqs-${{ env.LIBOQS_REF }}-oqsp-${{ env.OQSPROV_REF }}-kemenc-OFF-ON-${{ hashFiles('test/setup_oqs_interop.sh') }}
+          key: oqsp-${{ runner.os }}-ossl-${{ steps.ossl.outputs.sha }}-liboqs-${{ env.LIBOQS_REF }}-oqsp-${{ env.OQSPROV_REF }}-kemenc-OFF-ON-${{ hashFiles('test/setup_liboqs.sh', 'test/setup_oqs_interop.sh') }}
 
       - name: Build oqs-provider (pinned)
         run: OPENSSL_PREFIX="$PREFIX" BUILD_DIR="$PWD/build" ./test/setup_oqs_interop.sh
