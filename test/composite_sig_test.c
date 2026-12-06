@@ -95,10 +95,14 @@ static void check(OSSL_LIB_CTX *ctx, const COMPOSITE_SIG_INFO *info,
            trad_src);
     fflush(stdout);
 
+    /* main() runs this only for a PQ source that offers pq_alg, and the
+     * classical provider must serve the classical half: a keygen failure is a
+     * FAIL. */
     if ((pq = keygen_pq(ctx, info, pqprop)) == NULL
             || (trad = keygen_trad(ctx, info)) == NULL) {
-        printf("SKIP (components unavailable)\n");
-        skipped++; tests--; ERR_clear_error();
+        printf("FAIL (%s keygen)\n", pq == NULL ? info->pq_alg : info->trad_alg);
+        ERR_print_errors_fp(stdout);
+        failed++;
         goto done;
     }
     if (!composite_sign(info, pq, trad, ctx, pqprop, tradprop,

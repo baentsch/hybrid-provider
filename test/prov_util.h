@@ -19,6 +19,7 @@
 #include <openssl/evp.h>
 #include <openssl/err.h>
 #include <openssl/core_names.h>
+#include <openssl/encoder.h>
 #include "tmp_util.h"     /* hybrid_test_tmpfile, HYBRID_TEST_PATH_MAX */
 
 /*
@@ -355,22 +356,34 @@ static inline const char *hybrid_test_component_providers(char *buf,
 }
 
 /*
+ * Where the tests' provider modules are: OPENSSL_MODULES (ctest sets it to the
+ * build directory for each test), else ".". The tests write their own cnf, so
+ * this one input sets both a module's path and the hybrid provider's
+ * component-path.
+ */
+static inline const char *hybrid_test_modules_dir(void)
+{
+    const char *mods = getenv("OPENSSL_MODULES");
+
+    return mods != NULL ? mods : ".";
+}
+
+/*
  * The application context of a test that keeps the role providers out of the
- * app libctx: default + the hybrid provider (module from OPENSSL_MODULES, else
- * "."), loaded from a temporary cnf that gives the hybrid provider a private
- * component context of every role provider. `extra` adds lines to the hybrid
- * section (e.g. "cede-to-default = no\n"), or NULL. NULL on failure.
+ * app libctx: default + the hybrid provider (module from
+ * hybrid_test_modules_dir()), loaded from a temporary cnf that gives the
+ * hybrid provider a private component context of every role provider.
+ * `extra` adds lines to the hybrid section (e.g. "cede-to-default = no\n"), or
+ * NULL. NULL on failure.
  */
 static inline OSSL_LIB_CTX *hybrid_test_app_ctx(const char *extra)
 {
-    const char *mods = getenv("OPENSSL_MODULES");
+    const char *mods = hybrid_test_modules_dir();
     char comp[HYBRID_TEST_COMPONENT_LIST_MAX];
     char cnf[HYBRID_TEST_PATH_MAX];
     OSSL_LIB_CTX *libctx = NULL;
     FILE *f;
 
-    if (mods == NULL)
-        mods = ".";
     if ((f = hybrid_test_tmpfile(cnf, sizeof(cnf), "hybrid_app")) == NULL)
         return NULL;
     fprintf(f,
@@ -409,6 +422,25 @@ static inline int hybrid_test_offers(OSSL_LIB_CTX *ctx, const char *alg,
     EVP_KEYMGMT_free(km);
     ERR_clear_error();
     return r;
+}
+
+/*
+ * Whether the hybrid provider itself encodes `alg` keys to SubjectPublicKeyInfo
+ * (DER). For the hybrid KEM family that is the HYBRID_KEM_ENCODERS build option.
+ * A provider-strict OSSL_ENCODER_fetch, not an OSSL_ENCODER_CTX_new_for_pkey +
+ * get_num_encoders count: the count is fooled when oqsprovider is co-loaded,
+ * because oqs registers same-named KEM encoders and OpenSSL 4.x includes them
+ * even under a "provider=hybrid" query (issue #84).
+ */
+static inline int hybrid_test_spki_encoder(OSSL_LIB_CTX *ctx, const char *alg)
+{
+    OSSL_ENCODER *e = OSSL_ENCODER_fetch(
+        ctx, alg, "provider=hybrid,output=der,structure=SubjectPublicKeyInfo");
+    int present = e != NULL;
+
+    ERR_clear_error();
+    OSSL_ENCODER_free(e);
+    return present;
 }
 
 struct hybrid_test_find_prov {
@@ -601,6 +633,26 @@ static inline size_t hybrid_test_roles_load(OSSL_LIB_CTX *ctx, unsigned roles)
         n += hybrid_test_load(ctx, l.name[i]) != NULL;
     ERR_clear_error();
     return n;
+}
+
+/*
+ * A libctx loading the same role providers as the hybrid provider's private
+ * component context in hybrid_test_app_ctx(), for probing which components it
+ * can fetch (avail_util.h): built from the same inputs as that cnf's
+ * component-providers (the role list) and component-path
+ * (hybrid_test_modules_dir()). Best effort per provider, like the private
+ * context itself. Free with hybrid_test_libctx_free(). NULL on failure.
+ */
+static inline OSSL_LIB_CTX *hybrid_test_component_mirror(void)
+{
+    OSSL_LIB_CTX *mirror = OSSL_LIB_CTX_new();
+
+    if (mirror == NULL)
+        return NULL;
+    OSSL_PROVIDER_set_default_search_path(mirror, hybrid_test_modules_dir());
+    hybrid_test_roles_load(mirror, HYBRID_TEST_ALL);
+    ERR_clear_error();
+    return mirror;
 }
 
 #endif /* HYBRID_TEST_PROV_UTIL_H */

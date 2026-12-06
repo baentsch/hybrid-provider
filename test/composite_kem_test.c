@@ -234,11 +234,13 @@ static void roundtrip(OSSL_LIB_CTX *ctx, const COMPOSITE_KEM_INFO *info,
         skipped++; tests--;
         return;
     }
+    /* The PQ half is offered (probed above) and the classical provider must
+     * serve the classical half: a keygen failure is a FAIL. */
     pq = EVP_PKEY_Q_keygen(ctx, pqprop, info->pq_alg);
     trad = gen_trad(ctx, info);
     if (pq == NULL || trad == NULL) {
-        printf("SKIP (component keygen failed)\n");
-        skipped++; tests--;
+        printf("FAIL (%s keygen)\n", pq == NULL ? info->pq_alg : info->trad_alg);
+        failed++;
         goto done;
     }
     if (!composite_kem_encaps(info, pq, trad, ctx, pqprop,

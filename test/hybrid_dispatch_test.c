@@ -49,6 +49,7 @@
 # include "composite_prov.h"
 # include "composite_kem_prov.h"
 #endif
+#include "avail_util.h"  /* hybrid_test_skip_unavailable */
 
 #define PROPQ HYBRID_TEST_PROPQ
 #define EXPECT HYBRID_TEST_EXPECT
@@ -373,9 +374,15 @@ static void check_sig(OSSL_LIB_CTX *ctx, const ROW *row)
     printf("  %-34s sig dispatch ... ", alg);
     fflush(stdout);
     tests++;
-    if ((k = hybrid_test_keygen(ctx, alg)) == NULL) {
-        printf("SKIP (components unavailable)\n");
+    if (hybrid_test_skip_unavailable(ctx, ctx, alg)) {
         skipped++; tests--;
+        return;
+    }
+    /* Prerequisites probed above: a keygen failure is a FAIL. */
+    if ((k = hybrid_test_keygen(ctx, alg)) == NULL) {
+        printf("FAIL (keygen)\n");
+        ERR_print_errors_fp(stdout);
+        failed++;
         return;
     }
     EXPECT(check_keymgmt(ctx, row, k), "keymgmt surface");
@@ -456,9 +463,15 @@ static void check_kem(OSSL_LIB_CTX *ctx, const ROW *row)
     printf("  %-34s KEM dispatch ... ", alg);
     fflush(stdout);
     tests++;
-    if ((k = hybrid_test_keygen(ctx, alg)) == NULL) {
-        printf("SKIP (components unavailable)\n");
+    if (hybrid_test_skip_unavailable(ctx, ctx, alg)) {
         skipped++; tests--;
+        return;
+    }
+    /* Prerequisites probed above: a keygen failure is a FAIL. */
+    if ((k = hybrid_test_keygen(ctx, alg)) == NULL) {
+        printf("FAIL (keygen)\n");
+        ERR_print_errors_fp(stdout);
+        failed++;
         return;
     }
     EXPECT(check_keymgmt(ctx, row, k), "keymgmt surface");
@@ -520,7 +533,8 @@ static void (*dispatch_fn(const OSSL_DISPATCH *d, int id))(void)
 /* D1, selection-honouring dup: libcrypto's EVP_PKEY_dup always passes
  * OSSL_KEYMGMT_SELECT_ALL, so call the provider's KEYMGMT_DUP directly with a
  * public-only selection on a freshly generated keypair. */
-static void check_dup_selection(OSSL_PROVIDER *hyb, const char *alg)
+static void check_dup_selection(OSSL_LIB_CTX *ctx, OSSL_PROVIDER *hyb,
+                                const char *alg)
 {
     int no_cache = 0, ok = 1;
     const OSSL_ALGORITHM *a;
@@ -567,12 +581,17 @@ static void check_dup_selection(OSSL_PROVIDER *hyb, const char *alg)
     EXPECT(gen_init != NULL && gen != NULL && gen_cleanup != NULL
            && dup != NULL && has != NULL && match != NULL && kfree != NULL,
            "keymgmt dispatch entries");
+    if (hybrid_test_skip_unavailable(ctx, ctx, alg)) {
+        skipped++; tests--;
+        goto out;
+    }
+    /* Prerequisites probed above: a keygen failure is a FAIL. */
     gctx = gen_init(OSSL_PROVIDER_get0_provider_ctx(hyb),
                     OSSL_KEYMGMT_SELECT_KEYPAIR, NULL);
     if (gctx == NULL || (key = gen(gctx, NULL, NULL)) == NULL) {
-        printf("SKIP (components unavailable)\n");
-        ERR_clear_error();
-        skipped++; tests--;
+        printf("FAIL (keygen)\n");
+        ERR_print_errors_fp(stdout);
+        failed++;
         goto out;
     }
     EXPECT(has(key, OSSL_KEYMGMT_SELECT_PRIVATE_KEY), "generated keypair");
@@ -638,7 +657,7 @@ int main(void)
                     { in->alg2_name, in->alg2_group, NULL } } };
 
         check_sig(ctx, &r);
-        check_dup_selection(hyb, in->hybrid_name);
+        check_dup_selection(ctx, hyb, in->hybrid_name);
     }
     for (i = 0; i < HYBRID_KEM_ALG_COUNT; i++) {
         const HYBRID_KEM_INFO *in = &hybrid_kem_table[i];
@@ -650,7 +669,7 @@ int main(void)
             r.comp[j].group = in->component[j].group;
         }
         check_kem(ctx, &r);
-        check_dup_selection(hyb, in->hybrid_name);
+        check_dup_selection(ctx, hyb, in->hybrid_name);
     }
 #ifdef HYBRID_COMPOSITE
     for (i = 0; i < COMPOSITE_SIG_ALG_COUNT; i++) {

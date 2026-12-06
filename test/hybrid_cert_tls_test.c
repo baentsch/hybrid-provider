@@ -66,8 +66,11 @@
 #include "prov_util.h"         /* hybrid_test_load/peers/require_peer/libctx_free */
 #include "composite_prov.h"    /* composite_sig_table (data only; self-skips if the
                                 * provider was built without composite) */
+#include "avail_util.h"        /* hybrid_test_skip_unavailable */
 
 static int tests, passed, failed, skipped;
+/* Mirror of the hybrid provider's private component context, for probes. */
+static OSSL_LIB_CTX *comp_mirror;
 
 /* Generate a keypair + self-signed cert signed with that key (one-shot). */
 static int make_cert(OSSL_LIB_CTX *libctx, const char *propq, const char *alg,
@@ -317,10 +320,15 @@ static void check(OSSL_LIB_CTX *libctx, const char *propq, const char *alg,
     printf("  %-22s cert over TLS 1.3 ... ", alg);
     fflush(stdout);
 
-    if (!make_cert(libctx, propq, alg, &pkey, &cert)) {
-        printf("SKIP (provider/components unavailable)\n");
+    if (hybrid_test_skip_unavailable(libctx, comp_mirror, alg)) {
         skipped++; tests--;
-        ERR_clear_error();
+        goto done;
+    }
+    /* Prerequisites probed above: a key or cert failure is a FAIL. */
+    if (!make_cert(libctx, propq, alg, &pkey, &cert)) {
+        printf("FAIL (key or cert)\n");
+        ERR_print_errors_fp(stdout);
+        failed++;
         goto done;
     }
     if (!cert_handshake(libctx, pkey, cert, libctx, cert, want_nid)) {
@@ -402,7 +410,8 @@ int main(void)
      * names, so every hybrid (OV_Is included) classifies as a TLS cert
      * (issue #14). Rows still self-skip when their base is genuinely absent.
      */
-    if ((ctx = hybrid_test_app_ctx(NULL)) == NULL) {
+    if ((ctx = hybrid_test_app_ctx(NULL)) == NULL
+            || (comp_mirror = hybrid_test_component_mirror()) == NULL) {
         fprintf(stderr, "failed to build app libctx (default + hybrid)\n");
         ERR_print_errors_fp(stderr);
         goto end;
@@ -431,5 +440,6 @@ end:
     for (i = 0; i < n_peer; i++)
         hybrid_test_libctx_free(peer[i].ctx);
     OSSL_LIB_CTX_free(ctx);
+    hybrid_test_libctx_free(comp_mirror);
     return rc;
 }

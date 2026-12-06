@@ -65,26 +65,6 @@ static int encode(EVP_PKEY *pk, int sel, const char *structure, const char *prop
     return ok;
 }
 
-/*
- * Did the HYBRID provider build its KEM key-file (SPKI) encoders? Probe with a
- * provider-strict OSSL_ENCODER_fetch: a plain OSSL_ENCODER_CTX_new_for_pkey +
- * get_num_encoders count is fooled when oqsprovider is co-loaded, because oqs
- * registers same-named KEM encoders and OpenSSL 4.x includes them in the count
- * even under a "provider=hybrid" query -- so the test would try to encode and
- * FAIL instead of SKIP (issue #84). Fetch honours "provider=hybrid" strictly, so
- * a non-NULL result means the hybrid provider itself owns the encoder.
- */
-static int hybrid_kem_encoders_present(OSSL_LIB_CTX *ctx, const char *alg)
-{
-    OSSL_ENCODER *e = OSSL_ENCODER_fetch(
-        ctx, alg, "provider=hybrid,output=der,structure=SubjectPublicKeyInfo");
-    int present = e != NULL;
-
-    ERR_clear_error();
-    OSSL_ENCODER_free(e);
-    return present;
-}
-
 static EVP_PKEY *decode(OSSL_LIB_CTX *ctx, const char *structure, int sel,
                         const char *prop, const unsigned char *der, size_t derlen)
 {
@@ -307,7 +287,7 @@ int main(void)
      * Section 1: hybrid<->peer KEM key-file interop. Needs this
      * provider's HYBRID_KEM_ENCODERS (a build option); skipped without them.
      */
-    if (sample != NULL && hybrid_kem_encoders_present(ctx, sample)) {
+    if (sample != NULL && hybrid_test_spki_encoder(ctx, sample)) {
         printf("hybrid <-> peer KEM key-file interop\n");
         printf("===================================\n");
         for (i = 0; i < HYBRID_KEM_ALG_COUNT; i++) {

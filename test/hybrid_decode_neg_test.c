@@ -77,6 +77,7 @@
 # include "composite_prov.h"
 # include "composite_kem_prov.h"
 #endif
+#include "avail_util.h"  /* hybrid_test_skip_unavailable */
 
 static int tests, passed, failed, skipped;
 
@@ -399,17 +400,25 @@ static void check_oversize(OSSL_LIB_CTX *ctx, OSSL_LIB_CTX *dctx)
     printf("  %-28s decoder cap is exact ... ", "oversize");
     fflush(stdout);
     tests++;
-    for (i = 0; p8 == NULL && i < HYBRID_SIG_ALG_COUNT; i++) {
-        EVP_PKEY_free(k);
+    /* The first signature row with an OID that is available here (probed);
+     * keygen and PKCS#8 encoding of an available row must then succeed. */
+    for (i = 0; i < HYBRID_SIG_ALG_COUNT; i++)
         if (hybrid_sig_table[i].oid != NULL
-                && (k = keygen(ctx, hybrid_sig_table[i].hybrid_name)) != NULL)
-            p8 = encode(k, EVP_PKEY_KEYPAIR, "DER", "PrivateKeyInfo",
-                        "provider=hybrid", &p8len);
+                && hybrid_test_unavailable(ctx, ctx,
+                                           hybrid_sig_table[i].hybrid_name) == NULL)
+            break;
+    if (i == HYBRID_SIG_ALG_COUNT) {
+        printf("SKIP (no signature row with an OID is available here)\n");
+        skipped++; tests--;
+        goto end;
     }
-    ERR_clear_error();
-    if (p8 == NULL) {
-        printf("SKIP (no encodable signature key here)\n");
-        skipped++; tests--; ERR_clear_error();
+    if ((k = keygen(ctx, hybrid_sig_table[i].hybrid_name)) == NULL
+            || (p8 = encode(k, EVP_PKEY_KEYPAIR, "DER", "PrivateKeyInfo",
+                            "provider=hybrid", &p8len)) == NULL) {
+        printf("FAIL (%s keygen or PKCS#8 encode)\n",
+               hybrid_sig_table[i].hybrid_name);
+        ERR_print_errors_fp(stdout);
+        failed++;
         goto end;
     }
     if ((big = OPENSSL_zalloc(n)) == NULL || p8len >= n - 1) {
@@ -546,9 +555,15 @@ static void check_multiobj(OSSL_LIB_CTX *ctx, const char *alg)
     fflush(stdout);
     tests++;
 
+    if (hybrid_test_skip_unavailable(ctx, ctx, alg)) {
+        skipped++; tests--;
+        goto end;
+    }
+    /* Prerequisites probed above: a keygen failure is a FAIL. */
     if ((k = keygen(ctx, alg)) == NULL) {
-        printf("SKIP (components unavailable)\n");
-        skipped++; tests--; ERR_clear_error();
+        printf("FAIL (keygen)\n");
+        ERR_print_errors_fp(stdout);
+        failed++;
         goto end;
     }
     /* Leading unrelated object: an EC public key -- NOT a private key, so the
@@ -607,9 +622,15 @@ static void check_malformed(OSSL_LIB_CTX *ctx, OSSL_LIB_CTX *dctx,
     fflush(stdout);
     tests++;
 
+    if (hybrid_test_skip_unavailable(ctx, ctx, alg)) {
+        skipped++; tests--;
+        goto end;
+    }
+    /* Prerequisites probed above: a keygen failure is a FAIL. */
     if ((k = keygen(ctx, alg)) == NULL) {
-        printf("SKIP (components unavailable)\n");
-        skipped++; tests--; ERR_clear_error();
+        printf("FAIL (keygen)\n");
+        ERR_print_errors_fp(stdout);
+        failed++;
         goto end;
     }
     if ((spki = encode(k, EVP_PKEY_PUBLIC_KEY, "DER", "SubjectPublicKeyInfo",
@@ -854,9 +875,15 @@ static void check_pin_hybrid_sig(OSSL_LIB_CTX *ctx, OSSL_LIB_CTX *dctx,
     printf("  %-28s spoiled classical -> refused ... ", row->hybrid_name);
     fflush(stdout);
     tests++;
+    if (hybrid_test_skip_unavailable(ctx, ctx, row->hybrid_name)) {
+        skipped++; tests--;
+        return;
+    }
+    /* Prerequisites probed above: a keygen failure is a FAIL. */
     if ((k = keygen(ctx, row->hybrid_name)) == NULL) {
-        printf("SKIP (components unavailable)\n");
-        skipped++; tests--; ERR_clear_error();
+        printf("FAIL (keygen)\n");
+        ERR_print_errors_fp(stdout);
+        failed++;
         return;
     }
     for (slot = 0; slot < 2; slot++) {
@@ -970,9 +997,15 @@ static void check_pin_composite(OSSL_LIB_CTX *ctx, OSSL_LIB_CTX *dctx,
     printf("  %-28s mismatched classical -> refused ... ", name);
     fflush(stdout);
     tests++;
+    if (hybrid_test_skip_unavailable(ctx, ctx, name)) {
+        skipped++; tests--;
+        return;
+    }
+    /* Prerequisites probed above: a keygen failure is a FAIL. */
     if ((k = keygen(ctx, name)) == NULL) {
-        printf("SKIP (components unavailable)\n");
-        skipped++; tests--; ERR_clear_error();
+        printf("FAIL (keygen)\n");
+        ERR_print_errors_fp(stdout);
+        failed++;
         return;
     }
     sub = mismatched_classical(ctx, is_rsa, trad_group);
@@ -1050,9 +1083,15 @@ static void check_ec_point_form(OSSL_LIB_CTX *ctx, OSSL_LIB_CTX *dctx,
     printf("  %-28s non-uncompressed EC point -> refused ... ", name);
     fflush(stdout);
     tests++;
+    if (hybrid_test_skip_unavailable(ctx, ctx, name)) {
+        skipped++; tests--;
+        return;
+    }
+    /* Prerequisites probed above: a keygen failure is a FAIL. */
     if ((k = keygen(ctx, name)) == NULL) {
-        printf("SKIP (components unavailable)\n");
-        skipped++; tests--; ERR_clear_error();
+        printf("FAIL (keygen)\n");
+        ERR_print_errors_fp(stdout);
+        failed++;
         return;
     }
     pqn = pq_param_len(ctx, pq_alg, OSSL_PKEY_PARAM_PUB_KEY);

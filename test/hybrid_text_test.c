@@ -34,6 +34,7 @@
 # include "composite_prov.h"
 # include "composite_kem_prov.h"
 #endif
+#include "avail_util.h"  /* hybrid_test_skip_unavailable */
 
 static int tests, passed, failed, skipped;
 
@@ -133,9 +134,15 @@ static void check_text(OSSL_LIB_CTX *ctx, const char *alg, int seed_only)
     fflush(stdout);
     tests++;
 
+    if (hybrid_test_skip_unavailable(ctx, ctx, alg)) {
+        skipped++; tests--;
+        return;
+    }
+    /* Prerequisites probed above: a keygen failure is a FAIL. */
     if ((k = keygen(ctx, alg)) == NULL) {
-        printf("SKIP (components unavailable)\n");
-        skipped++; tests--; ERR_clear_error();
+        printf("FAIL (keygen)\n");
+        ERR_print_errors_fp(stdout);
+        failed++;
         return;
     }
 

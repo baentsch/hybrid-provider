@@ -50,6 +50,7 @@
 # include "composite_prov.h"
 # include "composite_kem_prov.h"
 #endif
+#include "avail_util.h"  /* hybrid_test_skip_unavailable */
 
 #ifndef HYBRID_PROVIDER_SOURCES
 # error "HYBRID_PROVIDER_SOURCES (the provider's source basenames) is set by CMake"
@@ -499,9 +500,15 @@ static void check_alg(OSSL_LIB_CTX *ctx, const char *alg, int is_sig,
     printf("  %-34s ", alg);
     fflush(stdout);
     tests++;
-    if ((s.key = hybrid_test_keygen(ctx, alg)) == NULL) {
-        printf("SKIP (components unavailable)\n");
+    if (hybrid_test_skip_unavailable(ctx, ctx, alg)) {
         skipped++; tests--;
+        return;
+    }
+    /* Prerequisites probed above: a keygen failure is a FAIL. */
+    if ((s.key = hybrid_test_keygen(ctx, alg)) == NULL) {
+        printf("FAIL (keygen)\n");
+        ERR_print_errors_fp(stdout);
+        failed++;
         return;
     }
     ok = inject_phase(ctx, &s, "keygen", exhaustive, &ninj, &nfail);

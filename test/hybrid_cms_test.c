@@ -55,6 +55,7 @@
 #include "hybrid_prov.h"
 #include "cert_util.h"   /* hybrid_test_cert_set_cn */
 #include "prov_util.h"   /* hybrid_test_load, hybrid_test_libctx_free */
+#include "avail_util.h"  /* hybrid_test_skip_unavailable */
 
 static int tests, passed, failed, skipped;
 
@@ -247,9 +248,15 @@ static void check(OSSL_LIB_CTX *libctx, const char *alg, int noattr,
            alg, noattr ? "sha512, -noattr" : "sha512, signed attrs");
     fflush(stdout);
 
+    if (hybrid_test_skip_unavailable(libctx, libctx, alg)) {
+        skipped++; tests--;
+        goto done;
+    }
+    /* Prerequisites probed above: a keygen failure is a FAIL. */
     if (!make_cert(libctx, alg, &pkey, &cert)) {
-        printf("SKIP (components unavailable)\n");
-        skipped++; tests--; ERR_clear_error();
+        printf("FAIL (key or cert)\n");
+        ERR_print_errors_fp(stdout);
+        failed++;
         goto done;
     }
 
@@ -363,10 +370,16 @@ static void check_message_api(OSSL_LIB_CTX *libctx, const char *alg)
     printf("  %-24s message-API sign/verify (stream) ... ", alg);
     fflush(stdout);
 
+    if (hybrid_test_skip_unavailable(libctx, libctx, alg)) {
+        skipped++; tests--;
+        goto done;
+    }
+    /* Prerequisites probed above: a keygen failure is a FAIL. */
     if (g == NULL || EVP_PKEY_keygen_init(g) <= 0
             || EVP_PKEY_keygen(g, &pkey) <= 0) {
-        printf("SKIP (components unavailable)\n");
-        skipped++; tests--; ERR_clear_error();
+        printf("FAIL (keygen)\n");
+        ERR_print_errors_fp(stdout);
+        failed++;
         goto done;
     }
 
