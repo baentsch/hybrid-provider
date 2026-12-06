@@ -427,6 +427,8 @@ static void check_cross(const char *alg, const SIDE *o, const SIDE *h,
     size_t p, i, j;
     int ok = 1, nc = 0, ns = 0, c;
 
+    /* leg_free() runs on both legs, even when the first leg_init() fails */
+    memset(legs, 0, sizeof(legs));
     tests++;
     printf("  %-26s hybrid<->%s ... ", alg, peer);
     fflush(stdout);
