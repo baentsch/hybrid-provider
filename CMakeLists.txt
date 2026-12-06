@@ -1149,11 +1149,14 @@ endif()
 # skipped, saying so. A HYBRID_KEM_ENCODERS build, beside an oqsprovider built
 # with OQS_KEM_ENCODERS=ON (test/setup_oqs_interop.sh), runs
 # `ctest -L kem-encoders`; there the define below makes those parts required,
-# so a missing encoder is a FAIL rather than a skip.
+# so a missing encoder is a FAIL rather than a skip. hybrid_leakcheck_test and
+# hybrid_entry_guard_test assert nothing about encoders; they are labelled
+# because they also exercise whatever encoders are registered (under LSan, and
+# through every dispatch entry point).
 # ---------------------------------------------------------------------------
 set(_hp_kem_encoder_tests)
 foreach(_t hybrid_kem_encode_test hybrid_decode_neg_test hybrid_cms_kem_test
-           hybrid_leakcheck_test)
+           hybrid_leakcheck_test hybrid_entry_guard_test)
     if(TEST ${_t})
         list(APPEND _hp_kem_encoder_tests ${_t})
         if(HYBRID_KEM_ENCODERS)
