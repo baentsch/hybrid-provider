@@ -1068,8 +1068,10 @@ have no paths filter — they always run in full.
 The pinned tier caches its toolchain as **three independent `actions/cache`
 entries**, not one bundle, so a pin that did not change is never rebuilt: OpenSSL
 keyed on its resolved commit (which moves on every patch release), and the pinned
-liboqs and oqs-provider each keyed on that commit plus their own refs (and the
-build recipe, `test/setup_oqs_interop.sh`). Both are built against the leg's own
+liboqs and oqs-provider each keyed on that commit plus their own refs and build
+recipe: liboqs on `test/setup_liboqs.sh` alone, oqs-provider on that and
+`test/setup_oqs_interop.sh`, so a change to how oqs-provider is built (such as
+its KEM encoders) does not rebuild liboqs. Both are built against the leg's own
 OpenSSL, as they are normally deployed: liboqs keeps its default
 `OQS_USE_OPENSSL=ON` and takes its AES/SHA from that libcrypto. A liboqs built
 against any other OpenSSL can pick up symbols the leg's OpenSSL lacks (from 3.3
@@ -1078,9 +1080,9 @@ rebuilt only when a pin moves; every other run is a cache hit.
 Each leg builds OpenSSL and liboqs into separate staging prefixes, then merges
 both into the single runtime prefix the build and tests expect. The earlier
 single-bundle cache keyed on the OpenSSL SHA also rebuilt oqs-provider whenever
-liboqs alone moved. `setup_oqs_interop.sh` has an `ONLY_LIBOQS` / `LIBOQS_PREFIX`
-mode to populate the standalone liboqs cache; its local-dev default (one shared
-prefix) is unchanged. The weekly tier
+liboqs alone moved. `setup_liboqs.sh` (run on its own, with `LIBOQS_PREFIX`)
+populates the standalone liboqs cache; `setup_oqs_interop.sh` sources it, and its
+local-dev default (one shared prefix) is unchanged. The weekly tier
 deliberately does the opposite — it caches only OpenSSL and rebuilds liboqs +
 oqs-provider `main` fresh, which is its whole point.
 

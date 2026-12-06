@@ -96,7 +96,7 @@ jobs:
   regular:
     needs: gate
     if: needs.gate.outputs.run == 'true' && github.event_name != 'schedule'
-    name: OpenSSL ${{ matrix.openssl.name }} (release)
+    name: OpenSSL ${{ matrix.openssl.name }} (release${{ matrix.kem_encoders == 'ON' && ', KEM encoders' || '' }})
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -113,8 +113,19 @@ jobs:
         openssl:
           - { name: "3.4",    series: "3.4", pre35: "true"  }
           - { name: "latest", series: "",    pre35: "false" }   # highest stable tag
+        # KEM key-file encoders are opt-in in both providers (HYBRID_KEM_ENCODERS,
+        # OQS_KEM_ENCODERS). OFF builds both as shipped and runs the suite; ON
+        # builds both with encoders and runs only the tests labelled
+        # "kem-encoders" (CMakeLists.txt), where the encoders are required. A
+        # separate job rather than a second build in the OFF job keeps each job
+        # inside the push-CI time budget.
+        kem_encoders: ["OFF", "ON"]
     env:
       PREFIX: ${{ github.workspace }}/.local
+      # The drop-in subset run below 3.5 (see the pre-3.5 test step).
+      PRE35_TESTS: "hybrid_replace_test|hybrid_oqs_test|hybrid_compctx_test|hybrid_capability_test|hybrid_sizes_test|hybrid_threads_test|composite_sig_test|composite_test|hybrid_interop_test|hybrid_kem_encode_test|hybrid_oqs_digest_test|hybrid_cms_test|hybrid_tls_test|hybrid_cert_tls_test"
+      # The coverage record of this job (see "Coverage summary").
+      COVERAGE_NAME: coverage-${{ matrix.openssl.name }}${{ matrix.kem_encoders == 'ON' && '-kem-encoders' || '' }}
       OSSL_INSTALL: ${{ github.workspace }}/ossl-install
       OQS_INSTALL: ${{ github.workspace }}/oqs-install
       LIBOQS_REF: "0.16.0"
@@ -142,7 +153,8 @@ jobs:
       # liboqs and oqs-provider are both built against this leg's OpenSSL (as
       # deployed: liboqs uses libcrypto for its symmetric primitives), so each is
       # keyed on the OpenSSL commit and its own ref(s) and rebuilt only when one
-      # moves. Both keys also hash the build recipe (setup_oqs_interop.sh).
+      # moves. Each key also hashes its build recipe: liboqs only
+      # test/setup_liboqs.sh, oqs-provider that and test/setup_oqs_interop.sh.
       - name: Cache OpenSSL
         id: cache-ossl
         uses: actions/cache@v4
@@ -166,11 +178,11 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ env.OQS_INSTALL }}
-          key: liboqs-${{ runner.os }}-ossl-${{ steps.ossl.outputs.sha }}-liboqs-${{ env.LIBOQS_REF }}-${{ hashFiles('test/setup_oqs_interop.sh') }}
+          key: liboqs-${{ runner.os }}-ossl-${{ steps.ossl.outputs.sha }}-liboqs-${{ env.LIBOQS_REF }}-${{ hashFiles('test/setup_liboqs.sh') }}
 
       - name: Build liboqs (pinned)
         if: steps.cache-liboqs.outputs.cache-hit != 'true'
-        run: ONLY_LIBOQS=1 OPENSSL_PREFIX="$OSSL_INSTALL" LIBOQS_PREFIX="$OQS_INSTALL" ./test/setup_oqs_interop.sh
+        run: OPENSSL_PREFIX="$OSSL_INSTALL" LIBOQS_PREFIX="$OQS_INSTALL" ./test/setup_liboqs.sh
 
       # Merge the two cached installs into the single runtime prefix the build and
       # tests expect (headers, libs, oqsprovider all discoverable under $PREFIX).
@@ -190,19 +202,19 @@ jobs:
       # test target compile warning-clean: -Wall -Wextra are on for all builds, and
       # this gate promotes them to errors (local builds keep them informational).
       - name: Configure hybrid provider
-        run: cmake -S . -B build -DOPENSSL_ROOT_DIR="$PREFIX" -DHYBRID_KEM_ENCODERS=ON -DHYBRID_HARDEN=ON -DHYBRID_WERROR=ON
+        run: cmake -S . -B build -DOPENSSL_ROOT_DIR="$PREFIX" -DHYBRID_KEM_ENCODERS=${{ matrix.kem_encoders }} -DHYBRID_HARDEN=ON -DHYBRID_WERROR=ON
 
       - name: Cache oqs-provider (pinned)
         id: cache-oqsp
         uses: actions/cache@v4
         with:
           path: ${{ github.workspace }}/.interop/oqs-provider
-          key: oqsp-${{ runner.os }}-ossl-${{ steps.ossl.outputs.sha }}-liboqs-${{ env.LIBOQS_REF }}-oqsp-${{ env.OQSPROV_REF }}-${{ hashFiles('test/setup_oqs_interop.sh') }}
+          key: oqsp-${{ runner.os }}-ossl-${{ steps.ossl.outputs.sha }}-liboqs-${{ env.LIBOQS_REF }}-oqsp-${{ env.OQSPROV_REF }}-kemenc-${{ matrix.kem_encoders }}-${{ hashFiles('test/setup_liboqs.sh', 'test/setup_oqs_interop.sh') }}
 
       # liboqs is already staged in $PREFIX (so the script skips it); this builds
       # oqs-provider (ninja no-ops the cached build) and symlinks oqsprovider.so.
       - name: Build oqs-provider (pinned)
-        run: OPENSSL_PREFIX="$PREFIX" BUILD_DIR="$PWD/build" ./test/setup_oqs_interop.sh
+        run: OQS_KEM_ENCODERS=${{ matrix.kem_encoders }} OPENSSL_PREFIX="$PREFIX" BUILD_DIR="$PWD/build" ./test/setup_oqs_interop.sh
 
       - name: Build hybrid provider
         run: cmake --build build -j"$(nproc)"
@@ -215,7 +227,7 @@ jobs:
       # covered here. -LE slow likewise drops hybrid_alloc_fail_test (the suite's
       # longest test and so its critical path); the weekly legs run it.
       - name: Test — full suite (OpenSSL >= 3.5)
-        if: matrix.openssl.pre35 != 'true'
+        if: matrix.openssl.pre35 != 'true' && matrix.kem_encoders == 'OFF'
         working-directory: build
         run: LD_LIBRARY_PATH="$PREFIX/lib64" ctest --output-on-failure --parallel "$(nproc)" --test-load "$(nproc)" -LE 'bench|slow'
 
@@ -235,11 +247,21 @@ jobs:
       # Benchmarks are excluded from this gating subset (see -LE bench above); the
       # pre-3.5 composition guard is covered by the weekly leg.
       - name: Test — pre-3.5 subset (drop-in over PQ-only oqsprovider)
-        if: matrix.openssl.pre35 == 'true'
+        if: matrix.openssl.pre35 == 'true' && matrix.kem_encoders == 'OFF'
+        working-directory: build
+        run: LD_LIBRARY_PATH="$PREFIX/lib64" ctest --output-on-failure --parallel "$(nproc)" --test-load "$(nproc)" -R "$PRE35_TESTS"
+
+      # The tests labelled "kem-encoders", with KEM encoders built into both
+      # providers: their encoder parts, skipped in the OFF job, are required
+      # here. Below 3.5, only those also in the drop-in subset.
+      - name: Test — KEM encoders
+        if: matrix.kem_encoders == 'ON'
         working-directory: build
         run: |
-          LD_LIBRARY_PATH="$PREFIX/lib64" ctest --output-on-failure --parallel "$(nproc)" --test-load "$(nproc)" \
-            -R 'hybrid_replace_test|hybrid_oqs_test|hybrid_compctx_test|hybrid_capability_test|hybrid_sizes_test|hybrid_threads_test|composite_sig_test|composite_test|hybrid_interop_test|hybrid_kem_encode_test|hybrid_oqs_digest_test|hybrid_cms_test|hybrid_tls_test|hybrid_cert_tls_test'
+          set -euo pipefail
+          sub=()
+          if [ "${{ matrix.openssl.pre35 }}" = "true" ]; then sub=(-R "$PRE35_TESTS"); fi
+          LD_LIBRARY_PATH="$PREFIX/lib64" ctest --output-on-failure --parallel "$(nproc)" --test-load "$(nproc)" -L kem-encoders "${sub[@]}"
 
       # Coverage record: a test can keep passing while it quietly stops
       # exercising rows (a peer that no longer loads, a new skip path), which
@@ -260,7 +282,7 @@ jobs:
         if: success() || failure()
         uses: actions/upload-artifact@v4
         with:
-          name: coverage-${{ matrix.openssl.name }}
+          name: ${{ env.COVERAGE_NAME }}
           path: |
             build/coverage.json
             build/Testing/Temporary/LastTest.log
@@ -271,7 +293,7 @@ jobs:
         working-directory: build
         env:
           GH_TOKEN: ${{ github.token }}
-          NAME: coverage-${{ matrix.openssl.name }}
+          NAME: ${{ env.COVERAGE_NAME }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}   # empty on push
           ANCESTORS: 30    # how far back along main to look for a record
         run: |
@@ -382,11 +404,11 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ env.OQS_INSTALL }}
-          key: liboqs-${{ runner.os }}-ossl-${{ steps.ossl.outputs.sha }}-liboqs-${{ env.LIBOQS_REF }}-${{ hashFiles('test/setup_oqs_interop.sh') }}
+          key: liboqs-${{ runner.os }}-ossl-${{ steps.ossl.outputs.sha }}-liboqs-${{ env.LIBOQS_REF }}-${{ hashFiles('test/setup_liboqs.sh') }}
 
       - name: Build liboqs (pinned)
         if: steps.cache-liboqs.outputs.cache-hit != 'true'
-        run: ONLY_LIBOQS=1 OPENSSL_PREFIX="$OSSL_INSTALL" LIBOQS_PREFIX="$OQS_INSTALL" ./test/setup_oqs_interop.sh
+        run: OPENSSL_PREFIX="$OSSL_INSTALL" LIBOQS_PREFIX="$OQS_INSTALL" ./test/setup_liboqs.sh
 
       - name: Stage OpenSSL + liboqs into .local
         run: |
@@ -396,14 +418,14 @@ jobs:
           cp -a "$OQS_INSTALL"/. "$PREFIX"/
 
       - name: Configure hybrid provider (sanitizers)
-        run: cmake -S . -B build -DOPENSSL_ROOT_DIR="$PREFIX" -DHYBRID_KEM_ENCODERS=ON -DHYBRID_SANITIZE=ON
+        run: cmake -S . -B build -DOPENSSL_ROOT_DIR="$PREFIX" -DHYBRID_SANITIZE=ON
 
       - name: Cache oqs-provider (pinned)
         id: cache-oqsp
         uses: actions/cache@v4
         with:
           path: ${{ github.workspace }}/.interop/oqs-provider
-          key: oqsp-${{ runner.os }}-ossl-${{ steps.ossl.outputs.sha }}-liboqs-${{ env.LIBOQS_REF }}-oqsp-${{ env.OQSPROV_REF }}-${{ hashFiles('test/setup_oqs_interop.sh') }}
+          key: oqsp-${{ runner.os }}-ossl-${{ steps.ossl.outputs.sha }}-liboqs-${{ env.LIBOQS_REF }}-oqsp-${{ env.OQSPROV_REF }}-kemenc-OFF-ON-${{ hashFiles('test/setup_liboqs.sh', 'test/setup_oqs_interop.sh') }}
 
       - name: Build oqs-provider (pinned)
         run: OPENSSL_PREFIX="$PREFIX" BUILD_DIR="$PWD/build" ./test/setup_oqs_interop.sh
@@ -424,6 +446,32 @@ jobs:
           # dedicated `bench` job's responsibility. -LE slow: hybrid_alloc_fail_test
           # (~100 s under ASan) runs in the weekly legs only.
           ctest --output-on-failure --parallel "$(nproc)" --test-load "$(nproc)" -E 'hybrid_scenarios_' -LE 'bench|slow'
+
+      # The KEM-encoders build beside the shipped one (see the regular job's
+      # kem_encoders axis), under the same sanitizers: both providers with KEM
+      # encoders, running only the tests labelled "kem-encoders". Runs even when
+      # the default build's tests failed, so the two report apart.
+      - name: Configure hybrid provider (sanitizers, KEM encoders)
+        if: ${{ !cancelled() }}
+        run: cmake -S . -B build-kem-encoders -DOPENSSL_ROOT_DIR="$PREFIX" -DHYBRID_KEM_ENCODERS=ON -DHYBRID_SANITIZE=ON
+
+      - name: Build oqs-provider (pinned, KEM encoders)
+        if: ${{ !cancelled() }}
+        run: OQS_KEM_ENCODERS=ON OPENSSL_PREFIX="$PREFIX" BUILD_DIR="$PWD/build-kem-encoders" ./test/setup_oqs_interop.sh
+
+      - name: Build hybrid provider (KEM encoders)
+        if: ${{ !cancelled() }}
+        run: cmake --build build-kem-encoders -j"$(nproc)"
+
+      - name: Test — KEM encoders under ASan/UBSan/LSan
+        if: ${{ !cancelled() }}
+        working-directory: build-kem-encoders
+        run: |
+          set -euo pipefail
+          export LD_LIBRARY_PATH="$PREFIX/lib64"
+          export ASAN_OPTIONS="abort_on_error=1:detect_leaks=1:strict_string_checks=1"
+          export UBSAN_OPTIONS="print_stacktrace=1:halt_on_error=1"
+          ctest --output-on-failure --parallel "$(nproc)" --test-load "$(nproc)" -L kem-encoders -LE slow
 
   # ---------------------------------------------------------------- coverage ---
   # Line/branch/function coverage of the provider sources (HYBRID_COVERAGE=ON,
@@ -486,11 +534,11 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ env.OQS_INSTALL }}
-          key: liboqs-${{ runner.os }}-ossl-${{ steps.ossl.outputs.sha }}-liboqs-${{ env.LIBOQS_REF }}-${{ hashFiles('test/setup_oqs_interop.sh') }}
+          key: liboqs-${{ runner.os }}-ossl-${{ steps.ossl.outputs.sha }}-liboqs-${{ env.LIBOQS_REF }}-${{ hashFiles('test/setup_liboqs.sh') }}
 
       - name: Build liboqs (pinned)
         if: steps.cache-liboqs.outputs.cache-hit != 'true'
-        run: ONLY_LIBOQS=1 OPENSSL_PREFIX="$OSSL_INSTALL" LIBOQS_PREFIX="$OQS_INSTALL" ./test/setup_oqs_interop.sh
+        run: OPENSSL_PREFIX="$OSSL_INSTALL" LIBOQS_PREFIX="$OQS_INSTALL" ./test/setup_liboqs.sh
 
       - name: Stage OpenSSL + liboqs into .local
         run: |
@@ -499,6 +547,9 @@ jobs:
           cp -a "$OSSL_INSTALL"/. "$PREFIX"/
           cp -a "$OQS_INSTALL"/. "$PREFIX"/
 
+      # Coverage measures the provider's code, so this build compiles all of it:
+      # KEM encoders on in both providers (a strict superset of the shipped
+      # build; every test still runs, encoder parts required).
       - name: Configure hybrid provider (coverage)
         run: cmake -S . -B build -DOPENSSL_ROOT_DIR="$PREFIX" -DHYBRID_KEM_ENCODERS=ON -DHYBRID_COVERAGE=ON
 
@@ -507,10 +558,10 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ github.workspace }}/.interop/oqs-provider
-          key: oqsp-${{ runner.os }}-ossl-${{ steps.ossl.outputs.sha }}-liboqs-${{ env.LIBOQS_REF }}-oqsp-${{ env.OQSPROV_REF }}-${{ hashFiles('test/setup_oqs_interop.sh') }}
+          key: oqsp-${{ runner.os }}-ossl-${{ steps.ossl.outputs.sha }}-liboqs-${{ env.LIBOQS_REF }}-oqsp-${{ env.OQSPROV_REF }}-kemenc-ON-${{ hashFiles('test/setup_liboqs.sh', 'test/setup_oqs_interop.sh') }}
 
       - name: Build oqs-provider (pinned)
-        run: OPENSSL_PREFIX="$PREFIX" BUILD_DIR="$PWD/build" ./test/setup_oqs_interop.sh
+        run: OQS_KEM_ENCODERS=ON OPENSSL_PREFIX="$PREFIX" BUILD_DIR="$PWD/build" ./test/setup_oqs_interop.sh
 
       - name: Build hybrid provider
         run: cmake --build build -j"$(nproc)"
@@ -622,11 +673,11 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ env.OQS_INSTALL }}
-          key: liboqs-${{ runner.os }}-ossl-${{ steps.ossl.outputs.sha }}-liboqs-${{ env.LIBOQS_REF }}-${{ hashFiles('test/setup_oqs_interop.sh') }}
+          key: liboqs-${{ runner.os }}-ossl-${{ steps.ossl.outputs.sha }}-liboqs-${{ env.LIBOQS_REF }}-${{ hashFiles('test/setup_liboqs.sh') }}
 
       - name: Build liboqs (pinned)
         if: steps.cache-liboqs.outputs.cache-hit != 'true'
-        run: ONLY_LIBOQS=1 OPENSSL_PREFIX="$OSSL_INSTALL" LIBOQS_PREFIX="$OQS_INSTALL" ./test/setup_oqs_interop.sh
+        run: OPENSSL_PREFIX="$OSSL_INSTALL" LIBOQS_PREFIX="$OQS_INSTALL" ./test/setup_liboqs.sh
 
       - name: Stage OpenSSL + liboqs into .local
         run: |
@@ -637,14 +688,14 @@ jobs:
 
       # Plain build (no HARDEN / no SANITIZE): representative timing for the guard.
       - name: Configure hybrid provider
-        run: cmake -S . -B build -DOPENSSL_ROOT_DIR="$PREFIX" -DHYBRID_KEM_ENCODERS=ON
+        run: cmake -S . -B build -DOPENSSL_ROOT_DIR="$PREFIX"
 
       - name: Cache oqs-provider (pinned)
         id: cache-oqsp
         uses: actions/cache@v4
         with:
           path: ${{ github.workspace }}/.interop/oqs-provider
-          key: oqsp-${{ runner.os }}-ossl-${{ steps.ossl.outputs.sha }}-liboqs-${{ env.LIBOQS_REF }}-oqsp-${{ env.OQSPROV_REF }}-${{ hashFiles('test/setup_oqs_interop.sh') }}
+          key: oqsp-${{ runner.os }}-ossl-${{ steps.ossl.outputs.sha }}-liboqs-${{ env.LIBOQS_REF }}-oqsp-${{ env.OQSPROV_REF }}-kemenc-OFF-${{ hashFiles('test/setup_liboqs.sh', 'test/setup_oqs_interop.sh') }}
 
       - name: Build oqs-provider (pinned)
         run: OPENSSL_PREFIX="$PREFIX" BUILD_DIR="$PWD/build" ./test/setup_oqs_interop.sh
@@ -729,7 +780,7 @@ jobs:
           cp -a "$OSSL_INSTALL"/. "$PREFIX"/
 
       - name: Configure hybrid provider (ThreadSanitizer)
-        run: cmake -S . -B build -G Ninja -DOPENSSL_ROOT_DIR="$PREFIX" -DHYBRID_KEM_ENCODERS=ON -DHYBRID_TSAN=ON
+        run: cmake -S . -B build -G Ninja -DOPENSSL_ROOT_DIR="$PREFIX" -DHYBRID_TSAN=ON
 
       - name: Build provider + threads test
         run: cmake --build build --target hybrid-provider hybrid_threads_test -j"$(nproc)"
@@ -759,6 +810,8 @@ jobs:
     runs-on: ubuntu-latest
     env:
       PREFIX: ${{ github.workspace }}/.local
+      # The pre-3.5 subset run here (both builds).
+      SAN_PRE35_TESTS: "hybrid_replace_test|hybrid_oqs_test|hybrid_compctx_test|hybrid_capability_test|hybrid_bench|hybrid_sizes_test|hybrid_threads_test|hybrid_leakcheck_test|composite_sig_test|composite_test|composite_sig_bench|composite_kem_bench|hybrid_interop_test|hybrid_kem_encode_test|hybrid_oqs_digest_test|hybrid_cms_test|hybrid_tls_test|hybrid_cert_tls_test"
       OSSL_INSTALL: ${{ github.workspace }}/ossl-install
       OQS_INSTALL: ${{ github.workspace }}/oqs-install
       LIBOQS_REF: "0.16.0"
@@ -804,11 +857,11 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ env.OQS_INSTALL }}
-          key: liboqs-${{ runner.os }}-ossl-${{ steps.ossl.outputs.sha }}-liboqs-${{ env.LIBOQS_REF }}-${{ hashFiles('test/setup_oqs_interop.sh') }}
+          key: liboqs-${{ runner.os }}-ossl-${{ steps.ossl.outputs.sha }}-liboqs-${{ env.LIBOQS_REF }}-${{ hashFiles('test/setup_liboqs.sh') }}
 
       - name: Build liboqs (pinned)
         if: steps.cache-liboqs.outputs.cache-hit != 'true'
-        run: ONLY_LIBOQS=1 OPENSSL_PREFIX="$OSSL_INSTALL" LIBOQS_PREFIX="$OQS_INSTALL" ./test/setup_oqs_interop.sh
+        run: OPENSSL_PREFIX="$OSSL_INSTALL" LIBOQS_PREFIX="$OQS_INSTALL" ./test/setup_liboqs.sh
 
       - name: Stage OpenSSL + liboqs into .local
         run: |
@@ -818,14 +871,14 @@ jobs:
           cp -a "$OQS_INSTALL"/. "$PREFIX"/
 
       - name: Configure hybrid provider (sanitizers)
-        run: cmake -S . -B build -DOPENSSL_ROOT_DIR="$PREFIX" -DHYBRID_KEM_ENCODERS=ON -DHYBRID_SANITIZE=ON
+        run: cmake -S . -B build -DOPENSSL_ROOT_DIR="$PREFIX" -DHYBRID_SANITIZE=ON
 
       - name: Cache oqs-provider (pinned)
         id: cache-oqsp
         uses: actions/cache@v4
         with:
           path: ${{ github.workspace }}/.interop/oqs-provider
-          key: oqsp-${{ runner.os }}-ossl-${{ steps.ossl.outputs.sha }}-liboqs-${{ env.LIBOQS_REF }}-oqsp-${{ env.OQSPROV_REF }}-${{ hashFiles('test/setup_oqs_interop.sh') }}
+          key: oqsp-${{ runner.os }}-ossl-${{ steps.ossl.outputs.sha }}-liboqs-${{ env.LIBOQS_REF }}-oqsp-${{ env.OQSPROV_REF }}-kemenc-OFF-ON-${{ hashFiles('test/setup_liboqs.sh', 'test/setup_oqs_interop.sh') }}
 
       - name: Build oqs-provider (pinned)
         run: OPENSSL_PREFIX="$PREFIX" BUILD_DIR="$PWD/build" ./test/setup_oqs_interop.sh
@@ -840,8 +893,33 @@ jobs:
           export LD_LIBRARY_PATH="$PREFIX/lib64"
           export ASAN_OPTIONS="abort_on_error=1:detect_leaks=1:strict_string_checks=1"
           export UBSAN_OPTIONS="print_stacktrace=1:halt_on_error=1"
-          ctest --output-on-failure --parallel "$(nproc)" --test-load "$(nproc)" \
-            -R 'hybrid_replace_test|hybrid_oqs_test|hybrid_compctx_test|hybrid_capability_test|hybrid_bench|hybrid_sizes_test|hybrid_threads_test|hybrid_leakcheck_test|composite_sig_test|composite_test|composite_sig_bench|composite_kem_bench|hybrid_interop_test|hybrid_kem_encode_test|hybrid_oqs_digest_test|hybrid_cms_test|hybrid_tls_test|hybrid_cert_tls_test'
+          ctest --output-on-failure --parallel "$(nproc)" --test-load "$(nproc)" -R "$SAN_PRE35_TESTS"
+
+      # The KEM-encoders build beside the shipped one (see the regular job's
+      # kem_encoders axis), under the same sanitizers: both providers with KEM
+      # encoders, running only the tests labelled "kem-encoders". Runs even when
+      # the default build's tests failed, so the two report apart.
+      - name: Configure hybrid provider (sanitizers, KEM encoders)
+        if: ${{ !cancelled() }}
+        run: cmake -S . -B build-kem-encoders -DOPENSSL_ROOT_DIR="$PREFIX" -DHYBRID_KEM_ENCODERS=ON -DHYBRID_SANITIZE=ON
+
+      - name: Build oqs-provider (pinned, KEM encoders)
+        if: ${{ !cancelled() }}
+        run: OQS_KEM_ENCODERS=ON OPENSSL_PREFIX="$PREFIX" BUILD_DIR="$PWD/build-kem-encoders" ./test/setup_oqs_interop.sh
+
+      - name: Build hybrid provider (KEM encoders)
+        if: ${{ !cancelled() }}
+        run: cmake --build build-kem-encoders -j"$(nproc)"
+
+      - name: Test — KEM encoders under ASan/UBSan/LSan
+        if: ${{ !cancelled() }}
+        working-directory: build-kem-encoders
+        run: |
+          set -euo pipefail
+          export LD_LIBRARY_PATH="$PREFIX/lib64"
+          export ASAN_OPTIONS="abort_on_error=1:detect_leaks=1:strict_string_checks=1"
+          export UBSAN_OPTIONS="print_stacktrace=1:halt_on_error=1"
+          ctest --output-on-failure --parallel "$(nproc)" --test-load "$(nproc)" -L kem-encoders -R "$SAN_PRE35_TESTS"
 
   # ----------------------------------------------------------------- weekly ---
   # Exhaustive per-OpenSSL-version floor matrix against bleeding-edge liboqs +
@@ -879,6 +957,8 @@ jobs:
           - { name: "master", series: "master", pre35: "false" }
     env:
       PREFIX: ${{ github.workspace }}/.local
+      # The drop-in subset run below 3.5 (both builds).
+      PRE35_TESTS: "hybrid_replace_test|hybrid_oqs_test|hybrid_compctx_test|hybrid_capability_test|hybrid_bench|hybrid_sizes_test|hybrid_threads_test|composite_sig_test|composite_test|composite_sig_bench|composite_kem_bench|hybrid_interop_test|hybrid_kem_encode_test|hybrid_oqs_digest_test|hybrid_cms_test|hybrid_tls_test|hybrid_cert_tls_test"
       OSSL_INSTALL: ${{ github.workspace }}/ossl-install
       LIBOQS_REF: "main"
       OQSPROV_REF: "main"
@@ -931,7 +1011,7 @@ jobs:
         run: cp -a "$OSSL_INSTALL" "$PREFIX"
 
       - name: Configure hybrid provider
-        run: cmake -S . -B build -DOPENSSL_ROOT_DIR="$PREFIX" -DHYBRID_KEM_ENCODERS=ON
+        run: cmake -S . -B build -DOPENSSL_ROOT_DIR="$PREFIX"
 
       - name: Build liboqs + oqs-provider (main, fresh)
         run: OPENSSL_PREFIX="$PREFIX" BUILD_DIR="$PWD/build" ./test/setup_oqs_interop.sh
@@ -948,8 +1028,28 @@ jobs:
         if: matrix.openssl.pre35 == 'true'
         working-directory: build
         run: |
-          LD_LIBRARY_PATH="$PREFIX/lib64" ctest --output-on-failure --parallel "$(nproc)" --test-load "$(nproc)" \
-            -R 'hybrid_replace_test|hybrid_oqs_test|hybrid_compctx_test|hybrid_capability_test|hybrid_bench|hybrid_sizes_test|hybrid_threads_test|composite_sig_test|composite_test|composite_sig_bench|composite_kem_bench|hybrid_interop_test|hybrid_kem_encode_test|hybrid_oqs_digest_test|hybrid_cms_test|hybrid_tls_test|hybrid_cert_tls_test'
+          LD_LIBRARY_PATH="$PREFIX/lib64" ctest --output-on-failure --parallel "$(nproc)" --test-load "$(nproc)" -R "$PRE35_TESTS"
+
+      # The KEM-encoders build beside the shipped one (see the regular job's
+      # kem_encoders axis): both providers with KEM encoders, running only the
+      # tests labelled "kem-encoders" (below 3.5, those in the drop-in subset).
+      # Runs even when the default build's tests failed, so the two report apart.
+      - name: Build oqs-provider + hybrid provider (KEM encoders)
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          cmake -S . -B build-kem-encoders -DOPENSSL_ROOT_DIR="$PREFIX" -DHYBRID_KEM_ENCODERS=ON
+          OQS_KEM_ENCODERS=ON OPENSSL_PREFIX="$PREFIX" BUILD_DIR="$PWD/build-kem-encoders" ./test/setup_oqs_interop.sh
+          cmake --build build-kem-encoders -j"$(nproc)"
+
+      - name: Test — KEM encoders
+        if: ${{ !cancelled() }}
+        working-directory: build-kem-encoders
+        run: |
+          set -euo pipefail
+          sub=()
+          if [ "${{ matrix.openssl.pre35 }}" = "true" ]; then sub=(-R "$PRE35_TESTS"); fi
+          LD_LIBRARY_PATH="$PREFIX/lib64" ctest --output-on-failure --parallel "$(nproc)" --test-load "$(nproc)" -L kem-encoders "${sub[@]}"
 
       # One tracking issue PER OpenSSL leg (the legs fail for different reasons — a
       # build break on the 3.0 floor is not the master test failure), deduped by

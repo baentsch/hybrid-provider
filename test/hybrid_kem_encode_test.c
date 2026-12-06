@@ -11,9 +11,11 @@
  * such peer; rows no peer owns (e.g. experimental private-arc rows) are
  * round-tripped hybrid->hybrid (self).
  *
- * Self-skips when the hybrid provider was built without KEM encoders; a peer
- * that does not serve a row (e.g. oqsprovider without OQS_KEM_ENCODERS) is not
- * a peer for it.
+ * The interop section needs KEM encoders on both sides, an opt-in build option
+ * (HYBRID_KEM_ENCODERS here, OQS_KEM_ENCODERS in oqsprovider). The default build
+ * skips it, saying so; the encoders build (CMake passes HYBRID_KEM_ENCODERS to
+ * this test, ctest label "kem-encoders") requires them: a missing encoder in
+ * this provider, or in a peer that offers the row, is a FAIL.
  *
  * The peer-shared encodable KEMs (with oqsprovider) cover both component orderings and
  * classical key encodings: SecP256r1MLKEM512 (EC, forward), SecP384r1MLKEM1024
@@ -259,6 +261,7 @@ int main(void)
     const char *sample = NULL;
     HYBRID_TEST_LIST peers;
     size_t i;
+    int have_encoders;
 
     /* First encodable row — representative for the HYBRID_KEM_ENCODERS probe. */
     for (i = 0; i < HYBRID_KEM_ALG_COUNT; i++)
@@ -285,9 +288,27 @@ int main(void)
 
     /*
      * Section 1: hybrid<->peer KEM key-file interop. Needs this
-     * provider's HYBRID_KEM_ENCODERS (a build option); skipped without them.
+     * provider's HYBRID_KEM_ENCODERS (a build option): skipped without them,
+     * a FAIL when this test was built for them.
      */
-    if (sample != NULL && hybrid_test_spki_encoder(ctx, sample)) {
+    have_encoders = sample != NULL
+                    && hybrid_test_spki_encoder(ctx, sample, "hybrid");
+#ifdef HYBRID_KEM_ENCODERS
+    if (!have_encoders) {
+        printf("FAIL: built with HYBRID_KEM_ENCODERS, but the hybrid provider "
+               "has no KEM key-file encoder (%s)\n",
+               sample != NULL ? sample : "no encodable row");
+        failed++;
+    }
+#else
+    if (!have_encoders) {
+        /* build option, not a failure: KEM encoders are opt-in */
+        printf("hybrid <-> peer KEM key-file interop -- SKIPPING "
+               "(built without HYBRID_KEM_ENCODERS)\n");
+        skipped++;
+    }
+#endif
+    if (have_encoders) {
         printf("hybrid <-> peer KEM key-file interop\n");
         printf("===================================\n");
         for (i = 0; i < HYBRID_KEM_ALG_COUNT; i++) {
@@ -305,6 +326,15 @@ int main(void)
                 hybrid_test_propq(prop, peers.name[k], 0);
                 if (!hybrid_test_offers(ctx, alg, prop))
                     continue;
+                if (!hybrid_test_spki_encoder(ctx, alg, peers.name[k])) {
+                    tests++;
+                    printf("  %-22s FAIL: %s offers it but has no KEM key-file "
+                           "encoder (build it with KEM encoders, e.g. "
+                           "OQS_KEM_ENCODERS=ON)\n", alg, peers.name[k]);
+                    failed++;
+                    peered = 1;
+                    continue;
+                }
                 snprintf(to, sizeof(to), "hybrid->%s", peers.name[k]);
                 snprintf(from, sizeof(from), "%s->hybrid", peers.name[k]);
                 one_dir(ctx, alg, to, "provider=hybrid", prop);
@@ -327,11 +357,6 @@ int main(void)
                         "provider=hybrid");
             }
         }
-    } else {
-        /* build option, not a failure: KEM encoders are opt-in */
-        printf("hybrid <-> peer KEM key-file interop -- SKIPPING "
-               "(built without HYBRID_KEM_ENCODERS)\n");
-        skipped++;
     }
 
 #ifdef HYBRID_COMPOSITE

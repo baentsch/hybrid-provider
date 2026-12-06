@@ -144,6 +144,7 @@ hybrid-provider/
     ├── pqc_corpus_common.py       ← shared OID/helper funcs for the corpus tool + check-pqc-certs-drift.sh
     ├── pqc_kem_cms_interop.sh     ← both-way composite KEM CMS interop vs kemri_toy
     ├── setup_oqs_interop.sh       ← (re)build the from-source liboqs + oqsprovider interop peer
+    ├── setup_liboqs.sh            ← its liboqs half (CI caches liboqs on this file alone)
     └── hybrid_scenarios.sh        ← CLI (s_server/s_client) TLS interop harness
 └── integrations/          ← downstream integration demos (Docker; not built by CMake)
     └── curl-nginx-3alg/   ← curl↔nginx TLS 1.3: interop vs oqsprovider's own hybrids

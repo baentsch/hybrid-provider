@@ -64,6 +64,7 @@ jobs:
       # -Werror=deprecated-declarations is enforced by CMakeLists; the compile-only
       # ASN1_STRING_length_ex feature test also runs here and must resolve to the new
       # size_t API on master (see hybrid_asn1_compat.h).
+      # KEM encoders on: a compile-only check, so it compiles all of the provider.
       - name: Configure hybrid provider
         run: cmake -S . -B build -DOPENSSL_ROOT_DIR="$PREFIX" -DHYBRID_KEM_ENCODERS=ON
 

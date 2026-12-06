@@ -1221,9 +1221,19 @@ static void check_inner_trailing_family(OSSL_LIB_CTX *ctx, OSSL_LIB_CTX *dctx,
         if (oids[i] != NULL
                 && check_inner_trailing(ctx, dctx, names[i], oids[i]))
             return;
+#ifdef HYBRID_KEM_ENCODERS
+    /* the encoders build: every family has an encodable row */
+    printf("  %-28s byte after inner blob -> refused ... FAIL (no row has a "
+           "key and a PKCS#8 encoder, in a HYBRID_KEM_ENCODERS build)\n",
+           family);
+    tests++;
+    failed++;
+#else
+    /* hybrid KEMs: PKCS#8 encoders are opt-in (HYBRID_KEM_ENCODERS) */
     printf("  %-28s byte after inner blob -> refused ... SKIP (no row has a "
            "key and a PKCS#8 encoder here)\n", family);
     skipped++;
+#endif
 }
 
 int main(void)

@@ -244,7 +244,7 @@ the functional suite without them (the fast inner loop). See design.md
   (the seed run) without libFuzzer; `hybrid_op_fuzz_seed` is that shape next to a
   libFuzzer build. `fuzz_driver.h` is the shared standalone driver.
 - **probe_oqs_hybrid.c** — Small helper that probes which hybrids a given oqsprovider serves.
-- **pqc_*_interop.sh** (4 scripts) + **setup_oqs_interop.sh** — External-corpus / oqs
+- **pqc_*_interop.sh** (4 scripts) + **setup_oqs_interop.sh** / **setup_liboqs.sh** — External-corpus / oqs
   build-and-link harnesses used by CI and by hand, not registered as ctests.
 - **KAT fixtures + regen scripts** — `*_kat*.txt`, `xwing_kat*.txt`, `regen_*.py`
   (vectors and their offline regenerators); `bench_util.{c,h}` (shared bench helpers).
