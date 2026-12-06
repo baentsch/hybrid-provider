@@ -1143,6 +1143,27 @@ if(HYBRID_COVERAGE)
 endif()
 
 # ---------------------------------------------------------------------------
+# KEM key-file encoders are opt-in (HYBRID_KEM_ENCODERS, off by default, like
+# oqsprovider's OQS_KEM_ENCODERS). The tests with parts that need them carry the
+# ctest label "kem-encoders". The default build runs them with those parts
+# skipped, saying so. A HYBRID_KEM_ENCODERS build, beside an oqsprovider built
+# with OQS_KEM_ENCODERS=ON (test/setup_oqs_interop.sh), runs
+# `ctest -L kem-encoders`; there the define below makes those parts required,
+# so a missing encoder is a FAIL rather than a skip.
+# ---------------------------------------------------------------------------
+set(_hp_kem_encoder_tests)
+foreach(_t hybrid_kem_encode_test hybrid_decode_neg_test hybrid_cms_kem_test
+           hybrid_leakcheck_test)
+    if(TEST ${_t})
+        list(APPEND _hp_kem_encoder_tests ${_t})
+        if(HYBRID_KEM_ENCODERS)
+            target_compile_definitions(${_t} PRIVATE HYBRID_KEM_ENCODERS)
+        endif()
+    endif()
+endforeach()
+set_property(TEST ${_hp_kem_encoder_tests} APPEND PROPERTY LABELS kem-encoders)
+
+# ---------------------------------------------------------------------------
 # Skipped tests report as skipped, not passed (CONTRIBUTING.md "Skips and notes
 # in tests"). The exit code lives in test/prov_util.h (HYBRID_TEST_SKIP); read
 # it from there, give it to every registered test as SKIP_RETURN_CODE, and pass

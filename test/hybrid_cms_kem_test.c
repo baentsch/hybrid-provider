@@ -84,6 +84,14 @@
 
 static int tests, passed, failed, skipped;
 
+/* KEM key-file encoders are opt-in (HYBRID_KEM_ENCODERS); CMake passes the same
+ * define to this test in the encoders build, where they are required. */
+#ifdef HYBRID_KEM_ENCODERS
+# define KEM_ENCODERS_OPTIONAL 0
+#else
+# define KEM_ENCODERS_OPTIONAL 1
+#endif
+
 /* Resolve the ML-KEM component from any loaded provider (default on 3.5+). */
 static int have_alg(OSSL_LIB_CTX *ctx, const char *name)
 {
@@ -314,10 +322,11 @@ static void check(OSSL_LIB_CTX *ctx, const char *name, const char *pq_alg,
         skipped++; tests--;
         return;
     }
-    /* Hybrid-family SPKI encoders are a build option (HYBRID_KEM_ENCODERS);
-     * composite ones always ship with HYBRID_COMPOSITE, so there a missing
-     * encoder fails at make_kem_cert below. */
-    if (encoder_optional && !hybrid_test_spki_encoder(ctx, name)) {
+    /* Hybrid-family SPKI encoders are a build option (HYBRID_KEM_ENCODERS):
+     * optional in the default build, required in the encoders build. Composite
+     * ones always ship with HYBRID_COMPOSITE. A required encoder that is
+     * missing fails at make_kem_cert below. */
+    if (encoder_optional && !hybrid_test_spki_encoder(ctx, name, "hybrid")) {
         printf("SKIP (no SPKI encoder: built without HYBRID_KEM_ENCODERS)\n");
         skipped++; tests--;
         return;
@@ -423,9 +432,10 @@ int main(void)
      * can equally be a CMS KEMRI recipient — the limit was never the KEM, only a
      * cert-representable key. Exercise every hybrid row that carries an X.509 key
      * OID but no TLS group (oid != NULL && tls_codepoint == 0): the experimental
-     * private-arc rows meant as standalone-key hybrids. These self-skip unless the
-     * build enabled HYBRID_KEM_ENCODERS (probed: no SPKI encoder -> SKIP) and a
-     * provider supplies the PQ half.
+     * private-arc rows meant as standalone-key hybrids. They need an SPKI encoder
+     * for the recipient cert: the default build skips them, saying so; the
+     * encoders build (HYBRID_KEM_ENCODERS) requires it. And they need a provider
+     * that supplies the PQ half.
      *
      * The recipient cert is file-based: make_kem_cert() round-trips it through DER
      * so the recipient pubkey is rebuilt from its SubjectPublicKeyInfo via the
@@ -443,7 +453,8 @@ int main(void)
                 && strcmp(hybrid_kem_table[i].hybrid_name,
                           HYBRID_XWING_NAME) != 0)
             check(ctx, hybrid_kem_table[i].hybrid_name,
-                  hybrid_kem_table[i].component[1].name, kemri_supported, 1);
+                  hybrid_kem_table[i].component[1].name, kemri_supported,
+                  KEM_ENCODERS_OPTIONAL);
 
     printf("\nResults: %d/%d passed, %d failed, %d skipped\n",
            passed, tests, failed, skipped);

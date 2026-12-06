@@ -356,7 +356,8 @@ files. X-Wing is the exception either way: its key files are the ones its draft
 defines, so they are always built. Signature key files (needed for certificates) are always built. When
 enabled, `hybrid_kem_encode_test` round-trips KEM SPKI/PKCS8 key files against
 [oqsprovider](https://github.com/open-quantum-safe/oqs-provider) (built with
-`OQS_KEM_ENCODERS=ON`); it self-skips otherwise.
+`OQS_KEM_ENCODERS=ON`); in the default build that part skips, saying so. CI
+tests the encoders in a separate build (see [TESTING.md](TESTING.md)).
 
 Once built, verify with `ctest` from the `build` directory. See
 [TESTING.md](TESTING.md) for the full suite. All currently supported algorithms

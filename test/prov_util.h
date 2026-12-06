@@ -425,18 +425,24 @@ static inline int hybrid_test_offers(OSSL_LIB_CTX *ctx, const char *alg,
 }
 
 /*
- * Whether the hybrid provider itself encodes `alg` keys to SubjectPublicKeyInfo
- * (DER). For the hybrid KEM family that is the HYBRID_KEM_ENCODERS build option.
- * A provider-strict OSSL_ENCODER_fetch, not an OSSL_ENCODER_CTX_new_for_pkey +
- * get_num_encoders count: the count is fooled when oqsprovider is co-loaded,
- * because oqs registers same-named KEM encoders and OpenSSL 4.x includes them
- * even under a "provider=hybrid" query (issue #84).
+ * Whether provider `prov` itself encodes `alg` keys to SubjectPublicKeyInfo
+ * (DER). For KEMs that is a build option: HYBRID_KEM_ENCODERS here,
+ * OQS_KEM_ENCODERS in oqsprovider. A provider-strict OSSL_ENCODER_fetch, not an
+ * OSSL_ENCODER_CTX_new_for_pkey + get_num_encoders count: the count is fooled
+ * when oqsprovider is co-loaded, because oqs registers same-named KEM encoders
+ * and OpenSSL 4.x includes them even under a "provider=hybrid" query (#84).
  */
-static inline int hybrid_test_spki_encoder(OSSL_LIB_CTX *ctx, const char *alg)
+static inline int hybrid_test_spki_encoder(OSSL_LIB_CTX *ctx, const char *alg,
+                                           const char *prov)
 {
-    OSSL_ENCODER *e = OSSL_ENCODER_fetch(
-        ctx, alg, "provider=hybrid,output=der,structure=SubjectPublicKeyInfo");
-    int present = e != NULL;
+    char q[HYBRID_TEST_PROPQ_MAX + 48];
+    OSSL_ENCODER *e;
+    int present;
+
+    snprintf(q, sizeof(q),
+             "provider=%s,output=der,structure=SubjectPublicKeyInfo", prov);
+    e = OSSL_ENCODER_fetch(ctx, alg, q);
+    present = e != NULL;
 
     ERR_clear_error();
     OSSL_ENCODER_free(e);

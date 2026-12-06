@@ -25,6 +25,10 @@
 #   ONLY_LIBOQS     If "1", build/install liboqs into LIBOQS_PREFIX and stop
 #                   (no oqs-provider). Used by CI to populate the standalone
 #                   liboqs cache before OpenSSL and liboqs share one prefix.
+#   OQS_KEM_ENCODERS  oqs-provider's KEM key-file encoders: OFF (its default)
+#                   or ON, for a hybrid-provider build with HYBRID_KEM_ENCODERS=ON
+#                   (the KEM key-file interop tests). Each value has its own
+#                   oqs-provider build dir, so both can live side by side.
 #   BUILD_DIR       hybrid-provider build dir to drop oqsprovider.so into.
 #
 # Everything lives under the repo (.interop/, .local/, build/) — nothing in /tmp.
@@ -36,10 +40,15 @@ LIBOQS_PREFIX="${LIBOQS_PREFIX:-$OPENSSL_PREFIX}"
 ONLY_LIBOQS="${ONLY_LIBOQS:-0}"
 INTEROP="$REPO/.interop"
 BUILD_DIR="${BUILD_DIR:-$REPO/build}"
+OQS_KEM_ENCODERS="${OQS_KEM_ENCODERS:-OFF}"
 
 LIBOQS_SRC="$INTEROP/liboqs"
 OQSPROV_SRC="$INTEROP/oqs-provider"
-OQSPROV_BUILD="$OQSPROV_SRC/_build"
+case "$OQS_KEM_ENCODERS" in
+    OFF) OQSPROV_BUILD="$OQSPROV_SRC/_build" ;;
+    ON)  OQSPROV_BUILD="$OQSPROV_SRC/_build-kem-encoders" ;;
+    *)   echo "!! OQS_KEM_ENCODERS must be ON or OFF" >&2; exit 1 ;;
+esac
 
 # Which liboqs / oqs-provider to build (branch, tag or commit). Default is main
 # for both (always mutually compatible). CI pins release/known-good refs for the
@@ -188,7 +197,7 @@ apply_cede_patch "$OQSPROV_SRC"
 cmake -S "$OQSPROV_SRC" -B "$OQSPROV_BUILD" -GNinja \
     -DOPENSSL_ROOT_DIR="$OPENSSL_PREFIX" \
     -DCMAKE_PREFIX_PATH="$OPENSSL_PREFIX;$LIBOQS_PREFIX" \
-    -DOQS_KEM_ENCODERS=ON \
+    -DOQS_KEM_ENCODERS="$OQS_KEM_ENCODERS" \
     -DCMAKE_BUILD_TYPE=Release
 cmake --build "$OQSPROV_BUILD"
 
@@ -201,5 +210,5 @@ if [ -d "$BUILD_DIR" ]; then
     echo ">> symlinked oqsprovider.so into $BUILD_DIR"
 fi
 
-echo ">> done. oqsprovider (main) built at: $OQSPROV_SO"
+echo ">> done. oqsprovider ($OQSPROV_REF, KEM encoders $OQS_KEM_ENCODERS) built at: $OQSPROV_SO"
 echo ">> commit: $(git -C "$OQSPROV_SRC" rev-parse --short HEAD)"

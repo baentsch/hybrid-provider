@@ -372,6 +372,15 @@ round-trips are covered by `hybrid_encode_test` / `hybrid_kem_encode_test`. Only
 the MLX KEM groups (which have no key-file encoders anywhere) stay non-reproducible
 as CLI key files.
 
+KEM key-file encoders are off by default in both providers, so they are tested
+in a build of their own. The tests with parts that need them carry the ctest
+label `kem-encoders`. The default build runs them with those parts skipped,
+saying so. A second build, with `-DHYBRID_KEM_ENCODERS=ON` and beside an
+oqsprovider built with KEM encoders (`OQS_KEM_ENCODERS=ON
+./test/setup_oqs_interop.sh`, which builds into its own directory), runs
+`ctest -L kem-encoders`. There a missing encoder in either provider is a FAIL.
+CI runs both builds.
+
 **Decoder provider selection changed in OpenSSL 3.5.** When the hybrid provider
 and [oqsprovider](https://github.com/open-quantum-safe/oqs-provider) are co-loaded
 and both register the same KEM keytype name + OID (the standardized MLX and
