@@ -40,7 +40,8 @@ static inline int hybrid_test_tls_server_cert(OSSL_LIB_CTX *libctx,
     if (!X509_set_version(cert, X509_VERSION_3)
             || !ASN1_INTEGER_set(X509_get_serialNumber(cert), 1)
             || X509_gmtime_adj(X509_getm_notBefore(cert), 0) == NULL
-            || X509_gmtime_adj(X509_getm_notAfter(cert), 31536000L) == NULL
+            || X509_gmtime_adj(X509_getm_notAfter(cert),
+                               HYBRID_TEST_CERT_VALIDITY_SECS) == NULL
             || !X509_set_pubkey(cert, pkey)
             || !hybrid_test_cert_set_cn(cert, "hybrid-test")
             || !X509_sign(cert, pkey, EVP_sha256()))
