@@ -33,6 +33,7 @@
 #include <openssl/err.h>
 #include "hybrid_prov.h"
 #include "prov_util.h"   /* hybrid_test_load, hybrid_test_libctx_free */
+#include "key_util.h"    /* hybrid_test_comp_raw_priv, hybrid_test_reimport */
 
 /* The OSSL_DISPATCH terminator is spelled out as { 0, NULL } rather than via the
  * OSSL_DISPATCH_END convenience macro, which only exists from OpenSSL 3.2 — this
@@ -497,8 +498,53 @@ end:
     drbg_env_free(&d1); drbg_env_free(&d2); drbg_env_free(&r);
 }
 
+/*
+ * The key pair of KEM `k` exported, imported again and exported once more
+ * (#240: the import kept only the private half, so components that cannot
+ * re-derive their public key could not be exported). NULL if it round-trips,
+ * else why not. A KEM with a component that supplies no raw private key has no
+ * key-pair export (hybrid_test_comp_raw_priv); *nopriv names that component
+ * (its group, if it has one) instead.
+ */
+static const char *kem_pair_roundtrip(OSSL_LIB_CTX *ctx,
+                                      const HYBRID_KEM_INFO *info,
+                                      EVP_PKEY *k, const char **nopriv)
+{
+    OSSL_PARAM *params = NULL, *again = NULL;
+    EVP_PKEY *copy = NULL;
+    const char *why = NULL;
+    unsigned i;
+
+    *nopriv = NULL;
+    if (EVP_PKEY_todata(k, EVP_PKEY_KEYPAIR, &params) <= 0) {
+        for (i = 0; i < info->n_comp && *nopriv == NULL; i++)
+            if (hybrid_test_comp_raw_priv(ctx, info->component[i].name,
+                                          info->component[i].group) == 0)
+                *nopriv = info->component[i].group != NULL
+                          ? info->component[i].group
+                          : info->component[i].name;
+        if (*nopriv == NULL)
+            why = "todata(KEYPAIR) failed";
+        goto end;
+    }
+    if ((copy = hybrid_test_reimport(ctx, info->hybrid_name, k,
+                                     EVP_PKEY_KEYPAIR)) == NULL)
+        why = "fromdata(KEYPAIR) failed";
+    else if (EVP_PKEY_todata(copy, EVP_PKEY_KEYPAIR, &again) <= 0)
+        why = "todata(KEYPAIR) of the imported key failed";
+    else if (EVP_PKEY_eq(k, copy) != 1)
+        why = "imported key pair differs";
+end:
+    OSSL_PARAM_free(params);
+    OSSL_PARAM_free(again);
+    EVP_PKEY_free(copy);
+    ERR_clear_error();
+    return why;
+}
+
 static void check_kem(OSSL_LIB_CTX *ctx, const HYBRID_KEM_INFO *info)
 {
+    const char *why, *nopriv;
     const char *alg = info->hybrid_name;
     EVP_PKEY *k = NULL;
     unsigned char *enc = NULL;
@@ -514,6 +560,10 @@ static void check_kem(OSSL_LIB_CTX *ctx, const HYBRID_KEM_INFO *info)
     }
     if (!common_params(ctx, k, alg))
         goto end;
+    if ((why = kem_pair_roundtrip(ctx, info, k, &nopriv)) != NULL) {
+        FAIL("%s: %s", alg, why);
+        goto end;
+    }
 
     /* ENCODED_PUBLIC_KEY length must equal the concatenated component pubkeys. */
     enclen = EVP_PKEY_get1_encoded_public_key(k, &enc);
@@ -541,7 +591,10 @@ static void check_kem(OSSL_LIB_CTX *ctx, const HYBRID_KEM_INFO *info)
     else if (a1 && a2 && enclen != want)
         FAIL("%s: ENCODED_PUBLIC_KEY %zu != component sum %zu", alg, enclen, want);
     else {
-        printf("PASS (bits/sec/size ok, enc=%zu)\n", enclen);
+        printf("PASS (bits/sec/size ok, enc=%zu%s%s)\n", enclen,
+               nopriv != NULL ? "; no key-pair export, no raw private key: "
+                              : "",
+               nopriv != NULL ? nopriv : "");
         passed++;
     }
 end:
