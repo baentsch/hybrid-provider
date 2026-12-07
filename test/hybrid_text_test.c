@@ -11,7 +11,7 @@
  *   - prints BOTH component sections (two "key material:" blocks), and
  *   - for the private key, is strictly larger than the public print (the private
  *     component material is really there, not silently dropped).
- * A seeded row (hybrid_kem_seed_form[]: X-Wing) prints its seed and then exactly
+ * A seeded row (hybrid_kem_cfrg[], HYBRID_KEM_ROW_SEEDED) prints its seed and then exactly
  * the public print's components: its expanded private halves never leave.
  *
  * Driven through OSSL_ENCODER by name (provider=hybrid). Each algorithm self-

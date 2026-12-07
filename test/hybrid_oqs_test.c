@@ -244,9 +244,9 @@ int main(void)
 
         int any = 0;
 
-        /* Peer hybrids: raw-concat (not the non-concat X-Wing rows) and not a
+        /* Peer hybrids: raw-concat (not the C2PRI rows) and not a
          * default-provider built-in (issue #78). */
-        if (hybrid_kem_combiner[i] != HYBRID_COMBINER_CONCAT
+        if (HYBRID_KEM_ROW_C2PRI(i)
                 || hybrid_kem_is_default_builtin(alg))
             continue;
         for (k = 0; k < peers.n; k++) {

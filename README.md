@@ -26,7 +26,9 @@ relying on internal OpenSSL headers.
 
 ## Supported Algorithms
 
-**Algorithms served:** 55 hybrid KEMs + 30 hybrid signatures = 85 hybrid algorithms; with `-DHYBRID_COMPOSITE`, 31 composite signatures + 21 composite KEMs = 52 more, for 137 total. (This line is checked against the tables by `hybrid_count_test`; update it whenever a row is added.) On OpenSSL < 3.5 the standardized composite tiers self-deactivate (no seed API), so only the *experimental* composites — 13 signatures + 9 KEMs — are served alongside the 85 hybrids (107 total).
+**Algorithms served:** 55 hybrid KEMs + 30 hybrid signatures = 85 hybrid algorithms; with `-DHYBRID_COMPOSITE`, 31 composite signatures + 21 composite KEMs = 52 more, for 137 total. (This line is checked against the tables by `hybrid_count_test`; update it whenever a row is added.)
+
+**Below OpenSSL 3.5:** the algorithms whose private key is a seed are withdrawn (no seed API): 3 hybrid KEMs (X-Wing and the two ML-KEM framework instances) and the standardized composite tiers. That leaves 82 hybrids and the *experimental* composites, 13 signatures + 9 KEMs, for 104 in total. (Also checked by `hybrid_count_test`.)
 
 **Usable in TLS:** 48 of the 55 hybrid KEMs have a TLS group code point (also checked by `hybrid_count_test`); the rest (X-Wing and the research-only rows) are KEM-API only, as are all composite KEMs. How many groups a given installation actually offers is lower and decided at run time: groups the OpenSSL default provider already serves are left to it (cede-to-default), and a group is offered only if every component is available, which depends on the loaded component providers and the OpenSSL version (e.g. `curveSM2MLKEM768` needs OpenSSL 4.0+).
 
@@ -103,18 +105,32 @@ against the draft's reference vectors (`xwing_kat_test`). See
 |---|---|
 | `X-Wing` | X25519 + ML-KEM-768 (SHA3-256 strongly-binding combiner) |
 
-Because the combiner is component-agnostic (it reads every length from the
-algorithm's table row, nothing in the code is tied to X25519 or ML-KEM-768), the
-same strongly-binding construction is also offered over **non-draft** component
-pairs, for experimentation. These are **not** standardized — operation-only,
-private component-pair names, no TLS code point and no OID:
+X-Wing is the instance MLKEM768-X25519 of the CFRG hybrid KEM framework
+([`draft-irtf-cfrg-hybrid-kems`](STANDARDS.md#references): C2PRI combiner,
+SHAKE-256 expands the 32-byte seed that is the private key).
+
+#### Experimental CFRG hybrid KEMs
+
+The framework is implemented per table row (a label and a seed form), and two
+instances no draft defines are offered for experimentation. They are **not**
+standardized: operation-only, no TLS code point, no OID, no test vectors,
+private keys as seeds only (OpenSSL 3.5+). Each has a combiner label of its own,
+unregistered, so prefixed `hybrid-provider/`. See
+[STANDARDS.md §3.5](STANDARDS.md).
+
+| Algorithm | Components | Label |
+|---|---|---|
+| `mlkem1024_x25519_cfrgxwing` | ML-KEM-1024 + X25519 | `hybrid-provider/MLKEM1024-X25519` |
+| `mlkem1024_x448_cfrgxwing` | ML-KEM-1024 + X448 | `hybrid-provider/MLKEM1024-X448` |
+
+Two more rows use the same combiner but are not framework instances yet: they
+still feed X-Wing's label into it and have no seed form
+([#211](https://github.com/baentsch/hybrid-provider/issues/211)):
 
 | Algorithm | Components |
 |---|---|
-| `xwing_x25519_mlkem1024` | X25519 + ML-KEM-1024 |
-| `xwing_p256_mlkem768` | ECDH P-256 + ML-KEM-768 |
-| `xwing_x448_mlkem1024` | X448 + ML-KEM-1024 |
-| `xwing_mlkem768_hqc3` | ML-KEM-768 + HQC-3 — **PQ/PQ**, both post-quantum (needs oqsprovider) |
+| `xwing_p256_mlkem768` | ECDH P-256 + ML-KEM-768 (to be replaced by MLKEM768-P256) |
+| `hqc3_mlkem768_expxwing` | ML-KEM-768 + HQC-3 — **PQ/PQ**, both post-quantum (needs oqsprovider) |
 
 The last row is **PQ/PQ** ([RFC 9794](STANDARDS.md#references) terminology: both components post-quantum),
 the first hybrid here with a native KEM in *both* slots rather than a classical
@@ -127,7 +143,8 @@ form it has no binding guarantee, since the combiner leaves out HQC's ciphertext
 and public key.
 
 Adding another is two central lines — a row in `HYBRID_KEM_LIST` and an entry in
-`hybrid_kem_combiner[]` — with no combiner-code change (see
+`hybrid_kem_cfrg[]` (its label, and the group's seed length for a seed form) —
+with no combiner-code change (see
 [CONTRIBUTING.md](CONTRIBUTING.md)).
 
 #### HQC-KEM groups
@@ -188,7 +205,7 @@ families need [oqsprovider](https://github.com/open-quantum-safe/oqs-provider).
 
 Four further rows have no oqsprovider counterpart. Three
 are **PQ/PQ** ([RFC 9794](STANDARDS.md#references) terminology: both components post-quantum), the signature
-analogue of `xwing_mlkem768_hqc3` above — md-less in *both* slots rather than
+analogue of `hqc3_mlkem768_expxwing` above — md-less in *both* slots rather than
 classical + PQ; the fourth puts a classical **EC** half in slot 2 (PQ-first, the
 mirror of the standardized classical-first order):
 

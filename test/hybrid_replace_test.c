@@ -270,9 +270,9 @@ int main(void)
     /* Hybrid KEMs — OpenSSL 3.0+ (always). */
     printf("hybrid KEMs (>= 3.0) served by hybrid-provider, PQ from oqsprovider\n");
     for (i = 0; i < HYBRID_KEM_ALG_COUNT; i++) {
-        /* Replaceable = the raw-concat hybrids; the non-concat X-Wing rows are
+        /* Replaceable = the raw-concat hybrids; the C2PRI rows are
          * hybrid-provider-only and replace nothing oqsprovider served (#78). */
-        if (hybrid_kem_combiner[i] != HYBRID_COMBINER_CONCAT)
+        if (HYBRID_KEM_ROW_C2PRI(i))
             continue;
         /* Skip rows whose components are not instantiable here (curveSM2MLKEM768
          * below OpenSSL 4.0); the drop-in applies only where the alg is served. */

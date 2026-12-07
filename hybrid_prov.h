@@ -290,29 +290,56 @@ typedef struct {
 /*
  * OpenSSL's ML-KEM / ML-DSA seed API (OSSL_PKEY_PARAM_ML_KEM_SEED and friends)
  * is 3.5+; below that no ML-KEM imports a seed. Gates every seed-keyed
- * algorithm: X-Wing (hybrid_kem_seed_form[]) and the standardized composite
- * tiers.
+ * algorithm: the CFRG framework instances (hybrid_kem_cfrg[]) and the
+ * standardized composite tiers.
  */
 #define OPENSSL_SEED_API_AVAILABLE (OPENSSL_VERSION_NUMBER >= 0x30500000L)
 
-#define HYBRID_XWING_SEED_LEN     32
-#define HYBRID_XWING_PQ_SEED_LEN  64
 /* The X-Wing row's name, description and OID (id-XWing, draft §5.8), named so
  * the always-on key-file registration in hybrid_prov.c uses the same strings. */
 #define HYBRID_XWING_NAME "X-Wing"
 #define HYBRID_XWING_DESC "X-Wing (X25519+ML-KEM-768)"
 #define HYBRID_XWING_OID  "1.3.6.1.4.1.62253.25722"
-#define HYBRID_XWING_CL_PRV_LEN   32
 
 /*
- * X-Wing's derandomized encapsulation (draft §5.4.1, EncapsulateDerand) takes a
- * 64-byte eseed: the ML-KEM-768 encapsulation randomness m (32 bytes, FIPS 203
- * §6.2 ML-KEM.Encaps_internal) followed by the X25519 ephemeral scalar ek_X.
- * The provider takes it as the KEM context parameter OSSL_KEM_PARAM_IKME, the
- * name OpenSSL gives ML-KEM's derandomized encapsulation input.
+ * The CFRG hybrid KEM framework (draft-irtf-cfrg-hybrid-kems-12) as served here:
+ * CG instances (§5.5: C2PRI combiner, a nominal group as the traditional
+ * component) of ML-KEM with X25519 or X448, with SHAKE-256 as the PRG and
+ * SHA3-256 as the KDF (draft-irtf-cfrg-concrete-hybrid-kems-04 §4). X-Wing is the
+ * instance MLKEM768-X25519 (concrete §4.2). Per-row parameters: hybrid_kem_cfrg[].
  */
-#define HYBRID_XWING_PQ_ESEED_LEN 32
-#define HYBRID_XWING_ESEED_LEN    (HYBRID_XWING_PQ_ESEED_LEN + HYBRID_XWING_CL_PRV_LEN)
+#define HYBRID_CFRG_SEED_LEN      32  /* KEM_H.Nseed = Ndk (concrete §4, all instances) */
+#define HYBRID_CFRG_SS_LEN        32  /* KEM_H.Nss: one SHA3-256 digest */
+#define HYBRID_MLKEM_SEED_LEN     64  /* ML-KEM Nseed, d || z (concrete §3.2.1) */
+#define HYBRID_MLKEM_ENC_RAND_LEN 32  /* ML-KEM.Encaps randomness m (FIPS 203 §6.2) */
+#define HYBRID_X25519_NSEED       32  /* Group_T.Nseed; RandomScalar = identity (concrete §3.1.2) */
+#define HYBRID_X448_NSEED         56  /* the same for X448, by analogy (not in the drafts) */
+#define HYBRID_CFRG_MAX_NSEED     HYBRID_X448_NSEED
+
+/*
+ * Derandomized encapsulation takes an eseed: the ML-KEM randomness m, then the
+ * seed of the group's ephemeral scalar (X-Wing's EncapsulateDerand, draft
+ * §5.4.1: 64 bytes). The provider takes it as the KEM context parameter
+ * OSSL_KEM_PARAM_IKME, the name OpenSSL gives ML-KEM's own.
+ */
+#define HYBRID_CFRG_ESEED_LEN(nseed) (HYBRID_MLKEM_ENC_RAND_LEN + (nseed))
+#define HYBRID_CFRG_MAX_ESEED_LEN    HYBRID_CFRG_ESEED_LEN(HYBRID_CFRG_MAX_NSEED)
+#define HYBRID_XWING_ESEED_LEN       HYBRID_CFRG_ESEED_LEN(HYBRID_X25519_NSEED)
+/* X-Wing's own names for the sizes of its instance (draft-connolly-cfrg-xwing-kem-11:
+ * 32-byte decapsulation key and shared secret), for X-Wing-specific code. */
+#define HYBRID_XWING_SEED_LEN        HYBRID_CFRG_SEED_LEN
+#define HYBRID_XWING_SS_LEN          HYBRID_CFRG_SS_LEN
+
+/*
+ * A row with the C2PRI combiner (hybrid_kem_cfrg[]): its label, and the nominal
+ * group's Nseed when the row is a framework instance (its private key is then
+ * the seed, §5.2); 0 means no seed form.
+ */
+typedef struct {
+    const char *label;          /* bytes, label_len of them (§5.1.3) */
+    size_t label_len;
+    size_t t_nseed;             /* Group_T.Nseed; 0: no seed form */
+} HYBRID_CFRG;
 #ifndef OSSL_KEM_PARAM_IKME             /* 3.2+ */
 # define OSSL_KEM_PARAM_IKME "ikme"
 #endif
@@ -323,9 +350,9 @@ typedef struct hybrid_key_st {
     char *propq;
     const void *info;           /* HYBRID_KEM_INFO * or HYBRID_SIG_INFO * */
     int is_kem;                 /* 1 = KEM, 0 = signature */
-    int combiner;               /* KEM shared-secret combiner (HYBRID_COMBINER_*);
-                                 * copied from hybrid_kem_combiner[] at construction.
-                                 * 0 (CONCAT) for every concat hybrid and all sigs. */
+    const HYBRID_CFRG *cfrg;    /* the row's C2PRI combiner and seed form
+                                 * (hybrid_kem_cfrg[]); NULL for concatenation
+                                 * hybrids and all signatures. */
     /*
      * Component key handles, indexed 0..n_comp-1 (component 0 == logical alg1,
      * component 1 == alg2). Accessed only through HYBRID_KEY_COMP /
@@ -347,13 +374,15 @@ typedef struct hybrid_key_st {
      */
     const char *comp_propq[HYBRID_MAX_COMP];
     /*
-     * Seed form (HYBRID_SEED_*, from hybrid_kem_seed_form[]) and the seed
-     * (secret: wiped on free). A seeded row's private key is made only from its
-     * seed (seed_expand), so every such private key holds it.
+     * The seed (secret: wiped on free) of a seeded row (HYBRID_KEY_SEEDED). Its
+     * private key is made only from its seed (seed_expand), so every such
+     * private key holds it.
      */
-    int seed_form;
-    unsigned char seed[HYBRID_XWING_SEED_LEN];
+    unsigned char seed[HYBRID_CFRG_SEED_LEN];
 } HYBRID_KEY;
+
+/* 1 iff the key's private key is a seed (a framework instance). */
+#define HYBRID_KEY_SEEDED(k) ((k)->cfrg != NULL && (k)->cfrg->t_nseed != 0)
 
 /* Per-component property query by slot, falling back to the key's generic propq.
  * ALG1/ALG2 are the two-component shorthands (components 0/1); for an arbitrary
@@ -561,29 +590,27 @@ static inline int hybrid_arg_check(int ok, int reason, const char *fn,
    * ciphertext into the KDF, so it is a distinct KEM. It carries its own OID     \
    * 1.3.6.1.4.1.62253.25722 and deliberately has NO TLS group code point here   \
    * (a general-purpose KEM, exposed via the KEM API only, like X448MLKEM1024).  \
-   * The non-concat combiner is selected by hybrid_kem_combiner[] below, keyed on \
-   * this row's index — the row itself is identical in shape to any MLX hybrid.   \
+   * It is the CFRG framework instance MLKEM768-X25519 (hybrid_kem_cfrg[] below \
+   * gives its label and seed form); the row itself is shaped like any MLX one.  \
    * Its key files are the draft's own (§5.8: raw public key, the 32-byte seed as \
    * the private key, no parameters), not the hybrid blob, so its encoders and    \
    * decoders are always registered (hybrid_prov.c), HYBRID_KEM_ENCODERS or not.  */ \
   X(xwing,             HYBRID_XWING_NAME,    "X25519", NULL,            0,    \
       "MLKEM768",  0, 0x0000, 192, HYBRID_XWING_DESC, HYBRID_XWING_OID)\
-  /* --- Experimental X-Wing-style strongly-binding KEMs (NOT the X-Wing draft): \
-   * the same SHA3-256 combiner (selected in hybrid_kem_combiner[]) over OTHER    \
-   * component pairs, to exercise — and let users experiment with — the           \
-   * component-agnostic combiner in hybrid_kem.c. Each is just a row: the combiner \
-   * reads every length from the size row, nothing here is specific to a component.\
-   * Operation-only: private component-pair names, NO TLS code point and NO OID   \
-   * (not standardized; must not be mistaken for X-Wing or shadow any standard    \
-   * identifier). ML-KEM halves resolve from default (3.5+) or oqsprovider.       \
-   * No seed form and X-Wing's label: issue #211 turns them into CFRG hybrid KEM   \
-   * framework instances. */                                                     \
-  X(xwing_x25519_mlkem1024,    "xwing_x25519_mlkem1024",    "X25519", NULL,  0,  \
-      "MLKEM1024",    0, 0x0000, 256, "X-Wing-style X25519+ML-KEM-1024", NULL)\
+  /* --- Experimental X-Wing-style KEMs (NOT the X-Wing draft): the same C2PRI \
+   * combiner over other component pairs (hybrid_kem_cfrg[]). The two ML-KEM-1024 \
+   * rows are CFRG framework instances no draft defines: an unregistered label  \
+   * each and a seed form (3.5+), no vectors. The P-256 row still has X-Wing's label and   \
+   * no seed form (#211). Operation-only: private names, NO TLS code point and NO \
+   * OID (not standardized; must not be mistaken for X-Wing or shadow any        \
+   * standard identifier). The instances are named as CFRG names them, PQ first,  \
+   * with the suffix "cfrgxwing": framework instances of our own, not X-Wing. */ \
+  X(mlkem1024_x25519_cfrgxwing, "mlkem1024_x25519_cfrgxwing", "X25519", NULL, 0, \
+      "MLKEM1024",    0, 0x0000, 256, "CFRG CG ML-KEM-1024+X25519 (experimental)", NULL)\
   X(xwing_p256_mlkem768,       "xwing_p256_mlkem768",       "EC",   "P-256", 0,  \
       "MLKEM768",     0, 0x0000, 192, "X-Wing-style P-256+ML-KEM-768", NULL)\
-  X(xwing_x448_mlkem1024,      "xwing_x448_mlkem1024",      "X448",   NULL,  0,  \
-      "MLKEM1024",    0, 0x0000, 256, "X-Wing-style X448+ML-KEM-1024", NULL)\
+  X(mlkem1024_x448_cfrgxwing,   "mlkem1024_x448_cfrgxwing",   "X448",   NULL, 0, \
+      "MLKEM1024",    0, 0x0000, 256, "CFRG CG ML-KEM-1024+X448 (experimental)", NULL)\
   /* First PQ/PQ row (RFC 9794 terminology): BOTH slots are native KEMs           \
    * (alg1_is_kem = 1), so this is the forcing case for the component-agnostic     \
    * alg1-is-KEM path in hybrid_kem.c — every other row has a key-exchange alg1,   \
@@ -598,8 +625,10 @@ static inline int hybrid_arg_check(int ok, int reason, const char *fn,
    * PARKED (#211): no seed form, so no binding guarantee (MAL-BIND-K-PK/K-CT):    \
    * the combiner leaves out HQC's ciphertext and public key and relies on its     \
    * C2PRI, which holds for honestly generated keys only. Revisit once a component \
-   * provider generates HQC keys from a seed. */                                   \
-  X(xwing_mlkem768_hqc3,       "xwing_mlkem768_hqc3",       "MLKEM768", NULL, 1,   \
+   * provider generates HQC keys from a seed. Named HQC first, as its PQ          \
+   * component in the combiner's sense, with the suffix "expxwing": experimental,  \
+   * X-Wing's combiner (not the concatenation row mlkem768_hqc3). */                \
+  X(hqc3_mlkem768_expxwing,     "hqc3_mlkem768_expxwing",     "MLKEM768", NULL, 1, \
       "hqc3",         1, 0x0000, 192, "X-Wing-style ML-KEM-768+HQC-3 (PQ/PQ)", NULL)\
   /* --- Experimental key-file-encodable hybrid KEM (issue #108 follow-up) ---    \
    * A plain CONCATENATION hybrid (NOT a LAMPS composite, NOT X-Wing) that, unlike \
@@ -624,7 +653,7 @@ static inline int hybrid_arg_check(int ok, int reason, const char *fn,
    * 2-component — two PQ/T (HQC + ECDHE) and two PQ/PQ (HQC + ML-KEM) — and the     \
    * two 3-component PQ/PQ/T (HQC + ML-KEM + ECDHE, the X3 rows below, issue #131).  \
    * The combiner is RFC 9954 fixed-length concatenation in NAME order, i.e. HQC    \
-   * first — exactly our default HYBRID_COMBINER_CONCAT. For the 2-component rows    \
+   * first — exactly our default concatenation. For the 2-component rows             \
    * HQC-first wire order is expressed by slot = 0: HQC is the alg2 KEM and leads    \
    * the wire[] order (see hybrid_kem.c); the 3-component rows give wire[] = {2,1,0} \
    * explicitly (HQC, then ML-KEM, then ECDHE). The HQC half resolves from           \
@@ -632,8 +661,8 @@ static inline int hybrid_arg_check(int ok, int reason, const char *fn,
    * min of the component NIST categories (HQC-192 + its level-3 partner -> 192;     \
    * HQC-256 + its level-5 partner -> 256). PQ/T rows: alg1 = ECDHE key-exchange,    \
    * alg2 = HQC KEM. PQ/PQ rows: both slots native KEMs (alg1_is_kem = 1, the        \
-   * xwing_mlkem768_hqc3 both-KEM path) under plain concat; the 3-component rows mix \
-   * one key-exchange (ECDHE) with two native KEMs (ML-KEM + HQC). The draft's own \
+   * hqc3_mlkem768_expxwing both-KEM path) under plain concat; the 3-component     \
+   * rows mix one key-exchange (ECDHE) with two native KEMs (ML-KEM + HQC). The draft's own \
    * code points are still TBD (TBD1-9, un-assigned by IANA) and the draft is an     \
    * individual submission, so IANA has registered nothing. To exercise these groups \
    * in real TLS 1.3 handshakes we assign PRIVATE-USE code points in the TLS Supported \
@@ -754,11 +783,11 @@ static const HYBRID_SIZES hybrid_kem_sizes[HYBRID_KEM_ALG_COUNT] = {
                                                              * is what differs) */
     /* Experimental X-Wing-style rows — component sizes only; the 32-byte combined
      * secret is produced by the combiner, not recorded here (see HYBRID_SIZES). */
-    { { {32,32,32,32,0}, {1568,3168,32,1568,0} } },         /* xwing_x25519_mlkem1024 */
+    { { {32,32,32,32,0}, {1568,3168,32,1568,0} } },         /* mlkem1024_x25519_cfrgxwing */
     { { {65,32,32,65,0}, {1184,2400,32,1088,0} } },         /* xwing_p256_mlkem768 */
-    { { {56,56,56,56,0}, {1568,3168,32,1568,0} } },         /* xwing_x448_mlkem1024 */
+    { { {56,56,56,56,0}, {1568,3168,32,1568,0} } },         /* mlkem1024_x448_cfrgxwing */
     /* PQ/PQ: alg1 = ML-KEM-768 (pub/prv/ss/ct), alg2 = HQC-3 (pub/prv/ss/ct). */
-    { { {1184,2400,32,1088,0}, {4514,4602,32,8978,0} } },   /* xwing_mlkem768_hqc3 */
+    { { {1184,2400,32,1088,0}, {4514,4602,32,8978,0} } },   /* hqc3_mlkem768_expxwing */
     { { {65,32,32,65,0}, {9616,19888,16,9752,0} } },        /* exphyb_p256_frodo640aes
                                                              * (= p256_frodo640aes:
                                                              * same P-256 + FrodoKEM-640-
@@ -766,7 +795,7 @@ static const HYBRID_SIZES hybrid_kem_sizes[HYBRID_KEM_ALG_COUNT] = {
     /* draft-preussmattsson-tls-hqckem: alg1 then alg2 (HQC) — the HQC-first wire
      * order is the slot, not this table. Sizes reuse the ML-KEM/HQC/X25519/X448
      * component figures already proven above (e.g. the ML-KEM-768+HQC-3 row equals
-     * xwing_mlkem768_hqc3). Regenerate with `hybrid_sizes_test emit` after build. */
+     * hqc3_mlkem768_expxwing). Regenerate with `hybrid_sizes_test emit` after build. */
     { { {32,32,32,32,0}, {4514,4602,32,8978,0} } },         /* HQCKEM192X25519  (X25519 + HQC-3) */
     { { {56,56,56,56,0}, {7237,7333,32,14421,0} } },        /* HQCKEM256X448    (X448 + HQC-5) */
     { { {1184,2400,32,1088,0}, {4514,4602,32,8978,0} } },   /* HQCKEM192MLKEM768  (ML-KEM-768 + HQC-3) */
@@ -778,41 +807,43 @@ static const HYBRID_SIZES hybrid_kem_sizes[HYBRID_KEM_ALG_COUNT] = {
 };
 
 /*
- * Shared-secret combiner selector, one entry per HYBRID_KEM_LIST row (indexed by
- * HYBRID_KEM_IDX_*). The default, 0 == HYBRID_COMBINER_CONCAT, means the hybrid
- * shared secret is the raw concatenation of the component secrets (RFC 10024 /
- * oqsprovider wire format) — true of every MLX and OQS-legacy hybrid, so their
- * rows are left implicit. The X-Wing SHA3-256 strongly-binding combiner
- *   ss = SHA3-256(ss_pq || ss_cl || ct_cl || pk_cl || XWingLabel)
- * (draft-connolly-cfrg-xwing-kem-11 §5.3, hybrid_xwing_combine() in hybrid_kem.c)
- * is the only non-concat combiner type; the rows below select it — the draft
- * X-Wing plus the experimental X-Wing-style pairs. Keeping the selector in its
- * own table — rather than a column on every row — means a non-concat KEM touches
- * exactly one line here per row and leaves the ~45 concat rows untouched. The
- * value is copied onto each key at construction (HYBRID_KEY.combiner).
+ * Shared-secret combiner and seed form, one entry per HYBRID_KEM_LIST row
+ * (indexed by HYBRID_KEM_IDX_*). A row left out (label NULL) concatenates the
+ * component secrets (RFC 10024 / oqsprovider wire format), as every MLX and
+ * OQS-legacy hybrid does. A row given a label uses the C2PRI combiner of
+ * draft-irtf-cfrg-hybrid-kems-12 §5.1.3,
+ *   ss = SHA3-256(ss_PQ || ss_T || ct_T || ek_T || label)
+ * (hybrid_cfrg_combine() in hybrid_kem.c), and with a nonzero t_nseed it is a
+ * CG framework instance (§5.5): its private key is the 32-byte seed, which
+ * SHAKE-256 expands into the ML-KEM seed d || z and the group's RandomScalar
+ * input (seed_expand() in hybrid_keymgmt.c). Every instance has ML-KEM as its
+ * PQ component (alg2) and X25519 or X448 as its group (alg1), whose
+ * RandomScalar is the identity. The value is pointed to by each key
+ * (HYBRID_KEY.cfrg).
+ *
+ * Labels: X-Wing's is its own (concrete §4.2). The Hybrid KEM Labels registry
+ * (hybrid-kems §7) has no private-use range, so labels this provider chose are
+ * prefixed "hybrid-provider/" to stay clear of any label it registers later.
  */
-enum { HYBRID_COMBINER_CONCAT = 0, HYBRID_COMBINER_XWING };
+#define HYBRID_CFRG_LABEL(s) s, sizeof(s) - 1
+#define HYBRID_XWING_LABEL   HYBRID_CFRG_LABEL("\\.//^\\")
 
-/* X-Wing combiner output: one SHA3-256 digest (32 bytes), independent of the
- * components combined. Single source for the implementation (hybrid_kem.c) and
- * the KAT test (test/xwing_kat_test.c). */
-#define HYBRID_XWING_SS_LEN 32
-
-/*
- * Per-variant private-key seed form (HYBRID_KEY.seed_form), indexed like
- * hybrid_kem_combiner. Only X-Wing defines one: its expansion is specified for
- * ML-KEM-768 + X25519 alone, so the X-Wing-style experimental rows (same
- * combiner, other components) keep plain component keys. A seeded key imports,
- * exports and generates from its seed (HYBRID_PKEY_PARAM_SEED).
- */
-enum { HYBRID_SEED_NONE = 0, HYBRID_SEED_XWING };
-
-static const int hybrid_kem_seed_form[HYBRID_KEM_ALG_COUNT] = {
-    [HYBRID_KEM_IDX_xwing] = HYBRID_SEED_XWING,
+static const HYBRID_CFRG hybrid_kem_cfrg[HYBRID_KEM_ALG_COUNT] = {
+    [HYBRID_KEM_IDX_xwing] = { HYBRID_XWING_LABEL, HYBRID_X25519_NSEED },
+    [HYBRID_KEM_IDX_mlkem1024_x25519_cfrgxwing] = {
+        HYBRID_CFRG_LABEL("hybrid-provider/MLKEM1024-X25519"), HYBRID_X25519_NSEED },
+    [HYBRID_KEM_IDX_mlkem1024_x448_cfrgxwing] = {
+        HYBRID_CFRG_LABEL("hybrid-provider/MLKEM1024-X448"), HYBRID_X448_NSEED },
+    /* Not framework instances (no seed form) and, so far, X-Wing's label
+     * (#211): P-256's RandomScalar is rejection sampling, still to come; the
+     * PQ/PQ row is parked until HQC keys come from a seed. */
+    [HYBRID_KEM_IDX_xwing_p256_mlkem768] = { HYBRID_XWING_LABEL, 0 },
+    [HYBRID_KEM_IDX_hqc3_mlkem768_expxwing] = { HYBRID_XWING_LABEL, 0 },
 };
 
-/* 1 iff KEM row i's private key is a seed. */
-#define HYBRID_KEM_ROW_SEEDED(i) (hybrid_kem_seed_form[(i)] != HYBRID_SEED_NONE)
+/* 1 iff KEM row i uses the C2PRI combiner; 1 iff its private key is a seed. */
+#define HYBRID_KEM_ROW_C2PRI(i)  (hybrid_kem_cfrg[(i)].label != NULL)
+#define HYBRID_KEM_ROW_SEEDED(i) (hybrid_kem_cfrg[(i)].t_nseed != 0)
 
 /* 1 iff KEM row i can be served by this build: a seeded row needs OpenSSL's
  * seed API, else it is withdrawn at init. The provider and the inventory tests
@@ -820,21 +851,12 @@ static const int hybrid_kem_seed_form[HYBRID_KEM_ALG_COUNT] = {
 #define HYBRID_KEM_ROW_SERVABLE(i) \
     (OPENSSL_SEED_API_AVAILABLE || !HYBRID_KEM_ROW_SEEDED(i))
 
-static const int hybrid_kem_combiner[HYBRID_KEM_ALG_COUNT] = {
-    [HYBRID_KEM_IDX_xwing]                     = HYBRID_COMBINER_XWING,
-    /* Experimental X-Wing-style rows (non-draft component pairs). */
-    [HYBRID_KEM_IDX_xwing_x25519_mlkem1024]    = HYBRID_COMBINER_XWING,
-    [HYBRID_KEM_IDX_xwing_p256_mlkem768]       = HYBRID_COMBINER_XWING,
-    [HYBRID_KEM_IDX_xwing_x448_mlkem1024]      = HYBRID_COMBINER_XWING,
-    [HYBRID_KEM_IDX_xwing_mlkem768_hqc3]       = HYBRID_COMBINER_XWING, /* PQ/PQ */
-};
-
 /*
  * The one piece of interop classification NOT derivable from the master row
  * itself: which hybrids the OpenSSL DEFAULT provider ships as built-ins (the
  * standardized MLX groups). Everything else the interop tests need is derived
- * from data already in the table — the combiner selector (concat vs the
- * non-concat X-Wing rows) and the PQ component name (hybrid_kem_table[i].
+ * from data already in the table — the combiner (concat vs the C2PRI rows of
+ * hybrid_kem_cfrg[]) and the PQ component name (hybrid_kem_table[i].
  * alg2_name: "MLKEM*" vs Frodo/BIKE/HQC) — so NO per-row provenance table is
  * needed (issue #78). Adding an ordinary new hybrid is therefore one
  * HYBRID_KEM_LIST row (plus its hybrid_kem_sizes[] row), nothing here.
@@ -1501,7 +1523,7 @@ void hybrid_log_op(unsigned int log_mask, const HYBRID_KEY *key,
 #endif
 
 /*
- * A seeded key's private seed (HYBRID_KEY.seed_form != HYBRID_SEED_NONE): import,
+ * A seeded key's private seed (HYBRID_KEY_SEEDED): import,
  * export, get_params and the keygen param (derandomized keygen). The name is the
  * one OpenSSL gives the ML-KEM and ML-DSA seeds; OSSL_PKEY_PARAM_ML_KEM_SEED is
  * 3.5+, so its stable value is supplied below that for the ML-KEM component.
