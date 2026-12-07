@@ -1440,6 +1440,12 @@ int hybrid_key_comp_modulus_bits(const HYBRID_KEY *key, unsigned i);
 int hybrid_get_capabilities(void *provctx, const char *capability,
                             OSSL_CALLBACK *cb, void *arg);
 
+/* Whether every component `names[i]` (n of them, logical slot i, so routed by
+ * alg<i+1>-propquery) resolves in the provider's component libctx: the check a
+ * TLS group or sigalg passes before it is advertised (hybrid_caps.c). */
+int hybrid_components_operable(void *provctx, const char *const names[],
+                               unsigned n);
+
 /*
  * Diagnostic log (hybrid_caps.c), to stderr, one line per event. Silent unless
  * the environment variable HYBRID_LOG, or else the "log" config key

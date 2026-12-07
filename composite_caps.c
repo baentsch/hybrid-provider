@@ -105,6 +105,17 @@ int composite_get_capabilities(void *provctx, const char *capability,
          * e.g. once OpenSSL ships native composite signatures). */
         if (hybrid_is_ceded(provctx, composite_sig_table[i].name))
             continue;
+        /* Advertise only what the routing (algN-propquery) can build, as for
+         * the hybrid families (#239). Composite slot order: alg1 is the
+         * traditional half, alg2 the PQ half (composite_keymgmt.c). */
+        {
+            const char *names[] = { composite_sig_table[i].trad_alg,
+                                    composite_sig_table[i].pq_alg };
+
+            if (!hybrid_components_operable(provctx, names,
+                                            sizeof(names) / sizeof(names[0])))
+                continue;
+        }
         if (!cb(composite_param_sigalg_list[i], arg))
             return 0;
     }
