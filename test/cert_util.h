@@ -44,8 +44,8 @@ static inline int hybrid_test_cert_set_cn(X509 *cert, const char *cn)
 }
 
 /*
- * Whether a (digest, key) -> signature OID triple is registered for `pkey`
- * under digest `md_nid`. OpenSSL's CMS before 3.5 names a SignerInfo's
+ * Whether a (digest, key) -> signature OID triple is found for `pkey` under
+ * digest `md_nid`. OpenSSL's CMS before 3.5 names a SignerInfo's
  * signatureAlgorithm only from such a triple, so without one the key cannot
  * be a CMS signer there.
  */
@@ -55,6 +55,30 @@ static inline int hybrid_test_sigid_registered(const EVP_PKEY *pkey, int md_nid)
 
     return OBJ_find_sigid_by_algs(&snid, md_nid,
                                   OBJ_txt2nid(EVP_PKEY_get0_type_name(pkey)));
+}
+
+/*
+ * PRE35_SIGID_MISS: only for OpenSSL < 3.5. Delete this function and its
+ * callers' tagged lines once no CMS test runs below 3.5.
+ *
+ * Whether the triple hybrid_test_sigid_registered() did not find is in fact
+ * registered. That lookup (OBJ_find_sigid_by_algs) bisects a list sorted by
+ * sigx_cmp (crypto/objects/obj_xref.c), which treats a digest-less
+ * registration as matching any digest. Once digest-less triples (hybrid and
+ * oqsprovider signatures) and digest-bound ones (the composite rows' prehash)
+ * are both registered, that order is inconsistent, and the lookup can miss a
+ * registered digest-less triple, depending on what else is registered.
+ * Providers register a signature under its key's own name (sign NID == key
+ * NID), and the lookup by sign NID uses a consistent order. From 3.5, CMS
+ * does not use the lookup for signatures without a digest.
+ */
+static inline int hybrid_test_sigid_missed(const EVP_PKEY *pkey, int md_nid)
+{
+    int knid = OBJ_txt2nid(EVP_PKEY_get0_type_name(pkey));
+    int dnid, pnid;
+
+    return knid != NID_undef && OBJ_find_sigid_algs(knid, &dnid, &pnid)
+           && pnid == knid && (dnid == NID_undef || dnid == md_nid);
 }
 
 #endif /* HYBRID_TEST_CERT_UTIL_H */
