@@ -24,6 +24,8 @@
 #include <openssl/provider.h>
 #include "tmp_util.h"           /* hybrid_test_tmpfile */
 #include "prov_util.h"          /* HYBRID_TEST_PLATFORM */
+#include "hybrid_prov.h"        /* hybrid_sig_table */
+#include "key_util.h"           /* HYBRID_TEST_PROPQ, hybrid_test_keygen/reimport */
 
 static int test_count, pass_count, fail_count;
 
@@ -143,8 +145,112 @@ end:
     return ok;
 }
 
+/* A libctx loaded from the cnf with `extra` hybrid-section lines (NULL:
+ * none), with every role provider beside it as a component source (best
+ * effort; prov_util.h). NULL on failure. */
+static OSSL_LIB_CTX *routed_ctx(const char *extra)
+{
+    OSSL_LIB_CTX *libctx = hybrid_test_cnf_ctx(extra);
+
+    if (libctx != NULL)
+        hybrid_test_roles_load(libctx, HYBRID_TEST_ALL);
+    return libctx;
+}
+
+/* The cnf line routing slot `slot` (alg<slot+1>-propquery) to `propq`, into
+ * buf (HYBRID_TEST_LABEL_MAX). 0 if it does not fit. */
+static int route_line(char *buf, size_t len, unsigned slot, const char *propq)
+{
+    static const char *const keys[HYBRID_MAX_COMP] = HYBRID_CONF_ALGN_PROPQUERY;
+    int n;
+
+    if (slot >= HYBRID_MAX_COMP)
+        return 0;
+    n = snprintf(buf, len, "%s = %s\n", keys[slot], propq);
+    return n > 0 && (size_t)n < len;
+}
+
+/* Whether `k` (a key pair of `alg`) imports into a libctx whose slot `slot`
+ * is routed to the hybrid provider, which implements no component: 1 if it
+ * does, 0 if refused, -1 on setup failure. */
+static int imports_routed_to_hybrid(const char *alg, EVP_PKEY *k,
+                                    unsigned slot)
+{
+    char extra[HYBRID_TEST_LABEL_MAX];
+    OSSL_LIB_CTX *libctx;
+    EVP_PKEY *imported;
+
+    if (!route_line(extra, sizeof(extra), slot, HYBRID_TEST_PROPQ)
+            || (libctx = routed_ctx(extra)) == NULL)
+        return -1;
+    imported = hybrid_test_reimport(libctx, alg, k, EVP_PKEY_KEYPAIR);
+    EVP_PKEY_free(imported);
+    hybrid_test_libctx_free(libctx);
+    return imported != NULL;
+}
+
+/*
+ * The routing of a DER-decoded classical component (#238). For each kind of
+ * classical component in the hybrid signatures (hybrid_component_is_classical:
+ * EC, RSA), the first row with one that keygens here: its key pair, imported
+ * again, is accepted unrouted and refused with either slot routed to the hybrid
+ * provider. Returns 1 pass, 0 fail, -1 skip (reason printed).
+ */
+static int check_classical_import_routing(void)
+{
+    const char *seen[HYBRID_SIG_ALG_COUNT];
+    size_t n_seen = 0, i, j;
+    OSSL_LIB_CTX *base = routed_ctx(NULL);
+    int ok = base != NULL;
+
+    for (i = 0; ok && i < HYBRID_SIG_ALG_COUNT; i++) {
+        const HYBRID_SIG_INFO *g = &hybrid_sig_table[i];
+        const char *name[HYBRID_SIG_NCOMP] = { g->alg1_name, g->alg2_name };
+        const char *group[HYBRID_SIG_NCOMP] = { g->alg1_group, g->alg2_group };
+        EVP_PKEY *k, *again;
+        unsigned s, t;
+
+        for (s = 0; s < HYBRID_SIG_NCOMP; s++)
+            if (hybrid_component_is_classical(name[s], group[s]))
+                break;
+        if (s == HYBRID_SIG_NCOMP)
+            continue;
+        for (j = 0; j < n_seen && strcmp(seen[j], name[s]) != 0; j++)
+            ;
+        if (j < n_seen || (k = hybrid_test_keygen(base, g->hybrid_name)) == NULL)
+            continue;                   /* kind covered, or PQ half absent */
+        seen[n_seen++] = name[s];
+        again = hybrid_test_reimport(base, g->hybrid_name, k, EVP_PKEY_KEYPAIR);
+        if (again == NULL) {
+            printf("(%s refused unrouted) ", g->hybrid_name);
+            ok = 0;
+        }
+        EVP_PKEY_free(again);
+        for (t = 0; ok && t < HYBRID_SIG_NCOMP; t++)
+            if (imports_routed_to_hybrid(g->hybrid_name, k, t) != 0) {
+                printf("(%s %s, alg%u routed) ", g->hybrid_name, name[s], t + 1);
+                ok = 0;
+            }
+        EVP_PKEY_free(k);
+    }
+    hybrid_test_libctx_free(base);
+    if (ok && n_seen == 0) {
+        printf("SKIP (no hybrid signature with a classical half keygens here)\n");
+        return -1;
+    }
+    if (ok)
+        printf("[");
+    for (j = 0; ok && j < n_seen; j++)
+        printf("%s%s", j > 0 ? " " : "", seen[j]);
+    if (ok)
+        printf("] ");
+    return ok;
+}
+
 int main(void)
 {
+    int r;
+
     module_dir = getenv("OPENSSL_MODULES");
     if (module_dir == NULL)
         module_dir = ".";
@@ -177,6 +283,11 @@ int main(void)
     TEST_START("classic = provider=hybrid (no X25519 there) -> keygen fails");
     if (keygen_ok("alg1-propquery = provider=hybrid\n") == 0) TEST_PASS();
     else TEST_FAIL("alg1-propquery was not applied to the classic component");
+
+    TEST_START("either slot = provider=hybrid -> classical key pair refused");
+    if ((r = check_classical_import_routing()) == 1) TEST_PASS();
+    else if (r < 0) test_count--;
+    else TEST_FAIL("the routing was not applied to an imported classical half");
 
     /* Private component context loads and activates. (Not a lone "default":
      * OpenSSL's provider-config parser treats a value naming a section as a
