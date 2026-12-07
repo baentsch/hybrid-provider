@@ -369,34 +369,26 @@ static inline const char *hybrid_test_modules_dir(void)
 }
 
 /*
- * The application context of a test that keeps the role providers out of the
- * app libctx: default + the hybrid provider (module from
- * hybrid_test_modules_dir()), loaded from a temporary cnf that gives the
- * hybrid provider a private component context of every role provider.
- * `extra` adds lines to the hybrid section (e.g. "cede-to-default = no\n"), or
- * NULL. NULL on failure.
+ * A libctx loaded from a temporary cnf: the platform + the hybrid provider
+ * (module from hybrid_test_modules_dir()), both activated, with `extra` lines
+ * added to the hybrid section (e.g. "alg1-propquery = provider=default\n"), or
+ * NULL. NULL on failure, including an activation the cnf cannot complete.
  */
-static inline OSSL_LIB_CTX *hybrid_test_app_ctx(const char *extra)
+static inline OSSL_LIB_CTX *hybrid_test_cnf_ctx(const char *extra)
 {
-    const char *mods = hybrid_test_modules_dir();
-    char comp[HYBRID_TEST_COMPONENT_LIST_MAX];
     char cnf[HYBRID_TEST_PATH_MAX];
     OSSL_LIB_CTX *libctx = NULL;
     FILE *f;
 
-    if ((f = hybrid_test_tmpfile(cnf, sizeof(cnf), "hybrid_app")) == NULL)
+    if ((f = hybrid_test_tmpfile(cnf, sizeof(cnf), "hybrid_cnf")) == NULL)
         return NULL;
     fprintf(f,
             "openssl_conf = c\n"
             "[c]\nproviders = p\n"
             "[p]\n" HYBRID_TEST_PLATFORM " = d\nhybrid = h\n"
             "[d]\nactivate = 1\n"
-            "[h]\nmodule = %s/hybrid.so\nactivate = 1\n"
-            "%s"
-            "component-providers = %s\n"
-            "component-path = %s\n",
-            mods, extra != NULL ? extra : "",
-            hybrid_test_component_providers(comp, sizeof(comp)), mods);
+            "[h]\nmodule = %s/hybrid.so\nactivate = 1\n%s",
+            hybrid_test_modules_dir(), extra != NULL ? extra : "");
     if (fclose(f) != 0
             || (libctx = OSSL_LIB_CTX_new()) == NULL
             || !OSSL_LIB_CTX_load_config(libctx, cnf)) {
@@ -404,6 +396,33 @@ static inline OSSL_LIB_CTX *hybrid_test_app_ctx(const char *extra)
         libctx = NULL;
     }
     remove(cnf);
+    ERR_clear_error();
+    return libctx;
+}
+
+/*
+ * The application context of a test that keeps the role providers out of the
+ * app libctx: hybrid_test_cnf_ctx() with a private component context of every
+ * role provider for the hybrid provider. `extra` adds lines to the hybrid
+ * section (e.g. "cede-to-default = no\n"), or NULL. NULL on failure.
+ */
+static inline OSSL_LIB_CTX *hybrid_test_app_ctx(const char *extra)
+{
+    const char *mods = hybrid_test_modules_dir();
+    char comp[HYBRID_TEST_COMPONENT_LIST_MAX];
+    char *lines;
+    size_t len;
+    OSSL_LIB_CTX *libctx;
+
+    hybrid_test_component_providers(comp, sizeof(comp));
+    len = strlen(extra != NULL ? extra : "") + strlen(comp) + strlen(mods)
+          + sizeof("component-providers = \ncomponent-path = \n");
+    if ((lines = OPENSSL_malloc(len)) == NULL)
+        return NULL;
+    snprintf(lines, len, "%scomponent-providers = %s\ncomponent-path = %s\n",
+             extra != NULL ? extra : "", comp, mods);
+    libctx = hybrid_test_cnf_ctx(lines);
+    OPENSSL_free(lines);
     return libctx;
 }
 

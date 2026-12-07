@@ -202,10 +202,22 @@ EVP_PKEY *hybrid_component_d2i_priv(OSSL_LIB_CTX *libctx, const char *propq,
                                     int bits)
 {
     const unsigned char *p = der;
+    EVP_KEYMGMT *km;
     EVP_PKEY *pk;
 
     if (len > LONG_MAX)
         return NULL;
+    /* The component's routing (algN-propquery) must select a keymgmt for it.
+     * d2i_AutoPrivateKey_ex applies propq only to the decoder and, when none
+     * matches, falls back to libcrypto's legacy decoding, which builds the key
+     * in no routed provider (#238). */
+    if ((km = EVP_KEYMGMT_fetch(libctx, alg, propq)) == NULL) {
+        ERR_raise_data(ERR_LIB_PROV, ERR_R_UNSUPPORTED,
+                       "no provider for component %s under \"%s\"", alg,
+                       propq != NULL ? propq : "");
+        return NULL;
+    }
+    EVP_KEYMGMT_free(km);
     pk = d2i_AutoPrivateKey_ex(NULL, &p, (long)len, libctx, propq);
     if (pk == NULL)
         return NULL;
