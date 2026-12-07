@@ -26,6 +26,11 @@
 #include "prov_util.h"          /* HYBRID_TEST_PLATFORM */
 #include "hybrid_prov.h"        /* hybrid_sig_table */
 #include "key_util.h"           /* HYBRID_TEST_PROPQ, hybrid_test_keygen/reimport */
+#ifdef HYBRID_COMPOSITE
+# include <openssl/core_names.h>
+# include <openssl/params.h>
+# include "composite_prov.h"   /* composite_sig_table */
+#endif
 
 static int test_count, pass_count, fail_count;
 
@@ -247,6 +252,80 @@ static int check_classical_import_routing(void)
     return ok;
 }
 
+#if defined(HYBRID_COMPOSITE) && defined(OSSL_CAPABILITY_TLS_SIGALG_NAME)
+/* TLS-SIGALG callback: count the composite signatures among the names. */
+static int count_composite_sigalg(const OSSL_PARAM params[], void *arg)
+{
+    const OSSL_PARAM *p = OSSL_PARAM_locate_const(params,
+                                                  OSSL_CAPABILITY_TLS_SIGALG_NAME);
+    const char *name;
+    size_t i;
+
+    if (p != NULL && OSSL_PARAM_get_utf8_string_ptr(p, &name))
+        for (i = 0; i < COMPOSITE_SIG_ALG_COUNT; i++)
+            if (OPENSSL_strcasecmp(name, composite_sig_table[i].name) == 0)
+                ++*(size_t *)arg;
+    return 1;
+}
+
+/* How many composite TLS sigalgs the hybrid provider advertises in a libctx
+ * loaded from the cnf with `extra` hybrid-section lines; -1 on setup failure. */
+static long composite_sigalgs(const char *extra)
+{
+    OSSL_LIB_CTX *libctx = routed_ctx(extra);
+    OSSL_PROVIDER *prov;
+    size_t n = 0;
+
+    if (libctx == NULL)
+        return -1;
+    if ((prov = OSSL_PROVIDER_load(libctx, "hybrid")) != NULL) {
+        (void)OSSL_PROVIDER_get_capabilities(prov, "TLS-SIGALG",
+                                             count_composite_sigalg, &n);
+        OSSL_PROVIDER_unload(prov);
+    }
+    hybrid_test_libctx_free(libctx);
+    ERR_clear_error();
+    return prov != NULL ? (long)n : -1;
+}
+#endif
+
+/*
+ * The composite TLS sigalgs follow the routing (#239): with either half routed
+ * to a provider that lacks it (the hybrid provider implements no component),
+ * none is advertised. Returns 1 pass, 0 fail, -1 skip (reason printed).
+ */
+static int check_composite_tls_routing(void)
+{
+#if defined(HYBRID_COMPOSITE) && defined(OSSL_CAPABILITY_TLS_SIGALG_NAME)
+    /* A composite's halves by slot: alg1 traditional, alg2 PQ (as in
+     * composite_caps.c / composite_keymgmt.c). */
+    static const char *const halves[] = { "traditional", "PQ" };
+    long base = composite_sigalgs(NULL), n;
+    char extra[HYBRID_TEST_LABEL_MAX];
+    unsigned slot;
+
+    if (base == 0) {
+        printf("SKIP (no composite TLS sigalg is advertised here)\n");
+        return -1;
+    }
+    if (base < 0)
+        return 0;
+    for (slot = 0; slot < sizeof(halves) / sizeof(halves[0]); slot++) {
+        if (!route_line(extra, sizeof(extra), slot, HYBRID_TEST_PROPQ))
+            return 0;
+        if ((n = composite_sigalgs(extra)) != 0) {
+            printf("(%ld advertised, alg%u = %s half routed) ", n, slot + 1,
+                   halves[slot]);
+            return 0;
+        }
+    }
+    return 1;
+#else
+    printf("SKIP (built without composite or TLS-SIGALG capabilities)\n");
+    return -1;
+#endif
+}
+
 int main(void)
 {
     int r;
@@ -288,6 +367,11 @@ int main(void)
     if ((r = check_classical_import_routing()) == 1) TEST_PASS();
     else if (r < 0) test_count--;
     else TEST_FAIL("the routing was not applied to an imported classical half");
+
+    TEST_START("either half = provider=hybrid -> no composite TLS sigalg");
+    if ((r = check_composite_tls_routing()) == 1) TEST_PASS();
+    else if (r < 0) test_count--;
+    else TEST_FAIL("composite sigalgs advertised despite the routing");
 
     /* Private component context loads and activates. (Not a lone "default":
      * OpenSSL's provider-config parser treats a value naming a section as a
