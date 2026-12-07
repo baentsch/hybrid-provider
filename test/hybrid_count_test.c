@@ -35,6 +35,7 @@
 
 #define ANCHOR "**Algorithms served:**"
 #define TLS_ANCHOR "**Usable in TLS:**"
+#define OLD_ANCHOR "**Below OpenSSL 3.5:**"
 
 /* Pull the first n non-negative integers appearing at/after p into out[]. */
 static int scan_ints(const char *p, long *out, int n)
@@ -62,15 +63,23 @@ int main(int argc, char **argv)
     const long core  = kem + sig;
     const long comp  = csig + ckem;
     const long total = core + comp;
-    long v[7], t[2], tls = 0;
+    long v[7], t[2], o[5], tls = 0, seeded = 0, xsig = 0, xkem = 0;
     char *buf, *anchor;
     long flen;
     FILE *f;
     int fail = 0;
 
-    for (size_t i = 0; i < HYBRID_KEM_ALG_COUNT; i++)
+    for (size_t i = 0; i < HYBRID_KEM_ALG_COUNT; i++) {
         if (hybrid_kem_table[i].tls_codepoint != 0)
             tls++;
+        if (HYBRID_KEM_ROW_SEEDED(i))       /* withdrawn below 3.5 */
+            seeded++;
+    }
+    /* Below 3.5 the standardized (seed) composite tiers withdraw as well. */
+    for (size_t i = 0; i < COMPOSITE_SIG_ALG_COUNT; i++)
+        xsig += composite_sig_table[i].tier == COMPOSITE_TIER_EXPERIMENTAL;
+    for (size_t i = 0; i < COMPOSITE_KEM_ALG_COUNT; i++)
+        xkem += composite_kem_table[i].tier == COMPOSITE_KEM_TIER_EXPERIMENTAL;
 
     if (argc < 2) {
         fprintf(stderr, "usage: %s <path-to-README.md>\n", argv[0]);
@@ -142,12 +151,28 @@ int main(int argc, char **argv)
         CHECK("hybrid KEMs with a TLS code point", t[0], tls);
         CHECK("hybrid KEMs (TLS line)",            t[1], kem);
     }
+
+    if ((anchor = strstr(buf, OLD_ANCHOR)) == NULL
+            || scan_ints(anchor + strlen(OLD_ANCHOR), o, 5) != 5) {
+        fprintf(stderr, "FAIL: README missing \"%s\" line with 5 integers\n",
+                OLD_ANCHOR);
+        fail = 1;
+    } else {
+        printf("README < 3.5 line says: seeded=%ld hybrids=%ld csig=%ld ckem=%ld "
+               "total=%ld\n", o[0], o[1], o[2], o[3], o[4]);
+        CHECK("seeded hybrid KEMs (< 3.5 line)",      o[0], seeded);
+        CHECK("hybrids below 3.5",                    o[1], core - seeded);
+        CHECK("experimental composite signatures",    o[2], xsig);
+        CHECK("experimental composite KEMs",          o[3], xkem);
+        CHECK("total below 3.5",                      o[4], core - seeded + xsig + xkem);
+    }
 #undef CHECK
 
     free(buf);
     if (fail) {
         fprintf(stderr,
-                "\nUpdate the \"Algorithms served:\" / \"Usable in TLS:\" lines "
+                "\nUpdate the \"Algorithms served:\" / \"Usable in TLS:\" / "
+                "\"Below OpenSSL 3.5:\" lines "
                 "in README.md to match the algorithm tables.\n");
         return 1;
     }

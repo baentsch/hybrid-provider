@@ -920,7 +920,8 @@ static void hybrid_withdraw_seedless_composites(HYBRID_CEDE_SET *set)
 #endif /* HYBRID_COMPOSITE */
 
 /*
- * Withdraw the seeded hybrid KEMs (X-Wing) below 3.5: their private key is the
+ * Withdraw the seeded hybrid KEMs (the CFRG framework instances, hybrid_kem_cfrg[])
+ * below 3.5: their private key is the
  * seed, and no ML-KEM there imports one (OPENSSL_SEED_API_AVAILABLE). Withdraws
  * nothing on >=3.5 (HYBRID_KEM_ROW_SERVABLE). Like the seed-less composites,
  * withdrawn because we cannot honor them, independent of cede-to-default.

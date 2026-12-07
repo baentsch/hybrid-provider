@@ -1239,8 +1239,7 @@ int main(int argc, char **argv)
     for (size_t ti = 0; ti < HYBRID_KEM_ALG_COUNT; ti++) {
         const char *nm = hybrid_kem_table[ti].hybrid_name;
 
-        if (!HYBRID_KEM_ROW_SERVABLE(ti)
-                || hybrid_kem_combiner[ti] != HYBRID_COMBINER_CONCAT)
+        if (!HYBRID_KEM_ROW_SERVABLE(ti) || HYBRID_KEM_ROW_C2PRI(ti))
             continue;               /* only raw-concat rows have a same-name peer */
         for (size_t k = 0; k < std_peers.n; k++) {
             char prop[HYBRID_TEST_PROPQ_MAX];
