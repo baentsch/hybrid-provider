@@ -279,7 +279,13 @@ static void check(OSSL_LIB_CTX *libctx, const char *alg, int noattr,
          * loaded provider registers (operation-only, or one oqsprovider does
          * not serve) cannot be a CMS signer there: skip exactly that case. */
         if (!hybrid_test_sigid_registered(pkey, NID_sha512)) {
-            printf("SKIP (no registered sha512 signature OID for this CMS)\n");
+            /* PRE35_SIGID_MISS: keep only the else branch's printf */
+            if (hybrid_test_sigid_missed(pkey, NID_sha512))
+                printf("SKIP (sha512 signature OID registered, but this CMS's "
+                       "lookup misses it)\n");
+            else
+                printf("SKIP (no registered sha512 signature OID for this "
+                       "CMS)\n");
             skipped++; tests--; ERR_clear_error();
             goto done;
         }
