@@ -10,13 +10,13 @@
  *
  * The routing test is table-driven over every row of every family the build
  * serves (hybrid KEMs, hybrid signatures, composite signatures and KEMs), every
- * component slot of each row, and every provider the test knows: the platform,
- * every role provider (prov_util.h) and the hybrid provider itself. For each
+ * component slot of each row, and every provider the test knows: the platform
+ * and every role provider (prov_util.h). For each
  * (slot, provider) the slot is pinned to that provider through the config key,
  * and each use of the key is expected to succeed exactly when that provider
- * offers the slot's component: a pin to a provider lacking the component (the
- * hybrid provider implements none; a role provider that did not load offers
- * none) must fail, a pin to one that has it must not. The uses checked:
+ * offers the slot's component: a pin to a provider lacking the component (a
+ * role provider that did not load offers none) must fail, a pin to one that
+ * has it must not. The uses checked:
  *   - keygen of every row;
  *   - import of a key generated unpinned (its public key and its key pair,
  *     each exported with EVP_PKEY_todata), and the export of an imported key,
@@ -600,7 +600,7 @@ int main(void)
         TLS_NAMES tls;
         size_t n_tls = 0, n_export_bad = 0;
         unsigned tls_slots = 0;
-        const char *provs[HYBRID_TEST_LIST_MAX + 2];
+        const char *provs[HYBRID_TEST_LIST_MAX + 1];
         size_t n_provs = 0, n_ok = 0, n_skip = 0, i, j;
         unsigned slot, max_slot = 0;
         const char *why;
@@ -615,9 +615,10 @@ int main(void)
             hybrid_test_libctx_free(probe);
             return 1;
         }
-        /* The providers to pin: the platform, every role provider, the hybrid
-         * provider; each once. A role provider that did not load stays in:
-         * a pin to it must fail every keygen. */
+        /* The providers to pin: the platform and every role provider, each
+         * once. A role provider that did not load stays in: a pin to it must
+         * fail every keygen. (Not the hybrid provider: it serves no component,
+         * so every pin to it would only repeat refusals these pins check.) */
         provs[n_provs++] = HYBRID_TEST_PLATFORM;
         hybrid_test_roles_list(HYBRID_TEST_ALL, &roles);
         for (i = 0; i < roles.n; i++) {
@@ -629,7 +630,6 @@ int main(void)
                 printf("  NOTE: role provider %s did not load: its pins must "
                        "fail every keygen\n", roles.name[i]);
         }
-        provs[n_provs++] = "hybrid";
 
         rsa_pub_unrouted = decoders_ignore_propq(probe);
         if (rsa_pub_unrouted)
