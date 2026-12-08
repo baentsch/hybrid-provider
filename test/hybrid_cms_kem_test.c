@@ -18,11 +18,13 @@
  * rides the same generic path before this test touches any our-provider key.
  *
  * What this test adds on top of that generic path is coverage of THIS provider's
- * encodable KEMs as recipients. The KEMs our provider serves with a standalone
- * X.509 key encoding are the composite KEM family (draft-ietf-lamps-pq-composite-
- * kem): our MLX/X-Wing/SM2 TLS-group hybrids are KEMs too, but have no standalone
- * SPKI encoding and so cannot be CMS recipients (the limit is key serialization,
- * not the KEM). We run BOTH composite tiers to prove the path is primitive-generic:
+ * encodable KEMs as recipients: the composite KEM family
+ * (draft-ietf-lamps-pq-composite-kem). The hybrid KEMs are KEMs too, but a CMS
+ * recipient needs an SPKI encoding: a hybrid KEM has one only if its row carries
+ * an OID and the build enables HYBRID_KEM_ENCODERS (most TLS-group rows, e.g.
+ * X25519MLKEM768, carry none), and X-Wing has its draft's own. The limit is key
+ * serialization, not the KEM; this test does not exercise those as recipients.
+ * We run BOTH composite tiers to prove the path is primitive-generic:
  *   - the standardized ML-KEM tier (IANA/LAMPS OIDs 1.3.6.1.5.5.7.6.55..66); and
  *   - the experimental tier (Frodo/BIKE/HQC + ECDH, private OID arc 1.3.9999.99.x),
  *     which carries the same SPKI encoder and thus rides the same KEMRI path —
