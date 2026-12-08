@@ -17,8 +17,6 @@ name: X-Wing interop
 
 on:
   workflow_dispatch:
-  push:                    # TEMPORARY: prove the job before merge; removed after
-    branches: [test/xwing-boringssl-interop]
   schedule:
     - cron: "15 7 * * 1"   # Mondays 07:15 UTC (after the pqc-certs job)
 
@@ -94,17 +92,15 @@ jobs:
           ./test/xwing_interop.sh build/xwing_peer_boringssl 50 | tee -a report.txt
           echo "status=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
 
-      # 2 = setup error, 77 = our side serves no X-Wing: a failed run, not an
-      # issue. On a push, an interop failure fails the run too.
+      # 2 = setup error, 77 = our side serves no X-Wing: a failed run, not an issue.
       - name: Fail on setup error or skip
-        if: steps.check.outputs.status != '0' && (steps.check.outputs.status != '1' || github.event_name == 'push')
+        if: steps.check.outputs.status != '0' && steps.check.outputs.status != '1'
         run: |
-          echo "X-Wing interop failed or did not run (status ${{ steps.check.outputs.status }}; see log above)"
+          echo "X-Wing interop did not run (status ${{ steps.check.outputs.status }}; see log above)"
           exit 1
 
-      # Issues only from the scheduled or manual run, never a test push.
       - name: Open tracking issue on interop failure
-        if: steps.check.outputs.status == '1' && github.event_name != 'push'
+        if: steps.check.outputs.status == '1'
         run: |
           set -euo pipefail
           gh label create "$LABEL" --color BFD4F2 --force \
@@ -136,7 +132,7 @@ jobs:
           fi
 
       - name: Close tracking issue when green
-        if: steps.check.outputs.status == '0' && github.event_name != 'push'
+        if: steps.check.outputs.status == '0'
         run: |
           set -euo pipefail
           for n in $(gh issue list --label "$LABEL" --state open \
