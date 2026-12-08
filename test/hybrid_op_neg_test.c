@@ -41,6 +41,10 @@
  *     K6. composite, EC traditional component: tradCT must be the uncompressed
  *         point; the same point compressed (shorter) or in hybrid form
  *         (0x06/0x07, same length) is refused, though EC would decode either
+ *     K7. hybrid, peer-input validation per component: a key share of the
+ *         wrong length, an ML-KEM encapsulation key failing the FIPS 203 §7.2
+ *         check, an off-curve ECDH point (key or ciphertext), and a low-order
+ *         X25519/X448 point (all-zero secret) are each refused
  *
  * Every family is iterated from its info table; a row whose components are not
  * available in this build self-skips. Driven through the public EVP API only.
@@ -795,6 +799,199 @@ end:
     EVP_PKEY_free(empty);
 }
 
+/* --- K7: peer-input validation, per component kind --- */
+
+/* An `alg` public key holding pub[0..len), or NULL if the import refuses it. */
+static EVP_PKEY *import_pub(OSSL_LIB_CTX *ctx, const char *alg,
+                            unsigned char *pub, size_t len)
+{
+    EVP_PKEY_CTX *c = EVP_PKEY_CTX_new_from_name(ctx, alg, PROPQ);
+    EVP_PKEY *k = NULL;
+    OSSL_PARAM p[2];
+
+    p[0] = OSSL_PARAM_construct_octet_string(OSSL_PKEY_PARAM_PUB_KEY, pub, len);
+    p[1] = OSSL_PARAM_construct_end();
+    if (c != NULL && EVP_PKEY_fromdata_init(c) > 0)
+        EVP_PKEY_fromdata(c, &k, EVP_PKEY_PUBLIC_KEY, p);
+    EVP_PKEY_CTX_free(c);
+    ERR_clear_error();
+    return k;
+}
+
+/* 1 iff a peer's public key pub[0..len) yields no encapsulation: refused at
+ * import or at encapsulate. Either satisfies "abort" in the specs. */
+static int encaps_refused(OSSL_LIB_CTX *ctx, const char *alg,
+                          unsigned char *pub, size_t len)
+{
+    EVP_PKEY *k = import_pub(ctx, alg, pub, len);
+    EVP_PKEY_CTX *c = NULL;
+    unsigned char *ct = NULL, *ss = NULL;
+    size_t ctlen = 0, sslen = 0, sscap = 0;
+    int refused = 1;
+
+    if (k != NULL
+            && (c = EVP_PKEY_CTX_new_from_pkey(ctx, k, PROPQ)) != NULL
+            && EVP_PKEY_encapsulate_init(c, NULL) > 0
+            && EVP_PKEY_encapsulate(c, NULL, &ctlen, NULL, &sslen) > 0
+            && (ct = OPENSSL_malloc(ctlen)) != NULL
+            && (ss = OPENSSL_malloc(sscap = sslen)) != NULL)
+        refused = EVP_PKEY_encapsulate(c, ct, &ctlen, ss, &sslen) <= 0;
+    OPENSSL_clear_free(ss, sscap);
+    OPENSSL_free(ct);
+    EVP_PKEY_CTX_free(c);
+    EVP_PKEY_free(k);
+    ERR_clear_error();
+    return refused;
+}
+
+/*
+ * K7 for one hybrid KEM row. Each check targets one component's slice of the
+ * concatenated public key (the client's key share) or ciphertext (the server's
+ * key share), found by walking the row's wire order:
+ *   - key share one byte short / long: refused (HQC-KEM draft §3.9; the
+ *     ciphertext side is K3);
+ *   - ML-KEM: an encapsulation key with a coefficient >= q fails the FIPS 203
+ *     §7.2 modulus check (RFC 10024 §4.2, X-Wing §4, HQC-KEM draft §3.9);
+ *   - ECDH: an off-curve point, in the key or the ciphertext, is refused (RFC
+ *     10024 §4.2: RFC 9846 §4.3.8.2's validity checks);
+ *   - X25519/X448: a low-order point (u = 0 and u = 1) gives the all-zero
+ *     secret, which aborts (RFC 10024 §4.3, HQC-KEM draft §3.9: RFC 9846
+ *     §7.4.2). Concatenation rows only: X-Wing and the other C2PRI rows define
+ *     no such check, and their Decapsulate has no failure path (OpenSSL's
+ *     X25519/X448 refuses anyway, which X-Wing allows: STANDARDS.md §2.5).
+ * Every refusal must be a failure, never a secret (no implicit rejection: none
+ * of these components defines one for these inputs).
+ */
+static void check_kem_validation(OSSL_LIB_CTX *ctx, size_t row)
+{
+    const HYBRID_KEM_INFO *info = &hybrid_kem_table[row];
+    const HYBRID_SIZES *sz = &hybrid_kem_sizes[row];
+    const char *alg = info->hybrid_name;
+    EVP_PKEY *k = NULL;
+    EVP_PKEY_CTX *c = NULL;
+    unsigned char *pub = NULL, *bad = NULL, *ct = NULL, *badct = NULL;
+    unsigned char *ss = NULL;
+    size_t publen = 0, ctlen = 0, sslen = 0, sscap = 0, l;
+    size_t poff = 0, coff = 0;
+    unsigned w, lo;
+    char what[128];
+    int ok = 1;
+
+    printf("  %-34s peer validation ... ", alg);
+    fflush(stdout);
+    tests++;
+    if (hybrid_test_skip_unavailable(ctx, ctx, alg)) {
+        skipped++; tests--;
+        return;
+    }
+    /* Prerequisites probed above: a keygen failure is a FAIL. */
+    if ((k = hybrid_test_keygen(ctx, alg)) == NULL) {
+        printf("FAIL (keygen)\n");
+        ERR_print_errors_fp(stdout);
+        failed++;
+        return;
+    }
+    EXPECT(EVP_PKEY_get_octet_string_param(k, OSSL_PKEY_PARAM_PUB_KEY,
+                                           NULL, 0, &publen) > 0
+           && (pub = OPENSSL_malloc(publen + 1)) != NULL
+           && (bad = OPENSSL_malloc(publen + 1)) != NULL
+           && EVP_PKEY_get_octet_string_param(k, OSSL_PKEY_PARAM_PUB_KEY,
+                                              pub, publen, &publen) > 0,
+           "public key");
+    EXPECT((c = EVP_PKEY_CTX_new_from_pkey(ctx, k, PROPQ)) != NULL
+           && EVP_PKEY_encapsulate_init(c, NULL) > 0
+           && EVP_PKEY_encapsulate(c, NULL, &ctlen, NULL, &sslen) > 0
+           && (ct = OPENSSL_malloc(ctlen)) != NULL
+           && (badct = OPENSSL_malloc(ctlen)) != NULL
+           && (ss = OPENSSL_malloc(sscap = sslen)) != NULL
+           && EVP_PKEY_encapsulate(c, ct, &ctlen, ss, &sslen) > 0,
+           "encaps");
+    /* Control: the genuine key share is taken, so every refusal below is the
+     * corruption's doing. */
+    memcpy(bad, pub, publen);
+    EXPECT(!encaps_refused(ctx, alg, bad, publen), "genuine key share");
+
+    memcpy(bad, pub, publen);
+    bad[publen] = 0;
+    EXPECT(encaps_refused(ctx, alg, bad, publen - 1),
+           "key share one byte short");
+    EXPECT(encaps_refused(ctx, alg, bad, publen + 1),
+           "key share one byte long");
+
+    for (w = 0; w < info->n_comp; poff += sz->comp[info->wire[w]].pub,
+                                  coff += sz->comp[info->wire[w]].ct, w++) {
+        const HYBRID_KEM_COMPONENT *cp = &info->component[info->wire[w]];
+        const size_t pl = sz->comp[info->wire[w]].pub;
+        const size_t cl = sz->comp[info->wire[w]].ct;
+
+        if (strncmp(cp->name, "MLKEM", 5) == 0) {
+            /* ByteEncode12(t_hat) || rho: coefficient 0 := 0xFFF >= q. */
+            memcpy(bad, pub, publen);
+            bad[poff] = 0xFF;
+            bad[poff + 1] |= 0x0F;
+            snprintf(what, sizeof(what),
+                     "%s encapsulation key, coefficient >= q", cp->name);
+            EXPECT(encaps_refused(ctx, alg, bad, publen), what);
+        } else if (cp->group != NULL) {
+            /* Uncompressed 0x04 || X || Y; flipping Y's low bit leaves the
+             * curve (only Y and p - Y lie on it at this X). */
+            snprintf(what, sizeof(what), "%s point form", cp->group);
+            EXPECT(pub[poff] == POINT_CONVERSION_UNCOMPRESSED
+                   && ct[coff] == POINT_CONVERSION_UNCOMPRESSED, what);
+            memcpy(bad, pub, publen);
+            bad[poff + pl - 1] ^= 1;
+            snprintf(what, sizeof(what), "%s off-curve key share", cp->group);
+            EXPECT(encaps_refused(ctx, alg, bad, publen), what);
+            memcpy(badct, ct, ctlen);
+            badct[coff + cl - 1] ^= 1;
+            l = sscap;
+            snprintf(what, sizeof(what), "%s off-curve ciphertext", cp->group);
+            EXPECT(!hybrid_test_decaps(ctx, k, badct, ctlen, ss, &l), what);
+        } else if (strcmp(cp->name, "X25519") == 0
+                   || strcmp(cp->name, "X448") == 0) {
+            if (HYBRID_KEM_ROW_C2PRI(row))
+                continue;
+            /* Little-endian u-coordinates 0 and 1, both of low order. */
+            for (lo = 0; lo <= 1; lo++) {
+                memcpy(bad, pub, publen);
+                memset(bad + poff, 0, pl);
+                bad[poff] = (unsigned char)lo;
+                snprintf(what, sizeof(what), "%s key share u = %u",
+                         cp->name, lo);
+                EXPECT(encaps_refused(ctx, alg, bad, publen), what);
+                memcpy(badct, ct, ctlen);
+                memset(badct + coff, 0, cl);
+                badct[coff] = (unsigned char)lo;
+                l = sscap;
+                snprintf(what, sizeof(what), "%s ciphertext u = %u",
+                         cp->name, lo);
+                EXPECT(!hybrid_test_decaps(ctx, k, badct, ctlen, ss, &l),
+                       what);
+            }
+        } else {
+            /* A key-exchange component of a kind not handled above would go
+             * unchecked: fail until it gets its check. */
+            snprintf(what, sizeof(what), "no validation check for %s",
+                     cp->name);
+            EXPECT(cp->is_kem, what);
+        }
+    }
+end:
+    if (ok) {
+        printf("PASS\n");
+        passed++;
+    } else {
+        failed++;
+    }
+    OPENSSL_clear_free(ss, sscap);
+    OPENSSL_free(pub);
+    OPENSSL_free(bad);
+    OPENSSL_free(ct);
+    OPENSSL_free(badct);
+    EVP_PKEY_CTX_free(c);
+    EVP_PKEY_free(k);
+}
+
 #ifdef HYBRID_COMPOSITE
 /* K6 for one composite KEM row; rows without an EC component are skipped. */
 static void check_kem_point_form(OSSL_LIB_CTX *ctx,
@@ -890,8 +1087,10 @@ int main(void)
     printf("========================================================\n");
     for (i = 0; i < HYBRID_SIG_ALG_COUNT; i++)
         check_sig(ctx, hybrid_sig_table[i].hybrid_name, SIG_FAMILY_HYBRID);
-    for (i = 0; i < HYBRID_KEM_ALG_COUNT; i++)
+    for (i = 0; i < HYBRID_KEM_ALG_COUNT; i++) {
         check_kem(ctx, hybrid_kem_table[i].hybrid_name);
+        check_kem_validation(ctx, i);
+    }
 #ifdef HYBRID_COMPOSITE
     for (i = 0; i < COMPOSITE_SIG_ALG_COUNT; i++)
         check_sig(ctx, composite_sig_table[i].name, SIG_FAMILY_COMPOSITE);

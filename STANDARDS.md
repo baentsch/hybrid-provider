@@ -104,10 +104,13 @@ RFC 5480/SEC1 (ECDH P-256/P-384).
 **Conformance evidence.** RFC 10024 ships no test vectors. *Tested:* byte-level
 interop with the default provider's implementation (cross encapsulation and
 decapsulation both ways, key round-trip), TLS 1.3 handshakes against it, and
-clean failure on a tampered ciphertext or malformed key. *Not yet tested:* the
-specific §4.2 checks through this provider: the FIPS 203 §7.2 encapsulation key
-check on a well-sized invalid key, an invalid (well-sized, off-curve) ECDHE
-point, and the X25519 all-zero shared-secret check.
+clean failure on a tampered ciphertext or malformed key. The §4.2 and §4.3
+checks, through this provider (`hybrid_op_neg_test` K7, every row): a client key
+share whose ML-KEM encapsulation key fails the FIPS 203 §7.2 check (a
+coefficient ≥ q) gives no encapsulation; an off-curve ECDHE point of the right
+size is refused in the client's key share and in the server's; and an X25519 or
+X448 point of low order (u = 0 and u = 1), which gives the all-zero shared
+secret, is refused on either side. Each refusal is a failure, never a secret.
 
 ### 2.2 mlkem512 TLS groups — `draft-rosomakho-tls-ecdhe-mlkem512-01`
 
@@ -123,9 +126,8 @@ SecP256r1). The OIDs are oqsprovider's (see §3).
 | `x25519_mlkem512` | X25519 + ML-KEM-512 | `0x11EA` |
 
 **Conformance evidence.** The draft ships no test vectors. *Tested:* TLS 1.3
-interop with oqsprovider at these code points. *Not yet tested:* the same
-validation checks as §2.1 (encapsulation key check, ECDHE point validity, X25519
-all-zero shared secret).
+interop with oqsprovider at these code points, and the same validation checks
+as §2.1 (`hybrid_op_neg_test` K7).
 
 ### 2.3 Composite signatures — **RFC 10073** (Composite ML-DSA)
 
@@ -303,9 +305,20 @@ key around": an expanded key MUST NOT be transmitted between implementations):
 an expanded private key is refused at import, alone or beside the seed, is not
 exported, its components cannot be extracted, and the text dump shows the seed
 and the public key (`xwing_kat_test`, `hybrid_extract_test`,
-`hybrid_text_test`). X-Wing is served from 3.5, where the default provider's
-ML-KEM imports a seed. Key files follow the draft's §5.8: the SPKI carries the
-raw encapsulation key and the PKCS#8 the 32-byte decapsulation key, both under
+`hybrid_text_test`). An encapsulation key failing the FIPS 203 §7.2 check gives
+no encapsulation (§4: Encaps "MUST perform the encapsulation key check"), and
+one of the wrong length is refused (`hybrid_op_neg_test` K7). The draft does
+not say whether X25519 takes RFC 7748 §6.1's optional all-zero check; its
+authors allow it but do not require it
+([xwing-kem#28](https://github.com/dconnolly/draft-connolly-cfrg-xwing-kem/issues/28)).
+Here it is taken: the X25519 component (OpenSSL's, through EVP) refuses an
+all-zero result, so a low-order `ct_X` fails decapsulation and a low-order
+`pk_X` fails encapsulation, where an implementation without the check returns a
+secret. A conformant peer never sends either, and none of the draft's vectors
+contains one. The experimental X25519/X448 rows on X-Wing's combiner behave the
+same. X-Wing is served from 3.5, where the default
+provider's ML-KEM imports a seed. Key files follow the draft's §5.8: the SPKI
+carries the raw encapsulation key and the PKCS#8 the 32-byte decapsulation key, both under
 `id-XWing` with parameters absent. The draft's own example (`x509/xwing.priv`
 and `x509/xwing.pub`, vendored verbatim in `test/xwing_x509.pem`) decodes to the
 key of seed `00 01 … 1f` and re-encodes byte for byte, and SPKI and PKCS#8 with
@@ -357,9 +370,13 @@ RFC 9954 (shared-secret concatenation).
 **Conformance evidence.** The draft ships no test vectors. *Tested:* key share
 and shared-secret sizes for all six groups match `-03` Table 1, plus the
 functional checks above. `-03` also defines plain HQC groups
-(`HQCKEM128/192/256`), which are PQ-only and out of scope. *Not yet tested:* the
-§3.9 validation checks (key share length on the encapsulation side, ML-KEM
-encapsulation key check, X25519/X448 all-zero shared secret).
+(`HQCKEM128/192/256`), which are PQ-only and out of scope. The §3.9 checks
+(`hybrid_op_neg_test` K7, and K3 for the ciphertext length): a key share one
+byte short or long is refused on both sides, an ML-KEM encapsulation key that
+fails the FIPS 203 §7.2 check gives no encapsulation, and an X25519/X448 point
+giving the all-zero shared secret is refused on both sides. *Not yet tested:*
+HQC-KEM encapsulation key checks, which §3.9 defers to FIPS 207 (unpublished;
+the draft's editor's note says it does not yet know of any).
 
 ---
 
