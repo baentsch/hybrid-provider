@@ -233,6 +233,12 @@ first alphabetically wins, whatever order the cnf lists them in. A global
 change the result. Do not rely on either behaviour: if it matters which provider
 serves a component, pin it with a strict `alg<N>-propquery = provider=<name>`.
 
+**Composite rows** number their halves the other way round from their names
+and key bytes, which put the PQ half first: `alg1-propquery` steers the
+traditional half and `alg2-propquery` the PQ half. In `mldsa65_ecdsa_p256`,
+`alg1` is ECDSA P-256 and `alg2` is ML-DSA-65; in `exp_mqom2cat1_ecdsa_p256`,
+`alg1` is ECDSA P-256 and `alg2` is MQOM2.
+
 The mapping is **positional** — `alg1-propquery` steers the first component
 (`alg1`), `alg2-propquery` the second — so for a PQ/PQ row, whose `alg1` is
 itself post-quantum, there is no "classical"/"PQ" assumption baked into the key
