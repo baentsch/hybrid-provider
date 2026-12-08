@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 # Copyright 2026 hybrid-provider contributors
 # SPDX-License-Identifier: Apache-2.0
-"""Per-test coverage summary from ctest's LastTest.log, and a regression check.
+"""Per-test results summary from ctest's LastTest.log, and a regression check.
+
+Not code coverage (that is the gcov job, "Code coverage" in ci.yml): this
+tracks what each test reports it checked.
 
 A test can keep passing while it silently stops exercising rows (a peer that
 no longer loads, a component that went missing, a new skip path). ctest only
@@ -139,7 +142,7 @@ def main():
     new = json.load(open(args.new))
     regressions, notes = compare(base, new)
     head = "| test | what | main | this run |\n|---|---|---|---|"
-    rep = ["## Test coverage vs main"]
+    rep = ["## Test results vs main"]
     if regressions:
         rep += ["", "**Regressions**" + (" (allowed)" if args.warn_only else ""),
                 "", head] + regressions

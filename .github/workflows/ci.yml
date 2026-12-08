@@ -100,7 +100,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      actions: read        # read main's coverage record (Coverage vs main)
+      actions: read        # read main's test-results record (Test results vs main)
       pull-requests: read  # the PR's coverage-drop-ok label on a push run
     strategy:
       fail-fast: false
@@ -124,7 +124,8 @@ jobs:
       PREFIX: ${{ github.workspace }}/.local
       # The drop-in subset run below 3.5 (see the pre-3.5 test step).
       PRE35_TESTS: "hybrid_config_test|hybrid_replace_test|hybrid_oqs_test|hybrid_compctx_test|hybrid_capability_test|hybrid_sizes_test|hybrid_threads_test|composite_sig_test|composite_test|hybrid_interop_test|hybrid_kem_encode_test|hybrid_oqs_digest_test|hybrid_cms_test|hybrid_tls_test|hybrid_cert_tls_test"
-      # The coverage record of this job (see "Coverage summary").
+      # The test-results record of this job (see "Test results summary"). The
+      # artifact keeps its coverage-* name so main's existing records still match.
       COVERAGE_NAME: coverage-${{ matrix.openssl.name }}${{ matrix.kem_encoders == 'ON' && '-kem-encoders' || '' }}
       OSSL_INSTALL: ${{ github.workspace }}/ossl-install
       OQS_INSTALL: ${{ github.workspace }}/oqs-install
@@ -264,7 +265,8 @@ jobs:
           if [ "${{ matrix.openssl.pre35 }}" = "true" ]; then sub=(-R "$PRE35_TESTS"); fi
           LD_LIBRARY_PATH="$PREFIX/lib64" ctest --output-on-failure --parallel "$(nproc)" --test-load "$(nproc)" -L kem-encoders "${sub[@]}"
 
-      # Coverage record: a test can keep passing while it quietly stops
+      # Test-results record (not code coverage; that is the "Code coverage"
+      # job): a test can keep passing while it quietly stops
       # exercising rows (a peer that no longer loads, a new skip path), which
       # ctest's pass/fail and run time do not show. Every test's full output
       # (ctest writes it to LastTest.log on every run, no -V needed) and its
@@ -274,12 +276,12 @@ jobs:
       # or skips more fails the run. An intended drop is allowed by
       # "[coverage-drop-ok]" in the head commit message or the PR label
       # coverage-drop-ok.
-      - name: Coverage summary
+      - name: Test results summary
         if: success() || failure()
         working-directory: build
         run: python3 ../scripts/coverage_summary.py summarize Testing/Temporary/LastTest.log -o coverage.json
 
-      - name: Upload coverage record
+      - name: Upload test-results record
         if: success() || failure()
         uses: actions/upload-artifact@v4
         with:
@@ -289,7 +291,7 @@ jobs:
             build/Testing/Temporary/LastTest.log
           retention-days: 90
 
-      - name: Coverage vs main
+      - name: Test results vs main
         if: success() && github.ref != 'refs/heads/main'
         working-directory: build
         env:
@@ -317,7 +319,7 @@ jobs:
             if [ -n "$id" ]; then at=$s; break; fi
           done
           if [ -z "$id" ]; then
-            echo "::notice::no main coverage record for $NAME at or before merge base ${base:0:7}; nothing to compare"
+            echo "::notice::no main test-results record for $NAME at or before merge base ${base:0:7}; nothing to compare"
             exit 0
           fi
           echo "comparing with main's $NAME record at ${at:0:7} (merge base ${base:0:7})"

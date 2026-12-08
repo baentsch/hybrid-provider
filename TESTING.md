@@ -446,9 +446,10 @@ Every CI job that runs them builds oqsprovider as a required step. Locally,
 Tests that only use oqsprovider as an optional source of PQ components (e.g.
 `hybrid_cms_test`, `hybrid_sizes_test`) still skip the rows that need it.
 
-## Test coverage record (CI)
+## Test results record (CI)
 
-Passing is not enough: a test can keep passing while it quietly stops
+This is not code coverage (line and branch coverage is the separate, post-merge
+`Code coverage` job, gcov + gcovr). Passing is not enough: a test can keep passing while it quietly stops
 exercising rows, e.g. because a peer no longer loads or a new path skips.
 Each `OpenSSL … (release)` CI job therefore keeps a record of what every test
 did. It uploads ctest's `Testing/Temporary/LastTest.log` (every test's full
