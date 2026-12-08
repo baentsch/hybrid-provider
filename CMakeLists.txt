@@ -318,9 +318,13 @@ if(HYBRID_COMPOSITE)
     target_compile_definitions(hybrid_config_test PRIVATE HYBRID_COMPOSITE)
 endif()
 add_test(NAME hybrid_config_test COMMAND hybrid_config_test)
+# LABELS "slow": one keygen of every row per (slot, provider) pin, ~10-20 s on
+# a CI runner. The >= 3.5 push/PR and sanitize legs exclude it (`-LE slow`);
+# the pre-3.5 legs run it by name (PRE35_TESTS), the coverage and weekly legs
+# run everything.
 set_tests_properties(hybrid_config_test PROPERTIES
     ENVIRONMENT "OPENSSL_MODULES=${CMAKE_BINARY_DIR}"
-)
+    LABELS "slow")
 
 # Cross-provider test-methodology: unpinned (store)
 # property-query resolution runs alongside the pinned runs, and the provider's

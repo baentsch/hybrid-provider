@@ -242,7 +242,21 @@ names. There is one key per component up to the component bound
 unset, so behaviour is unchanged without them. Because they come from
 configuration, they also take effect in TLS (where only one property query is
 otherwise exposed) — no OpenSSL core change required. `hybrid_config_test`
-verifies that each key independently governs its component.
+verifies, for every row and every key, that the key governs its component in key
+generation, key import and TLS advertising.
+
+**Limits.** Two cases are outside the keys' reach:
+
+- *RSA public keys below OpenSSL 3.5.* The provider decodes an RSA component's
+  public key from DER with a decoder fetched under the component's key. Before
+  3.5, libcrypto does not restrict decoders by property query, so an RSA public
+  key imports even when its key routes RSA to a provider that has none. Key
+  generation, private-key import and the operations still follow the key.
+- *Key-pair export of hybrid KEMs with an EC-family half* (e.g.
+  `SecP256r1MLKEM768`, `p384_mlkem768`, `curveSM2MLKEM768`). The KEM private key
+  concatenates its components' private keys as octet strings, and an EC-family
+  private key is an integer. So their key pair is not exported with
+  `EVP_PKEY_todata`, as with the default provider's MLX KEMs. The public key is.
 
 Any provider that serves the component through the public EVP API works as the
 source — not just default or
