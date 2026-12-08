@@ -123,7 +123,7 @@ jobs:
     env:
       PREFIX: ${{ github.workspace }}/.local
       # The drop-in subset run below 3.5 (see the pre-3.5 test step).
-      PRE35_TESTS: "hybrid_replace_test|hybrid_oqs_test|hybrid_compctx_test|hybrid_capability_test|hybrid_sizes_test|hybrid_threads_test|composite_sig_test|composite_test|hybrid_interop_test|hybrid_kem_encode_test|hybrid_oqs_digest_test|hybrid_cms_test|hybrid_tls_test|hybrid_cert_tls_test"
+      PRE35_TESTS: "hybrid_config_test|hybrid_replace_test|hybrid_oqs_test|hybrid_compctx_test|hybrid_capability_test|hybrid_sizes_test|hybrid_threads_test|composite_sig_test|composite_test|hybrid_interop_test|hybrid_kem_encode_test|hybrid_oqs_digest_test|hybrid_cms_test|hybrid_tls_test|hybrid_cert_tls_test"
       # The coverage record of this job (see "Coverage summary").
       COVERAGE_NAME: coverage-${{ matrix.openssl.name }}${{ matrix.kem_encoders == 'ON' && '-kem-encoders' || '' }}
       OSSL_INSTALL: ${{ github.workspace }}/ossl-install
@@ -224,8 +224,9 @@ jobs:
       # flake under runner contention, neither of which belongs on the fast
       # functional path. Composition-overhead regressions are caught in the dedicated
       # post-merge `bench` job (ctest -L bench); every algorithm stays functionally
-      # covered here. -LE slow likewise drops hybrid_alloc_fail_test (the suite's
-      # longest test and so its critical path); the weekly legs run it.
+      # covered here. -LE slow likewise drops the tests labelled slow in
+      # CMakeLists.txt (the suite's longest, so its critical path); the coverage
+      # and weekly legs run them.
       - name: Test — full suite (OpenSSL >= 3.5)
         if: matrix.openssl.pre35 != 'true' && matrix.kem_encoders == 'OFF'
         working-directory: build
@@ -443,8 +444,9 @@ jobs:
           # -LE bench: the min-latency ratio guards are meaningless under ASan (both
           # sides of the ratio are inflated by instrumentation) and slow; the
           # memory-safety value is in the functional suite. Perf regressions are the
-          # dedicated `bench` job's responsibility. -LE slow: hybrid_alloc_fail_test
-          # (~100 s under ASan) runs in the weekly legs only.
+          # dedicated `bench` job's responsibility. -LE slow: the tests labelled
+          # slow in CMakeLists.txt (hybrid_alloc_fail_test ~100 s under ASan) run
+          # in the weekly legs only.
           ctest --output-on-failure --parallel "$(nproc)" --test-load "$(nproc)" -E 'hybrid_scenarios_' -LE 'bench|slow'
 
       # The KEM-encoders build beside the shipped one (see the regular job's
@@ -571,9 +573,9 @@ jobs:
         run: |
           set -euo pipefail
           export LD_LIBRARY_PATH="$PREFIX/lib64"
-          # `slow` (hybrid_alloc_fail_test) is included: its allocation-failure
-          # unwinds are most of the reachable error branches, and ~1 min extra is
-          # cheap on this post-merge leg.
+          # `slow` is included: hybrid_alloc_fail_test's allocation-failure
+          # unwinds are most of the reachable error branches, and the slow tests'
+          # extra minute or so is cheap on this post-merge leg.
           ctest --output-on-failure --parallel "$(nproc)" --test-load "$(nproc)" -LE bench
 
       - name: Coverage report
@@ -811,7 +813,7 @@ jobs:
     env:
       PREFIX: ${{ github.workspace }}/.local
       # The pre-3.5 subset run here (both builds).
-      SAN_PRE35_TESTS: "hybrid_replace_test|hybrid_oqs_test|hybrid_compctx_test|hybrid_capability_test|hybrid_bench|hybrid_sizes_test|hybrid_threads_test|hybrid_leakcheck_test|composite_sig_test|composite_test|composite_sig_bench|composite_kem_bench|hybrid_interop_test|hybrid_kem_encode_test|hybrid_oqs_digest_test|hybrid_cms_test|hybrid_tls_test|hybrid_cert_tls_test"
+      SAN_PRE35_TESTS: "hybrid_config_test|hybrid_replace_test|hybrid_oqs_test|hybrid_compctx_test|hybrid_capability_test|hybrid_bench|hybrid_sizes_test|hybrid_threads_test|hybrid_leakcheck_test|composite_sig_test|composite_test|composite_sig_bench|composite_kem_bench|hybrid_interop_test|hybrid_kem_encode_test|hybrid_oqs_digest_test|hybrid_cms_test|hybrid_tls_test|hybrid_cert_tls_test"
       OSSL_INSTALL: ${{ github.workspace }}/ossl-install
       OQS_INSTALL: ${{ github.workspace }}/oqs-install
       LIBOQS_REF: "0.16.0"
@@ -958,7 +960,7 @@ jobs:
     env:
       PREFIX: ${{ github.workspace }}/.local
       # The drop-in subset run below 3.5 (both builds).
-      PRE35_TESTS: "hybrid_replace_test|hybrid_oqs_test|hybrid_compctx_test|hybrid_capability_test|hybrid_bench|hybrid_sizes_test|hybrid_threads_test|composite_sig_test|composite_test|composite_sig_bench|composite_kem_bench|hybrid_interop_test|hybrid_kem_encode_test|hybrid_oqs_digest_test|hybrid_cms_test|hybrid_tls_test|hybrid_cert_tls_test"
+      PRE35_TESTS: "hybrid_config_test|hybrid_replace_test|hybrid_oqs_test|hybrid_compctx_test|hybrid_capability_test|hybrid_bench|hybrid_sizes_test|hybrid_threads_test|composite_sig_test|composite_test|composite_sig_bench|composite_kem_bench|hybrid_interop_test|hybrid_kem_encode_test|hybrid_oqs_digest_test|hybrid_cms_test|hybrid_tls_test|hybrid_cert_tls_test"
       OSSL_INSTALL: ${{ github.workspace }}/ossl-install
       LIBOQS_REF: "main"
       OQSPROV_REF: "main"

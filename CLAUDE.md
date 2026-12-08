@@ -74,7 +74,6 @@ hybrid-provider/
 ├── CMakeLists.txt
 ├── CLAUDE.md              ← this file
 ├── design.md              ← full architecture, design decisions + future work
-├── KEYS.md                ← key formats + lifecycle diagrams, every key type
 ├── README.md              ← landing page: motivation, algorithm inventory, build
 ├── USAGE.md               ← loading, calling, mixing components, cnf configuration
 ├── TESTING.md             ← test suite, CLI harness, benchmarking
