@@ -857,8 +857,8 @@ static int encaps_refused(OSSL_LIB_CTX *ctx, const char *alg,
  *   - X25519/X448: a low-order point (u = 0 and u = 1) gives the all-zero
  *     secret, which aborts (RFC 10024 §4.3, HQC-KEM draft §3.9: RFC 9846
  *     §7.4.2). Concatenation rows only: X-Wing and the other C2PRI rows define
- *     no such check, and their Decapsulate has no failure path (we refuse
- *     anyway, a known deviation: STANDARDS.md §2.5).
+ *     no such check, and their Decapsulate has no failure path (OpenSSL's
+ *     X25519/X448 refuses anyway, which X-Wing allows: STANDARDS.md §2.5).
  * Every refusal must be a failure, never a secret (no implicit rejection: none
  * of these components defines one for these inputs).
  */

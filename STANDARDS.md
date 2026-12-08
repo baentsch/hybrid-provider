@@ -307,13 +307,16 @@ exported, its components cannot be extracted, and the text dump shows the seed
 and the public key (`xwing_kat_test`, `hybrid_extract_test`,
 `hybrid_text_test`). An encapsulation key failing the FIPS 203 §7.2 check gives
 no encapsulation (§4: Encaps "MUST perform the encapsulation key check"), and
-one of the wrong length is refused (`hybrid_op_neg_test` K7). *Known
-deviation:* the draft defines no all-zero X25519 check, and its Decapsulate
-always returns a secret. Here the X25519 component (OpenSSL's, through EVP)
-refuses an all-zero result, so a low-order `ct_X` fails decapsulation and a
-low-order `pk_X` fails encapsulation. An honest peer never sends either, and
-none of the draft's vectors contains one. The experimental X25519/X448 rows on
-X-Wing's combiner behave the same. X-Wing is served from 3.5, where the default
+one of the wrong length is refused (`hybrid_op_neg_test` K7). The draft does
+not say whether X25519 takes RFC 7748 §6.1's optional all-zero check; its
+authors allow it but do not require it
+([xwing-kem#28](https://github.com/dconnolly/draft-connolly-cfrg-xwing-kem/issues/28)).
+Here it is taken: the X25519 component (OpenSSL's, through EVP) refuses an
+all-zero result, so a low-order `ct_X` fails decapsulation and a low-order
+`pk_X` fails encapsulation, where an implementation without the check returns a
+secret. A conformant peer never sends either, and none of the draft's vectors
+contains one. The experimental X25519/X448 rows on X-Wing's combiner behave the
+same. X-Wing is served from 3.5, where the default
 provider's ML-KEM imports a seed. Key files follow the draft's §5.8: the SPKI
 carries the raw encapsulation key and the PKCS#8 the 32-byte decapsulation key, both under
 `id-XWing` with parameters absent. The draft's own example (`x509/xwing.priv`
