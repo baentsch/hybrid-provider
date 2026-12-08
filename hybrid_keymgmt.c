@@ -501,11 +501,22 @@ key_slot_offsets(const HYBRID_KEY *key, int is_pub,
 }
 
 /*
- * A KEM key from its raw keys (MLX layout; callers checked the length): the
- * private key, or the public key when is_pub. Signature keys take the blob
- * paths.
+ * A concatenation KEM key from its raw keys (MLX layout, slots per
+ * key_slot_offsets; callers checked the length): the private key, or the
+ * public key when is_pub. With the private key, `pub` (the public key, may be
+ * NULL) gives each non-classical component its public half too: research
+ * keytypes cannot re-derive it from the private key, and without it the key
+ * could not be exported again (#240), as hybrid_key_load_prv_blob_sig does for
+ * signatures.
+ *
+ * Only concatenation private keys come here; hybrid_import routes the rest:
+ * signature keys to their key blobs (hybrid_key_load_prv_blob_sig,
+ * hybrid_key_load_pub_blob), a seeded row's private key to import_seed (a
+ * PRIV_KEY is refused, raise_seed_only). Its public key is a concatenation and
+ * does come here. Composite KEMs have their own keymgmt (composite_import).
  */
-static int load_keys(HYBRID_KEY *key, const uint8_t *enc, int is_pub)
+static int load_keys(HYBRID_KEY *key, const uint8_t *enc, int is_pub,
+                     const uint8_t *pub)
 {
     int selection = OSSL_KEYMGMT_SELECT_DOMAIN_PARAMETERS
                   | (is_pub ? OSSL_KEYMGMT_SELECT_PUBLIC_KEY
@@ -513,18 +524,34 @@ static int load_keys(HYBRID_KEY *key, const uint8_t *enc, int is_pub)
     const char *pname = is_pub ? OSSL_PKEY_PARAM_PUB_KEY
                                : OSSL_PKEY_PARAM_PRIV_KEY;
     size_t off[HYBRID_MAX_COMP], len[HYBRID_MAX_COMP];
+    size_t poff[HYBRID_MAX_COMP], plen[HYBRID_MAX_COMP];
     unsigned i;
+    int ok;
 
     key_slot_offsets(key, is_pub, off, len);
-    for (i = 0; i < HYBRID_KEY_NCOMP(key); i++)
-        if (!load_component(key->libctx, hybrid_key_comp_propq(key, i),
-                            hybrid_key_comp_name(key, i),
-                            hybrid_key_comp_group(key, i),
-                            pname, selection,
-                            enc + off[i], len[i], &HYBRID_KEY_COMP(key, i))) {
+    if (pub != NULL)
+        key_slot_offsets(key, 1, poff, plen);
+    for (i = 0; i < HYBRID_KEY_NCOMP(key); i++) {
+        if (!is_pub && pub != NULL
+                && !hybrid_component_is_classical(hybrid_key_comp_name(key, i),
+                                                  hybrid_key_comp_group(key, i)))
+            ok = hybrid_component_load_privpub(key->libctx,
+                                               hybrid_key_comp_propq(key, i),
+                                               hybrid_key_comp_name(key, i),
+                                               enc + off[i], len[i],
+                                               pub + poff[i], plen[i],
+                                               &HYBRID_KEY_COMP(key, i));
+        else
+            ok = load_component(key->libctx, hybrid_key_comp_propq(key, i),
+                                hybrid_key_comp_name(key, i),
+                                hybrid_key_comp_group(key, i),
+                                pname, selection,
+                                enc + off[i], len[i], &HYBRID_KEY_COMP(key, i));
+        if (!ok) {
             clear_components(key);
             return 0;
         }
+    }
     key->state = is_pub ? HYBRID_HAVE_PUBKEY : HYBRID_HAVE_PRVKEY;
     return 1;
 }
@@ -643,7 +670,7 @@ int hybrid_key_load_raw_pub(HYBRID_KEY *key, const unsigned char *pub,
                             size_t len)
 {
     return key->is_kem && key->state == HYBRID_HAVE_NOKEYS
-        && len == hybrid_key_pubkey_bytes(key) && load_keys(key, pub, 1);
+        && len == hybrid_key_pubkey_bytes(key) && load_keys(key, pub, 1, NULL);
 }
 
 /* A private key from its seed alone (seeded rows). */
@@ -750,7 +777,8 @@ static int hybrid_import(void *vkey, int selection,
 
     if (seedlen != 0)
         return import_seed(key, seedenc, pubenc, publen);
-    return prvlen != 0 ? load_keys(key, prvenc, 0) : load_keys(key, pubenc, 1);
+    return prvlen != 0 ? load_keys(key, prvenc, 0, publen != 0 ? pubenc : NULL)
+                       : load_keys(key, pubenc, 1, NULL);
 }
 
 /*
@@ -1208,7 +1236,7 @@ static int hybrid_set_params_fn(void *vkey, const OSSL_PARAM params[])
     if (publen != hybrid_key_pubkey_bytes(key))
         return 0;
 
-    return load_keys(key, pubenc, 1);
+    return load_keys(key, pubenc, 1, NULL);
 }
 
 /* --- Key Generation --- */
