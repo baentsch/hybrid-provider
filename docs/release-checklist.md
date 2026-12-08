@@ -56,10 +56,11 @@ issue left untriaged.
 - [ ] No open issue with any of these labels, or each one is triaged as
       upstream churn that does not affect the release:
       `gh issue list --state open --label <label>` for `weekly-ci`, `fuzz`,
-      `deprecation`, `oqs-hybrid-drift`, `xwing-kat-drift`, `pqc-certs-drift`.
-- [ ] Dispatch the drift workflows and confirm they pass:
+      `deprecation`, `oqs-hybrid-drift`, `xwing-kat-drift`, `pqc-certs-drift`,
+      `xwing-interop`.
+- [ ] Dispatch the drift and interop workflows and confirm they pass:
       `oqs-hybrid-drift.yml`, `xwing-kat-drift.yml`, `pqc-certs-interop.yml`,
-      `deprecation-tripwire.yml`.
+      `xwing-interop.yml`, `deprecation-tripwire.yml`.
 
 ### Standards conformance ([STANDARDS.md](../STANDARDS.md))
 

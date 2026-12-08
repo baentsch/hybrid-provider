@@ -121,6 +121,9 @@ hybrid-provider/
     ├── fuzz_driver.h              ← standalone (no-libFuzzer) driver shared by the fuzz harnesses
     ├── corpus/                    ← malformed decoder fuzz inputs (valid seeds: hybrid_decode_fuzz -gen)
     ├── xwing_kat_test.c           ← X-Wing KEM KAT vs draft-connolly-cfrg-xwing-kem
+    ├── xwing_peer.c               ← X-Wing raw-bytes CLI, built on us or on BoringSSL
+    ├── xwing_interop.sh           ← X-Wing interop: us ↔ another xwing_peer (weekly vs BoringSSL)
+    ├── setup_boringssl_interop.sh ← build BoringSSL + its xwing_peer from source
     ├── hybrid_cfrg_test.c         ← CFRG framework instances vs a reference from draft-irtf-cfrg-hybrid-kems
     ├── hybrid_config_test.c       ← cnf-driven component selection
     ├── hybrid_compctx_test.c      ← private component context (Frodo/BIKE/HQC)

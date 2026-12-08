@@ -280,7 +280,8 @@ so:
 X-Wing (`draft-connolly-cfrg-xwing-kem`, a SHA3-256 strongly-binding combiner) is
 the standards-backed instance — additionally pinned by a KAT against the draft's
 reference vectors (`xwing_kat_test`) with a weekly vector-coherence guard
-(`scripts/check-xwing-kat-drift.sh`).
+(`scripts/check-xwing-kat-drift.sh`), and checked weekly against BoringSSL's
+implementation (`test/xwing_interop.sh`).
 
 ### Three or more components (concat only)
 

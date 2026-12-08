@@ -304,6 +304,38 @@ lines, and a per-peer coverage table (which of our OIDs each peer ships). On dri
 Run it locally with the same `OPENSSL_BIN` / `OPENSSL_LIBPATH` / `MODULE_DIR` the
 tool takes; it exits 0 in sync, 1 on drift, and 2 on a tooling error.
 
+X-Wing has its own cross-implementation harness, against BoringSSL.
+`test/xwing_peer.c` puts one X-Wing implementation behind a raw-bytes command
+line (`pk`, `encap`, `decap`, in hex). It is built twice: as `xwing_peer` on this
+provider (CMake target), and against BoringSSL as `xwing_peer_boringssl`
+(`test/setup_boringssl_interop.sh`, which builds BoringSSL from source into
+`.interop/`). The two can't share a process because BoringSSL and OpenSSL
+define the same symbols. `test/xwing_interop.sh <peer> [rounds]` crosses them,
+on fresh random keys each round:
+
+- one seed gives the same public key;
+- one public key and `eseed` give the same ciphertext and secret
+  (`EncapsulateDerand`);
+- each side's encapsulation decapsulates to the same secret on the other side.
+
+Then once:
+
+- an encapsulation key failing the FIPS 203 §7.2 check must be refused by both;
+- a low-order X25519 point in `ct_X` or `pk_X` may be refused or not
+  ([xwing-kem#28](https://github.com/dconnolly/draft-connolly-cfrg-xwing-kem/issues/28)).
+  If the two sides behave differently, that's reported as a NOTE; if both
+  return secrets that differ, that's a FAIL.
+
+It exits 0 on a pass, 1 on an interop failure, 2 on a setup error and 77 when
+our side serves no X-Wing (OpenSSL below 3.5). It runs weekly in
+`.github/workflows/xwing-interop.yml`, which files an `xwing-interop` tracking
+issue on failure. Run it locally:
+
+```sh
+./test/setup_boringssl_interop.sh
+./test/xwing_interop.sh build/xwing_peer_boringssl
+```
+
 All composite tests run only when built with the composite family
 (`-DHYBRID_COMPOSITE`).
 
