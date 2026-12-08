@@ -21,8 +21,8 @@ differ from its logical order `alg1, alg2, …`.
 | CFRG KEM, seeded | `X-Wing`, `mlkem1024_x25519_cfrgxwing` | ML-KEM + X25519/X448 | C2PRI: one SHA3-256 | 32-byte seed | `X-Wing` only (its draft's form) | none |
 | CFRG-style KEM, unseeded | `xwing_p256_mlkem768`, `hqc3_mlkem768_expxwing` | PQ + classical, or PQ + PQ | C2PRI | concatenated | none | none |
 | Hybrid signature | `p256_mldsa44`, `rsa3072_mldsa44`, `mldsa65_falcon1024` | 2, either slot classical or PQ | both sign the message | oqsprovider blob | oqsprovider OIDs (private arc for provider-only rows) | sigalgs |
-| Composite signature | `COMPSIG-MLDSA44-ECDSA-P256-SHA256` (standardized), experimental arc | PQ + classical | RFC 10073 | `seed ‖ tradSK` (std.), `pqPriv ‖ pqPub ‖ tradSK` (exp.) | LAMPS OIDs / private arc | sigalgs (private-use) |
-| Composite KEM | `MLKEM768-P256` (standardized), experimental arc | PQ + classical | LAMPS: one SHA3-256 | as composite signature | LAMPS OIDs / private arc | none |
+| Composite signature | `mldsa44_ecdsa_p256` (standardized), `exp_mayo2_ecdsa_p256` (experimental) | PQ + classical | RFC 10073 | `seed ‖ tradSK` (std.), `pqPriv ‖ pqPub ‖ tradSK` (exp.) | LAMPS OIDs / private arc | sigalgs (private-use) |
+| Composite KEM | `mlkem768_p256` (standardized), `exp_frodo640aes_p256` (experimental) | PQ + classical | LAMPS: one SHA3-256 | as composite signature | LAMPS OIDs / private arc | none |
 
 The standardized composite tiers and the seeded CFRG rows need OpenSSL 3.5+
 (ML-KEM / ML-DSA seed import).
@@ -120,6 +120,10 @@ Verification splits at the length prefix and requires both components to verify.
 | Private key (`PRIV_KEY`, PKCS#8), standardized | `mldsaSeed ‖ tradSK` | `mlkemSeed ‖ tradSK` |
 | Private key, experimental | `pqPriv ‖ pqPub ‖ tradSK` | `pqPriv ‖ pqPub ‖ tradSK` |
 | Output | `sig = mldsaSig ‖ tradSig` over `M' = Prefix ‖ Label ‖ len(ctx) ‖ ctx ‖ PH(M)` | `ct = mlkemCT ‖ tradCT`, `ss = SHA3-256(mlkemSS ‖ tradSS ‖ tradCT ‖ tradPK ‖ Label)` |
+
+Routing numbers the halves the other way round from the name and the bytes:
+`alg1-propquery` steers the traditional half and `alg2-propquery` the PQ half
+(in `exp_mqom2cat1_ecdsa_p256`, `alg1` is ECDSA P-256 and `alg2` is MQOM2).
 
 There are no length prefixes: each OID fixes its component sizes. `tradPub` and
 `tradSK` are the drafts' encodings: an EC point, a raw X25519/X448/Ed25519/Ed448
