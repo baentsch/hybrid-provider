@@ -473,6 +473,30 @@ struct hybrid_test_find_prov {
     OSSL_PROVIDER *prov;
 };
 
+static inline int hybrid_test_print_version_cb(OSSL_PROVIDER *p, void *arg)
+{
+    const char *ver = NULL;
+    OSSL_PARAM req[2];
+
+    (void)arg;
+    req[0] = OSSL_PARAM_construct_utf8_ptr(OSSL_PROV_PARAM_VERSION,
+                                           (char **)&ver, 0);
+    req[1] = OSSL_PARAM_construct_end();
+    if (!OSSL_PROVIDER_get_params(p, req) || ver == NULL)
+        ver = "version unknown";
+    printf("  provider %s: %s\n", OSSL_PROVIDER_get0_name(p), ver);
+    return 1;
+}
+
+/* Print the libcrypto version and every provider loaded in `ctx` with its
+ * version, so a test's output says which environment it ran in. */
+static inline void hybrid_test_print_versions(OSSL_LIB_CTX *ctx)
+{
+    printf("  %s\n", OpenSSL_version(OPENSSL_VERSION));
+    OSSL_PROVIDER_do_all(ctx, hybrid_test_print_version_cb, NULL);
+    ERR_clear_error();
+}
+
 static inline int hybrid_test_find_prov_cb(OSSL_PROVIDER *p, void *arg)
 {
     struct hybrid_test_find_prov *f = arg;

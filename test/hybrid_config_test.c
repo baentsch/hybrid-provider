@@ -24,6 +24,10 @@
  *   - TLS advertising: a row the provider advertises unpinned as a TLS group
  *     or signature algorithm stays advertised exactly when the pin leaves its
  *     components operable.
+ * The output starts with the libcrypto and provider versions. Mismatches are
+ * printed per row; with HYBRID_TEST_VERBOSE set (not "0"), every check is
+ * printed, one line per row, pin and use.
+ *
  * Two documented limits (USAGE.md, "Selecting component providers") are
  * reported as NOTEs, not checked:
  *   - a hybrid KEM with a component that supplies no raw private key (the EC
@@ -468,17 +472,24 @@ static int decoders_ignore_propq(OSSL_LIB_CTX *libctx)
 }
 
 static int rsa_pub_unrouted;    /* decoders_ignore_propq() in this libcrypto */
+static int verbose;             /* HYBRID_TEST_VERBOSE: print every check */
 
 /* What one pin did: per use, the rows exercised and the mismatches. */
 typedef struct {
     size_t keygen, keygen_bad, import, import_bad, tls, tls_bad;
 } PIN_RESULT;
 
-static void mismatch(const ROUTED_ALG *r, const char *key, const char *propq,
-                     unsigned slot, int want, const char *use, const char *got)
+/* One check of one row under one pin: printed if it went wrong, and with
+ * HYBRID_TEST_VERBOSE set always. Returns `ok`. */
+static int check_line(const ROUTED_ALG *r, const char *key, const char *propq,
+                      unsigned slot, int want, const char *use,
+                      const char *got, int ok)
 {
-    printf("\n    %s: %s=%s, component %s %s: %s %s", r->name, key, propq,
-           r->comp[slot], want ? "offered" : "not offered", use, got);
+    if (!ok || verbose)
+        printf("    %-8s %s: %s=%s, component %s %s: %s %s\n",
+               ok ? "ok" : "MISMATCH", r->name, key, propq, r->comp[slot],
+               want ? "offered" : "not offered", use, got);
+    return ok;
 }
 
 /*
@@ -517,11 +528,10 @@ static int check_pin(unsigned slot, const char *prov, PIN_RESULT *res)
         want = hybrid_test_offers(libctx, r->comp[slot], propq);
 
         res->keygen++;
-        if ((got = keygen_row(libctx, r->name)) != want) {
-            mismatch(r, route_key(slot), propq, slot, want, "keygen",
-                     got ? "succeeded" : "failed");
+        got = keygen_row(libctx, r->name);
+        if (!check_line(r, route_key(slot), propq, slot, want, "keygen",
+                        got ? "succeeded" : "failed", got == want))
             res->keygen_bad++;
-        }
 
         for (f = 0; f < sizeof(forms) / sizeof(forms[0]); f++) {
             OSSL_PARAM *params = forms[f].sel == EVP_PKEY_PUBLIC_KEY
@@ -539,24 +549,19 @@ static int check_pin(unsigned slot, const char *prov, PIN_RESULT *res)
             res->import++;
             snprintf(use, sizeof(use), "%s import", forms[f].what);
             got = import_export(libctx, r->name, r->key, forms[f].sel, params);
-            if ((got >= 0) != want) {
-                mismatch(r, route_key(slot), propq, slot, want, use,
-                         got >= 0 ? "succeeded" : "failed");
+            if (!check_line(r, route_key(slot), propq, slot, want, use,
+                            got > 0 ? "succeeded" : got == 0
+                            ? "succeeded, but its export differs" : "failed",
+                            (got >= 0) == want && got != 0))
                 res->import_bad++;
-            } else if (got == 0) {
-                mismatch(r, route_key(slot), propq, slot, want, use,
-                         "succeeded, but its export differs");
-                res->import_bad++;
-            }
         }
 
         if (r->tls) {
             res->tls++;
-            if ((got = tls_has(&tls, r->name)) != want) {
-                mismatch(r, route_key(slot), propq, slot, want, "TLS",
-                         got ? "advertised" : "not advertised");
+            got = tls_has(&tls, r->name);
+            if (!check_line(r, route_key(slot), propq, slot, want, "TLS",
+                            got ? "advertised" : "not advertised", got == want))
                 res->tls_bad++;
-            }
         }
     }
     tls_names_free(&tls);
@@ -591,6 +596,11 @@ int main(void)
     if (module_dir == NULL)
         module_dir = ".";
 
+    {
+        const char *v = getenv("HYBRID_TEST_VERBOSE");
+
+        verbose = v != NULL && strcmp(v, "0") != 0;
+    }
     printf("hybrid-provider config-driven component selection tests\n");
     printf("=======================================================\n");
 
@@ -610,6 +620,7 @@ int main(void)
                    "+hybrid from the cnf\n");
             return 1;
         }
+        hybrid_test_print_versions(probe);
         if (!collect_rows()) {
             printf("FAIL: out of memory\n");
             hybrid_test_libctx_free(probe);
