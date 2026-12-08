@@ -680,6 +680,15 @@ set_tests_properties(xwing_kat_test PROPERTIES
     ENVIRONMENT "OPENSSL_MODULES=${CMAKE_BINARY_DIR}"
 )
 
+# X-Wing behind a raw-bytes command line, our side of test/xwing_interop.sh
+# (cross-implementation interop; the peer's build is
+# test/setup_boringssl_interop.sh). A tool, not a ctest: the peer is not built
+# here.
+add_executable(xwing_peer test/xwing_peer.c)
+target_include_directories(xwing_peer PRIVATE ${OPENSSL_INCLUDE_DIR} ${CMAKE_SOURCE_DIR})
+target_link_libraries(xwing_peer PRIVATE OpenSSL::Crypto)
+add_dependencies(xwing_peer hybrid-provider)
+
 # CFRG hybrid KEM framework instances (hybrid_kem_cfrg[] seeded rows) against a
 # reference written from draft-irtf-cfrg-hybrid-kems-12 over the default
 # provider's components: DeriveKeyPair, derandomized Encaps with the row's label,

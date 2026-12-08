@@ -1,0 +1,143 @@
+name: X-Wing interop
+
+# Weekly cross-implementation interop for X-Wing (draft-connolly-cfrg-xwing-kem)
+# against BoringSSL, built from its main branch. test/xwing_interop.sh crosses
+# this provider's test/xwing_peer with BoringSSL's build of the same tool
+# (test/setup_boringssl_interop.sh): keys from one seed, derandomized
+# encapsulation byte for byte, encapsulation one way and decapsulation the
+# other, the FIPS 203 §7.2 key check on both sides, and the low-order X25519
+# cases the draft leaves open (xwing-kem#28, reported, never failed on). The
+# xwing_kat_test KAT pins the draft's vectors; this pins agreement with another
+# implementation as both move.
+#
+# On an interop failure it opens a tracking issue in this repo and auto-closes
+# it once green. A setup or build error, or a SKIP (our side serving no X-Wing),
+# fails the run instead: it is not an interop result. Latest OpenSSL release
+# (X-Wing needs 3.5+); the OpenSSL cache key matches ci.yml's.
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "15 7 * * 1"   # Mondays 07:15 UTC (after the pqc-certs job)
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: xwing-interop
+  cancel-in-progress: true
+
+jobs:
+  interop:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      LABEL: xwing-interop
+      OSSL_INSTALL: ${{ github.workspace }}/ossl-install
+    steps:
+      - uses: actions/checkout@v4
+
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build
+
+      - name: Resolve latest OpenSSL release
+        id: ossl
+        run: |
+          set -euo pipefail
+          REF=$(git ls-remote --tags --refs https://github.com/openssl/openssl 'openssl-*' \
+                | awk -F/ '{print $NF}' | grep -E '^openssl-[0-9]+\.[0-9]+\.[0-9]+$' \
+                | sort -V | tail -1)
+          SHA=$(git ls-remote https://github.com/openssl/openssl "refs/tags/$REF" | cut -f1)
+          echo "ref=$REF" >> "$GITHUB_OUTPUT"; echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+          echo "OpenSSL: $REF ($SHA)"
+
+      - name: Cache OpenSSL
+        id: cache-ossl
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.OSSL_INSTALL }}
+          key: ossl-${{ runner.os }}-${{ steps.ossl.outputs.sha }}
+
+      - name: Build OpenSSL
+        if: steps.cache-ossl.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --branch "${{ steps.ossl.outputs.ref }}" \
+            https://github.com/openssl/openssl ossl-src
+          cd ossl-src
+          ./Configure --prefix="$OSSL_INSTALL" --libdir=lib64 no-docs
+          make -j"$(nproc)"
+          make install_sw
+
+      - name: Build hybrid provider and its X-Wing peer
+        run: |
+          set -euo pipefail
+          cmake -S . -B build -DOPENSSL_ROOT_DIR="$OSSL_INSTALL"
+          cmake --build build --target hybrid-provider xwing_peer -j"$(nproc)"
+
+      - name: Build the BoringSSL X-Wing peer
+        run: BUILD_DIR="$PWD/build" ./test/setup_boringssl_interop.sh
+
+      - name: X-Wing interop, hybrid-provider <-> BoringSSL
+        id: check
+        env:
+          LD_LIBRARY_PATH: ${{ env.OSSL_INSTALL }}/lib64
+        run: |
+          set +e
+          {
+            echo "OpenSSL: ${{ steps.ossl.outputs.ref }} (${{ steps.ossl.outputs.sha }})"
+            echo "BoringSSL: main = $(git -C .interop/boringssl rev-parse HEAD)"
+            echo "hybrid-provider: ${{ github.sha }}"
+          } > report.txt
+          ./test/xwing_interop.sh build/xwing_peer_boringssl 50 | tee -a report.txt
+          echo "status=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
+
+      # 2 = setup error, 77 = our side serves no X-Wing: a failed run, not an issue.
+      - name: Fail on setup error or skip
+        if: steps.check.outputs.status != '0' && steps.check.outputs.status != '1'
+        run: |
+          echo "X-Wing interop did not run (status ${{ steps.check.outputs.status }}; see log above)"
+          exit 1
+
+      - name: Open tracking issue on interop failure
+        if: steps.check.outputs.status == '1'
+        run: |
+          set -euo pipefail
+          gh label create "$LABEL" --color BFD4F2 --force \
+            --description "X-Wing interop with another implementation failed"
+          existing=$(gh issue list --label "$LABEL" --state open \
+                       --json number --jq '.[0].number // empty')
+          {
+            echo "Automated weekly check: X-Wing interop between this provider and"
+            echo "BoringSSL (\`main\`) failed."
+            echo
+            echo '```'
+            cat report.txt
+            echo '```'
+            echo
+            echo "**Triage:** reproduce locally with \`./test/setup_boringssl_interop.sh\`"
+            echo "(\`BORINGSSL_REF\` = the commit above) and \`./test/xwing_interop.sh"
+            echo "build/xwing_peer_boringssl\`. A FAIL is a regression on either side;"
+            echo "\`xwing_kat_test\` tells whether ours still matches the draft's vectors."
+            echo
+            echo "_This check runs weekly and will not re-notify while this issue"
+            echo "is open; it auto-closes once green._"
+            echo "_Source: .github/workflows/xwing-interop.yml · run ${{ github.run_id }}_"
+          } > body.md
+          if [ -n "$existing" ]; then
+            echo "failure already tracked in #$existing — leaving it open"
+          else
+            gh issue create --title "X-Wing interop with BoringSSL failed" \
+              --label "$LABEL" --body-file body.md
+          fi
+
+      - name: Close tracking issue when green
+        if: steps.check.outputs.status == '0'
+        run: |
+          set -euo pipefail
+          for n in $(gh issue list --label "$LABEL" --state open \
+                       --json number --jq '.[].number'); do
+            gh issue comment "$n" \
+              --body "Green again as of run ${{ github.run_id }} — closing."
+            gh issue close "$n"
+          done

@@ -323,7 +323,12 @@ carries the raw encapsulation key and the PKCS#8 the 32-byte decapsulation key, 
 and `x509/xwing.pub`, vendored verbatim in `test/xwing_x509.pem`) decodes to the
 key of seed `00 01 … 1f` and re-encodes byte for byte, and SPKI and PKCS#8 with
 parameters present, or with a key of the wrong length, are refused. These
-encoders are built whether or not `HYBRID_KEM_ENCODERS` is on.
+encoders are built whether or not `HYBRID_KEM_ENCODERS` is on. Interop with
+BoringSSL's X-Wing, weekly against its `main` (`test/xwing_interop.sh`): one
+seed gives the same `pk`, one `pk` and `eseed` the same `ct` and `ss`, each
+side decapsulates the other's random encapsulation, and both refuse an
+encapsulation key failing the §7.2 check. On a low-order `ct_X` or `pk_X` both
+refuse.
 
 ### 2.6 HQC-KEM hybrid TLS groups — [`draft-preussmattsson-tls-hqckem-03`](https://datatracker.ietf.org/doc/draft-preussmattsson-tls-hqckem/)
 

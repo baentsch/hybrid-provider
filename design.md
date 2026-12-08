@@ -1044,7 +1044,10 @@ have no paths filter — they always run in full.
   (each artifact's embedded OID must match its filename), and flags a newer
   artifact round. A per-peer coverage table of our OIDs is informational only;
   a peer not shipping a combo is its gap, not drift. It files and auto-closes a
-  `pqc-certs-drift` issue the same way.
+  `pqc-certs-drift` issue the same way. A fourth, `xwing-interop`
+  (`test/xwing_interop.sh`), crosses our X-Wing with BoringSSL's, built from its
+  `main`: keys, derandomized encapsulation and decapsulation both ways, and the
+  peer-input cases. It files and auto-closes an `xwing-interop` issue.
 
 The pinned tier caches its toolchain as **three independent `actions/cache`
 entries**, not one bundle, so a pin that did not change is never rebuilt: OpenSSL
