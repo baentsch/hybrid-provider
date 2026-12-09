@@ -313,17 +313,9 @@ COMPOSITE_SIG_LIST(COMPOSITE_SIG_KMGMT_EXTERN)
 
 extern const OSSL_DISPATCH composite_sig_functions[];
 
-/* SPKI + PKCS#8 decoders (composite_sig_decoder.c); the encoders are shared
- * with the KEM family (composite_common.h). */
-extern const OSSL_DISPATCH composite_sig_spki_der_decoder_functions[];
-extern const OSSL_DISPATCH composite_sig_pkcs8_der_decoder_functions[];
-
 /* TLS 1.3 signature-algorithm capabilities (composite_sig_caps.c). */
 int composite_sig_get_capabilities(void *provctx, const char *capability,
                                    OSSL_CALLBACK *cb, void *arg);
-
-/* A key on row idx, for the decoder (composite_keymgmt.c). */
-COMPOSITE_KEY *composite_sig_keymgmt_new_by_index(void *provctx, size_t idx);
 
 /* --- Combiner (composite_sig.c) ---
  *

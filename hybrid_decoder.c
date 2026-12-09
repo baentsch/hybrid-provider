@@ -26,12 +26,7 @@
 #include <openssl/asn1t.h>
 #include <openssl/core_object.h>
 
-typedef struct {
-    HYBRID_PROV_CTX *provctx;
-    OSSL_FUNC_BIO_read_ex_fn *bio_read_ex;
-} HYBRID_DEC_CTX;
-
-static void *hybrid_dec_newctx(void *provctx)
+void *hybrid_dec_newctx(void *provctx)
 {
     HYBRID_PROV_CTX *pctx = provctx;
     HYBRID_DEC_CTX *ctx = OPENSSL_zalloc(sizeof(*ctx));
@@ -43,15 +38,39 @@ static void *hybrid_dec_newctx(void *provctx)
     return ctx;
 }
 
-static void hybrid_dec_freectx(void *vctx)
+void hybrid_dec_freectx(void *vctx)
 {
     OPENSSL_free(vctx);
 }
 
-static int hybrid_dec_does_selection(void *provctx, int selection)
+/* Selection 0 = the caller does not know what the input holds (OSSL_STORE
+ * with no expected type): accept it and let the decode decide, as OpenSSL's
+ * own DER decoders do (der2key_check_selection). */
+int hybrid_dec_does_selection_pub(void *provctx, int selection)
 {
     return selection == 0
         || (selection & OSSL_KEYMGMT_SELECT_PUBLIC_KEY) != 0;
+}
+
+int hybrid_dec_does_selection_priv(void *provctx, int selection)
+{
+    return selection == 0
+        || (selection & OSSL_KEYMGMT_SELECT_PRIVATE_KEY) != 0;
+}
+
+int hybrid_dec_handback(void *keyref, size_t refsz, const char *dtype,
+                        OSSL_CALLBACK *data_cb, void *cbarg)
+{
+    int object_type = OSSL_OBJECT_PKEY;
+    OSSL_PARAM params[4];
+
+    params[0] = OSSL_PARAM_construct_int(OSSL_OBJECT_PARAM_TYPE, &object_type);
+    params[1] = OSSL_PARAM_construct_utf8_string(OSSL_OBJECT_PARAM_DATA_TYPE,
+                                                 (char *)dtype, 0);
+    params[2] = OSSL_PARAM_construct_octet_string(OSSL_OBJECT_PARAM_REFERENCE,
+                                                  keyref, refsz);
+    params[3] = OSSL_PARAM_construct_end();
+    return data_cb(params, cbarg);
 }
 
 /*
@@ -131,19 +150,10 @@ static int variant_for_oid(const char *oid, int *is_kem)
 static int handback(HYBRID_KEY **key, int variant, int is_kem,
                     OSSL_CALLBACK *data_cb, void *cbarg)
 {
-    int object_type = OSSL_OBJECT_PKEY;
     const char *dtype = is_kem ? hybrid_kem_table[variant].hybrid_name
                                : hybrid_sig_table[variant].hybrid_name;
-    OSSL_PARAM params[4];
-    int r;
+    int r = hybrid_dec_handback(key, sizeof(*key), dtype, data_cb, cbarg);
 
-    params[0] = OSSL_PARAM_construct_int(OSSL_OBJECT_PARAM_TYPE, &object_type);
-    params[1] = OSSL_PARAM_construct_utf8_string(OSSL_OBJECT_PARAM_DATA_TYPE,
-                                                 (char *)dtype, 0);
-    params[2] = OSSL_PARAM_construct_octet_string(OSSL_OBJECT_PARAM_REFERENCE,
-                                                  key, sizeof(*key));
-    params[3] = OSSL_PARAM_construct_end();
-    r = data_cb(params, cbarg);
     *key = NULL;   /* ownership passed to the caller's reference */
     return r;
 }
@@ -240,7 +250,7 @@ static int hybrid_decode(void *vctx, OSSL_CORE_BIO *cin, int selection,
     const ASN1_OBJECT *alg_oid = NULL;
     const unsigned char *pk = NULL;
     int pklen = 0, variant, is_kem = 0, ret = 1; /* default: not ours, continue */
-    char oidbuf[128];
+    char oidbuf[HYBRID_OID_TXT_MAX];
     HYBRID_KEY *key = NULL;
 
     if (!HYBRID_ARG(ctx) || !HYBRID_ARG(cin) || !HYBRID_ARG(data_cb))
@@ -315,7 +325,7 @@ static int hybrid_decode_p8(void *vctx, OSSL_CORE_BIO *cin, int selection,
     const unsigned char *octdata = NULL, *cder = NULL, *pqv = NULL, *pqpub = NULL;
     size_t octlen = 0, pqvlen = 0, pqpublen = 0, off;
     int innerlen = 0, variant, is_kem = 0, ret = 1;
-    char oidbuf[128];
+    char oidbuf[HYBRID_OID_TXT_MAX];
     HYBRID_KEY *key = NULL;
     uint32_t clen;
     unsigned n, w, i, pqc = 0;
@@ -473,12 +483,6 @@ end:
     return ret;
 }
 
-static int hybrid_dec_does_selection_priv(void *provctx, int selection)
-{
-    return selection == 0
-        || (selection & OSSL_KEYMGMT_SELECT_PRIVATE_KEY) != 0;
-}
-
 const OSSL_DISPATCH hybrid_pkcs8_der_decoder_functions[] = {
     { OSSL_FUNC_DECODER_NEWCTX, (void (*)(void))hybrid_dec_newctx },
     { OSSL_FUNC_DECODER_FREECTX, (void (*)(void))hybrid_dec_freectx },
@@ -492,7 +496,7 @@ const OSSL_DISPATCH hybrid_spki_der_decoder_functions[] = {
     { OSSL_FUNC_DECODER_NEWCTX, (void (*)(void))hybrid_dec_newctx },
     { OSSL_FUNC_DECODER_FREECTX, (void (*)(void))hybrid_dec_freectx },
     { OSSL_FUNC_DECODER_DOES_SELECTION,
-      (void (*)(void))hybrid_dec_does_selection },
+      (void (*)(void))hybrid_dec_does_selection_pub },
     { OSSL_FUNC_DECODER_DECODE, (void (*)(void))hybrid_decode },
     { 0, NULL }
 };

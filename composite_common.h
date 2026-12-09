@@ -119,20 +119,21 @@ typedef struct composite_key_st {
 } COMPOSITE_KEY;
 
 /*
- * Key management shared by both families (composite_keymgmt.c). A new key is
- * empty (COMPOSITE_HAVE_NOKEYS); load_pub / load_prv rebuild both components
- * from their raw split, PQ half first: pqPub then tradPub, and pqPriv (the
- * ML-DSA / ML-KEM seed; pqPriv || pqPub on the experimental tier) then
- * tradPriv. On failure a half may be left set: the caller frees the key.
+ * Key management shared by both families (composite_keymgmt.c).
+ * composite_info_for_oid finds the row of either family that carries |oid|
+ * (NULL if none); key_match compares rows by address, so a key's row must come
+ * from here or from a keymgmt NEW. A new key is empty (COMPOSITE_HAVE_NOKEYS);
+ * load_pub_blob / load_prv_blob rebuild both components from the serialized
+ * form (composite_encode_{pub,priv}_blob below), split at the row's constant
+ * PQ sizes. On failure a half may be left set: the caller frees the key.
  */
+const COMPOSITE_INFO *composite_info_for_oid(const char *oid);
 COMPOSITE_KEY *composite_key_new(void *provctx, const COMPOSITE_INFO *info);
 void composite_key_free(void *key);
-int composite_key_load_pub(COMPOSITE_KEY *key,
-                           const unsigned char *pqpub, size_t pqlen,
-                           const unsigned char *tradpub, size_t tradlen);
-int composite_key_load_prv(COMPOSITE_KEY *key,
-                           const unsigned char *pqpriv, size_t pqlen,
-                           const unsigned char *tradpriv, size_t tradlen);
+int composite_key_load_pub_blob(COMPOSITE_KEY *key, const unsigned char *blob,
+                                size_t len);
+int composite_key_load_prv_blob(COMPOSITE_KEY *key, const unsigned char *blob,
+                                size_t len);
 
 /*
  * Key encoders shared by both families (composite_encoder.c). Both specs
@@ -155,5 +156,10 @@ extern const OSSL_DISPATCH composite_spki_pem_encoder_functions[];
 extern const OSSL_DISPATCH composite_pkcs8_der_encoder_functions[];
 extern const OSSL_DISPATCH composite_pkcs8_pem_encoder_functions[];
 extern const OSSL_DISPATCH composite_text_encoder_functions[];
+
+/* SPKI + PKCS#8 decoders shared by both families (composite_decoder.c): the
+ * inverse of the encoders, finding the row by the AlgorithmIdentifier OID. */
+extern const OSSL_DISPATCH composite_spki_der_decoder_functions[];
+extern const OSSL_DISPATCH composite_pkcs8_der_decoder_functions[];
 
 #endif /* HYBRID_COMPOSITE_COMMON_H */

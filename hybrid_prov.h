@@ -1371,6 +1371,28 @@ int hybrid_encode_priv_raw_sig(HYBRID_KEY *key, unsigned char **out,
 extern const OSSL_DISPATCH hybrid_spki_der_decoder_functions[];
 extern const OSSL_DISPATCH hybrid_pkcs8_der_decoder_functions[];
 
+/*
+ * Decoder plumbing shared by the hybrid and composite decoders
+ * (hybrid_decoder.c): the decoder context, the selection predicates of the
+ * SPKI (public) and PKCS#8 (private) decoders, and the hand-back of a decoded
+ * key to the core as an object reference of type |dtype| (the algorithm name),
+ * which the keymgmt's LOAD takes over. |keyref| is the address of the
+ * caller's key pointer, |refsz| its size.
+ */
+typedef struct {
+    HYBRID_PROV_CTX *provctx;
+    OSSL_FUNC_BIO_read_ex_fn *bio_read_ex;
+} HYBRID_DEC_CTX;
+
+#define HYBRID_OID_TXT_MAX 128          /* room for a dotted-decimal OID */
+
+void *hybrid_dec_newctx(void *provctx);
+void hybrid_dec_freectx(void *vctx);
+int hybrid_dec_does_selection_pub(void *provctx, int selection);
+int hybrid_dec_does_selection_priv(void *provctx, int selection);
+int hybrid_dec_handback(void *keyref, size_t refsz, const char *dtype,
+                        OSSL_CALLBACK *data_cb, void *cbarg);
+
 /* Cap on the decoder input read from the core BIO: hybrid keys are a few KB at
  * most. Shared with the tests that probe the bound (hybrid_decode_neg_test). */
 #define HYBRID_MAX_KEY_DER (1024 * 1024)
