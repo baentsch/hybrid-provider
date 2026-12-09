@@ -30,6 +30,7 @@
  *   D3. Introspection: the keymgmt gettable/settable/gen-settable/import-types
  *       lists, the signature/KEM ctx-param lists, and the provider's own
  *       gettable list must each be a well-formed (terminated) OSSL_PARAM array.
+ *       The provider reports the name and version set by CMake's project().
  *   D4. set_params guards, driven by what each family DECLARES settable (not a
  *       hardcoded list): an encoded public key must not overwrite an existing
  *       key, must be length-checked on a material-less key, and the correct
@@ -649,6 +650,28 @@ int main(void)
     } else {
         printf("FAIL\n");
         failed++;
+    }
+    {
+        const char *name = NULL, *version = NULL;
+        OSSL_PARAM req[3];
+
+        req[0] = OSSL_PARAM_construct_utf8_ptr(OSSL_PROV_PARAM_NAME,
+                                               (char **)&name, 0);
+        req[1] = OSSL_PARAM_construct_utf8_ptr(OSSL_PROV_PARAM_VERSION,
+                                               (char **)&version, 0);
+        req[2] = OSSL_PARAM_construct_end();
+        printf("  %-34s name and version (%s) ... ", "hybrid", HYBRID_PROV_VERSION);
+        tests++;
+        if (OSSL_PROVIDER_get_params(hyb, req)
+                && name != NULL && strcmp(name, HYBRID_PROV_NAME) == 0
+                && version != NULL && strcmp(version, HYBRID_PROV_VERSION) == 0) {
+            printf("PASS\n");
+            passed++;
+        } else {
+            printf("FAIL (%s %s)\n", name ? name : "(none)",
+                   version ? version : "(none)");
+            failed++;
+        }
     }
     for (i = 0; i < HYBRID_SIG_ALG_COUNT; i++) {
         const HYBRID_SIG_INFO *in = &hybrid_sig_table[i];

@@ -79,6 +79,7 @@ hybrid-provider/
 ├── USAGE.md               ← loading, calling, mixing components, cnf configuration
 ├── TESTING.md             ← test suite, CLI harness, benchmarking
 ├── CONTRIBUTING.md        ← code conventions, layout, adding a hybrid (contributor doc)
+├── CHANGES.md             ← release notes; the version itself is set in CMakeLists.txt project()
 ├── openssl/               ← reference OpenSSL checkout (not built)
 ├── hybrid_prov.c          ← provider init, query_operation, capabilities
 ├── hybrid_keymgmt.c       ← keymgmt dispatch (hybrid keys)

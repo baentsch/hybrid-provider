@@ -366,6 +366,11 @@ err:
     return 0;
 }
 
+/* Set once, by project() in CMakeLists.txt. */
+#if !defined(HYBRID_PROV_NAME) || !defined(HYBRID_PROV_VERSION)
+# error "HYBRID_PROV_NAME / HYBRID_PROV_VERSION come from CMakeLists.txt project()"
+#endif
+
 static const OSSL_PARAM *hybrid_gettable_params(void *provctx)
 {
     static const OSSL_PARAM params[] = {
@@ -384,10 +389,10 @@ static int hybrid_get_params(void *provctx, OSSL_PARAM params[])
         return 1;
 
     p = OSSL_PARAM_locate(params, OSSL_PROV_PARAM_NAME);
-    if (p != NULL && !OSSL_PARAM_set_utf8_ptr(p, "hybrid-provider"))
+    if (p != NULL && !OSSL_PARAM_set_utf8_ptr(p, HYBRID_PROV_NAME))
         return 0;
     p = OSSL_PARAM_locate(params, OSSL_PROV_PARAM_VERSION);
-    if (p != NULL && !OSSL_PARAM_set_utf8_ptr(p, "0.1.0"))
+    if (p != NULL && !OSSL_PARAM_set_utf8_ptr(p, HYBRID_PROV_VERSION))
         return 0;
     return 1;
 }
