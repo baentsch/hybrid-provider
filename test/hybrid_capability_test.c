@@ -23,15 +23,9 @@
 #include <openssl/provider.h>
 #include <openssl/params.h>
 #include <openssl/core_names.h>
-#include "hybrid_prov.h"
+#include "hybrid_prov.h"  /* HYBRID_HAVE_TLS_SIGALG: 3.2+; on 3.0/3.1 only
+                             TLS-GROUP (hybrid KEM) parity is checked */
 #include "prov_util.h"   /* hybrid_test_load, hybrid_test_libctx_free */
-
-/* TLS-SIGALG capability params are OpenSSL 3.2+; on 3.0/3.1 only TLS-GROUP
- * (hybrid KEM) parity is checked. Feature-test on the capability param name
- * itself, mirroring the guard in hybrid_caps.c (no version-number proxy). */
-#ifdef OSSL_CAPABILITY_TLS_SIGALG_CODE_POINT
-# define HYBRID_HAVE_TLS_SIGALG 1
-#endif
 
 /*
  * Capacity of a capture set. The hybrid provider advertises at most one entry

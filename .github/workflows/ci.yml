@@ -947,9 +947,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # One tier per behaviour regime, no more: 3.0 = KEM-only (TLS-SIGALG
-        # advertising is guarded to 3.2+ in hybrid_caps.c, so the provider builds
-        # KEM-only below that); 3.2 = sigs advertised but no native PQ (PQ still
+        # One tier per behaviour regime, no more: 3.0 = KEM-only (no TLS-SIGALG
+        # before 3.2, so the provider withdraws every hybrid signature below it:
+        # HYBRID_HAVE_TLS_SIGALG); 3.2 = sigs advertised but no native PQ (PQ still
         # entirely from the PQ-only oqsprovider); latest = newest stable release
         # (native ML-KEM/ML-DSA + composite); master = bleeding edge. 3.3/3.4 are
         # the same regime as 3.2, so they add nothing here. pre35 tiers get their

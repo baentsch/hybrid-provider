@@ -411,7 +411,9 @@ Falcon/MAYO/SNOVA/OV/MQOM signatures appear in the advertised lists only when
 oqsprovider is present to supply their PQ base; the ML-KEM/ML-DSA-based hybrids
 are advertised whenever the default provider (3.5+) or oqsprovider can supply
 that component. Each algorithm is advertised under its own fixed code point, so a
-dropped one never shifts another's value.
+dropped one never shifts another's value. Some algorithms are not served at all
+on older OpenSSL: hybrid signatures below 3.2, the seed-keyed ones below 3.5 (see
+the README's [OpenSSL versions](README.md#openssl-versions)).
 
 Set `HYBRID_LOG=caps` to have the provider print, to stderr, each advertisement
 it drops and why (component not fetchable, or the per-enumeration cap reached):

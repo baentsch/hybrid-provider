@@ -246,14 +246,15 @@ signatures: private-use OIDs, works only with this provider, OpenSSL 3.2+.
 | Algorithms | Minimum OpenSSL | Why |
 |---|---|---|
 | Hybrid KEMs (except below) | 3.0 | EVP KEM API |
-| Hybrid signatures; experimental composites | 3.2 | oqsprovider's floor |
+| Hybrid signatures; experimental composites | 3.2 | TLS can use a provider's signatures from 3.2 (TLS-SIGALG); oqsprovider's floor |
 | Standardized composites, X-Wing, CFRG KEMs | 3.5 | ML-KEM / ML-DSA seed import |
 | `curveSM2MLKEM768` | 4.0 | `curveSM2` in the default provider |
 
 ML-KEM and ML-DSA come from the default provider on 3.5+ and from
 [oqsprovider][oqs] below that. All other PQ algorithms (FrodoKEM, BIKE, HQC,
-Falcon, MAYO, UOV, SNOVA, MQOM2, CROSS) always come from oqsprovider. Algorithms
-whose components are missing are simply not offered. CI runs only on 64-bit x86
+Falcon, MAYO, UOV, SNOVA, MQOM2, CROSS) always come from oqsprovider. Below 3.2
+the provider serves the hybrid KEMs only. Algorithms whose components are missing
+are simply not offered. CI runs only on 64-bit x86
 Linux; other platforms are best effort ([#51](https://github.com/baentsch/hybrid-provider/issues/51)).
 
 ## Build

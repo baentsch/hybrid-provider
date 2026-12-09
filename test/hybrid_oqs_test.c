@@ -23,6 +23,7 @@
 #include <openssl/err.h>
 #include "hybrid_prov.h"   /* HYBRID_KEM_* table + origin side-table (issue #78) */
 #include "prov_util.h"   /* hybrid_test_load, hybrid_test_libctx_free */
+#include "avail_util.h"  /* hybrid_test_skip_unavailable */
 
 static int tests = 0, passed = 0, failed = 0, skipped = 0;
 
@@ -124,6 +125,13 @@ static void sig_selfcheck(OSSL_LIB_CTX *ctx, const char *alg)
     tests++;
     printf("  %-24s sign/verify (base from a peer) ... ", alg);
     fflush(stdout);
+    /* Not served here (below OpenSSL 3.2 the provider serves no hybrid
+     * signature), or no loaded provider offers the PQ base. */
+    if (hybrid_test_skip_unavailable(ctx, ctx, alg)) {
+        skipped++;
+        tests--;
+        goto done;
+    }
 
     if (g == NULL || EVP_PKEY_keygen_init(g) <= 0
         || EVP_PKEY_keygen(g, &pkey) <= 0)

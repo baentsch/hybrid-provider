@@ -100,7 +100,11 @@ During init, the provider:
 3. Reads optional component property queries from its config section via
    `OSSL_FUNC_core_get_params` (see "Component provider selection")
 4. Allocates a provider context holding `libctx` and configuration
-5. Returns the provider dispatch table via `out`
+5. Withdraws what it cannot or should not serve: the seed-keyed rows below 3.5
+   (`OPENSSL_SEED_API_AVAILABLE`), every hybrid signature below 3.2
+   (`HYBRID_HAVE_TLS_SIGALG`: no TLS-SIGALG there), and with cede-to-default what
+   the default provider serves (see "Cede-to-default")
+6. Returns the provider dispatch table via `out`
 
 ### Component provider selection
 
