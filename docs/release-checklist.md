@@ -65,8 +65,7 @@ issue left untriaged.
       commit>` (first release: everything since the November 2026 review,
       #178), covering untrusted input and entry-point misuse. A maintainer
       checks each finding; each is fixed, or recorded under *Known gaps* in
-      [CHANGES.md](../CHANGES.md). Findings that must stay confidential stay out
-      of public issues until fixed.
+      [CHANGES.md](../CHANGES.md).
 
 ### Standards conformance ([STANDARDS.md](../STANDARDS.md))
 
