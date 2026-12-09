@@ -132,7 +132,7 @@ static int composite_sig_decode(void *vctx, OSSL_CORE_BIO *cin, int selection,
         ret = 0;
         goto end;
     }
-    if (!composite_sig_key_load_pub(key, pk, pqn, pk + pqn, (size_t)pklen - pqn)) {
+    if (!composite_key_load_pub(key, pk, pqn, pk + pqn, (size_t)pklen - pqn)) {
         ERR_raise_data(ERR_LIB_PROV, ERR_R_PASSED_INVALID_ARGUMENT,
                        "composite decode: cannot load %s components", oidbuf);
         ret = 0;
@@ -141,7 +141,7 @@ static int composite_sig_decode(void *vctx, OSSL_CORE_BIO *cin, int selection,
     ret = handback(&key, idx, data_cb, data_cbarg);
 end:
     if (key != NULL)
-        composite_sig_keymgmt_free(key);
+        composite_key_free(key);
     hybrid_spki_free(spki);
     OPENSSL_clear_free(der, derlen);
     return ret;
@@ -209,7 +209,7 @@ static int composite_sig_decode_p8(void *vctx, OSSL_CORE_BIO *cin, int selection
         ret = 0;
         goto end;
     }
-    if (!composite_sig_key_load_prv(key, priv, pqn, priv + pqn,
+    if (!composite_key_load_prv(key, priv, pqn, priv + pqn,
                                     (size_t)privlen - pqn)) {
         ret = 0;
         goto end;
@@ -217,7 +217,7 @@ static int composite_sig_decode_p8(void *vctx, OSSL_CORE_BIO *cin, int selection
     ret = handback(&key, idx, data_cb, data_cbarg);
 end:
     if (key != NULL)
-        composite_sig_keymgmt_free(key);
+        composite_key_free(key);
     PKCS8_PRIV_KEY_INFO_free(p8);
     OPENSSL_clear_free(der, derlen);
     return ret;
