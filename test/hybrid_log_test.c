@@ -34,8 +34,7 @@
 #include <openssl/err.h>
 #include <openssl/evp.h>
 #include "../hybrid_prov.h"
-#include "tmp_util.h"     /* hybrid_test_tmpfile */
-#include "prov_util.h"    /* HYBRID_TEST_PLATFORM */
+#include "prov_util.h"    /* HYBRID_TEST_PLATFORM, hybrid_test_cnf_ctx */
 
 #define CAP_FILE "hybrid_log_test.captured"
 #define DROP_MARKER "not advertising TLS group"
@@ -241,42 +240,33 @@ static void close_ctx(OSSL_LIB_CTX *ctx, OSSL_PROVIDER *dflt,
  * names the one provider that served a component, here the platform. The
  * provider reads HYBRID_LOG when it is first loaded into a library context (a
  * reload into the same one does not re-run its init). With
- * `conf` non-NULL the providers come from a temporary cnf whose hybrid section
- * sets the "log" key to it (*dflt and *hyb then stay NULL: the context owns
- * them). Returns 0 on failure, *ctx then NULL or unusable. */
+ * `conf` non-NULL the providers come from a temporary cnf
+ * (hybrid_test_cnf_ctx) whose hybrid section sets the "log" key to it (*dflt
+ * and *hyb then stay NULL: the context owns them). Returns 0 on failure, *ctx then NULL or unusable. */
 static int set_log(const char *mods, const char *v, const char *conf,
                    OSSL_LIB_CTX **ctx, OSSL_PROVIDER **dflt,
                    OSSL_PROVIDER **hyb)
 {
-    char cnf[HYBRID_TEST_PATH_MAX];
-    FILE *f;
-    int ok;
+    char line[128];
 
     close_ctx(*ctx, *dflt, *hyb);
+    *ctx = NULL;
     *dflt = *hyb = NULL;
     if (v != NULL)
         setenv(HYBRID_ENV_LOG, v, 1);
     else
         unsetenv(HYBRID_ENV_LOG);
+    if (conf != NULL) {
+        snprintf(line, sizeof(line), "%s = %s\n", HYBRID_CONF_LOG, conf);
+        return (*ctx = hybrid_test_cnf_ctx(line)) != NULL
+               && OSSL_PROVIDER_available(*ctx, "hybrid");
+    }
     if ((*ctx = OSSL_LIB_CTX_new()) == NULL)
         return 0;
     if (mods != NULL)
         OSSL_PROVIDER_set_default_search_path(*ctx, mods);
-    if (conf == NULL)
-        return (*dflt = OSSL_PROVIDER_load(*ctx, HYBRID_TEST_PLATFORM)) != NULL
-               && (*hyb = OSSL_PROVIDER_load(*ctx, "hybrid")) != NULL;
-    /* No "module" line: the provider is found on the search path set above,
-     * under its name, with the platform's own module suffix. */
-    if ((f = hybrid_test_tmpfile(cnf, sizeof(cnf), "hybrid_log_test")) == NULL)
-        return 0;
-    fprintf(f, "openssl_conf = c\n[c]\nproviders = p\n"
-               "[p]\n" HYBRID_TEST_PLATFORM " = d\nhybrid = h\n"
-               "[d]\nactivate = 1\n[h]\nactivate = 1\n%s = %s\n",
-            HYBRID_CONF_LOG, conf);
-    ok = fclose(f) == 0 && OSSL_LIB_CTX_load_config(*ctx, cnf)
-         && OSSL_PROVIDER_available(*ctx, "hybrid");
-    remove(cnf);
-    return ok;
+    return (*dflt = OSSL_PROVIDER_load(*ctx, HYBRID_TEST_PLATFORM)) != NULL
+           && (*hyb = OSSL_PROVIDER_load(*ctx, "hybrid")) != NULL;
 }
 
 /* The per-operation ("ops") category, in a default + hybrid context. */

@@ -266,7 +266,8 @@ int main(int argc, char **argv)
                 "       %s -gen <dir>\n"
                 "  runs each input through the hybrid decoder once under ASAN,\n"
                 "  or writes an SPKI and a PKCS#8 seed per algorithm with an OID.\n"
-                "  set OPENSSL_MODULES to the directory holding hybrid.so\n",
+                "  set OPENSSL_MODULES to the directory holding the hybrid\n"
+                "  provider module\n",
                 argv[0], argv[0]);
         /* An empty invocation still verifies provider load wiring. */
         ensure_init();

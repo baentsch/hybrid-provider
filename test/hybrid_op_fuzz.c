@@ -498,7 +498,8 @@ int main(int argc, char **argv)
                 "       %s -gen <dir> [stride]\n"
                 "  runs each input through the operation targets once under\n"
                 "  ASan, or writes seeds for every stride-th algorithm of each\n"
-                "  family. Set OPENSSL_MODULES to the directory holding hybrid.so\n",
+                "  family. Set OPENSSL_MODULES to the directory holding the\n"
+                "  hybrid provider module\n",
                 argv[0], argv[0]);
         ensure_init();
         printf("providers loaded OK; no inputs given\n");

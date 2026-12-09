@@ -358,8 +358,8 @@ static inline const char *hybrid_test_component_providers(char *buf,
 /*
  * Where the tests' provider modules are: OPENSSL_MODULES (ctest sets it to the
  * build directory for each test), else ".". The tests write their own cnf, so
- * this one input sets both a module's path and the hybrid provider's
- * component-path.
+ * this one input sets both the search path the modules load from and the
+ * hybrid provider's component-path.
  */
 static inline const char *hybrid_test_modules_dir(void)
 {
@@ -369,10 +369,13 @@ static inline const char *hybrid_test_modules_dir(void)
 }
 
 /*
- * A libctx loaded from a temporary cnf: the platform + the hybrid provider
- * (module from hybrid_test_modules_dir()), both activated, with `extra` lines
- * added to the hybrid section (e.g. "alg1-propquery = provider=default\n"), or
- * NULL. NULL on failure, including an activation the cnf cannot complete.
+ * A libctx loaded from a temporary cnf: the platform + the hybrid provider,
+ * both activated, with `extra` lines added to the hybrid section (e.g.
+ * "alg1-propquery = provider=default\n"), or NULL. NULL on failure, including
+ * an activation the cnf cannot complete. The hybrid section has no "module"
+ * line: OpenSSL finds the provider under its name on the context's search
+ * path (hybrid_test_modules_dir()), adding the platform's module suffix
+ * itself, so no test spells the suffix.
  */
 static inline OSSL_LIB_CTX *hybrid_test_cnf_ctx(const char *extra)
 {
@@ -387,10 +390,12 @@ static inline OSSL_LIB_CTX *hybrid_test_cnf_ctx(const char *extra)
             "[c]\nproviders = p\n"
             "[p]\n" HYBRID_TEST_PLATFORM " = d\nhybrid = h\n"
             "[d]\nactivate = 1\n"
-            "[h]\nmodule = %s/hybrid.so\nactivate = 1\n%s",
-            hybrid_test_modules_dir(), extra != NULL ? extra : "");
+            "[h]\nactivate = 1\n%s",
+            extra != NULL ? extra : "");
     if (fclose(f) != 0
             || (libctx = OSSL_LIB_CTX_new()) == NULL
+            || !OSSL_PROVIDER_set_default_search_path(libctx,
+                                                      hybrid_test_modules_dir())
             || !OSSL_LIB_CTX_load_config(libctx, cnf)) {
         OSSL_LIB_CTX_free(libctx);
         libctx = NULL;

@@ -82,7 +82,9 @@ static const char *module_dir;
  * activate == 0 the hybrid section is only registered, for a later explicit
  * OSSL_PROVIDER_load().
  * Its path goes to path[pathsz]; the caller removes the file. Returns 1 on
- * success (no file is left behind on failure).
+ * success (no file is left behind on failure). Its own writer, not
+ * hybrid_test_cnf_ctx: that one always activates, and cannot tell a setup
+ * failure from a refused activation. Load it with load_cnf.
  */
 static int make_cnf(char *path, size_t pathsz, const char *hybrid_extra,
                     int activate)
@@ -96,17 +98,32 @@ static int make_cnf(char *path, size_t pathsz, const char *hybrid_extra,
             "[c]\nproviders = p\n"
             "[p]\n" HYBRID_TEST_PLATFORM " = d\nhybrid = h\n"
             "[d]\nactivate = 1\n"
-            "[h]\nmodule = %s/hybrid.so\n"
+            "[h]\n"
             /* A ceded row is the default provider's, not ours: routing is
              * observable only on rows this provider serves. */
             "cede-to-default = no\n%s%s",
-            module_dir, activate ? "activate = 1\n" : "",
+            activate ? "activate = 1\n" : "",
             hybrid_extra ? hybrid_extra : "");
     if (fclose(f) != 0) {
         remove(path);
         return 0;
     }
     return 1;
+}
+
+/* A fresh libctx loaded from cnf, searching module_dir for the providers (the
+ * cnf names them without a "module" line, see make_cnf); NULL on failure. */
+static OSSL_LIB_CTX *load_cnf(const char *cnf)
+{
+    OSSL_LIB_CTX *libctx = OSSL_LIB_CTX_new();
+
+    if (libctx != NULL
+            && (!OSSL_PROVIDER_set_default_search_path(libctx, module_dir)
+                || !OSSL_LIB_CTX_load_config(libctx, cnf))) {
+        OSSL_LIB_CTX_free(libctx);
+        libctx = NULL;
+    }
+    return libctx;
 }
 
 /*
@@ -125,8 +142,7 @@ static int load_fails_naming(const char *hybrid_extra, const char *needle)
 
     if (!make_cnf(cnf, sizeof(cnf), hybrid_extra, 0))
         return 0;
-    if ((libctx = OSSL_LIB_CTX_new()) != NULL
-            && OSSL_LIB_CTX_load_config(libctx, cnf)) {
+    if ((libctx = load_cnf(cnf)) != NULL) {
         prov = OSSL_PROVIDER_load(libctx, "hybrid");
         while (ERR_get_error_all(NULL, NULL, NULL, &data, &flags) != 0)
             if ((flags & ERR_TXT_STRING) != 0 && strstr(data, needle) != NULL)
@@ -149,8 +165,7 @@ static int hybrid_active(const char *hybrid_extra)
 
     if (!make_cnf(cnf, sizeof(cnf), hybrid_extra, 1))
         return -1;
-    if ((libctx = OSSL_LIB_CTX_new()) != NULL
-            && OSSL_LIB_CTX_load_config(libctx, cnf))
+    if ((libctx = load_cnf(cnf)) != NULL)
         ok = OSSL_PROVIDER_available(libctx, "hybrid");
     OSSL_LIB_CTX_free(libctx);
     ERR_clear_error();
