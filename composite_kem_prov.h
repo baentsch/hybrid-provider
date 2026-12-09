@@ -249,18 +249,10 @@ int composite_kem_decaps(const COMPOSITE_INFO *info,
 /* Provider KEM dispatch (wraps the combiner over a COMPOSITE_KEY). */
 extern const OSSL_DISPATCH composite_kem_functions[];
 
-/* A key on row idx, for the decoder (composite_keymgmt.c). */
-COMPOSITE_KEY *composite_kem_keymgmt_new_by_index(void *provctx, size_t idx);
-
 /* Per-algorithm keymgmt dispatch tables (composite_keymgmt.c). */
 #define COMPOSITE_KEM_KMGMT_EXTERN(cf, ...) \
     extern const OSSL_DISPATCH composite_##cf##_kem_kmgmt_functions[];
 COMPOSITE_KEM_LIST(COMPOSITE_KEM_KMGMT_EXTERN)
 #undef COMPOSITE_KEM_KMGMT_EXTERN
-
-/* SPKI + PKCS#8 decoders (composite_kem_decoder.c); the encoders are shared
- * with the signature family (composite_common.h). */
-extern const OSSL_DISPATCH composite_kem_spki_der_decoder_functions[];
-extern const OSSL_DISPATCH composite_kem_pkcs8_der_decoder_functions[];
 
 #endif /* HYBRID_COMPOSITE_KEM_PROV_H */

@@ -640,17 +640,17 @@ static const OSSL_ALGORITHM hybrid_encoders[] = {
 #ifdef HYBRID_COMPOSITE
 # define COMPOSITE_SIG_DEC_REG(cf, nm, ...)                                   \
     { nm, "provider=hybrid,input=der,structure=SubjectPublicKeyInfo",        \
-      composite_sig_spki_der_decoder_functions,                              \
+      composite_spki_der_decoder_functions,                                  \
       "composite signature SPKI DER decoder" },                              \
     { nm, "provider=hybrid,input=der,structure=PrivateKeyInfo",              \
-      composite_sig_pkcs8_der_decoder_functions,                             \
+      composite_pkcs8_der_decoder_functions,                                 \
       "composite signature PKCS8 DER decoder" },
 # define COMPOSITE_KEM_DEC_REG(cf, nm, ...)                                   \
     { nm, "provider=hybrid,input=der,structure=SubjectPublicKeyInfo",        \
-      composite_kem_spki_der_decoder_functions,                              \
+      composite_spki_der_decoder_functions,                                  \
       "composite ML-KEM SPKI DER decoder" },                                 \
     { nm, "provider=hybrid,input=der,structure=PrivateKeyInfo",              \
-      composite_kem_pkcs8_der_decoder_functions,                             \
+      composite_pkcs8_der_decoder_functions,                                 \
       "composite ML-KEM PKCS8 DER decoder" },
 #endif
 static const OSSL_ALGORITHM hybrid_decoders[] = {

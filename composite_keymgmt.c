@@ -273,14 +273,19 @@ static const OSSL_PARAM *gen_settable_params(void *vgctx, void *provctx)
 
 /* The decoders take their rows from here: the info tables are per-file statics
  * (composite_{sig,kem}_prov.h) and key_match compares row pointers. */
-COMPOSITE_KEY *composite_sig_keymgmt_new_by_index(void *provctx, size_t idx)
+const COMPOSITE_INFO *composite_info_for_oid(const char *oid)
 {
-    return composite_key_new(provctx, &composite_sig_table[idx]);
-}
+    size_t i;
 
-COMPOSITE_KEY *composite_kem_keymgmt_new_by_index(void *provctx, size_t idx)
-{
-    return composite_key_new(provctx, &composite_kem_table[idx]);
+    for (i = 0; i < COMPOSITE_SIG_ALG_COUNT; i++)
+        if (composite_sig_table[i].oid != NULL
+                && strcmp(composite_sig_table[i].oid, oid) == 0)
+            return &composite_sig_table[i];
+    for (i = 0; i < COMPOSITE_KEM_ALG_COUNT; i++)
+        if (composite_kem_table[i].oid != NULL
+                && strcmp(composite_kem_table[i].oid, oid) == 0)
+            return &composite_kem_table[i];
+    return NULL;
 }
 
 /* KEYMGMT_LOAD: materialize the key the decoder built and referenced. */
@@ -346,9 +351,10 @@ static EVP_PKEY *load_trad_pub(OSSL_LIB_CTX *libctx, const char *propq,
                                         info->trad_rsa_bits);
 }
 
-int composite_key_load_pub(COMPOSITE_KEY *key,
-                           const unsigned char *pqpub, size_t pqlen,
-                           const unsigned char *tradpub, size_t tradlen)
+/* Rebuild both public components from their raw split (pqPub then tradPub). */
+static int load_pub(COMPOSITE_KEY *key,
+                    const unsigned char *pqpub, size_t pqlen,
+                    const unsigned char *tradpub, size_t tradlen)
 {
     EVP_PKEY_CTX *c = EVP_PKEY_CTX_new_from_name(key->libctx, key->info->pq_alg,
                                                  key->alg2_propq);
@@ -386,9 +392,11 @@ static EVP_PKEY *load_trad_priv(OSSL_LIB_CTX *libctx, const char *propq,
                                      info->trad_group, info->trad_rsa_bits);
 }
 
-int composite_key_load_prv(COMPOSITE_KEY *key,
-                           const unsigned char *pqpriv, size_t pqlen,
-                           const unsigned char *tradpriv, size_t tradlen)
+/* Rebuild both private components from their raw split (pqPriv then
+ * tradPriv). */
+static int load_prv(COMPOSITE_KEY *key,
+                    const unsigned char *pqpriv, size_t pqlen,
+                    const unsigned char *tradpriv, size_t tradlen)
 {
     int pqok;
 
@@ -456,17 +464,17 @@ static int key_match(const void *va, const void *vb, int selection)
 }
 
 /* The PQ split lengths are the row's constants (component sizes are fixed per OID). */
-static int import_pub_blob(COMPOSITE_KEY *key, const unsigned char *blob,
-                           size_t len)
+int composite_key_load_pub_blob(COMPOSITE_KEY *key, const unsigned char *blob,
+                                size_t len)
 {
     size_t pqn = key->info->sizes->pq_pub;
 
     return pqn != 0 && pqn < len
-        && composite_key_load_pub(key, blob, pqn, blob + pqn, len - pqn);
+        && load_pub(key, blob, pqn, blob + pqn, len - pqn);
 }
 
-static int import_prv_blob(COMPOSITE_KEY *key, const unsigned char *blob,
-                           size_t len)
+int composite_key_load_prv_blob(COMPOSITE_KEY *key, const unsigned char *blob,
+                                size_t len)
 {
     size_t pqn = key->info->sizes->pq_priv;
 
@@ -475,7 +483,7 @@ static int import_prv_blob(COMPOSITE_KEY *key, const unsigned char *blob,
     if (pqn != 0 && COMPOSITE_PQ_CARRIES_PUB(key->info))
         pqn += key->info->sizes->pq_pub;
     return pqn != 0 && pqn < len
-        && composite_key_load_prv(key, blob, pqn, blob + pqn, len - pqn);
+        && load_prv(key, blob, pqn, blob + pqn, len - pqn);
 }
 
 static const OSSL_PARAM imexport_types[] = {
@@ -514,12 +522,12 @@ static int key_import(void *vkey, int selection, const OSSL_PARAM params[])
                                             OSSL_PKEY_PARAM_PRIV_KEY)) != NULL) {
         if (OSSL_PARAM_get_octet_string_ptr(p, &data, &len) != 1)
             return 0;
-        ok = import_prv_blob(key, data, len);
+        ok = composite_key_load_prv_blob(key, data, len);
     } else if ((p = OSSL_PARAM_locate_const(params,
                                             OSSL_PKEY_PARAM_PUB_KEY)) != NULL) {
         if (OSSL_PARAM_get_octet_string_ptr(p, &data, &len) != 1)
             return 0;
-        ok = import_pub_blob(key, data, len);
+        ok = composite_key_load_pub_blob(key, data, len);
     }
     if (!ok) {
         /* A half-loaded key (PQ in, traditional rejected) goes back to empty. */
