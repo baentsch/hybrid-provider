@@ -1,87 +1,115 @@
 # hybrid-provider
 
-An external OpenSSL 3.x provider implementing **hybrid post-quantum KEM** and
-**hybrid post-quantum signature** algorithms using only the public EVP API.
+An external OpenSSL provider that serves **hybrid and composite post-quantum
+KEMs and signatures** by combining algorithms from whichever providers are
+loaded (OpenSSL's default provider, [oqsprovider][oqs], or others), using only
+the public EVP API.
 
-> ⚠️ **AI-generated — not for production use.** This provider was written by an
-> AI coding assistant. Like
-> [oqsprovider](https://github.com/open-quantum-safe/oqs-provider), it is a
-> vehicle for experimentation, prototyping and interoperability research — it has
-> **not** been developed, reviewed or audited to the standard required for
-> productive use, and must not be relied upon to protect sensitive data.
-> AI-assisted contributions are explicitly welcome, and the code is produced in
-> close collaboration between its human maintainer and an AI assistant, with every
-> change human-reviewed before merging (development review, not a security audit);
-> see [CONTRIBUTING.md](CONTRIBUTING.md#ai-contributions).
+> ⚠️ **Experimental and AI-generated; not for production use.** Every change is
+> reviewed by a human maintainer, and the code has had an internal security
+> review ([#178](https://github.com/baentsch/hybrid-provider/issues/178)) and is
+> tested under sanitizers and fuzzing, but it has not been independently
+> audited. See [SECURITY.md](SECURITY.md) and
+> [CONTRIBUTING.md](CONTRIBUTING.md#ai-contributions).
 
-## Motivation
+## Highlights
 
-Post-quantum algorithms like ML-KEM and ML-DSA are standardized, but the
-transition demands hybrid constructions that combine classical and PQ
-algorithms for defense-in-depth. This provider implements such hybrids as a
-drop-in OpenSSL provider, composing sub-algorithms from *any* installed
-provider (default,
-[oqsprovider](https://github.com/open-quantum-safe/oqs-provider), etc.) without
-relying on internal OpenSSL headers.
+- **Interchangeable on the wire with OpenSSL and oqsprovider.** The `MLX` KEMs
+  (`X25519MLKEM768`, …) match OpenSSL's built-in hybrids byte for byte. Every
+  hybrid KEM and signature [oqsprovider][oqs] serves has the same name, OID,
+  TLS code point and wire format here. A [curl ↔ nginx demo](integrations/curl-nginx-3alg/README.md)
+  swaps one for the other with a config change.
+- **Any component from any provider.** Each half of a hybrid is fetched through
+  EVP, so ML-KEM can come from OpenSSL and HQC from oqsprovider. `openssl.cnf`
+  can choose the provider for each component, and a KEM can have up to four
+  components (the [3-provider demo](integrations/curl-nginx-3alg/THREE-PROVIDERS.md)
+  composes X25519 + ML-KEM-768 + HQC-192 from three providers).
+- **Standards checked against outside sources.** Composite ML-DSA (RFC 10073)
+  and composite ML-KEM are implemented for every standardized combination,
+  checked against the specifications' test vectors and the multi-vendor
+  [IETF Hackathon certificate corpus](docs/pqc-corpus-interop.md). X-Wing is
+  checked against its draft's vectors and, weekly, against BoringSSL.
+- **Makes way for OpenSSL.** Anything the default provider already serves is
+  withdrawn at load time, so loading this provider never takes over an
+  algorithm OpenSSL already serves itself.
+- **Room for experiments.** PQ/PQ hybrids (two post-quantum algorithms, no
+  classical half), 3-component TLS groups and experimental composites cover
+  combinations no standard defines yet. They carry private-use identifiers and
+  are labelled as experimental throughout.
+- **OpenSSL 3.0 to master.** CI runs every push on one release older than 3.5
+  and one current release, and the full set of OpenSSL versions weekly.
 
-## Supported Algorithms
+## Quick start
 
-**Algorithms served:** 55 hybrid KEMs + 30 hybrid signatures = 85 hybrid algorithms; with `-DHYBRID_COMPOSITE`, 31 composite signatures + 21 composite KEMs = 52 more, for 137 total. (This line is checked against the tables by `hybrid_count_test`; update it whenever a row is added.)
+```sh
+mkdir build && cd build
+cmake .. -DOPENSSL_ROOT_DIR=/path/to/openssl && make
+export OPENSSL_MODULES=$PWD          # where the `hybrid` module was built
+P="-provider default -provider hybrid"
 
-**Below OpenSSL 3.5:** the algorithms whose private key is a seed are withdrawn (no seed API): 3 hybrid KEMs (X-Wing and the two ML-KEM framework instances) and the standardized composite tiers. That leaves 82 hybrids and the *experimental* composites, 13 signatures + 9 KEMs, for 104 in total. (Also checked by `hybrid_count_test`.)
+openssl list $P -kem-algorithms                     # hybrids show as "@ hybrid"
+openssl req $P -x509 -newkey p256_mldsa44 -subj /CN=demo -noenc \
+    -keyout key.pem -out cert.pem                   # hybrid-signature certificate
+openssl s_server $P -cert cert.pem -key key.pem -groups p384_mlkem768 -www &
+openssl s_client $P -groups p384_mlkem768 -CAfile cert.pem -connect localhost:4433
+```
 
-**Usable in TLS:** 48 of the 55 hybrid KEMs have a TLS group code point (also checked by `hybrid_count_test`); the rest (X-Wing and the research-only rows) are KEM-API only, as are all composite KEMs. How many groups a given installation actually offers is lower and decided at run time: groups the OpenSSL default provider already serves are left to it (cede-to-default), and a group is offered only if every component is available, which depends on the loaded component providers and the OpenSSL version (e.g. `curveSM2MLKEM768` needs OpenSSL 4.0+).
+These commands work as written on OpenSSL 3.5+, whose default provider includes
+ML-KEM and ML-DSA. On older versions, also load `-provider oqsprovider`.
+[USAGE.md](USAGE.md) covers the C API, choosing which provider serves each
+component, and `openssl.cnf` configuration.
 
-The full inventory is table-driven (`HYBRID_KEM_LIST` / `HYBRID_SIG_LIST` in
-`hybrid_prov.h`, `COMPOSITE_SIG_LIST` in `composite_sig_prov.h`, `COMPOSITE_KEM_LIST`
-in `composite_kem_prov.h`) — those tables are the single source of truth. Names, OIDs and TLS code points match their origins:
-the MLX hybrids follow the OpenSSL default provider, and every OQS-legacy hybrid
-follows [oqsprovider](https://github.com/open-quantum-safe/oqs-provider)
-byte-for-byte (verified by the interop tests).
+## Supported algorithms
 
-A hybrid is only usable when *both* components resolve: ML-KEM/ML-DSA from the
-default provider (OpenSSL 3.5+) or
-[oqsprovider](https://github.com/open-quantum-safe/oqs-provider) (3.4.x), and the
-research bases (FrodoKEM, eFrodoKEM, BIKE, HQC, Falcon, MAYO, UOV, SNOVA, MQOM2)
-from [oqsprovider](https://github.com/open-quantum-safe/oqs-provider) only.
+<!-- The three bold-prefixed lines below are parsed by hybrid_count_test:
+     keep each line's numbers in order and add no other digits before them. -->
+**Algorithms served:** 55 hybrid KEMs + 30 hybrid signatures = 85 hybrid algorithms; with `-DHYBRID_COMPOSITE`, 31 composite signatures + 21 composite KEMs = 52 more, for 137 total.
 
-### Hybrid KEMs
+**Usable in TLS:** 48 of the 55 hybrid KEMs have a TLS group code point; the rest, and all composite KEMs, are KEM-API only. A given installation offers fewer: a group is offered only if every component is available, and groups the default provider already serves are left to it.
 
-#### MLX
+**Below OpenSSL 3.5:** 3 seed-keyed hybrid KEMs and the standardized composites are withdrawn, leaving 82 hybrids plus the experimental composites (13 signatures + 9 KEMs), 104 in total.
 
-**Byte-compatible with OpenSSL's built-in MLX KEM**
-([RFC 10024](STANDARDS.md#references), formerly [draft-ietf-tls-ecdhe-mlkem](STANDARDS.md#references)), interoperable with the default
-provider. [RFC 10024](STANDARDS.md#references) defines the first three; `X448MLKEM1024` is an OpenSSL
-default-provider extension (not in the RFC, no TLS code point); `curveSM2MLKEM768`
-is a default-provider group added in OpenSSL 4.0 ([RFC 8998](STANDARDS.md#references) SM2 curve), served here
-only where the default provider supplies the `curveSM2` component (OpenSSL 4.0+,
-non-FIPS):
+| Family | Specification ([STANDARDS.md](STANDARDS.md)) | Checked against | OpenSSL |
+|---|---|---|---|
+| [MLX hybrid KEMs](#mlx-hybrid-kems) | RFC 10024 (`X25519MLKEM768`, …) | default provider (cross encaps/decaps, key bytes) | 3.0+ |
+| [OQS-legacy hybrid KEMs](#oqs-legacy-hybrid-kems) | oqsprovider convention; mlkem512 groups: draft-rosomakho-tls-ecdhe-mlkem512 | oqsprovider | 3.0+ |
+| [X-Wing and CFRG hybrid KEMs](#x-wing-and-cfrg-hybrid-kems) | draft-connolly-cfrg-xwing-kem, draft-irtf-cfrg-hybrid-kems | draft vectors; BoringSSL (X-Wing) | 3.5+ |
+| [HQC-KEM groups](#hqc-kem-groups) | draft-preussmattsson-tls-hqckem | this provider only | 3.0+ |
+| [Hybrid signatures](#hybrid-signatures) | oqsprovider convention | oqsprovider | 3.2+ |
+| [PQ/PQ and PQ-first signatures](#pqpq-and-pq-first-signatures) | none (private-use identifiers) | this provider only | 3.2+ |
+| [Composite ML-DSA](#composite-signatures-lamps) | RFC 10073 | test vectors; IETF Hackathon corpus | 3.5+ |
+| [Composite ML-KEM](#composite-ml-kem-lamps) | draft-ietf-lamps-pq-composite-kem | draft test vectors; LAMPS reference implementation; corpus | 3.5+ |
+| Experimental composites (sig + KEM) | none (private-use identifiers) | this provider only | 3.2+ |
+
+The tables in the source are the single source of truth for every name, OID and
+TLS code point (`HYBRID_KEM_LIST` / `HYBRID_SIG_LIST` in `hybrid_prov.h`,
+`COMPOSITE_SIG_LIST` / `COMPOSITE_KEM_LIST` in `composite_{sig,kem}_prov.h`).
+[STANDARDS.md](STANDARDS.md) groups the same rows by where they come from, and
+[KEYS.md](KEYS.md) gives their key formats.
+
+### MLX hybrid KEMs
+
+Byte-compatible with OpenSSL's built-in MLX KEMs. RFC 10024 defines the first
+three. `X448MLKEM1024` is an OpenSSL extension without a TLS code point, and
+`curveSM2MLKEM768` (OpenSSL 4.0+, non-FIPS) is served only where the default
+provider supplies the `curveSM2` component. On OpenSSL 3.5+ the default provider
+serves these KEMs itself, and this provider defers to it (switchable, see
+[USAGE.md](USAGE.md#ceding-to-the-default-provider-cede-to-default)).
 
 | Algorithm | Components |
 |---|---|
 | `X25519MLKEM768` | X25519 + ML-KEM-768 |
-| `X448MLKEM1024` | X448 + ML-KEM-1024 |
 | `SecP256r1MLKEM768` | ECDH P-256 + ML-KEM-768 |
 | `SecP384r1MLKEM1024` | ECDH P-384 + ML-KEM-1024 |
-| `curveSM2MLKEM768` | SM2 curve + ML-KEM-768 (OpenSSL 4.0+) |
+| `X448MLKEM1024` | X448 + ML-KEM-1024 |
+| `curveSM2MLKEM768` | SM2 curve + ML-KEM-768 |
 
-Whatever the OpenSSL default provider already serves, this provider **cedes to
-it by default**: on load it detects every algorithm the default provider
-provides in the same library context — by name, TLS code point or OID — and
-withdraws its own copies, so it only adds what the default provider lacks. That
-is identifier-based rather than a fixed list, so it covers what the default
-provider serves today (the standardized hybrid KEM groups above) and whatever it
-may add later (e.g. native composite signatures). Ceding is switchable off
-(`cede-to-default = no` / `HYBRID_CEDE_TO_DEFAULT=0`) to run both implementations
-under the same identifiers for interoperability — see [USAGE.md](USAGE.md).
+### OQS-legacy hybrid KEMs
 
-#### OQS-legacy hybrids
+[oqsprovider][oqs] names and wire format. ML-KEM comes from the default provider
+(3.5+) or oqsprovider; FrodoKEM, eFrodoKEM, BIKE and HQC come from oqsprovider.
 
-[oqsprovider](https://github.com/open-quantum-safe/oqs-provider) naming/wire
-format. ML-KEM variants compose from the default provider or
-[oqsprovider](https://github.com/open-quantum-safe/oqs-provider);
-FrodoKEM/eFrodoKEM/BIKE/HQC need
-[oqsprovider](https://github.com/open-quantum-safe/oqs-provider):
+<details><summary>Algorithms</summary>
 
 | Family | Algorithms |
 |---|---|
@@ -91,105 +119,55 @@ FrodoKEM/eFrodoKEM/BIKE/HQC need
 | BIKE | `p256_bikel1`, `x25519_bikel1`, `p384_bikel3`, `x448_bikel3`, `p521_bikel5` |
 | HQC | `p256_hqc1`, `x25519_hqc1`, `p384_hqc3`, `x448_hqc3`, `p521_hqc5` |
 
-#### X-Wing
+</details>
 
-[`draft-connolly-cfrg-xwing-kem`](STANDARDS.md#references) — the one **strongly-binding**
-combiner: X25519 + ML-KEM-768 with `ss = SHA3-256(ss_M || ss_X || ct_X || pk_X ||
-label)`, folding the X25519 ciphertext and public key into the KDF rather than
-concatenating the component secrets. Same primitives as `X25519MLKEM768` but a
-distinct KEM with its own OID and **no** TLS code point (KEM API only). Verified
-against the draft's reference vectors (`xwing_kat_test`). See
-[STANDARDS.md §2.5](STANDARDS.md).
+### X-Wing and CFRG hybrid KEMs
 
-| Algorithm | Components |
-|---|---|
-| `X-Wing` | X25519 + ML-KEM-768 (SHA3-256 strongly-binding combiner) |
+These combine the component secrets with one SHA3-256 hash that also covers the
+classical ciphertext and public key, rather than concatenating them. The
+private key is a 32-byte seed (OpenSSL 3.5+). None of them has a TLS code point.
 
-X-Wing is the instance MLKEM768-X25519 of the CFRG hybrid KEM framework
-([`draft-irtf-cfrg-hybrid-kems`](STANDARDS.md#references): C2PRI combiner,
-SHAKE-256 expands the 32-byte seed that is the private key).
+<details><summary>Algorithms</summary>
 
-#### Experimental CFRG hybrid KEMs
-
-The framework is implemented per table row (a label and a seed form), and two
-instances no draft defines are offered for experimentation. They are **not**
-standardized: operation-only, no TLS code point, no OID, no test vectors,
-private keys as seeds only (OpenSSL 3.5+). Each has a combiner label of its own,
-unregistered, so prefixed `hybrid-provider/`. See
-[STANDARDS.md §3.5](STANDARDS.md).
-
-| Algorithm | Components | Label |
+| Algorithm | Components | Status |
 |---|---|---|
-| `mlkem1024_x25519_cfrgxwing` | ML-KEM-1024 + X25519 | `hybrid-provider/MLKEM1024-X25519` |
-| `mlkem1024_x448_cfrgxwing` | ML-KEM-1024 + X448 | `hybrid-provider/MLKEM1024-X448` |
+| `X-Wing` | X25519 + ML-KEM-768 | draft-connolly-cfrg-xwing-kem; own OID and key files |
+| `mlkem1024_x25519_cfrgxwing` | ML-KEM-1024 + X25519 | experimental instance of the CFRG framework; no OID |
+| `mlkem1024_x448_cfrgxwing` | ML-KEM-1024 + X448 | experimental instance of the CFRG framework; no OID |
+| `xwing_p256_mlkem768` | ECDH P-256 + ML-KEM-768 | provisional, no seed form ([#211](https://github.com/baentsch/hybrid-provider/issues/211)) |
+| `hqc3_mlkem768_expxwing` | ML-KEM-768 + HQC-3 (PQ/PQ) | parked, no seed form ([#211](https://github.com/baentsch/hybrid-provider/issues/211)) |
 
-Two more rows use the same combiner but are not framework instances yet: they
-still feed X-Wing's label into it and have no seed form
-([#211](https://github.com/baentsch/hybrid-provider/issues/211)):
+</details>
 
-| Algorithm | Components |
-|---|---|
-| `xwing_p256_mlkem768` | ECDH P-256 + ML-KEM-768 (to be replaced by MLKEM768-P256) |
-| `hqc3_mlkem768_expxwing` | ML-KEM-768 + HQC-3 — **PQ/PQ**, both post-quantum (needs oqsprovider) |
+### HQC-KEM groups
 
-The last row is **PQ/PQ** ([RFC 9794](STANDARDS.md#references) terminology: both components post-quantum),
-the first hybrid here with a native KEM in *both* slots rather than a classical
-key exchange + PQ KEM. No PQ/PQ KEM is standardized anywhere — Chempat and
-[`draft-irtf-cfrg-hybrid-kems`](STANDARDS.md#references) are both PQ/T — so it is operation-only with no
-interop peer and no KAT; it exercises the component-agnostic combiner over two
-post-quantum KEMs. See [STANDARDS.md §3.4](STANDARDS.md). It is **parked**
-([#211](https://github.com/baentsch/hybrid-provider/issues/211)): without a seed
-form it has no binding guarantee, since the combiner leaves out HQC's ciphertext
-and public key.
+Six hybrids from draft-preussmattsson-tls-hqckem, combined by fixed-length
+concatenation (RFC 9954) in name order. HQC comes from oqsprovider. The draft
+has no code points yet, so these groups use provisional **private-use** TLS code
+points (`0xfe40`–`0xfe45`) that work only between peers running this provider.
+They have no OID and no key files.
 
-Adding another is two central lines — a row in `HYBRID_KEM_LIST` and an entry in
-`hybrid_kem_cfrg[]` (its label, and the group's seed length for a seed form) —
-with no combiner-code change (see
-[CONTRIBUTING.md](CONTRIBUTING.md)).
-
-#### HQC-KEM groups
-
-[`draft-preussmattsson-tls-hqckem`](STANDARDS.md#references) — six of the draft's
-hybrids: four **2-component** (two PQ/T = HQC + ECDHE, two PQ/PQ = HQC + ML-KEM)
-and two **3-component** PQ/PQ/T (HQC + ML-KEM + ECDHE). The combiner is [RFC 9954](STANDARDS.md#references)
-fixed-length concatenation in name order (HQC first), which is our default concat
-combiner — the 3-component groups exercise the 2→N-component generalization
-(issue #135). HQC resolves from
-[oqsprovider](https://github.com/open-quantum-safe/oqs-provider); the ML-KEM half
-from the default provider (3.5+) or oqsprovider. The draft is an individual
-submission with its own code points still TBD, so the provider assigns
-**private-use** TLS code points (`0xfe40…0xfe45`, RFC 8446 §11 range) to let the
-groups be exercised in real TLS 1.3 handshakes (`hybrid_tls_test` self-handshake) —
-provisional and local-only, to be replaced by the IANA-assigned values when the
-draft advances. No OID (not key-file serializable). Standalone HQC is out of scope
-here.
+<details><summary>Algorithms</summary>
 
 | Algorithm | Components |
 |---|---|
-| `HQCKEM192X25519` | HQC-192 + X25519 — **PQ/T** (needs oqsprovider) |
-| `HQCKEM256X448` | HQC-256 + X448 — **PQ/T** (needs oqsprovider) |
-| `HQCKEM192MLKEM768` | HQC-192 + ML-KEM-768 — **PQ/PQ** (needs oqsprovider) |
-| `HQCKEM256MLKEM1024` | HQC-256 + ML-KEM-1024 — **PQ/PQ** (needs oqsprovider) |
-| `HQCKEM192MLKEM768X25519` | HQC-192 + ML-KEM-768 + X25519 — **PQ/PQ/T**, 3-component (needs oqsprovider) |
-| `HQCKEM256MLKEM1024X448` | HQC-256 + ML-KEM-1024 + X448 — **PQ/PQ/T**, 3-component (needs oqsprovider) |
+| `HQCKEM192X25519` | HQC-192 + X25519 (PQ/T) |
+| `HQCKEM256X448` | HQC-256 + X448 (PQ/T) |
+| `HQCKEM192MLKEM768` | HQC-192 + ML-KEM-768 (PQ/PQ) |
+| `HQCKEM256MLKEM1024` | HQC-256 + ML-KEM-1024 (PQ/PQ) |
+| `HQCKEM192MLKEM768X25519` | HQC-192 + ML-KEM-768 + X25519 (PQ/PQ/T) |
+| `HQCKEM256MLKEM1024X448` | HQC-256 + ML-KEM-1024 + X448 (PQ/PQ/T) |
 
-### Hybrid Signatures
+</details>
 
-Two independent signatures over the same message, concatenated behind a
-`uint32` length prefix on the first component (`uint32(len1) || sig1 || sig2`);
-wire format matches
-[oqsprovider](https://github.com/open-quantum-safe/oqs-provider). The sign/verify
-path is **slot-symmetric**: each component is handled by its own kind — a
-digest-taking classical half (ECDSA on the named curve, or RSA-3072, signing an
-externally-applied digest) or an md-less half (any PQ/EdDSA, signing the message
-directly) — so either slot may be digest-taking or md-less. Construction is
-slot-symmetric too: each slot carries its own curve (`alg1_group`/`alg2_group`),
-so a classical **EC** half may occupy either slot, while RSA or any PQ algorithm
-is groupless. The
-oqsprovider-convention families below are classical-first; the ML-DSA hybrids
-compose from the default provider or
-[oqsprovider](https://github.com/open-quantum-safe/oqs-provider), the research
-families need [oqsprovider](https://github.com/open-quantum-safe/oqs-provider).
+### Hybrid signatures
+
+Two independent signatures over the same message, encoded as
+`uint32(len1) || sig1 || sig2`, as [oqsprovider][oqs] encodes them. ML-DSA comes
+from the default provider (3.5+) or oqsprovider; the other PQ families come from
+oqsprovider.
+
+<details><summary>Algorithms</summary>
 
 | Family | Algorithms |
 |---|---|
@@ -201,139 +179,82 @@ families need [oqsprovider](https://github.com/open-quantum-safe/oqs-provider).
 | SNOVA | `p256_snova2454`, `p256_snova2454esk`, `p256_snova37172`, `p384_snova2455`, `p521_snova2965` |
 | MQOM2 | `p256_mqom2cat1gf16fastr5`, `p384_mqom2cat3gf16fastr5`, `p521_mqom2cat5gf16fastr5` |
 
-#### PQ/PQ and PQ-first
+</details>
 
-Four further rows have no oqsprovider counterpart. Three
-are **PQ/PQ** ([RFC 9794](STANDARDS.md#references) terminology: both components post-quantum), the signature
-analogue of `hqc3_mlkem768_expxwing` above — md-less in *both* slots rather than
-classical + PQ; the fourth puts a classical **EC** half in slot 2 (PQ-first, the
-mirror of the standardized classical-first order):
+### PQ/PQ and PQ-first signatures
+
+No standard or other implementation defines these, so they use this provider's
+private-use OIDs (`1.3.9999.99.*`) and TLS code points (`0xFFE5..`), and work only
+with this provider. Their advertised TLS security level is the lower of the two
+components'.
+
+<details><summary>Algorithms</summary>
 
 | Algorithm | Components |
 |---|---|
-| `mldsa65_falcon1024` | ML-DSA-65 + Falcon-1024 (needs oqsprovider) |
-| `mldsa44_mayo1` | ML-DSA-44 + MAYO-1 (needs oqsprovider) |
-| `falcon512_mayo1` | Falcon-512 + MAYO-1 (needs oqsprovider) |
-| `mldsa65_p256` | ML-DSA-65 + P-256 (EC in slot 2) |
+| `mldsa65_falcon1024` | ML-DSA-65 + Falcon-1024 (PQ/PQ) |
+| `mldsa44_mayo1` | ML-DSA-44 + MAYO-1 (PQ/PQ) |
+| `falcon512_mayo1` | Falcon-512 + MAYO-1 (PQ/PQ) |
+| `mldsa65_p256` | ML-DSA-65 + P-256 (EC half second) |
 
-No PQ/PQ concatenation signature is standardized ([RFC 9955](STANDARDS.md#references) gives only the
-taxonomy) and none of these four has an interop peer, so they carry **private-use
-identifiers** — an OID in this provider's `1.3.9999.99.*` arc and a TLS
-SignatureScheme in the private-use range (`0xFFE5..`) — which make them
-serializable (X.509/PKCS8/CMS) and TLS-negotiable **within this provider only**
-(no cross-provider interop). The advertised TLS security bits take the *min* of
-the two components' NIST categories: a PQ/PQ pair guards against one scheme being
-broken, so the honest floor is the weaker survivor. They exercise the
-slot-symmetric path over two post-quantum signatures, including a variable-length
-component 1 (`falcon512_mayo1`). The generic runtime-declared form of arbitrary
-PQ/PQ pairs arrives with #112; see [STANDARDS.md §3.4](STANDARDS.md).
+</details>
 
-### Composite signatures (LAMPS) — optional, `-DHYBRID_COMPOSITE`
+### Composite signatures (LAMPS)
 
-An implementation of composite ML-DSA
-([RFC 10073](STANDARDS.md#references)), built as a **capability of this provider**
-(not a separate module) when configured with `-DHYBRID_COMPOSITE=ON`. Unlike the
-concatenation hybrids above, composite uses the draft's message-representative
-construction (`M' = prefix || label || len(ctx) || ctx || PH(M)`) and raw-concat
-serialization, and is validated against the draft's reference test vectors
-(`composite_sig_kat_test`).
+RFC 10073 composite ML-DSA, full standardized matrix (OIDs
+`1.3.6.1.5.5.7.6.37`–`.54`), each combination checked against the specification's
+test vectors (`composite_sig_kat_test`). Built by default (`-DHYBRID_COMPOSITE`).
 
-The **full [RFC 10073](STANDARDS.md#references) standardized matrix** (18 combos, OIDs `1.3.6.1.5.5.7.6.37`
-… `.54`) is implemented and each combo is verified against the draft's reference
-test vectors:
+<details><summary>Algorithms</summary>
 
 | Tier | Algorithms |
 |---|---|
 | ML-DSA-44 | `mldsa44_rsa2048_pss`, `mldsa44_rsa2048_pkcs15`, `mldsa44_ed25519`, `mldsa44_ecdsa_p256` |
 | ML-DSA-65 | `mldsa65_rsa3072_pss`, `mldsa65_rsa3072_pkcs15`, `mldsa65_rsa4096_pss`, `mldsa65_rsa4096_pkcs15`, `mldsa65_ecdsa_p256`, `mldsa65_ecdsa_p384`, `mldsa65_ecdsa_bp256`, `mldsa65_ed25519` |
 | ML-DSA-87 | `mldsa87_ecdsa_p384`, `mldsa87_ecdsa_bp384`, `mldsa87_ed448`, `mldsa87_rsa3072_pss`, `mldsa87_rsa4096_pss`, `mldsa87_ecdsa_p521` |
-| Experimental (other PQ) | `exp_falconpadded512_ecdsa_p256`, `exp_falconpadded1024_ecdsa_p521`, `exp_mayo2_ecdsa_p256`, `exp_mayo3_ecdsa_p384`, `exp_mayo5_ecdsa_p521`, `exp_cross128bal_ecdsa_p256`, `exp_ovIspkc_ecdsa_p256`, `exp_snova2454_ecdsa_p256`, `exp_snova2455_ecdsa_p384`, `exp_snova2965_ecdsa_p521`, `exp_mqom2cat1_ecdsa_p256`, `exp_mqom2cat3_ecdsa_p384`, `exp_mqom2cat5_ecdsa_p521` |
+| Experimental | `exp_falconpadded512_ecdsa_p256`, `exp_falconpadded1024_ecdsa_p521`, `exp_mayo2_ecdsa_p256`, `exp_mayo3_ecdsa_p384`, `exp_mayo5_ecdsa_p521`, `exp_cross128bal_ecdsa_p256`, `exp_ovIspkc_ecdsa_p256`, `exp_snova2454_ecdsa_p256`, `exp_snova2455_ecdsa_p384`, `exp_snova2965_ecdsa_p521`, `exp_mqom2cat1_ecdsa_p256`, `exp_mqom2cat3_ecdsa_p384`, `exp_mqom2cat5_ecdsa_p521` |
 
-Traditional components span RSA-2048/3072/4096 (both PSS and PKCS#1 v1.5), ECDSA
-on P-256/P-384/P-521 and brainpoolP256r1/P384r1, and Ed25519/Ed448.
+</details>
 
-The **experimental tier** pairs one OQS signature per NIST level (where a
-parameter set exists) from each family — Falcon (padded, so the signature is
-fixed-length), MAYO, CROSS, UOV, SNOVA and MQOM2 — with a level-matched ECDSA
-half (L1→P-256, L3→P-384, L5→P-521). These are **not** standardized: they carry
-non-normative labels and OIDs in the private arc OQS uses for its own hybrids
-(`1.3.9999.99.*`), and interoperate only with this provider (oqsprovider supplies
-the PQ components but does not itself implement composites). Because they
-serialize the raw PQ private key rather than a seed, they need no 3.5 seed API and
-run from the oqsprovider floor (OpenSSL 3.2+) — unlike the standardized tiers,
-which require 3.5. Their component sizes and cert-gen/verify costs are reported by
-the `composite_sig_bench` benchmark (see [TESTING.md](TESTING.md)).
+The experimental tier pairs one oqsprovider signature per NIST level with a
+level-matched ECDSA half. These rows use private-use OIDs (`1.3.9999.99.*`) and
+work only with this provider. They store the raw PQ private key instead of a
+seed, so they need only OpenSSL 3.2+.
 
-### Composite ML-KEM (LAMPS) — optional, `-DHYBRID_COMPOSITE`
+### Composite ML-KEM (LAMPS)
 
-An implementation of composite ML-KEM
-([draft-ietf-lamps-pq-composite-kem](STANDARDS.md#references)), built into the same `hybrid.so` under the
-same `-DHYBRID_COMPOSITE` flag. The KEM combiner is a single fixed KDF —
-`ss = SHA3-256(mlkemSS || tradSS || tradCT || tradPK || Label)` — with raw-concat
-serialization (`mlkemPK || tradPK`, `mlkemSeed || tradSK`, `mlkemCT || tradCT`).
+draft-ietf-lamps-pq-composite-kem, full standardized matrix (OIDs
+`1.3.6.1.5.5.7.6.55`–`.66`), checked against the draft's test vectors
+(`composite_kem_kat_test`) and end to end against the LAMPS reference
+implementation ([docs/pqc-corpus-interop.md](docs/pqc-corpus-interop.md)).
 
-The **full [draft-ietf-lamps-pq-composite-kem-24](STANDARDS.md#references)
-standardized matrix** (12 combos, OIDs `1.3.6.1.5.5.7.6.55`
-… `.66`) is implemented, verified against the draft's reference test vectors
-(`composite_kem_kat_test`) and interop-tested end-to-end against the LAMPS
-composite-KEM reference implementation (see
-[docs/pqc-corpus-interop.md](docs/pqc-corpus-interop.md)):
+<details><summary>Algorithms</summary>
 
-| ML-KEM level | Algorithms |
+| Tier | Algorithms |
 |---|---|
 | ML-KEM-768 | `mlkem768_rsa2048`, `mlkem768_rsa3072`, `mlkem768_rsa4096`, `mlkem768_x25519`, `mlkem768_p256`, `mlkem768_p384`, `mlkem768_bp256` |
 | ML-KEM-1024 | `mlkem1024_rsa3072`, `mlkem1024_p384`, `mlkem1024_bp384`, `mlkem1024_x448`, `mlkem1024_p521` |
+| Experimental | `exp_frodo640aes_p256`, `exp_frodo976aes_p384`, `exp_frodo1344aes_p521`, `exp_bikel1_p256`, `exp_bikel3_p384`, `exp_bikel5_p521`, `exp_hqc1_p256`, `exp_hqc3_p384`, `exp_hqc5_p521` |
 
-Traditional components are RSA-OAEP-2048/3072/4096 (SHA-256), ECDH on
-P-256/P-384/P-521 and brainpoolP256r1/P384r1, and X25519/X448.
+</details>
 
-The **experimental tier** pairs one OQS KEM per NIST level from each research
-family — FrodoKEM, BIKE and HQC — with a level-matched ECDH half (L1→P-256,
-L3→P-384, L5→P-521), the KEM analogue of the experimental composite-signature
-tier:
+The experimental tier is the KEM counterpart of the experimental composite
+signatures: private-use OIDs, works only with this provider, OpenSSL 3.2+.
 
-| Family | Algorithms |
-|---|---|
-| Experimental (other PQ) | `exp_frodo640aes_p256`, `exp_frodo976aes_p384`, `exp_frodo1344aes_p521`, `exp_bikel1_p256`, `exp_bikel3_p384`, `exp_bikel5_p521`, `exp_hqc1_p256`, `exp_hqc3_p384`, `exp_hqc5_p521` |
+## OpenSSL versions
 
-Like the experimental signatures, these are **not** standardized: non-normative
-labels and OIDs in the private `1.3.9999.99.*` arc, interoperable only with this
-provider. Because they serialize the raw PQ private key (no seed), they run from
-the oqsprovider floor (OpenSSL 3.2+), unlike the standardized ML-KEM tier (3.5+).
-The combiner queries each component's shared-secret length rather than assuming
-ML-KEM's 32 bytes, so families with a different SS length (e.g. HQC's 64) work.
+| Algorithms | Minimum OpenSSL | Why |
+|---|---|---|
+| Hybrid KEMs (except below) | 3.0 | EVP KEM API |
+| Hybrid signatures; experimental composites | 3.2 | oqsprovider's floor |
+| Standardized composites, X-Wing, CFRG KEMs | 3.5 | ML-KEM / ML-DSA seed import |
+| `curveSM2MLKEM768` | 4.0 | `curveSM2` in the default provider |
 
-## Key Principles
-
-- **EVP-only** — all cryptographic operations delegate to sub-algorithms via
-  the public EVP API. No internal OpenSSL headers are used.
-- **Provider-agnostic composition** — sub-algorithms can come from any provider.
-- **Interoperability** — verified, as applicable, against the OpenSSL default
-  provider's hybrid KEMs, every hybrid KEM and signature supported by
-  [oqsprovider](https://github.com/open-quantum-safe/oqs-provider), the
-  composite RFC 10073 signature and draft-ietf-lamps-pq-composite-kem-24 ML-KEM
-  known-answer tests (KATs), and the LAMPS composite-KEM reference
-  implementation.
-
-## Prerequisites
-
-- OpenSSL **3.0+**. The provider itself uses only 3.0-era EVP; the *effective*
-  floor is set by where each component comes from:
-  - **Hybrid KEMs** — OpenSSL **3.0+** (the EVP KEM API is 3.0). The PQ half
-    (ML-KEM, FrodoKEM, …) resolves from
-    [oqsprovider](https://github.com/open-quantum-safe/oqs-provider) on 3.0–3.4,
-    or from the default provider natively on 3.5+ (ML-KEM landed in 3.5.0).
-  - **Hybrid signatures** — OpenSSL **3.2+** (the oqsprovider hybrid-signature
-    floor); the PQ half resolves as above (ML-DSA natively from 3.5+).
-  - **Composite signatures** and any use of the **default provider's native
-    ML-KEM/ML-DSA** — OpenSSL **3.5+** only (composite needs the 3.5 ML-DSA seed
-    API; native ML-KEM/ML-DSA did not exist before 3.5.0).
-- CMake 3.16+
-- C11 compiler
-- 64-bit Linux. CI builds and tests on x86_64 Linux only. Other platforms,
-  including 32-bit builds, are not tested and are supported on a best-effort
-  basis: a 32-bit CI leg will be added if the community asks for it
-  ([issue #51](https://github.com/baentsch/hybrid-provider/issues/51)).
+ML-KEM and ML-DSA come from the default provider on 3.5+ and from
+[oqsprovider][oqs] below that. All other PQ algorithms (FrodoKEM, BIKE, HQC,
+Falcon, MAYO, UOV, SNOVA, MQOM2, CROSS) always come from oqsprovider. Algorithms
+whose components are missing are simply not offered. CI runs only on 64-bit x86
+Linux; other platforms are best effort ([#51](https://github.com/baentsch/hybrid-provider/issues/51)).
 
 ## Build
 
@@ -341,62 +262,35 @@ ML-KEM's 32 bytes, so families with a different SS length (e.g. HQC's 64) work.
 mkdir build && cd build
 cmake .. -DOPENSSL_ROOT_DIR=/path/to/openssl
 make
+ctest
 ```
 
-This produces `hybrid.so` in the build directory.
-
-### Build options
+This builds the provider module `hybrid` (`hybrid.so` on Linux). Requires CMake
+3.16+ and a C11 compiler. [TESTING.md](TESTING.md) describes the test suite.
 
 | Option | Default | Effect |
-|--------|---------|--------|
-| `HYBRID_KEM_ENCODERS` | `OFF` | Build encoders/decoders for hybrid **KEM** key files (SPKI + PKCS8) |
-| `HYBRID_COMPOSITE` | `ON` | Build the composite (LAMPS) ML-DSA signature **and** ML-KEM families into the provider (needs OpenSSL 3.5+; auto-disabled below) |
-
-`HYBRID_COMPOSITE` compiles the composite signature and ML-KEM families (see
-[above](#composite-signatures-lamps--optional--dhybrid_composite)) into the same
-`hybrid.so` — there is no separate composite module. It is **on by default**:
-carrying pre-standardization algorithms is the point of this provider, so the
-composite families ship by default (adding the composite keymgmt, signer, KEM,
-encoders/decoders and TLS-SIGALG capability, plus the `composite_*` tests) and are
-expected to be turned off once OpenSSL's default provider offers native composite
-algorithms. Configure with `-DHYBRID_COMPOSITE=OFF` to exclude them. It requires
-OpenSSL 3.5+ (for the ML-DSA/ML-KEM seed APIs); on OpenSSL 3.4.x the build
-auto-disables it regardless of this flag.
-
-`HYBRID_KEM_ENCODERS` mirrors
-[oqsprovider](https://github.com/open-quantum-safe/oqs-provider)'s
-`OQS_KEM_ENCODERS` option, and off for the same reasons: KEM keys are usually
-ephemeral, and only the hybrid KEMs that
-[oqsprovider](https://github.com/open-quantum-safe/oqs-provider) assigns an OID
-are key-file encodable (`SecP256r1MLKEM512`, `x25519_mlkem512`; `SecP384r1MLKEM1024`
-on OpenSSL < 3.5). The MLX KEMs the default provider implements are TLS groups
-with no key-file encoders on either side, so they are not serializable as key
-files. X-Wing is the exception either way: its key files are the ones its draft
-defines, so they are always built. Signature key files (needed for certificates) are always built. When
-enabled, `hybrid_kem_encode_test` round-trips KEM SPKI/PKCS8 key files against
-[oqsprovider](https://github.com/open-quantum-safe/oqs-provider) (built with
-`OQS_KEM_ENCODERS=ON`); in the default build that part skips, saying so. CI
-tests the encoders in a separate build (see [TESTING.md](TESTING.md)).
-
-Once built, verify with `ctest` from the `build` directory. See
-[TESTING.md](TESTING.md) for the full suite. All currently supported algorithms
-and their test coverage are documented in [test/TESTING.md](test/TESTING.md).
+|---|---|---|
+| `HYBRID_COMPOSITE` | `ON` | Composite signatures and KEMs. Off below OpenSSL 3.2; below 3.5 only the experimental tiers are served. |
+| `HYBRID_KEM_ENCODERS` | `OFF` | Key files (SPKI / PKCS#8) for hybrid KEMs that have an oqsprovider OID, like oqsprovider's `OQS_KEM_ENCODERS`. Key files for signatures and X-Wing are always built. See [KEYS.md](KEYS.md). |
 
 ## Documentation
 
-| Document | Contents |
-|---|---|
-| [USAGE.md](USAGE.md) | Loading the provider, calling the algorithms, mixing components across providers, and `openssl.cnf` configuration |
-| [TESTING.md](TESTING.md) | Test suite, cross-provider interop matrix, CLI harness, benchmark |
-| [test/TESTING.md](test/TESTING.md) | Supported algorithms and their per-test coverage (which tests run, pass or skip each, and why) |
-| [CONTRIBUTING.md](CONTRIBUTING.md) | Code conventions, project layout, how to add a hybrid, coverage invariants |
-| [design.md](design.md) | Full architecture and design decisions |
-| [KEYS.md](KEYS.md) | Key formats and lifecycle of every key type: generation, use, import/export, key files, certificates (with diagrams) |
-| [integrations/curl-nginx-3alg/](integrations/curl-nginx-3alg/README.md) | Downstream Docker demo, config-only: curl↔nginx TLS 1.3 showing hybrid-provider as an on-the-wire drop-in for oqsprovider's own hybrids (four-pairing interop check), plus one hybrid KEM composed from three providers (X25519+ML-KEM-768+HQC-192 from default+wolfProvider+oqsprovider) |
-| [STANDARDS.md](STANDARDS.md) | Standards & standards-proposals catalogue by provenance: ceded, standard/draft-backed, convention-only, future work |
-| [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) | Expected conduct (follows the spirit of the OpenSSL Code of Conduct) |
-| [SECURITY.md](SECURITY.md) | Security status and how to report issues (experimental; no embargo or CVE process) |
+| For | Document | Contents |
+|---|---|---|
+| Users | [USAGE.md](USAGE.md) | Loading, the C API, choosing which provider serves each component, `openssl.cnf` |
+| | [KEYS.md](KEYS.md) | Key formats and lifecycle: generation, import/export, key files, certificates |
+| | [STANDARDS.md](STANDARDS.md) | Every specification touched, grouped by where each algorithm comes from |
+| | [integrations/curl-nginx-3alg/](integrations/curl-nginx-3alg/README.md) | Docker demo: curl ↔ nginx, drop-in for oqsprovider, 3-provider KEM |
+| | [CHANGES.md](CHANGES.md) | Release notes |
+| Contributors | [CONTRIBUTING.md](CONTRIBUTING.md) | Conventions, layout, adding a hybrid |
+| | [TESTING.md](TESTING.md) | Test suite, interop matrix, CLI harness, benchmarks |
+| | [design.md](design.md) | Architecture and design decisions |
+| | [docs/](docs/) | Interop results, benchmarks, fuzzing, release checklist |
+| Project | [SECURITY.md](SECURITY.md) | Security status and reporting (no embargo or CVE process) |
+| | [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) | Expected conduct |
 
 ## License
 
-Apache-2.0 — see [LICENSE.md](LICENSE.md).
+Apache-2.0; see [LICENSE.md](LICENSE.md).
+
+[oqs]: https://github.com/open-quantum-safe/oqs-provider
