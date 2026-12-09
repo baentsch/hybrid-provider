@@ -25,12 +25,14 @@ EVP_PKEY *composite_component_ec_pub(OSSL_LIB_CTX *libctx, const char *propq,
                                      const unsigned char *pub, size_t len);
 
 /*
- * Key encoders shared by both families (composite_encoder.c). Both put the
- * same LAMPS layout on the wire (RFC 10073 §4-5,
- * draft-ietf-lamps-pq-composite-kem-24 §4-5): the SPKI BIT STRING is
- * pqPub || tradPub, and the PKCS#8 privateKey OCTET STRING is
- * pqPriv [|| pqPub] || tradPriv under the composite OID. A family supplies a
- * view of its key and declares its dispatch tables with
+ * Key encoders shared by both families (composite_encoder.c). Both specs
+ * serialize the PQ half first (RFC 10073 §4,
+ * draft-ietf-lamps-pq-composite-kem-24 §4; carried in X.509/PKIX per §5):
+ * the SPKI BIT STRING is pqPub || tradPub and the PKCS#8 privateKey OCTET
+ * STRING is pqPriv || tradPriv (pqPriv = the ML-DSA / ML-KEM seed), under
+ * the composite OID. Our experimental tier, which no spec covers, also
+ * carries the PQ public key: pqPriv || pqPub || tradPriv. A family supplies
+ * a view of its key and declares its dispatch tables with
  * COMPOSITE_ENCODER_TABLES.
  */
 typedef struct {

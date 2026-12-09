@@ -11,8 +11,9 @@
  *   PKCS8 = pqPriv || tradPriv carried DIRECTLY as the privateKey OCTET STRING
  *           content (LAMPS single wrap; unlike the hybrid family's oqsprovider
  *           double OCTET STRING form). pqPriv is the row's pq_priv_param (the
- *           ML-DSA / ML-KEM seed for standardized rows); the experimental tier
- *           appends the PQ public key, pqPriv || pqPub || tradPriv.
+ *           ML-DSA / ML-KEM seed for standardized rows). Our experimental
+ *           tier, which no spec covers, inserts the PQ public key after it:
+ *           pqPriv || pqPub || tradPriv.
  * A family reaches these through a COMPOSITE_KEY_VIEW of its key and its
  * dispatch tables (COMPOSITE_ENCODER_TABLES, composite_common.h).
  */
