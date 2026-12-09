@@ -20,6 +20,9 @@
  *   4. fork+operate  — fork() with the provider loaded, then operate in the
  *                      child, proving post-fork state is usable.
  *
+ * The signature work runs only where SIG_ALG is served (not below OpenSSL 3.2,
+ * where the provider serves the hybrid KEMs only); the test says so when it is not.
+ *
  * Meant to be run under AddressSanitizer (the sanitize CI leg) and
  * ThreadSanitizer (the tsan CI leg). Uses only the public EVP/provider API.
  */
@@ -35,6 +38,7 @@
 #include <openssl/provider.h>
 #include <openssl/err.h>
 #include "prov_util.h"     /* hybrid_test_peers (parsing only; no tracked loads here) */
+#include "avail_util.h"    /* hybrid_test_unavailable */
 
 /* Algorithms exercised. The PQ halves come from the default provider where it
  * has native ML-KEM/ML-DSA (OpenSSL >= 3.5) and from the peer providers
@@ -46,6 +50,9 @@
 #define N_ITERS   24
 
 static const char *module_path;   /* OPENSSL_MODULES, for per-thread libctxs */
+/* SIG_ALG, or NULL where it is not served (below OpenSSL 3.2 the provider
+ * serves no hybrid signature): then every phase runs its KEM work only. */
+static const char *sig_alg;
 
 /* The providers load_providers() loaded into one libctx. */
 typedef struct {
@@ -224,6 +231,8 @@ static int do_sig(OSSL_LIB_CTX *libctx, const char *alg)
     EVP_PKEY *key = NULL;
     int ret = 0;
 
+    if (alg == NULL)
+        return 1;                       /* no signature served here */
     if ((gctx = EVP_PKEY_CTX_new_from_name(libctx, alg, "provider=hybrid")) == NULL
             || EVP_PKEY_keygen_init(gctx) <= 0
             || EVP_PKEY_keygen(gctx, &key) <= 0)
@@ -280,7 +289,7 @@ static void *independent_worker(void *v)
     int i;
 
     for (i = 0; i < N_ITERS; i++) {
-        if (!do_kem(a->libctx, KEM_ALG) || !do_sig(a->libctx, SIG_ALG)) {
+        if (!do_kem(a->libctx, KEM_ALG) || !do_sig(a->libctx, sig_alg)) {
             atomic_fetch_add(&a->failures, 1);
             return NULL;
         }
@@ -322,7 +331,9 @@ static void *sharedkey_worker(void *v)
      * immutable component EVP_PKEYs and constant sizes. */
     for (i = 0; i < N_ITERS; i++) {
         if (!kem_encap_decap(a->libctx, a->kem_key)
-                || !sig_sign_verify(a->libctx, a->sig_key, a->msg, a->msglen)) {
+                || (a->sig_key != NULL
+                    && !sig_sign_verify(a->libctx, a->sig_key, a->msg,
+                                        a->msglen))) {
             atomic_fetch_add(&a->failures, 1);
             return NULL;
         }
@@ -348,9 +359,11 @@ static int test_shared_key(OSSL_LIB_CTX *libctx)
             || EVP_PKEY_keygen_init(gk) <= 0
             || EVP_PKEY_keygen(gk, &a.kem_key) <= 0)
         goto err;
-    if ((gs = EVP_PKEY_CTX_new_from_name(libctx, SIG_ALG, "provider=hybrid")) == NULL
-            || EVP_PKEY_keygen_init(gs) <= 0
-            || EVP_PKEY_keygen(gs, &a.sig_key) <= 0)
+    if (sig_alg != NULL
+            && ((gs = EVP_PKEY_CTX_new_from_name(libctx, sig_alg,
+                                                 "provider=hybrid")) == NULL
+                || EVP_PKEY_keygen_init(gs) <= 0
+                || EVP_PKEY_keygen(gs, &a.sig_key) <= 0))
         goto err;
 
     ok = 1;
@@ -424,7 +437,7 @@ static int test_fork(void)
 
         if (libctx != NULL) {
             if (load_providers(libctx, &pv))
-                ok = do_kem(libctx, KEM_ALG) && do_sig(libctx, SIG_ALG);
+                ok = do_kem(libctx, KEM_ALG) && do_sig(libctx, sig_alg);
             release_providers(libctx, &pv);
         }
         _exit(ok ? 0 : 1);
@@ -468,6 +481,14 @@ int main(void)
         ERR_print_errors_fp(stderr);
         fails = 1;
         goto done;
+    }
+    {
+        const char *why = hybrid_test_unavailable(libctx, libctx, SIG_ALG);
+
+        sig_alg = why == NULL ? SIG_ALG : NULL;
+        if (why != NULL)
+            printf("  NOTE: %s %s: KEM work only\n", SIG_ALG, why);
+        ERR_clear_error();
     }
 
     run("independent threads", test_independent(libctx), &fails);
