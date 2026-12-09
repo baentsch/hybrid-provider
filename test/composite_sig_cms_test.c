@@ -8,7 +8,7 @@
  *
  * hybrid_cms_test.c covers CMS SignedData for the *concatenation* hybrid keytype;
  * the composite keytype (RFC 10073) is a distinct
- * algorithm, and draft-ietf-lamps-cms-composite-sigs is its CMS binding. For each
+ * algorithm, and RFC 10082 is its CMS binding. For each
  * composite combo we generate a key + a self-signed certificate signed with it,
  * build a CMS SignedData over a message, then CMS_verify it — proving the
  * composite AlgorithmIdentifier and one-shot signing drive OpenSSL's CMS layer. A
@@ -16,7 +16,7 @@
  *
  * Each combo is exercised in BOTH CMS SignerInfo modes (matching the concat
  * coverage), with no caller digest, so CMS takes the key's mandatory digest --
- * the composite's prehash PH, as draft-ietf-lamps-cms-composite-sigs-05
+ * the composite's prehash PH, as RFC 10082
  * sec. 3.4 (Table 1) requires for the SignerInfo digestAlgorithm:
  *  - with signed attributes: the messageDigest attribute must be PH(content)
  *    (64 bytes for SHAKE256), and CMS signs the attributes via the streaming
@@ -209,7 +209,7 @@ end:
 
 /*
  * A digest other than PH must be refused in both SignerInfo modes, never
- * signed (cms-composite-sigs-05 sec. 3.4: digestAlgorithm MUST be PH). The
+ * signed (RFC 10082 sec. 3.4: digestAlgorithm MUST be PH). The
  * wrong digest is the realistic one: SHA-256 for the SHA-512 combos, else
  * SHA-512.
  */
@@ -307,7 +307,7 @@ static void check(OSSL_LIB_CTX *libctx, const char *alg, SIGNER_MODE mode)
     }
 
     /* Sign with no caller digest: CMS takes the key's mandatory digest, the
-     * composite's prehash PH (cms-composite-sigs-05 sec. 3.4, Table 1). The
+     * composite's prehash PH (RFC 10082 sec. 3.4, Table 1). The
      * propq is left NULL, not "provider=hybrid": CMS applies it to every fetch,
      * including the generic digest, which the composite provider does not
      * implement. The signature is bound to the composite key via `pkey`, so

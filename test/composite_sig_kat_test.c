@@ -19,7 +19,7 @@
  *   K7. `x5c` decodes, carries `pk`, and its self-signature verifies.
  *   K8. External prehash: `s`/`sWithContext` verify over PH(m), a PH(m)
  *       signature verifies over m, a short ph / other digest is refused.
- *   K9. cms-composite-sigs-05 Appendix B (argv[2]): the SignedData example
+ *   K9. RFC 10082 Appendix B (argv[2]): the SignedData example
  *       verifies under the mldsa65_ecdsa_p256 `x5c`; a flipped signature
  *       byte does not.
  *

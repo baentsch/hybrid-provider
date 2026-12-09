@@ -35,7 +35,7 @@ H(message) in place of the message, as oqsprovider's hybrids do. Streaming
 (`EVP_DigestSignUpdate`/`Final`) works only under a named digest. The raw and
 message-signature paths refuse a digest. In CMS, pass no digest for a composite
 signer (`openssl cms -sign` without `-md`, or `CMS_add1_signer(..., NULL, ...)`):
-CMS then uses the prehash, as `draft-ietf-lamps-cms-composite-sigs-05` requires,
+CMS then uses the prehash, as RFC 10082 requires,
 and any other digest is refused. A hybrid signer needs one named (`-md sha256`).
 From OpenSSL 3.5, CMS signs these keys without a digest; before 3.5 it passes
 the named one, so the hybrid signs its hash. Composite certificates
