@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Regenerate test/composite_kat.txt from RFC 10073's own test vectors.
+"""Regenerate test/composite_sig_kat.txt from RFC 10073's own test vectors.
 
 The KAT file is vendored so the tests stay hermetic (no network at test time),
 but it must not silently go stale: run this to refresh it from the RFC.
 
-    python3 test/regen_composite_kat.py [rfc10073.xml] > test/composite_kat.txt
+    python3 test/regen_composite_sig_kat.py [rfc10073.xml] > test/composite_sig_kat.txt
 
 (an optional local copy of the RFC's XML source avoids the download).
 
@@ -14,7 +14,7 @@ The XML is used rather than the text rendering because the text interleaves
 page headers with the wrapped vectors. These are byte-identical to the
 draft-ietf-lamps-pq-composite-sigs-19 testvectors.json the file was first
 vendored from. EVERY field the RFC ships is vendored and tested by
-composite_kat_test, so none can silently go unchecked: the shared message `m`
+composite_sig_kat_test, so none can silently go unchecked: the shared message `m`
 and context string `ctx`, and per vector `pk`, `s` (signature over m, empty
 ctx), `sWithContext` (over m with ctx), `sk` (raw private key), `sk_pkcs8` and
 `x5c` (self-signed certificate). The RFC's three plain ML-DSA vectors
@@ -33,10 +33,10 @@ URL = "https://www.rfc-editor.org/rfc/rfc10073.xml"
 
 # Vendored per-vector fields, in KAT-file column order (after the name). The
 # list is explicit, not derived from the JSON: each field needs a test, and
-# composite_kat_test indexes these columns by name (its KAT_* offsets and
+# composite_sig_kat_test indexes these columns by name (its KAT_* offsets and
 # kat_col_name). Staying in sync is enforced, not trusted: main() refuses any
 # field the source has that is not listed here, or lacks one that is, and the
-# emitted "#! columns:" header is checked by composite_kat_test against its own
+# emitted "#! columns:" header is checked by composite_sig_kat_test against its own
 # layout.
 FIELDS = ("pk", "s", "sWithContext", "sk", "sk_pkcs8", "x5c")
 
@@ -100,7 +100,7 @@ def main():
     lines = [
         "# Composite ML-DSA KAT vectors from RFC 10073",
         "# source: %s (%s)" % (SOURCE, URL),
-        "# regenerate: python3 test/regen_composite_kat.py > test/composite_kat.txt",
+        "# regenerate: python3 test/regen_composite_sig_kat.py > test/composite_sig_kat.txt",
         "# format: m <msg_hex> | ctx <ctx_hex> | <name> " + " ".join(
             "<%s_hex>" % k for k in FIELDS),
         "#! columns: " + " ".join(("name",) + FIELDS),

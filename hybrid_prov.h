@@ -139,7 +139,7 @@ typedef struct {
 /*
  * True if `name` is an algorithm this instance withdrew because the default
  * provider already serves it (cede-to-default; see hybrid_prov.c). Consulted by
- * the capability advertisers (hybrid_caps.c, composite_caps.c) so their output
+ * the capability advertisers (hybrid_caps.c, composite_sig_caps.c) so their output
  * matches the withdrawn query tables. The ceded set is per-provctx (immutable
  * after init), so this is lock-free. `provctx` may be NULL (treated as "nothing
  * ceded"), matching a provider with no cede state.

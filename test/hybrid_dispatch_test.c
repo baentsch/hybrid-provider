@@ -46,7 +46,7 @@
 #include "prov_util.h"   /* hybrid_test_load, hybrid_test_libctx_free */
 #include "key_util.h"    /* keygen/reimport/empty-key/verify helpers */
 #ifdef HYBRID_COMPOSITE
-# include "composite_prov.h"
+# include "composite_sig_prov.h"
 # include "composite_kem_prov.h"
 #endif
 #include "avail_util.h"  /* hybrid_test_skip_unavailable */
@@ -676,7 +676,7 @@ int main(void)
         const COMPOSITE_SIG_INFO *in = &composite_sig_table[i];
         ROW r = { in->name, 0, 0, 2,
                   { { in->pq_alg, NULL,
-                      COMPOSITE_DEFAULT_PQ_PROPQ(COMPOSITE_PQ_CARRIES_PUB(in)) },
+                      COMPOSITE_DEFAULT_PQ_PROPQ(COMPOSITE_SIG_PQ_CARRIES_PUB(in)) },
                     { in->trad_alg, in->trad_group,
                       COMPOSITE_DEFAULT_TRAD_PROPQ } } };
 

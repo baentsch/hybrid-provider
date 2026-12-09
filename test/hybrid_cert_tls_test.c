@@ -41,7 +41,7 @@
  * tampered in each of its two halves: X509_verify must reject both.
  *
  * Exercises the whole chain for every row with a TLS code point: the TLS-SIGALG
- * capability (hybrid_caps.c / composite_caps.c), the signature AlgorithmIdentifier,
+ * capability (hybrid_caps.c / composite_sig_caps.c), the signature AlgorithmIdentifier,
  * and the OID registration at provider init. Rows self-skip only when their
  * components are genuinely absent (composite off, no ML-DSA on 3.4, or no peer
  * serving the research bases).
@@ -64,7 +64,7 @@
 #include "cert_util.h"         /* hybrid_test_cert_set_cn */
 #include "tmp_util.h"          /* hybrid_test_tmpfile */
 #include "prov_util.h"         /* hybrid_test_load/peers/require_peer/libctx_free */
-#include "composite_prov.h"    /* composite_sig_table (data only; self-skips if the
+#include "composite_sig_prov.h"    /* composite_sig_table (data only; self-skips if the
                                 * provider was built without composite) */
 #include "avail_util.h"        /* hybrid_test_skip_unavailable */
 

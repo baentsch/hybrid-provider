@@ -46,7 +46,7 @@
 #include "hybrid_prov.h"
 #include "prov_util.h"     /* hybrid_test_roles_load */
 #ifdef HYBRID_COMPOSITE
-# include "composite_prov.h"
+# include "composite_sig_prov.h"
 # include "composite_kem_prov.h"
 #endif
 

@@ -123,7 +123,7 @@ jobs:
     env:
       PREFIX: ${{ github.workspace }}/.local
       # The drop-in subset run below 3.5 (see the pre-3.5 test step).
-      PRE35_TESTS: "hybrid_config_test|hybrid_replace_test|hybrid_oqs_test|hybrid_compctx_test|hybrid_capability_test|hybrid_sizes_test|hybrid_threads_test|composite_sig_test|composite_test|hybrid_interop_test|hybrid_kem_encode_test|hybrid_oqs_digest_test|hybrid_cms_test|hybrid_tls_test|hybrid_cert_tls_test"
+      PRE35_TESTS: "hybrid_config_test|hybrid_replace_test|hybrid_oqs_test|hybrid_compctx_test|hybrid_capability_test|hybrid_sizes_test|hybrid_threads_test|composite_sig_test|composite_sig_evp_test|hybrid_interop_test|hybrid_kem_encode_test|hybrid_oqs_digest_test|hybrid_cms_test|hybrid_tls_test|hybrid_cert_tls_test"
       # The test-results record of this job (see "Test results summary"). The
       # artifact keeps its coverage-* name so main's existing records still match.
       COVERAGE_NAME: coverage-${{ matrix.openssl.name }}${{ matrix.kem_encoders == 'ON' && '-kem-encoders' || '' }}
@@ -239,7 +239,7 @@ jobs:
       # the drop-in replacement and oqs-compose tests still apply: hybrid_replace_test
       # proves hybrid-provider serves the hybrid KEMs on 3.0+ and, from 3.2, the
       # sigs. The EXPERIMENTAL composite signatures (raw private key, no seed API)
-      # also run here — composite_sig_test/composite_test exercise them and self-skip
+      # also run here — composite_sig_test/composite_sig_evp_test exercise them and self-skip
       # the standardized rows, proving composite works below 3.5 for that tier.
       # hybrid_tls_test / hybrid_cert_tls_test run here too: the
       # TLS handshakes are table-driven and take oqsprovider as the peer
@@ -815,7 +815,7 @@ jobs:
     env:
       PREFIX: ${{ github.workspace }}/.local
       # The pre-3.5 subset run here (both builds).
-      SAN_PRE35_TESTS: "hybrid_config_test|hybrid_replace_test|hybrid_oqs_test|hybrid_compctx_test|hybrid_capability_test|hybrid_bench|hybrid_sizes_test|hybrid_threads_test|hybrid_leakcheck_test|composite_sig_test|composite_test|composite_sig_bench|composite_kem_bench|hybrid_interop_test|hybrid_kem_encode_test|hybrid_oqs_digest_test|hybrid_cms_test|hybrid_tls_test|hybrid_cert_tls_test"
+      SAN_PRE35_TESTS: "hybrid_config_test|hybrid_replace_test|hybrid_oqs_test|hybrid_compctx_test|hybrid_capability_test|hybrid_bench|hybrid_sizes_test|hybrid_threads_test|hybrid_leakcheck_test|composite_sig_test|composite_sig_evp_test|composite_sig_bench|composite_kem_bench|hybrid_interop_test|hybrid_kem_encode_test|hybrid_oqs_digest_test|hybrid_cms_test|hybrid_tls_test|hybrid_cert_tls_test"
       OSSL_INSTALL: ${{ github.workspace }}/ossl-install
       OQS_INSTALL: ${{ github.workspace }}/oqs-install
       LIBOQS_REF: "0.16.0"
@@ -962,7 +962,7 @@ jobs:
     env:
       PREFIX: ${{ github.workspace }}/.local
       # The drop-in subset run below 3.5 (both builds).
-      PRE35_TESTS: "hybrid_config_test|hybrid_replace_test|hybrid_oqs_test|hybrid_compctx_test|hybrid_capability_test|hybrid_bench|hybrid_sizes_test|hybrid_threads_test|composite_sig_test|composite_test|composite_sig_bench|composite_kem_bench|hybrid_interop_test|hybrid_kem_encode_test|hybrid_oqs_digest_test|hybrid_cms_test|hybrid_tls_test|hybrid_cert_tls_test"
+      PRE35_TESTS: "hybrid_config_test|hybrid_replace_test|hybrid_oqs_test|hybrid_compctx_test|hybrid_capability_test|hybrid_bench|hybrid_sizes_test|hybrid_threads_test|composite_sig_test|composite_sig_evp_test|composite_sig_bench|composite_kem_bench|hybrid_interop_test|hybrid_kem_encode_test|hybrid_oqs_digest_test|hybrid_cms_test|hybrid_tls_test|hybrid_cert_tls_test"
       OSSL_INSTALL: ${{ github.workspace }}/ossl-install
       LIBOQS_REF: "main"
       OQSPROV_REF: "main"

@@ -88,8 +88,9 @@ hybrid-provider/
 ├── hybrid_encoder.c       ← SPKI/PKCS8 key encoders (DER + PEM + text)
 ├── hybrid_decoder.c       ← SPKI/PKCS8 key decoders
 ├── hybrid_prov.h          ← shared types, HYBRID_KEY, info tables
-├── composite_*.{c,h}      ← composite (LAMPS) family — only with -DHYBRID_COMPOSITE
-│                            (keymgmt, sig, caps, encoder, decoder, prov.h, common.h)
+├── composite_*.{c,h}      ← composite (LAMPS) families — only with -DHYBRID_COMPOSITE
+│                            composite_sig_* (keymgmt, ops, caps, encoder, decoder,
+│                            prov.h), composite_kem_* (the same, no caps), common.h
 ├── test/
     ├── hybrid_test.c              ← interop tests against default provider
     ├── hybrid_tls_test.c          ← in-process TLS 1.3 handshake interop (dual libctx)
@@ -133,12 +134,12 @@ hybrid-provider/
     ├── hybrid_oqs_digest_test.c   ← digest-sign under a caller digest vs oqsprovider
     ├── hybrid_replace_test.c      ← drop-in replacement over PQ-only oqsprovider (OQS_CEDE_HYBRIDS)
     ├── patches/                   ← in-repo oqsprovider patches (cede-hybrids lever)
-    ├── composite_test.c           ← composite sig provider via EVP: keygen/sign/verify/tamper
+    ├── composite_sig_evp_test.c   ← composite sig provider via EVP: keygen/sign/verify/tamper
     ├── composite_sig_test.c       ← composite sig combiner self-consistency (no provider)
-    ├── composite_kat_test.c       ← composite sig KAT vs RFC 10073 (ex draft-ietf-lamps-pq-composite-sigs)
+    ├── composite_sig_kat_test.c   ← composite sig KAT vs RFC 10073 (ex draft-ietf-lamps-pq-composite-sigs)
     ├── composite_kem_test.c       ← composite KEM combiner KAT + encaps/decaps self-consistency
     ├── composite_kem_kat_test.c   ← composite KEM KAT vs draft-ietf-lamps-pq-composite-kem
-    ├── composite_cms_test.c       ← composite signatures as CMS SignedData (attr + -noattr)
+    ├── composite_sig_cms_test.c   ← composite signatures as CMS SignedData (attr + -noattr)
     ├── composite_sig_bench.c      ← composite cert size + cert-gen/verify benchmark
 │   ├── composite_kem_bench.c      ← composite KEM keygen/encaps/decaps + pk/ct/sk sizes
     ├── hybrid_bench.c             ← keygen/encaps/decaps benchmark vs default provider

@@ -13,7 +13,7 @@
  * PKCS#8 (private) + decoders follow; those are what a real peer (Bouncy Castle /
  * OpenSSL-native) consumes, so wire-format fidelity is verified there.
  */
-#include "composite_prov.h"
+#include "composite_sig_prov.h"
 #include <openssl/evp.h>
 #include <openssl/core_names.h>
 #include <openssl/x509.h>
@@ -21,14 +21,14 @@
 #include <openssl/err.h>
 #include <string.h>
 
-int composite_encode_pub_blob(COMPOSITE_KEY *key, unsigned char **out,
-                              size_t *outlen)
+int composite_sig_encode_pub_blob(COMPOSITE_SIG_KEY *key, unsigned char **out,
+                                  size_t *outlen)
 {
     unsigned char *pqbuf = NULL, *trbuf = NULL, *buf = NULL;
     size_t pqlen = 0, trlen = 0;
     int ret = 0;
 
-    if (key->state < COMPOSITE_HAVE_PUBKEY)
+    if (key->state < COMPOSITE_SIG_HAVE_PUBKEY)
         return 0;
     if (!hybrid_component_raw_pub(key->pq_key, &pqbuf, &pqlen)
             || !hybrid_component_raw_pub(key->trad_key, &trbuf, &trlen))
@@ -49,7 +49,7 @@ end:
 }
 
 /* X509_PUBKEY = AlgorithmIdentifier(compositeOID) + BIT STRING(pub blob). */
-static X509_PUBKEY *key_to_x509_pubkey(COMPOSITE_KEY *key)
+static X509_PUBKEY *key_to_x509_pubkey(COMPOSITE_SIG_KEY *key)
 {
     X509_PUBKEY *xpk = NULL;
     ASN1_OBJECT *oid = NULL;
@@ -58,7 +58,7 @@ static X509_PUBKEY *key_to_x509_pubkey(COMPOSITE_KEY *key)
 
     if (key->info->oid == NULL
             || (oid = OBJ_txt2obj(key->info->oid, 1)) == NULL
-            || !composite_encode_pub_blob(key, &blob, &bloblen)
+            || !composite_sig_encode_pub_blob(key, &blob, &bloblen)
             || (xpk = X509_PUBKEY_new()) == NULL)
         goto err;
     if (!X509_PUBKEY_set0_param(xpk, oid, V_ASN1_UNDEF, NULL, blob,
@@ -77,12 +77,12 @@ err:
 typedef struct {
     OSSL_LIB_CTX *libctx;
     OSSL_FUNC_BIO_write_ex_fn *bio_write_ex;
-} COMPOSITE_ENC_CTX;
+} COMPOSITE_SIG_ENC_CTX;
 
-static void *composite_enc_newctx(void *provctx)
+static void *composite_sig_enc_newctx(void *provctx)
 {
     HYBRID_PROV_CTX *pctx = provctx;
-    COMPOSITE_ENC_CTX *ctx = OPENSSL_zalloc(sizeof(*ctx));
+    COMPOSITE_SIG_ENC_CTX *ctx = OPENSSL_zalloc(sizeof(*ctx));
 
     if (ctx != NULL && pctx != NULL) {
         ctx->libctx = pctx->libctx;
@@ -91,23 +91,23 @@ static void *composite_enc_newctx(void *provctx)
     return ctx;
 }
 
-static void composite_enc_freectx(void *vctx)
+static void composite_sig_enc_freectx(void *vctx)
 {
     OPENSSL_free(vctx);
 }
 
-static int composite_enc_does_selection(void *provctx, int selection)
+static int composite_sig_enc_does_selection(void *provctx, int selection)
 {
     return (selection & OSSL_KEYMGMT_SELECT_PUBLIC_KEY) != 0;
 }
 
-static int composite_encode_spki(void *vctx, OSSL_CORE_BIO *cout,
-                                 const void *key,
-                                 const OSSL_PARAM key_abstract[], int selection,
-                                 OSSL_PASSPHRASE_CALLBACK *cb, void *cbarg,
-                                 int pem)
+static int composite_sig_encode_spki(void *vctx, OSSL_CORE_BIO *cout,
+                                     const void *key,
+                                     const OSSL_PARAM key_abstract[], int selection,
+                                     OSSL_PASSPHRASE_CALLBACK *cb, void *cbarg,
+                                     int pem)
 {
-    COMPOSITE_ENC_CTX *ctx = vctx;
+    COMPOSITE_SIG_ENC_CTX *ctx = vctx;
     X509_PUBKEY *xpk = NULL;
     BIO *mem = NULL;
     char *data = NULL;
@@ -117,7 +117,7 @@ static int composite_encode_spki(void *vctx, OSSL_CORE_BIO *cout,
 
     if (!HYBRID_ARG(ctx) || !HYBRID_ARG(key) || !HYBRID_ARG(cout))
         return 0;
-    if (((COMPOSITE_KEY *)key)->state < COMPOSITE_HAVE_PUBKEY) {
+    if (((COMPOSITE_SIG_KEY *)key)->state < COMPOSITE_SIG_HAVE_PUBKEY) {
         ERR_raise_data(ERR_LIB_PROV, ERR_R_PASSED_INVALID_ARGUMENT,
                        "encoder: key has no public key");
         return 0;
@@ -126,7 +126,7 @@ static int composite_encode_spki(void *vctx, OSSL_CORE_BIO *cout,
             || ctx->bio_write_ex == NULL)
         return 0;
     if ((mem = BIO_new(BIO_s_mem())) == NULL
-            || (xpk = key_to_x509_pubkey((COMPOSITE_KEY *)key)) == NULL)
+            || (xpk = key_to_x509_pubkey((COMPOSITE_SIG_KEY *)key)) == NULL)
         goto end;
     if ((pem ? PEM_write_bio_X509_PUBKEY(mem, xpk)
              : i2d_X509_PUBKEY_bio(mem, xpk)) <= 0)
@@ -142,41 +142,41 @@ end:
     return ret;
 }
 
-static int composite_encode_spki_der(void *vctx, OSSL_CORE_BIO *cout,
-                                     const void *key,
-                                     const OSSL_PARAM key_abstract[],
-                                     int selection,
-                                     OSSL_PASSPHRASE_CALLBACK *cb, void *cbarg)
+static int composite_sig_encode_spki_der(void *vctx, OSSL_CORE_BIO *cout,
+                                         const void *key,
+                                         const OSSL_PARAM key_abstract[],
+                                         int selection,
+                                         OSSL_PASSPHRASE_CALLBACK *cb, void *cbarg)
 {
-    return composite_encode_spki(vctx, cout, key, key_abstract, selection,
-                                 cb, cbarg, 0);
+    return composite_sig_encode_spki(vctx, cout, key, key_abstract, selection,
+                                     cb, cbarg, 0);
 }
 
-static int composite_encode_spki_pem(void *vctx, OSSL_CORE_BIO *cout,
-                                     const void *key,
-                                     const OSSL_PARAM key_abstract[],
-                                     int selection,
-                                     OSSL_PASSPHRASE_CALLBACK *cb, void *cbarg)
+static int composite_sig_encode_spki_pem(void *vctx, OSSL_CORE_BIO *cout,
+                                         const void *key,
+                                         const OSSL_PARAM key_abstract[],
+                                         int selection,
+                                         OSSL_PASSPHRASE_CALLBACK *cb, void *cbarg)
 {
-    return composite_encode_spki(vctx, cout, key, key_abstract, selection,
-                                 cb, cbarg, 1);
+    return composite_sig_encode_spki(vctx, cout, key, key_abstract, selection,
+                                     cb, cbarg, 1);
 }
 
-const OSSL_DISPATCH composite_spki_der_encoder_functions[] = {
-    { OSSL_FUNC_ENCODER_NEWCTX, (void (*)(void))composite_enc_newctx },
-    { OSSL_FUNC_ENCODER_FREECTX, (void (*)(void))composite_enc_freectx },
+const OSSL_DISPATCH composite_sig_spki_der_encoder_functions[] = {
+    { OSSL_FUNC_ENCODER_NEWCTX, (void (*)(void))composite_sig_enc_newctx },
+    { OSSL_FUNC_ENCODER_FREECTX, (void (*)(void))composite_sig_enc_freectx },
     { OSSL_FUNC_ENCODER_DOES_SELECTION,
-      (void (*)(void))composite_enc_does_selection },
-    { OSSL_FUNC_ENCODER_ENCODE, (void (*)(void))composite_encode_spki_der },
+      (void (*)(void))composite_sig_enc_does_selection },
+    { OSSL_FUNC_ENCODER_ENCODE, (void (*)(void))composite_sig_encode_spki_der },
     { 0, NULL }
 };
 
-const OSSL_DISPATCH composite_spki_pem_encoder_functions[] = {
-    { OSSL_FUNC_ENCODER_NEWCTX, (void (*)(void))composite_enc_newctx },
-    { OSSL_FUNC_ENCODER_FREECTX, (void (*)(void))composite_enc_freectx },
+const OSSL_DISPATCH composite_sig_spki_pem_encoder_functions[] = {
+    { OSSL_FUNC_ENCODER_NEWCTX, (void (*)(void))composite_sig_enc_newctx },
+    { OSSL_FUNC_ENCODER_FREECTX, (void (*)(void))composite_sig_enc_freectx },
     { OSSL_FUNC_ENCODER_DOES_SELECTION,
-      (void (*)(void))composite_enc_does_selection },
-    { OSSL_FUNC_ENCODER_ENCODE, (void (*)(void))composite_encode_spki_pem },
+      (void (*)(void))composite_sig_enc_does_selection },
+    { OSSL_FUNC_ENCODER_ENCODE, (void (*)(void))composite_sig_encode_spki_pem },
     { 0, NULL }
 };
 
@@ -233,21 +233,21 @@ static int component_pq_priv(EVP_PKEY *pq, const COMPOSITE_SIG_INFO *info,
     return 1;
 }
 
-int composite_encode_priv_blob(COMPOSITE_KEY *key, unsigned char **out,
-                               size_t *outlen)
+int composite_sig_encode_priv_blob(COMPOSITE_SIG_KEY *key, unsigned char **out,
+                                   size_t *outlen)
 {
     unsigned char *pqbuf = NULL, *pqpub = NULL, *trbuf = NULL, *buf = NULL;
     size_t pqlen = 0, pqpublen = 0, trlen = 0, total = 0;
     int ret = 0;
 
-    if (key->state < COMPOSITE_HAVE_PRVKEY)
+    if (key->state < COMPOSITE_SIG_HAVE_PRVKEY)
         return 0;
     if (!component_pq_priv(key->pq_key, key->info, &pqbuf, &pqlen)
             || !component_priv(key->trad_key, &trbuf, &trlen))
         goto end;
     /* Experimental tier appends the PQ raw public -> pqPriv||pqPub||tradPriv
-     * (COMPOSITE_PQ_CARRIES_PUB); decoder splits symmetrically. */
-    if (COMPOSITE_PQ_CARRIES_PUB(key->info)
+     * (COMPOSITE_SIG_PQ_CARRIES_PUB); decoder splits symmetrically. */
+    if (COMPOSITE_SIG_PQ_CARRIES_PUB(key->info)
             && !hybrid_component_raw_pub(key->pq_key, &pqpub, &pqpublen))
         goto end;
     total = pqlen + pqpublen + trlen;
@@ -269,7 +269,7 @@ end:
     return ret;
 }
 
-static PKCS8_PRIV_KEY_INFO *key_to_p8info(COMPOSITE_KEY *key)
+static PKCS8_PRIV_KEY_INFO *key_to_p8info(COMPOSITE_SIG_KEY *key)
 {
     PKCS8_PRIV_KEY_INFO *p8 = NULL;
     ASN1_OBJECT *oid = NULL;
@@ -278,7 +278,7 @@ static PKCS8_PRIV_KEY_INFO *key_to_p8info(COMPOSITE_KEY *key)
 
     if (key->info->oid == NULL
             || (oid = OBJ_txt2obj(key->info->oid, 1)) == NULL
-            || !composite_encode_priv_blob(key, &blob, &bloblen)
+            || !composite_sig_encode_priv_blob(key, &blob, &bloblen)
             || (p8 = PKCS8_PRIV_KEY_INFO_new()) == NULL)
         goto err;
     /* Transfers ownership of oid and blob to p8. */
@@ -292,18 +292,18 @@ err:
     return NULL;
 }
 
-static int composite_enc_does_selection_priv(void *provctx, int selection)
+static int composite_sig_enc_does_selection_priv(void *provctx, int selection)
 {
     return (selection & OSSL_KEYMGMT_SELECT_PRIVATE_KEY) != 0;
 }
 
-static int composite_encode_pkcs8(void *vctx, OSSL_CORE_BIO *cout,
-                                  const void *key,
-                                  const OSSL_PARAM key_abstract[], int selection,
-                                  OSSL_PASSPHRASE_CALLBACK *cb, void *cbarg,
-                                  int pem)
+static int composite_sig_encode_pkcs8(void *vctx, OSSL_CORE_BIO *cout,
+                                      const void *key,
+                                      const OSSL_PARAM key_abstract[], int selection,
+                                      OSSL_PASSPHRASE_CALLBACK *cb, void *cbarg,
+                                      int pem)
 {
-    COMPOSITE_ENC_CTX *ctx = vctx;
+    COMPOSITE_SIG_ENC_CTX *ctx = vctx;
     PKCS8_PRIV_KEY_INFO *p8 = NULL;
     BIO *mem = NULL;
     char *data = NULL;
@@ -313,7 +313,7 @@ static int composite_encode_pkcs8(void *vctx, OSSL_CORE_BIO *cout,
 
     if (!HYBRID_ARG(ctx) || !HYBRID_ARG(key) || !HYBRID_ARG(cout))
         return 0;
-    if (((COMPOSITE_KEY *)key)->state < COMPOSITE_HAVE_PRVKEY) {
+    if (((COMPOSITE_SIG_KEY *)key)->state < COMPOSITE_SIG_HAVE_PRVKEY) {
         ERR_raise_data(ERR_LIB_PROV, ERR_R_PASSED_INVALID_ARGUMENT,
                        "encoder: key has no private key");
         return 0;
@@ -322,7 +322,7 @@ static int composite_encode_pkcs8(void *vctx, OSSL_CORE_BIO *cout,
             || ctx->bio_write_ex == NULL)
         return 0;
     if ((mem = BIO_new(BIO_s_mem())) == NULL
-            || (p8 = key_to_p8info((COMPOSITE_KEY *)key)) == NULL)
+            || (p8 = key_to_p8info((COMPOSITE_SIG_KEY *)key)) == NULL)
         goto end;
     if ((pem ? PEM_write_bio_PKCS8_PRIV_KEY_INFO(mem, p8)
              : i2d_PKCS8_PRIV_KEY_INFO_bio(mem, p8)) <= 0)
@@ -338,65 +338,65 @@ end:
     return ret;
 }
 
-static int composite_encode_pkcs8_der(void *vctx, OSSL_CORE_BIO *cout,
-                                      const void *key,
-                                      const OSSL_PARAM key_abstract[],
-                                      int selection,
-                                      OSSL_PASSPHRASE_CALLBACK *cb, void *cbarg)
+static int composite_sig_encode_pkcs8_der(void *vctx, OSSL_CORE_BIO *cout,
+                                          const void *key,
+                                          const OSSL_PARAM key_abstract[],
+                                          int selection,
+                                          OSSL_PASSPHRASE_CALLBACK *cb, void *cbarg)
 {
-    return composite_encode_pkcs8(vctx, cout, key, key_abstract, selection,
-                                  cb, cbarg, 0);
+    return composite_sig_encode_pkcs8(vctx, cout, key, key_abstract, selection,
+                                      cb, cbarg, 0);
 }
 
-static int composite_encode_pkcs8_pem(void *vctx, OSSL_CORE_BIO *cout,
-                                      const void *key,
-                                      const OSSL_PARAM key_abstract[],
-                                      int selection,
-                                      OSSL_PASSPHRASE_CALLBACK *cb, void *cbarg)
+static int composite_sig_encode_pkcs8_pem(void *vctx, OSSL_CORE_BIO *cout,
+                                          const void *key,
+                                          const OSSL_PARAM key_abstract[],
+                                          int selection,
+                                          OSSL_PASSPHRASE_CALLBACK *cb, void *cbarg)
 {
-    return composite_encode_pkcs8(vctx, cout, key, key_abstract, selection,
-                                  cb, cbarg, 1);
+    return composite_sig_encode_pkcs8(vctx, cout, key, key_abstract, selection,
+                                      cb, cbarg, 1);
 }
 
-const OSSL_DISPATCH composite_pkcs8_der_encoder_functions[] = {
-    { OSSL_FUNC_ENCODER_NEWCTX, (void (*)(void))composite_enc_newctx },
-    { OSSL_FUNC_ENCODER_FREECTX, (void (*)(void))composite_enc_freectx },
+const OSSL_DISPATCH composite_sig_pkcs8_der_encoder_functions[] = {
+    { OSSL_FUNC_ENCODER_NEWCTX, (void (*)(void))composite_sig_enc_newctx },
+    { OSSL_FUNC_ENCODER_FREECTX, (void (*)(void))composite_sig_enc_freectx },
     { OSSL_FUNC_ENCODER_DOES_SELECTION,
-      (void (*)(void))composite_enc_does_selection_priv },
-    { OSSL_FUNC_ENCODER_ENCODE, (void (*)(void))composite_encode_pkcs8_der },
+      (void (*)(void))composite_sig_enc_does_selection_priv },
+    { OSSL_FUNC_ENCODER_ENCODE, (void (*)(void))composite_sig_encode_pkcs8_der },
     { 0, NULL }
 };
 
-const OSSL_DISPATCH composite_pkcs8_pem_encoder_functions[] = {
-    { OSSL_FUNC_ENCODER_NEWCTX, (void (*)(void))composite_enc_newctx },
-    { OSSL_FUNC_ENCODER_FREECTX, (void (*)(void))composite_enc_freectx },
+const OSSL_DISPATCH composite_sig_pkcs8_pem_encoder_functions[] = {
+    { OSSL_FUNC_ENCODER_NEWCTX, (void (*)(void))composite_sig_enc_newctx },
+    { OSSL_FUNC_ENCODER_FREECTX, (void (*)(void))composite_sig_enc_freectx },
     { OSSL_FUNC_ENCODER_DOES_SELECTION,
-      (void (*)(void))composite_enc_does_selection_priv },
-    { OSSL_FUNC_ENCODER_ENCODE, (void (*)(void))composite_encode_pkcs8_pem },
+      (void (*)(void))composite_sig_enc_does_selection_priv },
+    { OSSL_FUNC_ENCODER_ENCODE, (void (*)(void))composite_sig_encode_pkcs8_pem },
     { 0, NULL }
 };
 
 /* --- Human-readable text encoder (openssl pkey -text) --- */
 
-static int composite_text_block(BIO *mem, const char *label,
-                                const unsigned char *buf, size_t len)
+static int composite_sig_text_block(BIO *mem, const char *label,
+                                    const unsigned char *buf, size_t len)
 {
     return BIO_printf(mem, "%s key material:\n", label) > 0
            && ASN1_buf_print(mem, buf, len, 4) > 0;
 }
 
-static int composite_enc_does_selection_text(void *provctx, int selection)
+static int composite_sig_enc_does_selection_text(void *provctx, int selection)
 {
     return (selection & OSSL_KEYMGMT_SELECT_KEYPAIR) != 0;
 }
 
-static int composite_encode_text(void *vctx, OSSL_CORE_BIO *cout,
-                                 const void *key,
-                                 const OSSL_PARAM key_abstract[], int selection,
-                                 OSSL_PASSPHRASE_CALLBACK *cb, void *cbarg)
+static int composite_sig_encode_text(void *vctx, OSSL_CORE_BIO *cout,
+                                     const void *key,
+                                     const OSSL_PARAM key_abstract[], int selection,
+                                     OSSL_PASSPHRASE_CALLBACK *cb, void *cbarg)
 {
-    COMPOSITE_ENC_CTX *ctx = vctx;
-    COMPOSITE_KEY *ckey = (COMPOSITE_KEY *)key;
+    COMPOSITE_SIG_ENC_CTX *ctx = vctx;
+    COMPOSITE_SIG_KEY *ckey = (COMPOSITE_SIG_KEY *)key;
     const COMPOSITE_SIG_INFO *info;
     BIO *mem = NULL;
     unsigned char *pqbuf = NULL, *trbuf = NULL;
@@ -412,14 +412,14 @@ static int composite_encode_text(void *vctx, OSSL_CORE_BIO *cout,
         return 0;
     info = ckey->info;
     priv = (selection & OSSL_KEYMGMT_SELECT_PRIVATE_KEY) != 0
-           && ckey->state >= COMPOSITE_HAVE_PRVKEY;
+           && ckey->state >= COMPOSITE_SIG_HAVE_PRVKEY;
 
     /* Component material, PQ then classical (the RFC 10073 concatenation order). */
     if (priv) {
         if (!component_priv(ckey->pq_key, &pqbuf, &pqlen)
             || !component_priv(ckey->trad_key, &trbuf, &trlen))
             goto end;
-    } else if (ckey->state < COMPOSITE_HAVE_PUBKEY
+    } else if (ckey->state < COMPOSITE_SIG_HAVE_PUBKEY
             || !hybrid_component_raw_pub(ckey->pq_key, &pqbuf, &pqlen)
             || !hybrid_component_raw_pub(ckey->trad_key, &trbuf, &trlen)) {
         goto end;
@@ -429,8 +429,8 @@ static int composite_encode_text(void *vctx, OSSL_CORE_BIO *cout,
     if ((mem = BIO_new(BIO_s_mem())) == NULL
         || BIO_printf(mem, "%s composite %s key:\n", info->name,
                       priv ? "private" : "public") <= 0
-        || !composite_text_block(mem, info->pq_alg, pqbuf, pqlen)
-        || !composite_text_block(mem, tname, trbuf, trlen))
+        || !composite_sig_text_block(mem, info->pq_alg, pqbuf, pqlen)
+        || !composite_sig_text_block(mem, tname, trbuf, trlen))
         goto end;
 
     datalen = BIO_get_mem_data(mem, &data);
@@ -445,11 +445,11 @@ end:
     return ret;
 }
 
-const OSSL_DISPATCH composite_text_encoder_functions[] = {
-    { OSSL_FUNC_ENCODER_NEWCTX, (void (*)(void))composite_enc_newctx },
-    { OSSL_FUNC_ENCODER_FREECTX, (void (*)(void))composite_enc_freectx },
+const OSSL_DISPATCH composite_sig_text_encoder_functions[] = {
+    { OSSL_FUNC_ENCODER_NEWCTX, (void (*)(void))composite_sig_enc_newctx },
+    { OSSL_FUNC_ENCODER_FREECTX, (void (*)(void))composite_sig_enc_freectx },
     { OSSL_FUNC_ENCODER_DOES_SELECTION,
-      (void (*)(void))composite_enc_does_selection_text },
-    { OSSL_FUNC_ENCODER_ENCODE, (void (*)(void))composite_encode_text },
+      (void (*)(void))composite_sig_enc_does_selection_text },
+    { OSSL_FUNC_ENCODER_ENCODE, (void (*)(void))composite_sig_encode_text },
     { 0, NULL }
 };

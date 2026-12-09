@@ -178,7 +178,7 @@ The algorithm inventory is **table-driven** — those tables are the single sour
 of truth for names, OIDs and TLS code points:
 
 - KEMs / signatures — `HYBRID_KEM_LIST` / `HYBRID_SIG_LIST` in `hybrid_prov.h`
-- composite signatures — `COMPOSITE_SIG_LIST` in `composite_prov.h`
+- composite signatures — `COMPOSITE_SIG_LIST` in `composite_sig_prov.h`
 - composite KEMs — `COMPOSITE_KEM_LIST` in `composite_kem_prov.h`
 
 Adding a hybrid is normally a table entry plus its component wiring; see

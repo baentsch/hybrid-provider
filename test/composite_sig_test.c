@@ -4,8 +4,8 @@
  *
  * Composite (LAMPS) combiner self-consistency test (issue #6, first slice).
  *
- * Exercises composite_sign()/composite_verify() directly with EVP-generated
- * component keys — no provider registration yet. For each combo in the master
+ * Exercises composite_sig_combiner_sign()/composite_sig_combiner_verify()
+ * directly with EVP-generated component keys — no provider registration yet. For each combo in the master
  * table it generates the PQ + classical components (from the default provider,
  * or oqsprovider for the experimental tier), signs a message, verifies it (must
  * pass), then tampers a byte and verifies again (must fail). A signature made
@@ -24,7 +24,7 @@
 #include <openssl/evp.h>
 #include <openssl/provider.h>
 #include <openssl/err.h>
-#include "composite_prov.h"
+#include "composite_sig_prov.h"
 #include "prov_util.h"   /* hybrid_test_load, hybrid_test_libctx_free */
 
 static int tests, passed, failed, skipped;
@@ -56,7 +56,7 @@ static EVP_PKEY *keygen_trad(OSSL_LIB_CTX *ctx, const COMPOSITE_SIG_INFO *info)
             || strcmp(info->trad_alg, "ED448") == 0)
         return EVP_PKEY_Q_keygen(ctx, p, info->trad_alg);
     /* RSA / RSA-PSS: a plain RSA key, PSS applied at signing time. */
-    return EVP_PKEY_Q_keygen(ctx, p, "RSA", (size_t)COMPOSITE_RSA_TRAD_BITS);
+    return EVP_PKEY_Q_keygen(ctx, p, "RSA", (size_t)COMPOSITE_SIG_RSA_TRAD_BITS);
 }
 
 /* One combo with its PQ half from the provider `src` (pqprop selects it): run
@@ -91,7 +91,7 @@ static void check(OSSL_LIB_CTX *ctx, const COMPOSITE_SIG_INFO *info,
 
     tests++;
     printf("  %-22s %s PQ from %s, classical from %s ... ", info->name,
-           info->tier == COMPOSITE_TIER_EXPERIMENTAL ? "(exp)" : "(std)", src,
+           info->tier == COMPOSITE_SIG_TIER_EXPERIMENTAL ? "(exp)" : "(std)", src,
            trad_src);
     fflush(stdout);
 
@@ -105,15 +105,16 @@ static void check(OSSL_LIB_CTX *ctx, const COMPOSITE_SIG_INFO *info,
         failed++;
         goto done;
     }
-    if (!composite_sign(info, pq, trad, ctx, pqprop, tradprop,
-                        msg, sizeof(msg) - 1, NULL, 0, &sig, &siglen)) {
+    if (!composite_sig_combiner_sign(info, pq, trad, ctx, pqprop, tradprop, msg,
+                                     sizeof(msg) - 1, NULL, 0, &sig, &siglen)) {
         printf("FAIL (sign)\n");
         ERR_print_errors_fp(stdout);
         failed++;
         goto done;
     }
-    if (!composite_verify(info, pq, trad, ctx, pqprop, tradprop,
-                          msg, sizeof(msg) - 1, NULL, 0, sig, siglen)) {
+    if (!composite_sig_combiner_verify(info, pq, trad, ctx, pqprop, tradprop,
+                                       msg, sizeof(msg) - 1, NULL, 0, sig,
+                                       siglen)) {
         printf("FAIL (verify good)\n");
         ERR_print_errors_fp(stdout);
         failed++;
@@ -121,8 +122,9 @@ static void check(OSSL_LIB_CTX *ctx, const COMPOSITE_SIG_INFO *info,
     }
     /* Tamper the last byte (in the traditional component) — must reject. */
     sig[siglen - 1] ^= 0x01;
-    if (composite_verify(info, pq, trad, ctx, pqprop, tradprop,
-                         msg, sizeof(msg) - 1, NULL, 0, sig, siglen)) {
+    if (composite_sig_combiner_verify(info, pq, trad, ctx, pqprop, tradprop,
+                                      msg, sizeof(msg) - 1, NULL, 0, sig,
+                                      siglen)) {
         printf("FAIL (tampered signature verified)\n");
         failed++;
         goto done;
@@ -132,26 +134,26 @@ static void check(OSSL_LIB_CTX *ctx, const COMPOSITE_SIG_INFO *info,
     /* Context string: bound into M', so only the same one verifies. */
     OPENSSL_free(sig);
     sig = NULL;
-    if (!composite_sign(info, pq, trad, ctx, pqprop, tradprop,
-                        msg, sizeof(msg) - 1, ctxa, sizeof(ctxa) - 1, &sig,
-                        &siglen)) {
+    if (!composite_sig_combiner_sign(info, pq, trad, ctx, pqprop, tradprop, msg,
+                                     sizeof(msg) - 1, ctxa, sizeof(ctxa) - 1,
+                                     &sig, &siglen)) {
         printf("FAIL (sign under a context string)\n");
         ERR_print_errors_fp(stdout);
         failed++;
         goto done;
     }
-    if (!composite_verify(info, pq, trad, ctx, pqprop, tradprop,
-                          msg, sizeof(msg) - 1, ctxa, sizeof(ctxa) - 1, sig,
-                          siglen)) {
+    if (!composite_sig_combiner_verify(info, pq, trad, ctx, pqprop, tradprop,
+                                       msg, sizeof(msg) - 1, ctxa,
+                                       sizeof(ctxa) - 1, sig, siglen)) {
         printf("FAIL (verify under the signing context string)\n");
         ERR_print_errors_fp(stdout);
         failed++;
         goto done;
     }
     for (w = 0; w < sizeof(wrong) / sizeof(wrong[0]); w++) {
-        if (composite_verify(info, pq, trad, ctx, pqprop, tradprop,
-                             msg, sizeof(msg) - 1, wrong[w].v, wrong[w].len,
-                             sig, siglen)) {
+        if (composite_sig_combiner_verify(info, pq, trad, ctx, pqprop, tradprop,
+                                          msg, sizeof(msg) - 1, wrong[w].v,
+                                          wrong[w].len, sig, siglen)) {
             printf("FAIL (verified under a %s context string)\n",
                    wrong[w].what);
             failed++;
@@ -161,9 +163,9 @@ static void check(OSSL_LIB_CTX *ctx, const COMPOSITE_SIG_INFO *info,
     }
     OPENSSL_free(sig);
     sig = NULL;
-    if (composite_sign(info, pq, trad, ctx, pqprop, tradprop,
-                       msg, sizeof(msg) - 1, longctx, sizeof(longctx),
-                       &sig, &siglen)) {
+    if (composite_sig_combiner_sign(info, pq, trad, ctx, pqprop, tradprop, msg,
+                                    sizeof(msg) - 1, longctx, sizeof(longctx),
+                                    &sig, &siglen)) {
         printf("FAIL (over-long context string accepted)\n");
         failed++;
         goto done;
@@ -226,8 +228,8 @@ static void check_mprime_samples(OSSL_LIB_CTX *ctx)
         want = OPENSSL_hexstr2buf(mprime_samples[i].mprime_hex, &wantlen);
         ok = want != NULL
             && (cs != NULL || cslen == 0)
-            && composite_build_mprime(info, ctx, m, sizeof(m), cs,
-                                      (size_t)cslen, &mp, &mplen)
+            && composite_sig_build_mprime(info, ctx, m, sizeof(m), cs,
+                                          (size_t)cslen, &mp, &mplen)
             && mplen == (size_t)wantlen && memcmp(mp, want, mplen) == 0;
         printf(ok ? "PASS\n" : "FAIL (M' differs from the RFC 10073 example)\n");
         if (ok)

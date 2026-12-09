@@ -28,7 +28,7 @@
  * Another digest (SHA-256 for SHA-512 combos, else SHA-512) must be refused.
  *
  * The draft's own example SignedData (Appendix B) is checked against the
- * RFC 10073 x5c in composite_kat_test (K9).
+ * RFC 10073 x5c in composite_sig_kat_test (K9).
  *
  * The combo set is driven off the master composite_sig_table, split by tier: the
  * standardized (ML-DSA) combos use the default provider's ML-DSA (3.5+, and the
@@ -48,7 +48,7 @@
 #include <openssl/core_names.h>
 #include <openssl/err.h>
 #include "hybrid_asn1_compat.h"   /* hybrid_asn1_string_length */
-#include "composite_prov.h"
+#include "composite_sig_prov.h"
 #include "cert_util.h"   /* hybrid_test_cert_set_cn */
 #include "prov_util.h"   /* hybrid_test_load, hybrid_test_libctx_free */
 #include "key_util.h"    /* hybrid_test_mandatory_digest/_other_digest */
@@ -187,7 +187,7 @@ static int digest_is_ph(OSSL_LIB_CTX *libctx, EVP_PKEY *pkey,
             || EVP_DigestUpdate(mc, content, contentlen) <= 0)
         goto end;
     if ((EVP_MD_get_flags(md) & EVP_MD_FLAG_XOF) != 0) {
-        wantlen = COMPOSITE_XOF_PH_BYTES;   /* SHAKE256: 64 bytes, sec. 3.4 */
+        wantlen = COMPOSITE_SIG_XOF_PH_BYTES;   /* SHAKE256: 64 bytes, sec. 3.4 */
         if (EVP_DigestFinalXOF(mc, want, wantlen) <= 0)
             goto end;
     } else {
@@ -519,7 +519,7 @@ int main(void)
     for (i = 0; i < COMPOSITE_SIG_ALG_COUNT; i++) {
         const COMPOSITE_SIG_INFO *info = &composite_sig_table[i];
 
-        if (info->tier == COMPOSITE_TIER_STANDARD || have_peers) {
+        if (info->tier == COMPOSITE_SIG_TIER_STANDARD || have_peers) {
             check(ctx, info->name, SI_SIGNED_ATTRS);
             check(ctx, info->name, SI_NOATTR);
             check_wrong_digest(ctx, info, SI_SIGNED_ATTRS);

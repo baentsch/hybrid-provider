@@ -124,8 +124,8 @@ over a
 PQ-only [oqsprovider](https://github.com/open-quantum-safe/oqs-provider)
 (`hybrid_replace_test`, below), and — with `-DHYBRID_COMPOSITE` — the composite
 combiner, provider and RFC 10073 KAT tests (`composite_sig_test`,
-`composite_test`, `composite_kat_test`) plus composite CMS `SignedData`
-(`composite_cms_test`, below). Each self-skips cleanly when its prerequisites are
+`composite_sig_evp_test`, `composite_sig_kat_test`) plus composite CMS `SignedData`
+(`composite_sig_cms_test`, below). Each self-skips cleanly when its prerequisites are
 absent.
 
 ### Cross-provider methodology (`hybrid_methodology_test`)
@@ -234,7 +234,7 @@ because they have no standalone X.509 key encoding (a serialization limit, not a
 KEM one).
 
 The composite **signature** family gets the `SignedData` counterpart in
-`composite_cms_test` (issue #109, the sibling of `hybrid_cms_test` for the
+`composite_sig_cms_test` (issue #109, the sibling of `hybrid_cms_test` for the
 concat family and of the KEMRI test above): per composite combo — both the
 standardized ML-DSA tier and the experimental tier — a self-signed cert →
 `SignedData` sign → verify round-trip plus a tampered-content negative, in **both**
@@ -244,7 +244,7 @@ checks it is the `draft-ietf-lamps-cms-composite-sigs-05` §3.4 Table 1 digest, 
 `messageDigest` attribute is the prehash of the content, that a `-noattr`
 signature verifies over the raw content outside CMS (`-noattr` signs by external
 prehash), and that a signer naming another digest is refused. The draft's Appendix B example is
-verified in `composite_kat_test` (K9). The direct streaming message-signature
+verified in `composite_sig_kat_test` (K9). The direct streaming message-signature
 round-trip stays as coverage of that API. Signing binds to the composite key
 (`provider=hybrid` at keygen), so a co-loaded oqsprovider cannot shadow it.
 

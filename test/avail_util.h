@@ -74,7 +74,7 @@ static inline size_t hybrid_test_row_components(const char *alg,
             all[1] = hybrid_sig_table[i].alg2_name;
             return 2;
         }
-#ifdef HYBRID_COMPOSITE_PROV_H
+#ifdef HYBRID_COMPOSITE_SIG_PROV_H
     for (i = 0; i < COMPOSITE_SIG_ALG_COUNT; i++)
         if (strcasecmp(alg, composite_sig_table[i].name) == 0) {
             all[0] = composite_sig_table[i].pq_alg;

@@ -285,7 +285,7 @@ provider is largely infeasible (per-scheme upstream liboqs work, some needing a
 secret-key format change), and would anyway make our composability depend on one
 provider's capability. So the experimental tier satisfies the precondition itself,
 provider-agnostically, by carrying the public explicitly: the private encoding is
-`pqPriv||pqPub||tradPriv` (keyed off `COMPOSITE_PQ_CARRIES_PUB` /
+`pqPriv||pqPub||tradPriv` (keyed off `COMPOSITE_SIG_PQ_CARRIES_PUB` /
 `COMPOSITE_KEM_PQ_CARRIES_PUB`), reconstructed via the shared
 `hybrid_component_load_privpub` — the same device the concatenation hybrids use
 ("the public handed to the provider so a research keytype that cannot re-derive it
@@ -294,7 +294,7 @@ honour; the standardized `seed||tradPriv` single-wrap stays byte-exact.
 
 Unlike the concatenation hybrids, composite
 uses the draft's message representative and raw-concat serialization, keyed off
-`COMPOSITE_SIG_LIST` in `composite_prov.h`:
+`COMPOSITE_SIG_LIST` in `composite_sig_prov.h`:
 
 ```
 M' = Prefix || Label || len(ctx) || ctx || PH(M)
@@ -340,7 +340,7 @@ the spec is published (RFC 10073), the matrix is bounded,
 and deployment-surface isolation needs only a build flag (the `HYBRID_KEM_ENCODERS`
 precedent) — a separate provider would just duplicate the shared two-`EVP_PKEY`
 core. It is validated against the draft's published KAT vectors
-(`composite_kat_test`). See `composite_prov.h`.
+(`composite_sig_kat_test`). See `composite_sig_prov.h`.
 
 ### Hybrid vs. composite: when to use which
 
@@ -857,7 +857,7 @@ oqsprovider-assigned code points for the OQS-legacy KEM and signature hybrids.
 code points are kept in lockstep with their origins by `hybrid_capability_test`,
 which compares them against the live default/oqsprovider capabilities.
 
-The **standardized composite signatures** (`composite_caps.c`) are the one
+The **standardized composite signatures** (`composite_sig_caps.c`) are the one
 exception to "code points match their origin". `draft-reddy-tls-composite-mldsa`
 (an individual draft, not WG-adopted, TBD in IANA) enumerates which composite
 combos become TLS sigalgs, but its own code points sit in IANA-managed
@@ -869,7 +869,7 @@ then silently shadowed the provider's advertisement, so a server holding an
 combos are provisional and only interoperate between peers that agree out of band,
 we assign them **private-use** code points (RFC 8446 SignatureScheme
 `0xFE00`–`0xFFFF`, sub-block `0xFFE0`..) like the hybrid families — collision-proof
-against future IANA allocations. `composite_caps.c` enforces the private-use range
+against future IANA allocations. `composite_sig_caps.c` enforces the private-use range
 as a guard, refusing to advertise any composite code point outside it.
 
 The MLX groups are advertised under their **canonical names and codepoints**,
@@ -891,7 +891,7 @@ Those algorithms exist here only to be compared against that implementation for
 interoperability; in production, running both is redundant. So on load
 `hybrid_apply_cede()` works out which of this provider's algorithms the default
 provider serves in the same library context and drops them from the query tables
-(`hybrid_query`) and the TLS capabilities (`hybrid_caps.c`, `composite_caps.c`)
+(`hybrid_query`) and the TLS capabilities (`hybrid_caps.c`, `composite_sig_caps.c`)
 alike, leaving only what the default provider lacks.
 
 Detection is **identifier-based, not a fixed algorithm list**, matching on any

@@ -64,7 +64,7 @@
 #include "hybrid_msg_accum.h" /* HYBRID_MSG_ACCUM_MAX */
 #include <openssl/ec.h>          /* POINT_CONVERSION_* (K6) */
 #ifdef HYBRID_COMPOSITE
-# include "composite_prov.h"
+# include "composite_sig_prov.h"
 # include "composite_kem_prov.h"
 #endif
 #include "avail_util.h"  /* hybrid_test_skip_unavailable */

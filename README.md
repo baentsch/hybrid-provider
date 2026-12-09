@@ -33,7 +33,7 @@ relying on internal OpenSSL headers.
 **Usable in TLS:** 48 of the 55 hybrid KEMs have a TLS group code point (also checked by `hybrid_count_test`); the rest (X-Wing and the research-only rows) are KEM-API only, as are all composite KEMs. How many groups a given installation actually offers is lower and decided at run time: groups the OpenSSL default provider already serves are left to it (cede-to-default), and a group is offered only if every component is available, which depends on the loaded component providers and the OpenSSL version (e.g. `curveSM2MLKEM768` needs OpenSSL 4.0+).
 
 The full inventory is table-driven (`HYBRID_KEM_LIST` / `HYBRID_SIG_LIST` in
-`hybrid_prov.h`, `COMPOSITE_SIG_LIST` in `composite_prov.h`, `COMPOSITE_KEM_LIST`
+`hybrid_prov.h`, `COMPOSITE_SIG_LIST` in `composite_sig_prov.h`, `COMPOSITE_KEM_LIST`
 in `composite_kem_prov.h`) — those tables are the single source of truth. Names, OIDs and TLS code points match their origins:
 the MLX hybrids follow the OpenSSL default provider, and every OQS-legacy hybrid
 follows [oqsprovider](https://github.com/open-quantum-safe/oqs-provider)
@@ -236,7 +236,7 @@ An implementation of composite ML-DSA
 concatenation hybrids above, composite uses the draft's message-representative
 construction (`M' = prefix || label || len(ctx) || ctx || PH(M)`) and raw-concat
 serialization, and is validated against the draft's reference test vectors
-(`composite_kat_test`).
+(`composite_sig_kat_test`).
 
 The **full [RFC 10073](STANDARDS.md#references) standardized matrix** (18 combos, OIDs `1.3.6.1.5.5.7.6.37`
 … `.54`) is implemented and each combo is verified against the draft's reference

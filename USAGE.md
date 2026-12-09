@@ -88,7 +88,7 @@ EVP_PKEY_sign(pctx, sig, &siglen, ph, phlen);
   other than PH is refused.
 - A context string is set as usual (`OSSL_SIGNATURE_PARAM_CONTEXT_STRING`, at
   init or via `EVP_PKEY_CTX_set_params`).
-- `openssl cms -sign -noattr` signs this way. `composite_kat_test` (K8) checks
+- `openssl cms -sign -noattr` signs this way. `composite_sig_kat_test` (K8) checks
   the path against the RFC 10073 vectors.
 
 **X-Wing keys.** An X-Wing private key is the draft's 32-byte decapsulation

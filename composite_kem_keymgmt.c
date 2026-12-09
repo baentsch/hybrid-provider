@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  *
  * Composite (LAMPS) ML-KEM key management — the KEM analogue of
- * composite_keymgmt.c. Each key holds an ML-KEM component + a classical
+ * composite_sig_keymgmt.c. Each key holds an ML-KEM component + a classical
  * component as EVP_PKEYs; keygen generates both via the public EVP API, each half
  * sourced from whichever provider the config selects. The ML-KEM private key is
  * serialized as its 64-byte seed (draft-ietf-lamps-pq-composite-kem-23 §4.2);

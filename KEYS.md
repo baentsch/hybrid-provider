@@ -5,7 +5,7 @@ This document follows every key type through its whole life: generation, use
 SPKI / PKCS#8 key files and in X.509 certificates. [design.md](design.md) gives
 the reasons behind the choices; this document gives the bytes and the paths. The
 row tables in `hybrid_prov.h` (`HYBRID_KEM_LIST`, `HYBRID_SIG_LIST`),
-`composite_prov.h` (`COMPOSITE_SIG_LIST`) and `composite_kem_prov.h` are
+`composite_sig_prov.h` (`COMPOSITE_SIG_LIST`) and `composite_kem_prov.h` are
 authoritative for which rows exist.
 
 Notation: `‖` is concatenation, `UINT32(n)` a 4-byte big-endian length, *wire
@@ -36,7 +36,7 @@ below moves bytes between that in-memory key and the outside.
 
 ```mermaid
 flowchart LR
-  subgraph mem["in memory: HYBRID_KEY / COMPOSITE_KEY / COMPOSITE_KEM_KEY"]
+  subgraph mem["in memory: HYBRID_KEY / COMPOSITE_SIG_KEY / COMPOSITE_KEM_KEY"]
     K["component EVP_PKEYs<br/>(one per slot, each from its algN-propquery provider)<br/>+ seed for seeded CFRG rows"]
   end
   G["keygen<br/>EVP_PKEY_keygen"] --> K
@@ -131,7 +131,7 @@ key, or RSA's PKCS#1 DER. The experimental tier carries the PQ public key in the
 private key because its research components cannot re-derive it
 ([design.md](design.md), "Precondition: a PQ component must be reconstructable").
 The `OSSL_PARAM` bytes and the key-file contents are the same
-(`composite_encode_pub_blob` / `composite_encode_priv_blob`, and the `_kem_`
+(`composite_sig_encode_pub_blob` / `composite_sig_encode_priv_blob`, and the `_kem_`
 twins).
 
 ```mermaid
@@ -154,7 +154,7 @@ flowchart TD
     SP["set_params ENCODED_PUBLIC_KEY<br/>(TLS peer share)"]
     DS["SPKI decoder"]
     DP["PKCS#8 decoder"]
-    CI["composite_import /<br/>composite_kem_import"]
+    CI["composite_sig_import /<br/>composite_kem_import"]
   end
   FD -->|"signature, PRIV_KEY (+PUB_KEY)"| BS["hybrid_key_load_prv_blob_sig"]
   FD -->|"signature, PUB_KEY only"| BP["hybrid_key_load_pub_blob"]
@@ -201,10 +201,10 @@ slot's property query can't fetch.
 
 | Route | Signature | Concatenation / unseeded KEM | Seeded KEM | Composite |
 |---|---|---|---|---|
-| `EVP_PKEY_todata` public | `hybrid_encode_pub_blob` | `extract_pubkey` (each component's raw public key) | as concatenation | `composite_encode_pub_blob` |
-| `EVP_PKEY_todata` private | `hybrid_encode_priv_raw_sig` | `extract_prvkey` (each component's raw `PRIV_KEY`; fails for EC) | `seed` only | `composite_encode_priv_blob` |
-| SPKI encoder | `hybrid_encode_pub_blob` | `hybrid_encode_pub_blob` | `hybrid_key_raw_pub` (`X-Wing`) | `composite_encode_pub_blob` |
-| PKCS#8 encoder | `hybrid_encode_priv_blob` | `hybrid_encode_priv_blob` (1 classical + 1 PQ) | `xwing_to_p8info`: the seed | `composite_encode_priv_blob` |
+| `EVP_PKEY_todata` public | `hybrid_encode_pub_blob` | `extract_pubkey` (each component's raw public key) | as concatenation | `composite_sig_encode_pub_blob` |
+| `EVP_PKEY_todata` private | `hybrid_encode_priv_raw_sig` | `extract_prvkey` (each component's raw `PRIV_KEY`; fails for EC) | `seed` only | `composite_sig_encode_priv_blob` |
+| SPKI encoder | `hybrid_encode_pub_blob` | `hybrid_encode_pub_blob` | `hybrid_key_raw_pub` (`X-Wing`) | `composite_sig_encode_pub_blob` |
+| PKCS#8 encoder | `hybrid_encode_priv_blob` | `hybrid_encode_priv_blob` (1 classical + 1 PQ) | `xwing_to_p8info`: the seed | `composite_sig_encode_priv_blob` |
 
 Key files exist only for rows with an OID:
 
