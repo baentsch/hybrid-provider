@@ -195,12 +195,14 @@ SignerInfo modes, `digestAlgorithm` is the §3.4 Table 1 digest with absent
 parameters, the `messageDigest` attribute is `PH(content)` at `PH`'s length, a
 `-noattr` signature verifies over the raw content outside CMS, tampered content
 is rejected, and the other common digest (SHA-256 for SHA-512 combos, else
-SHA-512) is refused (`composite_sig_cms_test`). An ECDSA public key that is not an
-uncompressed point (§4: "MUST be encoded as an uncompressed X9.62"),
-compressed or in hybrid form, is refused by the SPKI decoder and by raw import
-(`hybrid_decode_neg_test` 8). *Not yet tested:*
-verification of a mismatched-digest SignerInfo produced by another
-implementation (RFC 10082's SHOULD-reject); we refuse to produce one.
+SHA-512) is refused (`composite_sig_cms_test`). A SignerInfo built as a
+non-conforming peer would, with that other digest as `digestAlgorithm` and
+everything else consistent with it (its `messageDigest`, a valid composite
+signature), is rejected on verification in both modes (RFC 10082 §5
+SHOULD-reject), while the same construction with `PH` verifies. An ECDSA public
+key that is not an uncompressed point (§4: "MUST be encoded as an uncompressed
+X9.62"), compressed or in hybrid form, is refused by the SPKI decoder and by raw
+import (`hybrid_decode_neg_test` 8).
 
 ### 2.4 Composite ML-KEM — `draft-ietf-lamps-pq-composite-kem-24`
 

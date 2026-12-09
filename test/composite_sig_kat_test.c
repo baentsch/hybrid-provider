@@ -45,7 +45,7 @@
 #include "hybrid_asn1_compat.h"
 #include "composite_sig_prov.h"   /* composite_sig_table: map KAT name -> PQ component */
 #include "prov_util.h"   /* hybrid_test_load, hybrid_test_libctx_free */
-#include "key_util.h"    /* hybrid_test_other_digest */
+#include "key_util.h"    /* hybrid_test_other_digest, hybrid_test_digest */
 
 static int tests, passed, failed, skipped;
 
@@ -211,22 +211,8 @@ static int prehash(OSSL_LIB_CTX *ctx, const COMPOSITE_INFO *info,
                    const unsigned char *msg, size_t msglen,
                    unsigned char *ph, size_t *phlen)
 {
-    EVP_MD *md = EVP_MD_fetch(ctx, info->prehash, NULL);
-    EVP_MD_CTX *mc = EVP_MD_CTX_new();
-    unsigned int l = 0;
-    int r = md != NULL && mc != NULL && EVP_DigestInit_ex2(mc, md, NULL) > 0
-            && EVP_DigestUpdate(mc, msg, msglen) > 0;
-
-    if (r && (EVP_MD_get_flags(md) & EVP_MD_FLAG_XOF) != 0) {
-        *phlen = COMPOSITE_SIG_XOF_PH_BYTES;
-        r = EVP_DigestFinalXOF(mc, ph, *phlen) > 0;
-    } else if (r) {
-        r = EVP_DigestFinal_ex(mc, ph, &l) > 0;
-        *phlen = l;
-    }
-    EVP_MD_CTX_free(mc);
-    EVP_MD_free(md);
-    return r;
+    return hybrid_test_digest(ctx, info->prehash, msg, msglen,
+                              COMPOSITE_SIG_XOF_PH_BYTES, ph, phlen);
 }
 
 typedef enum { PH_VERIFY, PH_SIGN } PH_OP;

@@ -186,6 +186,34 @@ static inline const char *hybrid_test_other_digest(const char *ph)
 }
 
 /*
+ * out = md_name(data): the digest's natural size, or xof_len bytes for an XOF
+ * (e.g. 64 for a composite's SHAKE256 prehash). out holds EVP_MAX_MD_SIZE.
+ */
+static inline int hybrid_test_digest(OSSL_LIB_CTX *ctx, const char *md_name,
+                                     const unsigned char *data, size_t datalen,
+                                     size_t xof_len, unsigned char *out,
+                                     size_t *outlen)
+{
+    EVP_MD *md = EVP_MD_fetch(ctx, md_name, NULL);
+    EVP_MD_CTX *mc = EVP_MD_CTX_new();
+    unsigned int l = 0;
+    int r = md != NULL && mc != NULL && EVP_DigestInit_ex2(mc, md, NULL) > 0
+            && EVP_DigestUpdate(mc, data, datalen) > 0;
+
+    if (r && (EVP_MD_get_flags(md) & EVP_MD_FLAG_XOF) != 0) {
+        *outlen = xof_len;
+        r = xof_len <= EVP_MAX_MD_SIZE
+            && EVP_DigestFinalXOF(mc, out, xof_len) > 0;
+    } else if (r) {
+        r = EVP_DigestFinal_ex(mc, out, &l) > 0;
+        *outlen = l;
+    }
+    EVP_MD_CTX_free(mc);
+    EVP_MD_free(md);
+    return r;
+}
+
+/*
  * Every digest a library context provides, sorted by name, each marked with
  * whether a hybrid's digest-sign takes it: a NID and a fixed output length
  * (hybrid_sig_set_md), so not an XOF. Built at run time, so a test covers

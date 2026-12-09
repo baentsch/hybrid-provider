@@ -243,7 +243,11 @@ passed: CMS takes the key's mandatory digest, the composite's prehash, and the t
 checks it is the RFC 10082 §3.4 Table 1 digest, that the
 `messageDigest` attribute is the prehash of the content, that a `-noattr`
 signature verifies over the raw content outside CMS (`-noattr` signs by external
-prehash), and that a signer naming another digest is refused. The draft's Appendix B example is
+prehash), and that a signer naming another digest is refused. A peer's SignerInfo
+that names the other digest but is otherwise valid is rejected on verification
+(RFC 10082 §5); an ordinary ECDSA co-signer puts that digest into the
+SignedData's `digestAlgorithms`, and the same construction with the prehash must
+verify. The draft's Appendix B example is
 verified in `composite_sig_kat_test` (K9). The direct streaming message-signature
 round-trip stays as coverage of that API. Signing binds to the composite key
 (`provider=hybrid` at keygen), so a co-loaded oqsprovider cannot shadow it.
