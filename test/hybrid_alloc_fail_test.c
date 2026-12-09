@@ -47,7 +47,7 @@
 #include "prov_util.h"   /* hybrid_test_load, hybrid_test_libctx_free */
 #include "key_util.h"    /* keygen/reimport/verify/decaps helpers */
 #ifdef HYBRID_COMPOSITE
-# include "composite_prov.h"
+# include "composite_sig_prov.h"
 # include "composite_kem_prov.h"
 #endif
 #include "avail_util.h"  /* hybrid_test_skip_unavailable */

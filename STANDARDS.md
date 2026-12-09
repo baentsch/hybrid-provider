@@ -15,7 +15,7 @@ algorithm sits in exactly one of four buckets:
 
 > The algorithm tables in the source
 > (`HYBRID_KEM_LIST` / `HYBRID_SIG_LIST` in `hybrid_prov.h`, `COMPOSITE_SIG_LIST`
-> in `composite_prov.h`, `COMPOSITE_KEM_LIST` in `composite_kem_prov.h`) are the
+> in `composite_sig_prov.h`, `COMPOSITE_KEM_LIST` in `composite_kem_prov.h`) are the
 > single source of truth for names, OIDs and TLS code points. This file groups
 > those same rows by provenance; `hybrid_count_test` guards the totals. If a row
 > is added, classify it here too.
@@ -137,7 +137,7 @@ Formerly `draft-ietf-lamps-pq-composite-sigs`; published as **RFC 10073**
 text differs only editorially; it drops a size-table bullet that listed
 compressed EC points. Full **18-combo standardized matrix**,
 OIDs `1.3.6.1.5.5.7.6.37 … .54`, each verified against **every field** of the
-RFC's test vectors (Appendix E, `composite_kat_test`). ML-DSA (FIPS 204) only.
+RFC's test vectors (Appendix E, `composite_sig_kat_test`). ML-DSA (FIPS 204) only.
 Message-representative construction `M' = prefix || label || len(ctx) || ctx ||
 PH(M)` with a caller context string of up to 255 bytes (longer is refused),
 raw-concat serialization. **Normative** (byte-exact vs. BouncyCastle /
@@ -186,14 +186,14 @@ context string is bound whichever way it is delivered (init param, set after
 init, a copied operation context, the streaming message-signature API;
 `hybrid_op_neg_test` S4). External prehashing: `s` and `sWithContext` verify
 over `PH(m)`, a signature made over `PH(m)` verifies over `m`, and a wrong-length
-prehash or a digest other than `PH` is refused (`composite_kat_test` K8).
+prehash or a digest other than `PH` is refused (`composite_sig_kat_test` K8).
 CMS (`-05`): the draft's Appendix B SignedData verifies under the RFC 10073
 `x5c`, and fails with a flipped signature byte (K9). For every combo, in both
 SignerInfo modes, `digestAlgorithm` is the §3.4 Table 1 digest with absent
 parameters, the `messageDigest` attribute is `PH(content)` at `PH`'s length, a
 `-noattr` signature verifies over the raw content outside CMS, tampered content
 is rejected, and the other common digest (SHA-256 for SHA-512 combos, else
-SHA-512) is refused (`composite_cms_test`). An ECDSA public key that is not an
+SHA-512) is refused (`composite_sig_cms_test`). An ECDSA public key that is not an
 uncompressed point (§4: "MUST be encoded as an uncompressed X9.62"),
 compressed or in hybrid form, is refused by the SPKI decoder and by raw import
 (`hybrid_decode_neg_test` 8). *Not yet tested:*

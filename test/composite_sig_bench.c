@@ -28,7 +28,7 @@
 #include <openssl/provider.h>
 #include <openssl/x509.h>
 #include <openssl/err.h>
-#include "../composite_prov.h"
+#include "../composite_sig_prov.h"
 #include "bench_util.h"
 #include "cert_util.h"   /* hybrid_test_cert_set_cn */
 #include "prov_util.h"   /* hybrid_test_load, hybrid_test_libctx_free */
@@ -205,8 +205,8 @@ int main(int argc, char **argv)
 
         for (lv = 0; lv < sizeof(levels) / sizeof(levels[0]); lv++) {
             printf("  %s\n", levels[lv].title);
-            for (tier = COMPOSITE_TIER_STANDARD;
-                 tier <= COMPOSITE_TIER_EXPERIMENTAL; tier++) {
+            for (tier = COMPOSITE_SIG_TIER_STANDARD;
+                 tier <= COMPOSITE_SIG_TIER_EXPERIMENTAL; tier++) {
                 for (i = 0; i < COMPOSITE_SIG_ALG_COUNT; i++) {
                     const COMPOSITE_SIG_INFO *info = &composite_sig_table[i];
 
@@ -214,7 +214,7 @@ int main(int argc, char **argv)
                             || info->tier != tier)
                         continue;
                     bench_one(ctx, info->name,
-                              tier == COMPOSITE_TIER_EXPERIMENTAL ? "exp" : "std",
+                              tier == COMPOSITE_SIG_TIER_EXPERIMENTAL ? "exp" : "std",
                               "provider=hybrid");
                 }
             }

@@ -59,7 +59,7 @@
 #include "prov_util.h"          /* HYBRID_TEST_PLATFORM, hybrid_test_load/offers */
 #include "hybrid_prov.h"
 #ifdef HYBRID_COMPOSITE
-# include "composite_prov.h"
+# include "composite_sig_prov.h"
 # include "composite_kem_prov.h"
 #endif
 #include "avail_util.h"         /* hybrid_test_unavailable */
@@ -197,7 +197,7 @@ static int add_row(const char *name, unsigned n, const char *c0, const char *c1,
 /* Every row of every family built in, with its component names from the tables.
  * Slot order is the logical component order the config keys index: for a hybrid
  * KEM/signature alg1/alg2 as tabled; for a composite the classical half is alg1
- * and the PQ half alg2 (composite_keymgmt.c). */
+ * and the PQ half alg2 (composite_sig_keymgmt.c). */
 static int collect_rows(void)
 {
     size_t i;

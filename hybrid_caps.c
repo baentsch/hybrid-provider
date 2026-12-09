@@ -17,7 +17,7 @@
 # include <unistd.h>         /* issetugid */
 #endif
 #ifdef HYBRID_COMPOSITE
-# include "composite_prov.h"
+# include "composite_sig_prov.h"
 #endif
 
 /*
@@ -427,7 +427,7 @@ int hybrid_get_capabilities(void *provctx, const char *capability,
             advertised++;
         }
 # ifdef HYBRID_COMPOSITE
-        if (!composite_get_capabilities(provctx, capability, cb, arg))
+        if (!composite_sig_get_capabilities(provctx, capability, cb, arg))
             return 0;   /* also advertise the composite TLS SignatureSchemes */
 # endif
         return 1;

@@ -209,7 +209,7 @@ option(HYBRID_COMPOSITE "Build the composite (LAMPS) signature family" ON)
 #   - standardized (ML-DSA / ML-KEM): 3.5+. RFC 10073 mandates the composite private
 #     key BE the ML-DSA/ML-KEM seed, and serializing that seed uses OpenSSL's seed
 #     API (OSSL_PKEY_PARAM_ML_DSA_SEED / _ML_KEM_SEED), added in 3.5. The header
-#     names those macros, but composite_prov.h provides a compile fallback and the
+#     names those macros, but composite_sig_prov.h provides a compile fallback and the
 #     provider does not *register* the standardized tiers below 3.5 (see
 #     hybrid_prov.c / OPENSSL_SEED_API_AVAILABLE).
 #   - experimental (Falcon/MAYO/CROSS/UOV/SNOVA/MQOM2): serialize the RAW private
@@ -249,11 +249,11 @@ if(HYBRID_KEM_ENCODERS)
 endif()
 if(HYBRID_COMPOSITE)
     target_sources(hybrid-provider PRIVATE
-        composite_keymgmt.c
+        composite_sig_keymgmt.c
         composite_sig.c
-        composite_encoder.c
-        composite_decoder.c
-        composite_caps.c
+        composite_sig_encoder.c
+        composite_sig_decoder.c
+        composite_sig_caps.c
         composite_kem.c
         composite_kem_keymgmt.c
         composite_kem_encoder.c
@@ -716,12 +716,12 @@ if(HYBRID_COMPOSITE)
     )
 
     # Provider-level test: drive composite through EVP by name (provider=hybrid).
-    add_executable(composite_test test/composite_test.c)
-    target_include_directories(composite_test PRIVATE ${OPENSSL_INCLUDE_DIR} ${CMAKE_SOURCE_DIR})
-    target_link_libraries(composite_test PRIVATE OpenSSL::Crypto)
-    add_dependencies(composite_test hybrid-provider)
-    add_test(NAME composite_test COMMAND composite_test)
-    set_tests_properties(composite_test PROPERTIES
+    add_executable(composite_sig_evp_test test/composite_sig_evp_test.c)
+    target_include_directories(composite_sig_evp_test PRIVATE ${OPENSSL_INCLUDE_DIR} ${CMAKE_SOURCE_DIR})
+    target_link_libraries(composite_sig_evp_test PRIVATE OpenSSL::Crypto)
+    add_dependencies(composite_sig_evp_test hybrid-provider)
+    add_test(NAME composite_sig_evp_test COMMAND composite_sig_evp_test)
+    set_tests_properties(composite_sig_evp_test PROPERTIES
         ENVIRONMENT "OPENSSL_MODULES=${CMAKE_BINARY_DIR}"
     )
 
@@ -731,12 +731,12 @@ if(HYBRID_COMPOSITE)
     # Signing is bound to our provider via the composite pkey (provider=hybrid at
     # keygen), so a co-loaded oqsprovider cannot shadow it; the -noattr path self-
     # skips below the base library's md-less CMS content-signing floor (3.6).
-    add_executable(composite_cms_test test/composite_cms_test.c)
-    target_include_directories(composite_cms_test PRIVATE ${OPENSSL_INCLUDE_DIR} ${CMAKE_SOURCE_DIR})
-    target_link_libraries(composite_cms_test PRIVATE OpenSSL::Crypto)
-    add_dependencies(composite_cms_test hybrid-provider)
-    add_test(NAME composite_cms_test COMMAND composite_cms_test)
-    set_tests_properties(composite_cms_test PROPERTIES
+    add_executable(composite_sig_cms_test test/composite_sig_cms_test.c)
+    target_include_directories(composite_sig_cms_test PRIVATE ${OPENSSL_INCLUDE_DIR} ${CMAKE_SOURCE_DIR})
+    target_link_libraries(composite_sig_cms_test PRIVATE OpenSSL::Crypto)
+    add_dependencies(composite_sig_cms_test hybrid-provider)
+    add_test(NAME composite_sig_cms_test COMMAND composite_sig_cms_test)
+    set_tests_properties(composite_sig_cms_test PROPERTIES
         ENVIRONMENT "OPENSSL_MODULES=${CMAKE_BINARY_DIR}"
     )
 
@@ -749,20 +749,20 @@ if(HYBRID_COMPOSITE)
     # Standardized-tier tests: the composite draft KATs and the ML-KEM combiner /
     # KAT tests are seed-based, so they only apply on OpenSSL 3.5+. On <3.5 the
     # standardized tiers are not registered; the experimental composite signatures
-    # are covered by composite_sig_test / composite_test and the experimental
+    # are covered by composite_sig_test / composite_sig_evp_test and the experimental
     # composite KEMs by the composite rows in hybrid_test, which self-skip the
     # standardized rows.
     if(SEED_API)
     # KAT interop: verify the RFC 10073 test vectors (real cross-impl
-    # check against RFC 10073 Appendix E, distilled into composite_kat.txt).
-    add_executable(composite_kat_test test/composite_kat_test.c)
-    target_include_directories(composite_kat_test PRIVATE ${OPENSSL_INCLUDE_DIR} ${CMAKE_SOURCE_DIR})
-    target_link_libraries(composite_kat_test PRIVATE OpenSSL::Crypto)
-    add_dependencies(composite_kat_test hybrid-provider)
-    add_test(NAME composite_kat_test
-        COMMAND composite_kat_test ${CMAKE_SOURCE_DIR}/test/composite_kat.txt
+    # check against RFC 10073 Appendix E, distilled into composite_sig_kat.txt).
+    add_executable(composite_sig_kat_test test/composite_sig_kat_test.c)
+    target_include_directories(composite_sig_kat_test PRIVATE ${OPENSSL_INCLUDE_DIR} ${CMAKE_SOURCE_DIR})
+    target_link_libraries(composite_sig_kat_test PRIVATE OpenSSL::Crypto)
+    add_dependencies(composite_sig_kat_test hybrid-provider)
+    add_test(NAME composite_sig_kat_test
+        COMMAND composite_sig_kat_test ${CMAKE_SOURCE_DIR}/test/composite_sig_kat.txt
                 ${CMAKE_SOURCE_DIR}/test/cms_composite_sigs_appb.pem)
-    set_tests_properties(composite_kat_test PROPERTIES
+    set_tests_properties(composite_sig_kat_test PROPERTIES
         ENVIRONMENT "OPENSSL_MODULES=${CMAKE_BINARY_DIR}"
     )
 

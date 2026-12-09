@@ -12,7 +12,7 @@
 #include <limits.h>
 #include <stdlib.h>
 #ifdef HYBRID_COMPOSITE
-# include "composite_prov.h"       /* composite (LAMPS) signatures, folded in here */
+# include "composite_sig_prov.h"       /* composite (LAMPS) signatures, folded in here */
 # include "composite_kem_prov.h"   /* composite (LAMPS) ML-KEM, folded in here */
 #endif
 
@@ -409,8 +409,8 @@ static int hybrid_get_params(void *provctx, OSSL_PARAM params[])
       ds " hybrid key management" },
 
 #ifdef HYBRID_COMPOSITE
-# define COMPOSITE_KMGMT_REG(cf, nm, ...) \
-    { nm, "provider=hybrid", composite_##cf##_kmgmt_functions,                \
+# define COMPOSITE_SIG_KMGMT_REG(cf, nm, ...) \
+    { nm, "provider=hybrid", composite_##cf##_sig_kmgmt_functions,            \
       "composite key management" },
 # define COMPOSITE_KEM_KMGMT_REG(cf, nm, ...) \
     { nm, "provider=hybrid", composite_##cf##_kem_kmgmt_functions,            \
@@ -422,7 +422,7 @@ static const OSSL_ALGORITHM hybrid_keymgmts[] = {
     /* Signature keymgmts */
     HYBRID_SIG_LIST(HYBRID_SIG_KMGMT_REG)
 #ifdef HYBRID_COMPOSITE
-    COMPOSITE_SIG_LIST(COMPOSITE_KMGMT_REG)
+    COMPOSITE_SIG_LIST(COMPOSITE_SIG_KMGMT_REG)
     COMPOSITE_KEM_LIST(COMPOSITE_KEM_KMGMT_REG)
 #endif
     { NULL, NULL, NULL, NULL }
@@ -431,7 +431,7 @@ static const OSSL_ALGORITHM hybrid_keymgmts[] = {
 #undef HYBRID_KEM_KMGMT_REG
 #undef HYBRID_KEM_KMGMT_REG_3
 #ifdef HYBRID_COMPOSITE
-# undef COMPOSITE_KMGMT_REG
+# undef COMPOSITE_SIG_KMGMT_REG
 # undef COMPOSITE_KEM_KMGMT_REG
 #endif
 
@@ -543,17 +543,22 @@ static const OSSL_ALGORITHM hybrid_signatures[] = {
 #endif
 
 #ifdef HYBRID_COMPOSITE
-# define COMPOSITE_ENC_REG(cf, nm, ...)                                       \
+# define COMPOSITE_SIG_ENC_REG(cf, nm, ...)                                   \
     { nm, "provider=hybrid,output=der,structure=SubjectPublicKeyInfo",       \
-      composite_spki_der_encoder_functions, "composite SPKI DER encoder" },  \
+      composite_sig_spki_der_encoder_functions,                              \
+      "composite signature SPKI DER encoder" },                              \
     { nm, "provider=hybrid,output=pem,structure=SubjectPublicKeyInfo",       \
-      composite_spki_pem_encoder_functions, "composite SPKI PEM encoder" },  \
+      composite_sig_spki_pem_encoder_functions,                              \
+      "composite signature SPKI PEM encoder" },                              \
     { nm, "provider=hybrid,output=der,structure=PrivateKeyInfo",             \
-      composite_pkcs8_der_encoder_functions, "composite PKCS8 DER encoder" },\
+      composite_sig_pkcs8_der_encoder_functions,                             \
+      "composite signature PKCS8 DER encoder" },                             \
     { nm, "provider=hybrid,output=pem,structure=PrivateKeyInfo",             \
-      composite_pkcs8_pem_encoder_functions, "composite PKCS8 PEM encoder" },\
+      composite_sig_pkcs8_pem_encoder_functions,                             \
+      "composite signature PKCS8 PEM encoder" },                             \
     { nm, "provider=hybrid,output=text",                                     \
-      composite_text_encoder_functions, "composite text encoder" },
+      composite_sig_text_encoder_functions,                                  \
+      "composite signature text encoder" },
 # define COMPOSITE_KEM_ENC_REG(cf, nm, ...)                                   \
     { nm, "provider=hybrid,output=der,structure=SubjectPublicKeyInfo",       \
       composite_kem_spki_der_encoder_functions,                              \
@@ -589,13 +594,13 @@ static const OSSL_ALGORITHM hybrid_encoders[] = {
       hybrid_pkcs8_pem_encoder_functions, HYBRID_XWING_DESC " PKCS8 PEM encoder" },
 #endif
 #ifdef HYBRID_COMPOSITE
-    COMPOSITE_SIG_LIST(COMPOSITE_ENC_REG)
+    COMPOSITE_SIG_LIST(COMPOSITE_SIG_ENC_REG)
     COMPOSITE_KEM_LIST(COMPOSITE_KEM_ENC_REG)
 #endif
     { NULL, NULL, NULL, NULL }
 };
 #ifdef HYBRID_COMPOSITE
-# undef COMPOSITE_ENC_REG
+# undef COMPOSITE_SIG_ENC_REG
 # undef COMPOSITE_KEM_ENC_REG
 #endif
 #undef HYBRID_SIG_ENC_REG
@@ -628,11 +633,13 @@ static const OSSL_ALGORITHM hybrid_encoders[] = {
 #endif
 
 #ifdef HYBRID_COMPOSITE
-# define COMPOSITE_DEC_REG(cf, nm, ...)                                       \
+# define COMPOSITE_SIG_DEC_REG(cf, nm, ...)                                   \
     { nm, "provider=hybrid,input=der,structure=SubjectPublicKeyInfo",        \
-      composite_spki_der_decoder_functions, "composite SPKI DER decoder" },  \
+      composite_sig_spki_der_decoder_functions,                              \
+      "composite signature SPKI DER decoder" },                              \
     { nm, "provider=hybrid,input=der,structure=PrivateKeyInfo",              \
-      composite_pkcs8_der_decoder_functions, "composite PKCS8 DER decoder" },
+      composite_sig_pkcs8_der_decoder_functions,                             \
+      "composite signature PKCS8 DER decoder" },
 # define COMPOSITE_KEM_DEC_REG(cf, nm, ...)                                   \
     { nm, "provider=hybrid,input=der,structure=SubjectPublicKeyInfo",        \
       composite_kem_spki_der_decoder_functions,                              \
@@ -653,13 +660,13 @@ static const OSSL_ALGORITHM hybrid_decoders[] = {
       hybrid_pkcs8_der_decoder_functions, HYBRID_XWING_DESC " PKCS8 DER decoder" },
 #endif
 #ifdef HYBRID_COMPOSITE
-    COMPOSITE_SIG_LIST(COMPOSITE_DEC_REG)
+    COMPOSITE_SIG_LIST(COMPOSITE_SIG_DEC_REG)
     COMPOSITE_KEM_LIST(COMPOSITE_KEM_DEC_REG)
 #endif
     { NULL, NULL, NULL, NULL }
 };
 #ifdef HYBRID_COMPOSITE
-# undef COMPOSITE_DEC_REG
+# undef COMPOSITE_SIG_DEC_REG
 # undef COMPOSITE_KEM_DEC_REG
 #endif
 #undef HYBRID_SIG_DEC_REG

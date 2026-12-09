@@ -13,7 +13,7 @@
 /*
  * Key and operation helpers shared by the table-driven negative/dispatch tests
  * (hybrid_op_neg_test, hybrid_dispatch_test) and the composite digest checks
- * (composite_cms_test, composite_kat_test). Every fetch pins the hybrid
+ * (composite_sig_cms_test, composite_sig_kat_test). Every fetch pins the hybrid
  * provider via HYBRID_TEST_PROPQ; every helper clears the error queue so a
  * probe that fails by design leaves nothing behind for the next check.
  */

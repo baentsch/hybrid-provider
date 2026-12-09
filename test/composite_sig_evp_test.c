@@ -13,7 +13,7 @@
  * lives in hybrid_scenarios.sh, which drives the composite combos too. One
  * deliberately-out-of-scope item here:
  *  - Cross-implementation wire-format interop (vs the RFC 10073 reference) is
- *    covered separately by composite_kat_test; interop against Bouncy Castle /
+ *    covered separately by composite_sig_kat_test; interop against Bouncy Castle /
  *    a future OpenSSL-native composite is external and version-dependent.
  */
 #include <stdio.h>
@@ -24,7 +24,7 @@
 #include <openssl/encoder.h>
 #include <openssl/decoder.h>
 #include <openssl/err.h>
-#include "composite_prov.h"
+#include "composite_sig_prov.h"
 #include "cert_util.h"   /* hybrid_test_cert_set_cn */
 #include "prov_util.h"   /* hybrid_test_load, hybrid_test_libctx_free */
 #include "avail_util.h"  /* hybrid_test_skip_unavailable */
@@ -193,7 +193,7 @@ static void check(OSSL_LIB_CTX *ctx, const COMPOSITE_SIG_INFO *info)
 
     tests++;
     printf("  %-22s %s ... ", info->name,
-           info->tier == COMPOSITE_TIER_EXPERIMENTAL ? "(exp)" : "(std)");
+           info->tier == COMPOSITE_SIG_TIER_EXPERIMENTAL ? "(exp)" : "(std)");
     fflush(stdout);
 
     if (hybrid_test_skip_unavailable(ctx, ctx, info->name)) {

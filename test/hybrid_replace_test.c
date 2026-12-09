@@ -41,7 +41,7 @@
 #include <openssl/crypto.h>
 #include <openssl/err.h>
 #include "hybrid_prov.h"      /* HYBRID_KEM/SIG tables + origin side-tables (#78) */
-#include "composite_prov.h"   /* COMPOSITE_SIG_LIST master table (always compiled) */
+#include "composite_sig_prov.h"   /* COMPOSITE_SIG_LIST master table (always compiled) */
 #include "prov_util.h"   /* hybrid_test_load, hybrid_test_libctx_free */
 
 /* The provider replaced, by name, not from a role list: the test is the

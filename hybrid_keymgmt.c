@@ -513,7 +513,7 @@ key_slot_offsets(const HYBRID_KEY *key, int is_pub,
  * signature keys to their key blobs (hybrid_key_load_prv_blob_sig,
  * hybrid_key_load_pub_blob), a seeded row's private key to import_seed (a
  * PRIV_KEY is refused, raise_seed_only). Its public key is a concatenation and
- * does come here. Composite KEMs have their own keymgmt (composite_import).
+ * does come here. Composite KEMs have their own keymgmt (composite_sig_import).
  */
 static int load_keys(HYBRID_KEY *key, const uint8_t *enc, int is_pub,
                      const uint8_t *pub)

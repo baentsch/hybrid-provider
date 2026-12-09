@@ -48,7 +48,7 @@
 #include <openssl/err.h>
 #include "../hybrid_prov.h"
 #ifdef HYBRID_COMPOSITE
-# include "../composite_prov.h"
+# include "../composite_sig_prov.h"
 # include "../composite_kem_prov.h"
 #endif
 #include "bench_util.h"

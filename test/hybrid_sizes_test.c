@@ -37,7 +37,7 @@
 #include "hybrid_prov.h"
 #ifdef HYBRID_COMPOSITE
 # include <openssl/rsa.h>
-# include "composite_prov.h"
+# include "composite_sig_prov.h"
 # include "composite_kem_prov.h"
 #endif
 #include "prov_util.h"   /* hybrid_test_load, hybrid_test_libctx_free */
@@ -306,7 +306,7 @@ static void emit_composite(OSSL_LIB_CTX *lc)
 {
     size_t i, live[4];
 
-    printf("\n/* composite_prov.h */\n");
+    printf("\n/* composite_sig_prov.h */\n");
     for (i = 0; i < COMPOSITE_SIG_ALG_COUNT; i++) {
         if (!disc_composite_sig(lc, i, live)) {
             printf("    /* %s UNRESOLVED */\n", composite_sig_cf[i]);

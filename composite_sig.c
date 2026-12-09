@@ -16,7 +16,7 @@
  * SCOPE / caveats:
  *  - `label` is the ASCII Label of RFC 10073 sec. 6 and is also the ML-DSA
  *    context (sec. 3.2: ML-DSA.Sign(mldsaSK, M', mldsa_ctx=Label)). Checked
- *    against the RFC's Appendix E vectors (composite_kat_test) and Appendix D
+ *    against the RFC's Appendix E vectors (composite_sig_kat_test) and Appendix D
  *    M' examples (composite_sig_test).
  *  - The concat split assumes a FIXED-length PQ signature (verify splits at
  *    EVP_PKEY_get_size(pq)). Every experimental-tier PQ component is chosen to be
@@ -25,7 +25,7 @@
  *    genuinely variable-length PQ sig (plain Falcon) would need a length prefix —
  *    a follow-up if such a combo is ever added.
  */
-#include "composite_prov.h"
+#include "composite_sig_prov.h"
 #include "hybrid_msg_accum.h"
 #include <openssl/evp.h>
 #include <openssl/core_dispatch.h>
@@ -47,14 +47,14 @@
  * Mirrors hybrid_sig.c's HYBRID_HAVE_MSG_SIG.
  */
 #ifdef OSSL_FUNC_SIGNATURE_SIGN_MESSAGE_INIT
-# define COMPOSITE_HAVE_MSG_SIG 1
+# define COMPOSITE_SIG_HAVE_MSG_SIG 1
 #endif
 
 /* ph = PH(M): the composite's fixed prehash (SHAKE256 at 64 bytes). */
-static int composite_prehash(const COMPOSITE_SIG_INFO *info,
-                             OSSL_LIB_CTX *libctx,
-                             const unsigned char *msg, size_t msglen,
-                             unsigned char *ph, size_t *phlen)
+static int composite_sig_prehash(const COMPOSITE_SIG_INFO *info,
+                                 OSSL_LIB_CTX *libctx,
+                                 const unsigned char *msg, size_t msglen,
+                                 unsigned char *ph, size_t *phlen)
 {
     /* Provider-neutral message prehash: fetched from the provider's libctx with
      * default properties. It deliberately does NOT take a component propquery —
@@ -69,7 +69,7 @@ static int composite_prehash(const COMPOSITE_SIG_INFO *info,
             || EVP_DigestUpdate(mc, msg, msglen) <= 0)
         goto end;
     if ((EVP_MD_get_flags(md) & EVP_MD_FLAG_XOF) != 0) {
-        *phlen = COMPOSITE_XOF_PH_BYTES;
+        *phlen = COMPOSITE_SIG_XOF_PH_BYTES;
         ret = EVP_DigestFinalXOF(mc, ph, *phlen) > 0;
     } else {
         unsigned int l = 0;
@@ -84,24 +84,24 @@ end:
 }
 
 /* Byte length of PH(M) for this combo (0 if the digest is unavailable). */
-static size_t composite_ph_len(const COMPOSITE_SIG_INFO *info,
-                               OSSL_LIB_CTX *libctx)
+static size_t composite_sig_ph_len(const COMPOSITE_SIG_INFO *info,
+                                   OSSL_LIB_CTX *libctx)
 {
     EVP_MD *md = EVP_MD_fetch(libctx, info->prehash, NULL);
     size_t n = 0;
 
     if (md != NULL)
         n = (EVP_MD_get_flags(md) & EVP_MD_FLAG_XOF) != 0
-                ? COMPOSITE_XOF_PH_BYTES : (size_t)EVP_MD_get_size(md);
+                ? COMPOSITE_SIG_XOF_PH_BYTES : (size_t)EVP_MD_get_size(md);
     EVP_MD_free(md);
     return n;
 }
 
 /* M' = PREFIX || label || len(ctx) || ctx || ph, with ph = PH(M) already. */
-static int composite_mprime_from_ph(const COMPOSITE_SIG_INFO *info,
-                                    const unsigned char *ph, size_t phlen,
-                                    const unsigned char *ctx, size_t ctxlen,
-                                    unsigned char **out, size_t *outlen)
+static int composite_sig_mprime_from_ph(const COMPOSITE_SIG_INFO *info,
+                                        const unsigned char *ph, size_t phlen,
+                                        const unsigned char *ctx, size_t ctxlen,
+                                        unsigned char **out, size_t *outlen)
 {
     static const char prefix[] = COMPOSITE_SIG_PREFIX; /* trailing NUL unused */
     size_t plen = sizeof(prefix) - 1, llen = strlen(info->label);
@@ -127,54 +127,54 @@ static int composite_mprime_from_ph(const COMPOSITE_SIG_INFO *info,
 }
 
 /* M' = PREFIX || label || len(ctx) || ctx || PH(M). */
-int composite_build_mprime(const COMPOSITE_SIG_INFO *info,
-                           OSSL_LIB_CTX *libctx,
-                           const unsigned char *msg, size_t msglen,
-                           const unsigned char *ctx, size_t ctxlen,
-                           unsigned char **out, size_t *outlen)
+int composite_sig_build_mprime(const COMPOSITE_SIG_INFO *info,
+                               OSSL_LIB_CTX *libctx,
+                               const unsigned char *msg, size_t msglen,
+                               const unsigned char *ctx, size_t ctxlen,
+                               unsigned char **out, size_t *outlen)
 {
     unsigned char ph[EVP_MAX_MD_SIZE];
     size_t phlen = 0;
 
     if (ctxlen > COMPOSITE_SIG_CTX_MAX)     /* refuse before hashing anything */
-        return composite_mprime_from_ph(info, NULL, 0, ctx, ctxlen, out,
-                                        outlen);
-    return composite_prehash(info, libctx, msg, msglen, ph, &phlen)
-           && composite_mprime_from_ph(info, ph, phlen, ctx, ctxlen, out,
-                                       outlen);
+        return composite_sig_mprime_from_ph(info, NULL, 0, ctx, ctxlen, out,
+                                            outlen);
+    return composite_sig_prehash(info, libctx, msg, msglen, ph, &phlen)
+           && composite_sig_mprime_from_ph(info, ph, phlen, ctx, ctxlen, out,
+                                           outlen);
 }
 
 /* What sign()/verify() are handed: the message M, or ph = PH(M) computed by
  * the caller (RFC 10073 "External Pre-hashing"). */
 typedef enum {
-    COMPOSITE_INPUT_MESSAGE,
-    COMPOSITE_INPUT_PREHASH
-} COMPOSITE_INPUT;
+    COMPOSITE_SIG_INPUT_MESSAGE,
+    COMPOSITE_SIG_INPUT_PREHASH
+} COMPOSITE_SIG_INPUT;
 
 /*
  * M' from the caller's input: the message itself, or ph = PH(M)
  * computed outside -- RFC 10073 "External Pre-hashing", compliant as it yields
  * the same output. A ph must be exactly PH's length.
  */
-static int composite_mprime(const COMPOSITE_SIG_INFO *info,
-                            OSSL_LIB_CTX *libctx, COMPOSITE_INPUT input,
-                            const unsigned char *in, size_t inlen,
-                            const unsigned char *ctx, size_t ctxlen,
-                            unsigned char **out, size_t *outlen)
+static int composite_sig_mprime(const COMPOSITE_SIG_INFO *info,
+                                OSSL_LIB_CTX *libctx, COMPOSITE_SIG_INPUT input,
+                                const unsigned char *in, size_t inlen,
+                                const unsigned char *ctx, size_t ctxlen,
+                                unsigned char **out, size_t *outlen)
 {
     size_t want;
 
-    if (input == COMPOSITE_INPUT_MESSAGE)
-        return composite_build_mprime(info, libctx, in, inlen, ctx, ctxlen,
-                                      out, outlen);
-    want = composite_ph_len(info, libctx);
+    if (input == COMPOSITE_SIG_INPUT_MESSAGE)
+        return composite_sig_build_mprime(info, libctx, in, inlen, ctx, ctxlen,
+                                          out, outlen);
+    want = composite_sig_ph_len(info, libctx);
     if (want == 0 || inlen != want) {
         ERR_raise_data(ERR_LIB_PROV, PROV_R_INVALID_DIGEST_LENGTH,
                        "%s prehash must be %zu bytes of %s, got %zu",
                        info->name, want, info->prehash, inlen);
         return 0;
     }
-    return composite_mprime_from_ph(info, in, inlen, ctx, ctxlen, out, outlen);
+    return composite_sig_mprime_from_ph(info, in, inlen, ctx, ctxlen, out, outlen);
 }
 
 /*
@@ -206,7 +206,7 @@ static int pq_op(int sign, const COMPOSITE_SIG_INFO *info, EVP_PKEY *pq,
               : EVP_DigestVerifyInit_ex(m, NULL, NULL, libctx, propq, pq,
                                         NULL)) <= 0)
         goto end;
-    if (info->tier == COMPOSITE_TIER_STANDARD
+    if (info->tier == COMPOSITE_SIG_TIER_STANDARD
             && EVP_PKEY_CTX_set_params(EVP_MD_CTX_get_pkey_ctx(m), sp) <= 0) {
         ERR_raise_data(ERR_LIB_PROV, PROV_R_INVALID_DATA,
                        "%s: PQ component %s refused the Label as its context "
@@ -280,7 +280,7 @@ end:
     return ret;
 }
 
-static int composite_sign_ex(COMPOSITE_INPUT input,
+static int composite_sig_combiner_sign_ex(COMPOSITE_SIG_INPUT input,
                    const COMPOSITE_SIG_INFO *info, EVP_PKEY *pq, EVP_PKEY *trad,
                    OSSL_LIB_CTX *libctx, const char *alg2_propq,
                    const char *trad_propq, const unsigned char *msg,
@@ -291,8 +291,8 @@ static int composite_sign_ex(COMPOSITE_INPUT input,
     size_t mplen = 0, pqlen = 0, tradlen = 0;
     int ret = 0;
 
-    if (!composite_mprime(info, libctx, input, msg, msglen, ctx, ctxlen,
-                          &mp, &mplen)) {
+    if (!composite_sig_mprime(info, libctx, input, msg, msglen, ctx, ctxlen,
+                              &mp, &mplen)) {
         ERR_raise_data(ERR_LIB_PROV, ERR_R_EVP_LIB,
                        "composite sign: message prehash (M') failed");
         goto end;
@@ -323,7 +323,7 @@ end:
     return ret;
 }
 
-static int composite_verify_ex(COMPOSITE_INPUT input,
+static int composite_sig_combiner_verify_ex(COMPOSITE_SIG_INPUT input,
                    const COMPOSITE_SIG_INFO *info, EVP_PKEY *pq, EVP_PKEY *trad,
                      OSSL_LIB_CTX *libctx, const char *alg2_propq,
                      const char *trad_propq, const unsigned char *msg,
@@ -348,8 +348,8 @@ static int composite_verify_ex(COMPOSITE_INPUT input,
                        "the %d-byte PQ component", siglen, pqfixed);
         return 0;                          /* need room for both components */
     }
-    if (!composite_mprime(info, libctx, input, msg, msglen, ctx, ctxlen,
-                          &mp, &mplen)) {
+    if (!composite_sig_mprime(info, libctx, input, msg, msglen, ctx, ctxlen,
+                              &mp, &mplen)) {
         ERR_raise_data(ERR_LIB_PROV, ERR_R_EVP_LIB,
                        "composite verify: message prehash (M') failed");
         goto end;
@@ -373,33 +373,37 @@ end:
     return ret;
 }
 
-int composite_sign(const COMPOSITE_SIG_INFO *info, EVP_PKEY *pq, EVP_PKEY *trad,
-                   OSSL_LIB_CTX *libctx, const char *alg2_propq,
-                   const char *trad_propq, const unsigned char *msg,
-                   size_t msglen, const unsigned char *ctx, size_t ctxlen,
-                   unsigned char **sig, size_t *siglen)
+int composite_sig_combiner_sign(const COMPOSITE_SIG_INFO *info, EVP_PKEY *pq,
+                                EVP_PKEY *trad, OSSL_LIB_CTX *libctx,
+                                const char *alg2_propq, const char *trad_propq,
+                                const unsigned char *msg, size_t msglen,
+                                const unsigned char *ctx, size_t ctxlen,
+                                unsigned char **sig, size_t *siglen)
 {
-    return composite_sign_ex(COMPOSITE_INPUT_MESSAGE, info, pq, trad, libctx,
-                             alg2_propq, trad_propq, msg, msglen, ctx, ctxlen,
-                             sig, siglen);
+    return composite_sig_combiner_sign_ex(COMPOSITE_SIG_INPUT_MESSAGE, info, pq,
+                                          trad, libctx, alg2_propq, trad_propq,
+                                          msg, msglen, ctx, ctxlen, sig,
+                                          siglen);
 }
 
-int composite_verify(const COMPOSITE_SIG_INFO *info, EVP_PKEY *pq,
-                     EVP_PKEY *trad, OSSL_LIB_CTX *libctx,
-                     const char *alg2_propq,
-                     const char *trad_propq, const unsigned char *msg,
-                     size_t msglen, const unsigned char *ctx, size_t ctxlen,
-                     const unsigned char *sig, size_t siglen)
+int composite_sig_combiner_verify(const COMPOSITE_SIG_INFO *info, EVP_PKEY *pq,
+                                  EVP_PKEY *trad, OSSL_LIB_CTX *libctx,
+                                  const char *alg2_propq,
+                                  const char *trad_propq,
+                                  const unsigned char *msg, size_t msglen,
+                                  const unsigned char *ctx, size_t ctxlen,
+                                  const unsigned char *sig, size_t siglen)
 {
-    return composite_verify_ex(COMPOSITE_INPUT_MESSAGE, info, pq, trad, libctx,
-                               alg2_propq, trad_propq, msg, msglen, ctx, ctxlen,
-                               sig, siglen);
+    return composite_sig_combiner_verify_ex(COMPOSITE_SIG_INPUT_MESSAGE, info,
+                                            pq, trad, libctx, alg2_propq,
+                                            trad_propq, msg, msglen, ctx,
+                                            ctxlen, sig, siglen);
 }
 
-/* --- Provider signature dispatch (wraps the combiner over a COMPOSITE_KEY) --- */
+/* --- Provider signature dispatch (wraps the combiner over a COMPOSITE_SIG_KEY) --- */
 
 typedef struct {
-    COMPOSITE_KEY *key;
+    COMPOSITE_SIG_KEY *key;
     /*
      * Streaming buffers for the message-signature API (issue #109) and for
      * streaming digest-sign (CMS signed attributes). Mechanics shared with
@@ -414,18 +418,18 @@ typedef struct {
     /* PREHASH after sign_init/verify_init: sign()/verify() then take
      * ph = PH(M), as EVP_PKEY_sign() hands a digest (CMS -noattr signs that
      * way). Every other init sets MESSAGE. */
-    COMPOSITE_INPUT input;
+    COMPOSITE_SIG_INPUT input;
     int op;                     /* EVP_PKEY_OP_SIGN or EVP_PKEY_OP_VERIFY */
-} COMPOSITE_SIGCTX;
+} COMPOSITE_SIG_CTX;
 
 static void *composite_sig_newctx(void *provctx, const char *propq)
 {
-    return OPENSSL_zalloc(sizeof(COMPOSITE_SIGCTX));
+    return OPENSSL_zalloc(sizeof(COMPOSITE_SIG_CTX));
 }
 
 static void composite_sig_freectx(void *vctx)
 {
-    COMPOSITE_SIGCTX *c = vctx;
+    COMPOSITE_SIG_CTX *c = vctx;
 
     if (c != NULL)
         hybrid_msg_accum_reset(&c->stream);
@@ -434,8 +438,8 @@ static void composite_sig_freectx(void *vctx)
 
 static void *composite_sig_dupctx(void *vctx)
 {
-    COMPOSITE_SIGCTX *src = vctx;
-    COMPOSITE_SIGCTX *c;
+    COMPOSITE_SIG_CTX *src = vctx;
+    COMPOSITE_SIG_CTX *c;
 
     if (!HYBRID_ARG(src) || (c = OPENSSL_zalloc(sizeof(*c))) == NULL)
         return NULL;
@@ -457,10 +461,10 @@ err:
  * verify_message_final() cannot take as an argument. Shared by the inits and
  * set_ctx_params.
  */
-static int composite_sig_check_digest(const COMPOSITE_KEY *k,
+static int composite_sig_check_digest(const COMPOSITE_SIG_KEY *k,
                                       const char *mdname);
 
-static int composite_sig_apply_params(COMPOSITE_SIGCTX *c,
+static int composite_sig_apply_params(COMPOSITE_SIG_CTX *c,
                                       const OSSL_PARAM params[])
 {
     const OSSL_PARAM *pd = params == NULL ? NULL
@@ -504,7 +508,7 @@ static int composite_sig_apply_params(COMPOSITE_SIGCTX *c,
         c->ctxstrlen = len;
     }
 #endif
-#ifdef COMPOSITE_HAVE_MSG_SIG
+#ifdef COMPOSITE_SIG_HAVE_MSG_SIG
     return hybrid_msg_accum_set_sig_param(&c->stream, params);
 #else
     (void)c;
@@ -517,7 +521,7 @@ static int composite_sig_apply_params(COMPOSITE_SIGCTX *c,
  * the SignerInfo digestAlgorithm MUST be the composite's own prehash, and the
  * CMS layer hands it to us as mdname. Accept none, or exactly PH; refuse any
  * other digest instead of signing a message the verifier would mis-hash. */
-static int composite_sig_check_digest(const COMPOSITE_KEY *k,
+static int composite_sig_check_digest(const COMPOSITE_SIG_KEY *k,
                                       const char *mdname)
 {
     EVP_MD *md;
@@ -538,13 +542,13 @@ static int composite_sig_check_digest(const COMPOSITE_KEY *k,
 static int composite_sig_sign_init(void *vctx, const char *mdname, void *vkey,
                                    const OSSL_PARAM params[])
 {
-    COMPOSITE_SIGCTX *c = vctx;
-    COMPOSITE_KEY *k = vkey;
+    COMPOSITE_SIG_CTX *c = vctx;
+    COMPOSITE_SIG_KEY *k = vkey;
 
     if (!HYBRID_ARG(c))
         return 0;
     c->key = NULL;              /* a failed init leaves nothing bound */
-    if (k == NULL || k->state < COMPOSITE_HAVE_PRVKEY) {
+    if (k == NULL || k->state < COMPOSITE_SIG_HAVE_PRVKEY) {
         ERR_raise_data(ERR_LIB_PROV, PROV_R_NOT_A_PRIVATE_KEY,
                        "composite signing requires a private key");
         return 0;
@@ -553,7 +557,7 @@ static int composite_sig_sign_init(void *vctx, const char *mdname, void *vkey,
         return 0;
     c->key = k;
     c->op = EVP_PKEY_OP_SIGN;
-    c->input = COMPOSITE_INPUT_MESSAGE;
+    c->input = COMPOSITE_SIG_INPUT_MESSAGE;
     hybrid_msg_accum_reset(&c->stream);
     return composite_sig_apply_params(c, params);
 }
@@ -561,13 +565,13 @@ static int composite_sig_sign_init(void *vctx, const char *mdname, void *vkey,
 static int composite_sig_verify_init(void *vctx, const char *mdname, void *vkey,
                                      const OSSL_PARAM params[])
 {
-    COMPOSITE_SIGCTX *c = vctx;
-    COMPOSITE_KEY *k = vkey;
+    COMPOSITE_SIG_CTX *c = vctx;
+    COMPOSITE_SIG_KEY *k = vkey;
 
     if (!HYBRID_ARG(c))
         return 0;
     c->key = NULL;              /* a failed init leaves nothing bound */
-    if (k == NULL || k->state < COMPOSITE_HAVE_PUBKEY) {
+    if (k == NULL || k->state < COMPOSITE_SIG_HAVE_PUBKEY) {
         ERR_raise_data(ERR_LIB_PROV, PROV_R_NOT_A_PUBLIC_KEY,
                        "composite verification requires a public key");
         return 0;
@@ -576,18 +580,18 @@ static int composite_sig_verify_init(void *vctx, const char *mdname, void *vkey,
         return 0;
     c->key = k;
     c->op = EVP_PKEY_OP_VERIFY;
-    c->input = COMPOSITE_INPUT_MESSAGE;
+    c->input = COMPOSITE_SIG_INPUT_MESSAGE;
     hybrid_msg_accum_reset(&c->stream);
     return composite_sig_apply_params(c, params);
 }
 
-static int composite_sig_do_sign(void *vctx, COMPOSITE_INPUT input,
+static int composite_sig_do_sign(void *vctx, COMPOSITE_SIG_INPUT input,
                                  unsigned char *sig, size_t *siglen,
                                  size_t sigsize, const unsigned char *tbs,
                                  size_t tbslen)
 {
-    COMPOSITE_SIGCTX *c = vctx;
-    COMPOSITE_KEY *k;
+    COMPOSITE_SIG_CTX *c = vctx;
+    COMPOSITE_SIG_KEY *k;
     unsigned char *tmp = NULL;
     size_t tlen = 0;
     int ret = 0;
@@ -601,10 +605,11 @@ static int composite_sig_do_sign(void *vctx, COMPOSITE_INPUT input,
                 + (size_t)EVP_PKEY_get_size(k->trad_key);
         return 1;
     }
-    if (!composite_sign_ex(input, k->info, k->pq_key, k->trad_key,
-                           k->libctx, k->alg2_propq, k->trad_propq, tbs, tbslen,
-                           c->ctxstr, c->ctxstrlen, &tmp, &tlen))
-        return 0;                            /* composite_sign already raised */
+    if (!composite_sig_combiner_sign_ex(input, k->info, k->pq_key, k->trad_key,
+                                        k->libctx, k->alg2_propq, k->trad_propq,
+                                        tbs, tbslen, c->ctxstr, c->ctxstrlen,
+                                        &tmp, &tlen))
+        return 0;                    /* composite_sig_combiner_sign_ex raised */
     if (tlen <= sigsize) {
         memcpy(sig, tmp, tlen);
         *siglen = tlen;
@@ -622,7 +627,7 @@ static int composite_sig_digest_sign(void *vctx, unsigned char *sig,
                                      size_t *siglen, size_t sigsize,
                                      const unsigned char *tbs, size_t tbslen)
 {
-    return composite_sig_do_sign(vctx, COMPOSITE_INPUT_MESSAGE, sig, siglen,
+    return composite_sig_do_sign(vctx, COMPOSITE_SIG_INPUT_MESSAGE, sig, siglen,
                                  sigsize, tbs, tbslen);
 }
 
@@ -631,7 +636,7 @@ static int composite_sig_sign(void *vctx, unsigned char *sig, size_t *siglen,
                               size_t sigsize, const unsigned char *tbs,
                               size_t tbslen)
 {
-    COMPOSITE_SIGCTX *c = vctx;
+    COMPOSITE_SIG_CTX *c = vctx;
 
     if (!HYBRID_ARG(c))
         return 0;
@@ -639,27 +644,29 @@ static int composite_sig_sign(void *vctx, unsigned char *sig, size_t *siglen,
                                  tbs, tbslen);
 }
 
-static int composite_sig_do_verify(void *vctx, COMPOSITE_INPUT input,
+static int composite_sig_do_verify(void *vctx, COMPOSITE_SIG_INPUT input,
                                    const unsigned char *sig, size_t siglen,
                                    const unsigned char *tbs, size_t tbslen)
 {
-    COMPOSITE_SIGCTX *c = vctx;
-    COMPOSITE_KEY *k;
+    COMPOSITE_SIG_CTX *c = vctx;
+    COMPOSITE_SIG_KEY *k;
 
     if (!HYBRID_INITED(c, EVP_PKEY_OP_VERIFY) || !HYBRID_BUF(sig, siglen)
             || !HYBRID_BUF(tbs, tbslen))
         return 0;
     k = c->key;
-    return composite_verify_ex(input, k->info, k->pq_key, k->trad_key,
-                               k->libctx, k->alg2_propq, k->trad_propq, tbs,
-                               tbslen, c->ctxstr, c->ctxstrlen, sig, siglen);
+    return composite_sig_combiner_verify_ex(input, k->info, k->pq_key,
+                                            k->trad_key, k->libctx,
+                                            k->alg2_propq, k->trad_propq, tbs,
+                                            tbslen, c->ctxstr, c->ctxstrlen,
+                                            sig, siglen);
 }
 
 static int composite_sig_digest_verify(void *vctx, const unsigned char *sig,
                                        size_t siglen, const unsigned char *tbs,
                                        size_t tbslen)
 {
-    return composite_sig_do_verify(vctx, COMPOSITE_INPUT_MESSAGE, sig, siglen,
+    return composite_sig_do_verify(vctx, COMPOSITE_SIG_INPUT_MESSAGE, sig, siglen,
                                    tbs, tbslen);
 }
 
@@ -668,7 +675,7 @@ static int composite_sig_verify(void *vctx, const unsigned char *sig,
                                 size_t siglen, const unsigned char *tbs,
                                 size_t tbslen)
 {
-    COMPOSITE_SIGCTX *c = vctx;
+    COMPOSITE_SIG_CTX *c = vctx;
 
     if (!HYBRID_ARG(c))
         return 0;
@@ -686,7 +693,7 @@ static int composite_sig_raw_sign_init(void *vctx, void *vkey,
 {
     if (!composite_sig_sign_init(vctx, NULL, vkey, params))
         return 0;
-    ((COMPOSITE_SIGCTX *)vctx)->input = COMPOSITE_INPUT_PREHASH;
+    ((COMPOSITE_SIG_CTX *)vctx)->input = COMPOSITE_SIG_INPUT_PREHASH;
     return 1;
 }
 
@@ -695,7 +702,7 @@ static int composite_sig_raw_verify_init(void *vctx, void *vkey,
 {
     if (!composite_sig_verify_init(vctx, NULL, vkey, params))
         return 0;
-    ((COMPOSITE_SIGCTX *)vctx)->input = COMPOSITE_INPUT_PREHASH;
+    ((COMPOSITE_SIG_CTX *)vctx)->input = COMPOSITE_SIG_INPUT_PREHASH;
     return 1;
 }
 
@@ -707,7 +714,7 @@ static int composite_sig_raw_verify_init(void *vctx, void *vkey,
 static int composite_sig_digest_update(void *vctx, const unsigned char *data,
                                        size_t datalen)
 {
-    COMPOSITE_SIGCTX *c = vctx;
+    COMPOSITE_SIG_CTX *c = vctx;
 
     if (!HYBRID_ARG(c) || !HYBRID_ARG(c->key))
         return 0;
@@ -717,7 +724,7 @@ static int composite_sig_digest_update(void *vctx, const unsigned char *data,
 static int composite_sig_digest_sign_final(void *vctx, unsigned char *sig,
                                            size_t *siglen, size_t sigsize)
 {
-    COMPOSITE_SIGCTX *c = vctx;
+    COMPOSITE_SIG_CTX *c = vctx;
     const unsigned char *m;
     size_t mlen;
 
@@ -731,7 +738,7 @@ static int composite_sig_digest_verify_final(void *vctx,
                                              const unsigned char *sig,
                                              size_t siglen)
 {
-    COMPOSITE_SIGCTX *c = vctx;
+    COMPOSITE_SIG_CTX *c = vctx;
     const unsigned char *m;
     size_t mlen;
 
@@ -741,7 +748,7 @@ static int composite_sig_digest_verify_final(void *vctx,
     return composite_sig_digest_verify(vctx, sig, siglen, m, mlen);
 }
 
-#ifdef COMPOSITE_HAVE_MSG_SIG
+#ifdef COMPOSITE_SIG_HAVE_MSG_SIG
 /*
  * Message-signature API (issue #109). Unlike digest-sign, these entry points
  * sign the *message* itself — which is exactly what the composite combiner does
@@ -754,7 +761,7 @@ static int composite_sig_digest_verify_final(void *vctx,
 static int composite_sig_sign_message_init(void *vctx, void *vkey,
                                            const OSSL_PARAM params[])
 {
-    COMPOSITE_SIGCTX *c = vctx;
+    COMPOSITE_SIG_CTX *c = vctx;
 
     if (!HYBRID_ARG(c))
         return 0;
@@ -765,7 +772,7 @@ static int composite_sig_sign_message_init(void *vctx, void *vkey,
 static int composite_sig_verify_message_init(void *vctx, void *vkey,
                                              const OSSL_PARAM params[])
 {
-    COMPOSITE_SIGCTX *c = vctx;
+    COMPOSITE_SIG_CTX *c = vctx;
 
     if (!HYBRID_ARG(c))
         return 0;
@@ -778,7 +785,7 @@ static int composite_sig_signverify_message_update(void *vctx,
                                                     const unsigned char *data,
                                                     size_t datalen)
 {
-    COMPOSITE_SIGCTX *c = vctx;
+    COMPOSITE_SIG_CTX *c = vctx;
 
     if (!HYBRID_ARG(c) || !HYBRID_ARG(c->key))
         return 0;
@@ -789,7 +796,7 @@ static int composite_sig_signverify_message_update(void *vctx,
 static int composite_sig_sign_message_final(void *vctx, unsigned char *sig,
                                             size_t *siglen, size_t sigsize)
 {
-    COMPOSITE_SIGCTX *c = vctx;
+    COMPOSITE_SIG_CTX *c = vctx;
     const unsigned char *m;
     size_t mlen;
 
@@ -805,7 +812,7 @@ static int composite_sig_sign_message_final(void *vctx, unsigned char *sig,
  */
 static int composite_sig_verify_message_final(void *vctx)
 {
-    COMPOSITE_SIGCTX *c = vctx;
+    COMPOSITE_SIG_CTX *c = vctx;
     const unsigned char *m;
     size_t mlen;
 
@@ -822,7 +829,7 @@ static int composite_sig_verify_message_final(void *vctx)
                                        m, mlen);
 }
 
-#endif /* COMPOSITE_HAVE_MSG_SIG */
+#endif /* COMPOSITE_SIG_HAVE_MSG_SIG */
 
 static int composite_sig_set_ctx_params(void *vctx, const OSSL_PARAM params[])
 {
@@ -839,7 +846,7 @@ static const OSSL_PARAM *composite_sig_settable_ctx_params(void *vctx,
 #ifdef OSSL_SIGNATURE_PARAM_CONTEXT_STRING
         OSSL_PARAM_octet_string(OSSL_SIGNATURE_PARAM_CONTEXT_STRING, NULL, 0),
 #endif
-#ifdef COMPOSITE_HAVE_MSG_SIG
+#ifdef COMPOSITE_SIG_HAVE_MSG_SIG
         OSSL_PARAM_octet_string(OSSL_SIGNATURE_PARAM_SIGNATURE, NULL, 0),
 #endif
         OSSL_PARAM_END
@@ -852,7 +859,7 @@ static const OSSL_PARAM *composite_sig_settable_ctx_params(void *vctx,
  * signature — mirrors the hybrid family. */
 static int composite_sig_get_ctx_params(void *vctx, OSSL_PARAM params[])
 {
-    COMPOSITE_SIGCTX *c = vctx;
+    COMPOSITE_SIG_CTX *c = vctx;
     OSSL_PARAM *p;
 
     if (!HYBRID_ARG(c))
@@ -926,7 +933,7 @@ const OSSL_DISPATCH composite_sig_functions[] = {
       (void (*)(void))composite_sig_digest_update },
     { OSSL_FUNC_SIGNATURE_DIGEST_VERIFY_FINAL,
       (void (*)(void))composite_sig_digest_verify_final },
-#ifdef COMPOSITE_HAVE_MSG_SIG
+#ifdef COMPOSITE_SIG_HAVE_MSG_SIG
     /* Message-signature API (issue #109): one-shot + streaming. */
     { OSSL_FUNC_SIGNATURE_SIGN_MESSAGE_INIT,
       (void (*)(void))composite_sig_sign_message_init },

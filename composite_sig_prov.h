@@ -25,8 +25,8 @@
  *                    OpenSSL ships native composite (openssl#26121), like MLX.
  *   - experimental : any other PQ sig, DISJOINT OID arc, non-normative labels.
  */
-#ifndef HYBRID_COMPOSITE_PROV_H
-#define HYBRID_COMPOSITE_PROV_H
+#ifndef HYBRID_COMPOSITE_SIG_PROV_H
+#define HYBRID_COMPOSITE_SIG_PROV_H
 
 #include <openssl/types.h>
 #include <openssl/core.h>
@@ -60,7 +60,7 @@
 /* RFC 10073 uses SHAKE256 with a fixed 64-byte (512-bit) output for the one XOF
  * prehash (the Ed448 combo); a fixed-length digest just uses its natural size.
  * cms-composite-sigs-05 sec. 3.4 fixes the same 64 bytes for messageDigest. */
-#define COMPOSITE_XOF_PH_BYTES 64
+#define COMPOSITE_SIG_XOF_PH_BYTES 64
 
 /*
  * Constant PQ split lengths for one combo (bytes). Component sizes are fixed per
@@ -76,24 +76,24 @@ typedef struct {
 
 /* Default RSA modulus for the combiner self-test (composite_sig_test); the
  * provider itself uses the per-combo COMPOSITE_SIG_INFO.trad_rsa_bits instead. */
-#define COMPOSITE_RSA_TRAD_BITS 3072
+#define COMPOSITE_SIG_RSA_TRAD_BITS 3072
 
 /* Tier — governs OID arc + wire-format contract; must never be blurred. */
 enum {
-    COMPOSITE_TIER_STANDARD = 0,  /* ML-DSA only; IANA/LAMPS OID; normative */
-    COMPOSITE_TIER_EXPERIMENTAL   /* other PQ sig; our experimental arc */
+    COMPOSITE_SIG_TIER_STANDARD = 0,  /* ML-DSA only; IANA/LAMPS OID; normative */
+    COMPOSITE_SIG_TIER_EXPERIMENTAL   /* other PQ sig; our experimental arc */
 };
 
 /* Experimental private encoding carries pqPriv||pqPub (standardized stores the
  * seed, public re-derivable); see design.md "Precondition". Tier is the gate. */
-#define COMPOSITE_PQ_CARRIES_PUB(info) \
-    ((info)->tier == COMPOSITE_TIER_EXPERIMENTAL)
+#define COMPOSITE_SIG_PQ_CARRIES_PUB(info) \
+    ((info)->tier == COMPOSITE_SIG_TIER_EXPERIMENTAL)
 
 /* Key material states (parallels the hybrid family's HYBRID_HAVE_*). */
 enum {
-    COMPOSITE_HAVE_NOKEYS = 0,
-    COMPOSITE_HAVE_PUBKEY,
-    COMPOSITE_HAVE_PRVKEY
+    COMPOSITE_SIG_HAVE_NOKEYS = 0,
+    COMPOSITE_SIG_HAVE_PUBKEY,
+    COMPOSITE_SIG_HAVE_PRVKEY
 };
 
 /*
@@ -128,9 +128,9 @@ typedef struct {
                              /* too (self-consistent, and would drop the 3.5 floor)*/
                              /* but that breaks draft interop, hence seed. Mirrors */
                              /* the composite-KEM family's pq_priv_param (#34/#35).*/
-    int         tier;        /* COMPOSITE_TIER_STANDARD | _EXPERIMENTAL         */
+    int         tier;        /* COMPOSITE_SIG_TIER_STANDARD | _EXPERIMENTAL         */
     int         tls_codepoint;/* TLS SignatureScheme code point (0 = none), the  */
-                             /* single source consumed by composite_caps.c —     */
+                             /* single source consumed by composite_sig_caps.c —     */
                              /* mirrors HYBRID_SIG_INFO.tls_codepoint            */
     int         security_bits;/* strength lookup (ML-DSA 44/65/87 -> 128/192/256)*/
     const COMPOSITE_SIG_SIZES *sizes;/* -> this combo's composite_sig_sizes[] row */
@@ -139,20 +139,20 @@ typedef struct {
 /*
  * Composite key: a PQ component + a classical component, sourced by EVP.
  * alg2_propq / trad_propq select the provider for each half (config-driven, see
- * composite_key_new). Parallels HYBRID_KEY: kept a distinct type because the
+ * composite_sig_key_new). Parallels HYBRID_KEY: kept a distinct type because the
  * composite serialization (raw concat, ML-DSA seed) and combiner differ from the
  * hybrid concat-signature layout, so the format-specific layers are not shared.
  */
-typedef struct composite_key_st {
+typedef struct composite_sig_key_st {
     OSSL_LIB_CTX *libctx;
     char *propq;
     const COMPOSITE_SIG_INFO *info;
     EVP_PKEY *pq_key;           /* PQ component (ML-DSA or research sig)        */
     EVP_PKEY *trad_key;         /* classical component (default provider)       */
-    unsigned int state;         /* COMPOSITE_HAVE_*                             */
+    unsigned int state;         /* COMPOSITE_SIG_HAVE_*                             */
     const char *alg2_propq;       /* source for the PQ component                  */
     const char *trad_propq;     /* source for the classical component          */
-} COMPOSITE_KEY;
+} COMPOSITE_SIG_KEY;
 
 /*
  * Master composite-signature list — single source of truth (mirrors
@@ -169,13 +169,13 @@ typedef struct composite_key_st {
  *   - RSA-PSS params: sec. 6.1 = SHA256/MGF1-SHA256/salt 32 (2048, 3072) and
  *     SHA384/MGF1-SHA384/salt 48 (4096) (salt == hash length, so trad_md fully
  *     determines them via RSA_PSS_SALTLEN_DIGEST).
- * The labels are what composite_kat_test's reference signatures verify under.
+ * The labels are what composite_sig_kat_test's reference signatures verify under.
  * `trad_md` is the traditional component's OWN hash, distinct from PH(M): for
  * ECDSA it is the curve-native hash (P-256/bp256 -> SHA-256, P-384/bp384 ->
  * SHA-384, P-521 -> SHA-512); for RSA-PKCS#1v1.5 it is the shaNNNWithRSAEncryption
  * hash; for RSA-PSS it is the PSS hash; NULL for the pure EdDSA combos. Every row
- * here is KAT-validated against src/testvectors.json (test/composite_kat.txt).
- * `tls_codepoint` is the single source read by composite_caps.c, set only for
+ * here is KAT-validated against src/testvectors.json (test/composite_sig_kat.txt).
+ * `tls_codepoint` is the single source read by composite_sig_caps.c, set only for
  * the combos the TLS draft (draft-reddy-tls-composite-mldsa) enumerates and 0
  * otherwise; `security_bits` is the ML-DSA level's strength. NOTE: we do NOT use
  * draft-reddy's own code points. That individual draft (not WG-adopted, TBD in
@@ -186,66 +186,66 @@ typedef struct composite_key_st {
  * only interoperate between peers that agree out of band anyway, we assign
  * private-use code points (RFC 8446 SignatureScheme 0xFE00-0xFFFF, sub-block
  * 0xFFE0..) like the hybrid families -- collision-proof against future IANA
- * allocations. composite_caps.c enforces the private-use range as a guard.
+ * allocations. composite_sig_caps.c enforces the private-use range as a guard.
  */
 #define COMPOSITE_SIG_LIST(X)                                                  \
   /* --- standardized (LAMPS Composite ML-DSA), OID order .37 .. .54 --- */    \
   X(mldsa44_rsa2048_pss, "mldsa44_rsa2048_pss", "ML-DSA-44", "RSA-PSS", NULL,  \
       2048, "1.3.6.1.5.5.7.6.37", "COMPSIG-MLDSA44-RSA2048-PSS-SHA256",        \
-      "SHA256", "SHA256", OSSL_PKEY_PARAM_ML_DSA_SEED, COMPOSITE_TIER_STANDARD, 0, 128)                  \
+      "SHA256", "SHA256", OSSL_PKEY_PARAM_ML_DSA_SEED, COMPOSITE_SIG_TIER_STANDARD, 0, 128)              \
   X(mldsa44_rsa2048_pkcs15, "mldsa44_rsa2048_pkcs15", "ML-DSA-44", "RSA", NULL,\
       2048, "1.3.6.1.5.5.7.6.38", "COMPSIG-MLDSA44-RSA2048-PKCS15-SHA256",     \
-      "SHA256", "SHA256", OSSL_PKEY_PARAM_ML_DSA_SEED, COMPOSITE_TIER_STANDARD, 0, 128)                  \
+      "SHA256", "SHA256", OSSL_PKEY_PARAM_ML_DSA_SEED, COMPOSITE_SIG_TIER_STANDARD, 0, 128)              \
   X(mldsa44_ed25519, "mldsa44_ed25519", "ML-DSA-44", "ED25519", NULL,          \
       0, "1.3.6.1.5.5.7.6.39", "COMPSIG-MLDSA44-Ed25519-SHA512",               \
-      "SHA512", NULL, OSSL_PKEY_PARAM_ML_DSA_SEED, COMPOSITE_TIER_STANDARD, 0, 128)                      \
+      "SHA512", NULL, OSSL_PKEY_PARAM_ML_DSA_SEED, COMPOSITE_SIG_TIER_STANDARD, 0, 128)                  \
   X(mldsa44_ecdsa_p256, "mldsa44_ecdsa_p256", "ML-DSA-44", "EC", "P-256",      \
       0, "1.3.6.1.5.5.7.6.40", "COMPSIG-MLDSA44-ECDSA-P256-SHA256",            \
-      "SHA256", "SHA256", OSSL_PKEY_PARAM_ML_DSA_SEED, COMPOSITE_TIER_STANDARD, 0xFFE0, 128)             \
+      "SHA256", "SHA256", OSSL_PKEY_PARAM_ML_DSA_SEED, COMPOSITE_SIG_TIER_STANDARD, 0xFFE0, 128)         \
   X(mldsa65_rsa3072_pss, "mldsa65_rsa3072_pss", "ML-DSA-65", "RSA-PSS", NULL,  \
       3072, "1.3.6.1.5.5.7.6.41", "COMPSIG-MLDSA65-RSA3072-PSS-SHA512",        \
-      "SHA512", "SHA256", OSSL_PKEY_PARAM_ML_DSA_SEED, COMPOSITE_TIER_STANDARD, 0xFFE1, 192)             \
+      "SHA512", "SHA256", OSSL_PKEY_PARAM_ML_DSA_SEED, COMPOSITE_SIG_TIER_STANDARD, 0xFFE1, 192)         \
   X(mldsa65_rsa3072_pkcs15, "mldsa65_rsa3072_pkcs15", "ML-DSA-65", "RSA", NULL,\
       3072, "1.3.6.1.5.5.7.6.42", "COMPSIG-MLDSA65-RSA3072-PKCS15-SHA512",     \
-      "SHA512", "SHA256", OSSL_PKEY_PARAM_ML_DSA_SEED, COMPOSITE_TIER_STANDARD, 0, 192)                  \
+      "SHA512", "SHA256", OSSL_PKEY_PARAM_ML_DSA_SEED, COMPOSITE_SIG_TIER_STANDARD, 0, 192)              \
   X(mldsa65_rsa4096_pss, "mldsa65_rsa4096_pss", "ML-DSA-65", "RSA-PSS", NULL,  \
       4096, "1.3.6.1.5.5.7.6.43", "COMPSIG-MLDSA65-RSA4096-PSS-SHA512",        \
-      "SHA512", "SHA384", OSSL_PKEY_PARAM_ML_DSA_SEED, COMPOSITE_TIER_STANDARD, 0, 192)                  \
+      "SHA512", "SHA384", OSSL_PKEY_PARAM_ML_DSA_SEED, COMPOSITE_SIG_TIER_STANDARD, 0, 192)              \
   X(mldsa65_rsa4096_pkcs15, "mldsa65_rsa4096_pkcs15", "ML-DSA-65", "RSA", NULL,\
       4096, "1.3.6.1.5.5.7.6.44", "COMPSIG-MLDSA65-RSA4096-PKCS15-SHA512",     \
-      "SHA512", "SHA384", OSSL_PKEY_PARAM_ML_DSA_SEED, COMPOSITE_TIER_STANDARD, 0, 192)                  \
+      "SHA512", "SHA384", OSSL_PKEY_PARAM_ML_DSA_SEED, COMPOSITE_SIG_TIER_STANDARD, 0, 192)              \
   X(mldsa65_ecdsa_p256, "mldsa65_ecdsa_p256", "ML-DSA-65", "EC", "P-256",      \
       0, "1.3.6.1.5.5.7.6.45", "COMPSIG-MLDSA65-ECDSA-P256-SHA512",            \
-      "SHA512", "SHA256", OSSL_PKEY_PARAM_ML_DSA_SEED, COMPOSITE_TIER_STANDARD, 0, 192)                  \
+      "SHA512", "SHA256", OSSL_PKEY_PARAM_ML_DSA_SEED, COMPOSITE_SIG_TIER_STANDARD, 0, 192)              \
   X(mldsa65_ecdsa_p384, "mldsa65_ecdsa_p384", "ML-DSA-65", "EC", "P-384",      \
       0, "1.3.6.1.5.5.7.6.46", "COMPSIG-MLDSA65-ECDSA-P384-SHA512",            \
-      "SHA512", "SHA384", OSSL_PKEY_PARAM_ML_DSA_SEED, COMPOSITE_TIER_STANDARD, 0, 192)                  \
+      "SHA512", "SHA384", OSSL_PKEY_PARAM_ML_DSA_SEED, COMPOSITE_SIG_TIER_STANDARD, 0, 192)              \
   X(mldsa65_ecdsa_bp256, "mldsa65_ecdsa_bp256", "ML-DSA-65", "EC",             \
       "brainpoolP256r1", 0, "1.3.6.1.5.5.7.6.47",                              \
       "COMPSIG-MLDSA65-ECDSA-BP256-SHA512",                                    \
-      "SHA512", "SHA256", OSSL_PKEY_PARAM_ML_DSA_SEED, COMPOSITE_TIER_STANDARD, 0, 192)                  \
+      "SHA512", "SHA256", OSSL_PKEY_PARAM_ML_DSA_SEED, COMPOSITE_SIG_TIER_STANDARD, 0, 192)              \
   X(mldsa65_ed25519, "mldsa65_ed25519", "ML-DSA-65", "ED25519", NULL,          \
       0, "1.3.6.1.5.5.7.6.48", "COMPSIG-MLDSA65-Ed25519-SHA512",               \
-      "SHA512", NULL, OSSL_PKEY_PARAM_ML_DSA_SEED, COMPOSITE_TIER_STANDARD, 0xFFE2, 192)                 \
+      "SHA512", NULL, OSSL_PKEY_PARAM_ML_DSA_SEED, COMPOSITE_SIG_TIER_STANDARD, 0xFFE2, 192)             \
   X(mldsa87_ecdsa_p384, "mldsa87_ecdsa_p384", "ML-DSA-87", "EC", "P-384",      \
       0, "1.3.6.1.5.5.7.6.49", "COMPSIG-MLDSA87-ECDSA-P384-SHA512",            \
-      "SHA512", "SHA384", OSSL_PKEY_PARAM_ML_DSA_SEED, COMPOSITE_TIER_STANDARD, 0xFFE3, 256)             \
+      "SHA512", "SHA384", OSSL_PKEY_PARAM_ML_DSA_SEED, COMPOSITE_SIG_TIER_STANDARD, 0xFFE3, 256)         \
   X(mldsa87_ecdsa_bp384, "mldsa87_ecdsa_bp384", "ML-DSA-87", "EC",             \
       "brainpoolP384r1", 0, "1.3.6.1.5.5.7.6.50",                              \
       "COMPSIG-MLDSA87-ECDSA-BP384-SHA512",                                    \
-      "SHA512", "SHA384", OSSL_PKEY_PARAM_ML_DSA_SEED, COMPOSITE_TIER_STANDARD, 0, 256)                  \
+      "SHA512", "SHA384", OSSL_PKEY_PARAM_ML_DSA_SEED, COMPOSITE_SIG_TIER_STANDARD, 0, 256)              \
   X(mldsa87_ed448, "mldsa87_ed448", "ML-DSA-87", "ED448", NULL,                \
       0, "1.3.6.1.5.5.7.6.51", "COMPSIG-MLDSA87-Ed448-SHAKE256",               \
-      "SHAKE256", NULL, OSSL_PKEY_PARAM_ML_DSA_SEED, COMPOSITE_TIER_STANDARD, 0xFFE4, 256)               \
+      "SHAKE256", NULL, OSSL_PKEY_PARAM_ML_DSA_SEED, COMPOSITE_SIG_TIER_STANDARD, 0xFFE4, 256)           \
   X(mldsa87_rsa3072_pss, "mldsa87_rsa3072_pss", "ML-DSA-87", "RSA-PSS", NULL,  \
       3072, "1.3.6.1.5.5.7.6.52", "COMPSIG-MLDSA87-RSA3072-PSS-SHA512",        \
-      "SHA512", "SHA256", OSSL_PKEY_PARAM_ML_DSA_SEED, COMPOSITE_TIER_STANDARD, 0, 256)                  \
+      "SHA512", "SHA256", OSSL_PKEY_PARAM_ML_DSA_SEED, COMPOSITE_SIG_TIER_STANDARD, 0, 256)              \
   X(mldsa87_rsa4096_pss, "mldsa87_rsa4096_pss", "ML-DSA-87", "RSA-PSS", NULL,  \
       4096, "1.3.6.1.5.5.7.6.53", "COMPSIG-MLDSA87-RSA4096-PSS-SHA512",        \
-      "SHA512", "SHA384", OSSL_PKEY_PARAM_ML_DSA_SEED, COMPOSITE_TIER_STANDARD, 0, 256)                  \
+      "SHA512", "SHA384", OSSL_PKEY_PARAM_ML_DSA_SEED, COMPOSITE_SIG_TIER_STANDARD, 0, 256)              \
   X(mldsa87_ecdsa_p521, "mldsa87_ecdsa_p521", "ML-DSA-87", "EC", "P-521",      \
       0, "1.3.6.1.5.5.7.6.54", "COMPSIG-MLDSA87-ECDSA-P521-SHA512",            \
-      "SHA512", "SHA512", OSSL_PKEY_PARAM_ML_DSA_SEED, COMPOSITE_TIER_STANDARD, 0, 256)                  \
+      "SHA512", "SHA512", OSSL_PKEY_PARAM_ML_DSA_SEED, COMPOSITE_SIG_TIER_STANDARD, 0, 256)              \
   /* --- experimental (non-ML-DSA PQ; DISJOINT arc; non-normative label) ---   \
    * One combo per NIST level per OQS signature family, proving the combiner is \
    * generic over the PQ component. Each PQ half is paired with a level-matched  \
@@ -269,58 +269,58 @@ typedef struct composite_key_st {
       "falconpadded512", "EC", "P-256", 0, "1.3.9999.99.1",                    \
       "COMPSIG-EXP-FALCONPADDED512-ECDSA-P256-SHA256", "SHA256", "SHA256",     \
       OSSL_PKEY_PARAM_PRIV_KEY,  \
-      COMPOSITE_TIER_EXPERIMENTAL, 0, 128)                                     \
+      COMPOSITE_SIG_TIER_EXPERIMENTAL, 0, 128)                                 \
   X(exp_falconpadded1024_ecdsa_p521, "exp_falconpadded1024_ecdsa_p521",        \
       "falconpadded1024", "EC", "P-521", 0, "1.3.9999.99.2",                   \
       "COMPSIG-EXP-FALCONPADDED1024-ECDSA-P521-SHA512", "SHA512", "SHA512",     \
       OSSL_PKEY_PARAM_PRIV_KEY, \
-      COMPOSITE_TIER_EXPERIMENTAL, 0, 256)                                     \
+      COMPOSITE_SIG_TIER_EXPERIMENTAL, 0, 256)                                 \
   /* MAYO: L1 (mayo2), L3 (mayo3), L5 (mayo5) */                               \
   X(exp_mayo2_ecdsa_p256, "exp_mayo2_ecdsa_p256", "mayo2", "EC", "P-256",      \
       0, "1.3.9999.99.3", "COMPSIG-EXP-MAYO2-ECDSA-P256-SHA256",              \
-      "SHA256", "SHA256", OSSL_PKEY_PARAM_PRIV_KEY, COMPOSITE_TIER_EXPERIMENTAL, 0, 128)             \
+      "SHA256", "SHA256", OSSL_PKEY_PARAM_PRIV_KEY, COMPOSITE_SIG_TIER_EXPERIMENTAL, 0, 128)         \
   X(exp_mayo3_ecdsa_p384, "exp_mayo3_ecdsa_p384", "mayo3", "EC", "P-384",      \
       0, "1.3.9999.99.4", "COMPSIG-EXP-MAYO3-ECDSA-P384-SHA512",              \
-      "SHA512", "SHA384", OSSL_PKEY_PARAM_PRIV_KEY, COMPOSITE_TIER_EXPERIMENTAL, 0, 192)             \
+      "SHA512", "SHA384", OSSL_PKEY_PARAM_PRIV_KEY, COMPOSITE_SIG_TIER_EXPERIMENTAL, 0, 192)         \
   X(exp_mayo5_ecdsa_p521, "exp_mayo5_ecdsa_p521", "mayo5", "EC", "P-521",      \
       0, "1.3.9999.99.5", "COMPSIG-EXP-MAYO5-ECDSA-P521-SHA512",              \
-      "SHA512", "SHA512", OSSL_PKEY_PARAM_PRIV_KEY, COMPOSITE_TIER_EXPERIMENTAL, 0, 256)             \
+      "SHA512", "SHA512", OSSL_PKEY_PARAM_PRIV_KEY, COMPOSITE_SIG_TIER_EXPERIMENTAL, 0, 256)         \
   /* CROSS (RSDP, category-1 balanced): only L1 built in this oqsprovider */   \
   X(exp_cross128bal_ecdsa_p256, "exp_cross128bal_ecdsa_p256",                  \
       "CROSSrsdp128balanced", "EC", "P-256", 0, "1.3.9999.99.6",              \
       "COMPSIG-EXP-CROSSR128B-ECDSA-P256-SHA256", "SHA256", "SHA256",         \
       OSSL_PKEY_PARAM_PRIV_KEY,      \
-      COMPOSITE_TIER_EXPERIMENTAL, 0, 128)                                     \
+      COMPOSITE_SIG_TIER_EXPERIMENTAL, 0, 128)                                 \
   /* UOV (OV_Is, pkc): only category-1 built in this oqsprovider */            \
   X(exp_ovIspkc_ecdsa_p256, "exp_ovIspkc_ecdsa_p256", "OV_Is_pkc", "EC",       \
       "P-256", 0, "1.3.9999.99.7", "COMPSIG-EXP-OVIS-ECDSA-P256-SHA256",      \
-      "SHA256", "SHA256", OSSL_PKEY_PARAM_PRIV_KEY, COMPOSITE_TIER_EXPERIMENTAL, 0, 128)             \
+      "SHA256", "SHA256", OSSL_PKEY_PARAM_PRIV_KEY, COMPOSITE_SIG_TIER_EXPERIMENTAL, 0, 128)         \
   /* SNOVA: L1 (24-5-4), L3 (24-5-5), L5 (29-6-5) */                          \
   X(exp_snova2454_ecdsa_p256, "exp_snova2454_ecdsa_p256", "snova2454", "EC",   \
       "P-256", 0, "1.3.9999.99.8", "COMPSIG-EXP-SNOVA2454-ECDSA-P256-SHA256", \
-      "SHA256", "SHA256", OSSL_PKEY_PARAM_PRIV_KEY, COMPOSITE_TIER_EXPERIMENTAL, 0, 128)             \
+      "SHA256", "SHA256", OSSL_PKEY_PARAM_PRIV_KEY, COMPOSITE_SIG_TIER_EXPERIMENTAL, 0, 128)         \
   X(exp_snova2455_ecdsa_p384, "exp_snova2455_ecdsa_p384", "snova2455", "EC",   \
       "P-384", 0, "1.3.9999.99.9", "COMPSIG-EXP-SNOVA2455-ECDSA-P384-SHA512", \
-      "SHA512", "SHA384", OSSL_PKEY_PARAM_PRIV_KEY, COMPOSITE_TIER_EXPERIMENTAL, 0, 192)             \
+      "SHA512", "SHA384", OSSL_PKEY_PARAM_PRIV_KEY, COMPOSITE_SIG_TIER_EXPERIMENTAL, 0, 192)         \
   X(exp_snova2965_ecdsa_p521, "exp_snova2965_ecdsa_p521", "snova2965", "EC",   \
       "P-521", 0, "1.3.9999.99.10", "COMPSIG-EXP-SNOVA2965-ECDSA-P521-SHA512",\
-      "SHA512", "SHA512", OSSL_PKEY_PARAM_PRIV_KEY, COMPOSITE_TIER_EXPERIMENTAL, 0, 256)             \
+      "SHA512", "SHA512", OSSL_PKEY_PARAM_PRIV_KEY, COMPOSITE_SIG_TIER_EXPERIMENTAL, 0, 256)         \
   /* MQOM2 (GF16, fast, r5): L1 (cat1), L3 (cat3), L5 (cat5) */               \
   X(exp_mqom2cat1_ecdsa_p256, "exp_mqom2cat1_ecdsa_p256",                      \
       "mqom2cat1gf16fastr5", "EC", "P-256", 0, "1.3.9999.99.11",             \
       "COMPSIG-EXP-MQOM2C1-ECDSA-P256-SHA256", "SHA256", "SHA256",            \
       OSSL_PKEY_PARAM_PRIV_KEY,         \
-      COMPOSITE_TIER_EXPERIMENTAL, 0, 128)                                     \
+      COMPOSITE_SIG_TIER_EXPERIMENTAL, 0, 128)                                 \
   X(exp_mqom2cat3_ecdsa_p384, "exp_mqom2cat3_ecdsa_p384",                      \
       "mqom2cat3gf16fastr5", "EC", "P-384", 0, "1.3.9999.99.12",             \
       "COMPSIG-EXP-MQOM2C3-ECDSA-P384-SHA512", "SHA512", "SHA384",            \
       OSSL_PKEY_PARAM_PRIV_KEY,         \
-      COMPOSITE_TIER_EXPERIMENTAL, 0, 192)                                     \
+      COMPOSITE_SIG_TIER_EXPERIMENTAL, 0, 192)                                 \
   X(exp_mqom2cat5_ecdsa_p521, "exp_mqom2cat5_ecdsa_p521",                      \
       "mqom2cat5gf16fastr5", "EC", "P-521", 0, "1.3.9999.99.13",             \
       "COMPSIG-EXP-MQOM2C5-ECDSA-P521-SHA512", "SHA512", "SHA512",            \
       OSSL_PKEY_PARAM_PRIV_KEY,         \
-      COMPOSITE_TIER_EXPERIMENTAL, 0, 256)
+      COMPOSITE_SIG_TIER_EXPERIMENTAL, 0, 256)
 
 /* Per-algorithm table index, in list order (used to bind keymgmt thunks). */
 #define COMPOSITE_SIG_IDX_ROW(cf, ...) COMPOSITE_SIG_IDX_##cf,
@@ -386,57 +386,57 @@ static const COMPOSITE_SIG_INFO composite_sig_table[] = {
  * seed API, so that tier is withdrawn below it (hybrid_prov.c). The provider
  * and the tests both ask this. */
 #define COMPOSITE_SIG_ROW_SERVABLE(info) \
-    (OPENSSL_SEED_API_AVAILABLE || (info)->tier != COMPOSITE_TIER_STANDARD)
+    (OPENSSL_SEED_API_AVAILABLE || (info)->tier != COMPOSITE_SIG_TIER_STANDARD)
 
-/* Per-algorithm keymgmt dispatch tables (composite_keymgmt.c) + the shared
- * signature dispatch (composite_sig.c), bound to names in composite_prov.c. */
-#define COMPOSITE_KMGMT_EXTERN(cf, ...) \
-    extern const OSSL_DISPATCH composite_##cf##_kmgmt_functions[];
-COMPOSITE_SIG_LIST(COMPOSITE_KMGMT_EXTERN)
-#undef COMPOSITE_KMGMT_EXTERN
+/* Per-algorithm keymgmt dispatch tables (composite_sig_keymgmt.c) + the shared
+ * signature dispatch (composite_sig.c), bound to names in hybrid_prov.c. */
+#define COMPOSITE_SIG_KMGMT_EXTERN(cf, ...) \
+    extern const OSSL_DISPATCH composite_##cf##_sig_kmgmt_functions[];
+COMPOSITE_SIG_LIST(COMPOSITE_SIG_KMGMT_EXTERN)
+#undef COMPOSITE_SIG_KMGMT_EXTERN
 
 extern const OSSL_DISPATCH composite_sig_functions[];
 
-/* SubjectPublicKeyInfo encoders (composite_encoder.c). */
-extern const OSSL_DISPATCH composite_spki_der_encoder_functions[];
-extern const OSSL_DISPATCH composite_spki_pem_encoder_functions[];
+/* SubjectPublicKeyInfo encoders (composite_sig_encoder.c). */
+extern const OSSL_DISPATCH composite_sig_spki_der_encoder_functions[];
+extern const OSSL_DISPATCH composite_sig_spki_pem_encoder_functions[];
 
-/* SubjectPublicKeyInfo DER decoder (composite_decoder.c). */
-extern const OSSL_DISPATCH composite_spki_der_decoder_functions[];
+/* SubjectPublicKeyInfo DER decoder (composite_sig_decoder.c). */
+extern const OSSL_DISPATCH composite_sig_spki_der_decoder_functions[];
 
 /* PrivateKeyInfo (PKCS#8) encoders + decoder. */
-extern const OSSL_DISPATCH composite_pkcs8_der_encoder_functions[];
-extern const OSSL_DISPATCH composite_pkcs8_pem_encoder_functions[];
-extern const OSSL_DISPATCH composite_pkcs8_der_decoder_functions[];
+extern const OSSL_DISPATCH composite_sig_pkcs8_der_encoder_functions[];
+extern const OSSL_DISPATCH composite_sig_pkcs8_pem_encoder_functions[];
+extern const OSSL_DISPATCH composite_sig_pkcs8_der_decoder_functions[];
 
 /* Human-readable text encoder (openssl pkey -text). */
-extern const OSSL_DISPATCH composite_text_encoder_functions[];
+extern const OSSL_DISPATCH composite_sig_text_encoder_functions[];
 
-/* TLS 1.3 signature-algorithm capabilities (composite_caps.c). */
-int composite_get_capabilities(void *provctx, const char *capability,
-                               OSSL_CALLBACK *cb, void *arg);
+/* TLS 1.3 signature-algorithm capabilities (composite_sig_caps.c). */
+int composite_sig_get_capabilities(void *provctx, const char *capability,
+                                   OSSL_CALLBACK *cb, void *arg);
 
 /* Build the raw-concat composite public key blob: pqPub || tradPub (RFC 10073
  * order), component sizes fixed per OID. Caller frees *out. */
-int composite_encode_pub_blob(COMPOSITE_KEY *key, unsigned char **out,
-                              size_t *outlen);
+int composite_sig_encode_pub_blob(COMPOSITE_SIG_KEY *key, unsigned char **out,
+                                  size_t *outlen);
 /* Build the raw-concat composite private key blob: pqPriv || tradPriv (pqPriv is
  * the ML-DSA seed for standardized combos). Caller frees *out (clear). */
-int composite_encode_priv_blob(COMPOSITE_KEY *key, unsigned char **out,
-                               size_t *outlen);
+int composite_sig_encode_priv_blob(COMPOSITE_SIG_KEY *key, unsigned char **out,
+                                   size_t *outlen);
 
-/* Keymgmt helpers used by the decoder (composite_keymgmt.c). */
-COMPOSITE_KEY *composite_keymgmt_new_by_index(void *provctx, size_t idx);
-void composite_keymgmt_free(COMPOSITE_KEY *key);
+/* Keymgmt helpers used by the decoder (composite_sig_keymgmt.c). */
+COMPOSITE_SIG_KEY *composite_sig_keymgmt_new_by_index(void *provctx, size_t idx);
+void composite_sig_keymgmt_free(COMPOSITE_SIG_KEY *key);
 /* Rebuild both public components from their raw split (pqPub then tradPub). */
-int composite_key_load_pub(COMPOSITE_KEY *key,
-                           const unsigned char *pqpub, size_t pqlen,
-                           const unsigned char *tradpub, size_t tradlen);
+int composite_sig_key_load_pub(COMPOSITE_SIG_KEY *key,
+                               const unsigned char *pqpub, size_t pqlen,
+                               const unsigned char *tradpub, size_t tradlen);
 /* Rebuild both private components from their raw split (pqPriv then tradPriv);
  * pqPriv is the ML-DSA seed for the standardized combos. */
-int composite_key_load_prv(COMPOSITE_KEY *key,
-                           const unsigned char *pqpriv, size_t pqlen,
-                           const unsigned char *tradpriv, size_t tradlen);
+int composite_sig_key_load_prv(COMPOSITE_SIG_KEY *key,
+                               const unsigned char *pqpriv, size_t pqlen,
+                               const unsigned char *tradpriv, size_t tradlen);
 
 /* --- Combiner (composite_sig.c) ---
  *
@@ -448,20 +448,23 @@ int composite_key_load_prv(COMPOSITE_KEY *key,
  * concatenates PQ-sig || trad-sig. Verify splits at the fixed ML-DSA signature
  * length. *sig is malloc'd; caller frees. */
 /* M' alone into *out (caller frees); exposed for RFC 10073's M' examples. */
-int composite_build_mprime(const COMPOSITE_SIG_INFO *info,
-                           OSSL_LIB_CTX *libctx,
-                           const unsigned char *msg, size_t msglen,
-                           const unsigned char *ctx, size_t ctxlen,
-                           unsigned char **out, size_t *outlen);
-int composite_sign(const COMPOSITE_SIG_INFO *info, EVP_PKEY *pq, EVP_PKEY *trad,
-                   OSSL_LIB_CTX *libctx, const char *alg2_propq,
-                   const char *trad_propq, const unsigned char *msg,
-                   size_t msglen, const unsigned char *ctx, size_t ctxlen,
-                   unsigned char **sig, size_t *siglen);
-int composite_verify(const COMPOSITE_SIG_INFO *info, EVP_PKEY *pq, EVP_PKEY *trad,
-                     OSSL_LIB_CTX *libctx, const char *alg2_propq,
-                     const char *trad_propq, const unsigned char *msg,
-                     size_t msglen, const unsigned char *ctx, size_t ctxlen,
-                     const unsigned char *sig, size_t siglen);
+int composite_sig_build_mprime(const COMPOSITE_SIG_INFO *info,
+                               OSSL_LIB_CTX *libctx,
+                               const unsigned char *msg, size_t msglen,
+                               const unsigned char *ctx, size_t ctxlen,
+                               unsigned char **out, size_t *outlen);
+int composite_sig_combiner_sign(const COMPOSITE_SIG_INFO *info, EVP_PKEY *pq,
+                                EVP_PKEY *trad, OSSL_LIB_CTX *libctx,
+                                const char *alg2_propq, const char *trad_propq,
+                                const unsigned char *msg, size_t msglen,
+                                const unsigned char *ctx, size_t ctxlen,
+                                unsigned char **sig, size_t *siglen);
+int composite_sig_combiner_verify(const COMPOSITE_SIG_INFO *info, EVP_PKEY *pq,
+                                  EVP_PKEY *trad, OSSL_LIB_CTX *libctx,
+                                  const char *alg2_propq,
+                                  const char *trad_propq,
+                                  const unsigned char *msg, size_t msglen,
+                                  const unsigned char *ctx, size_t ctxlen,
+                                  const unsigned char *sig, size_t siglen);
 
-#endif /* HYBRID_COMPOSITE_PROV_H */
+#endif /* HYBRID_COMPOSITE_SIG_PROV_H */

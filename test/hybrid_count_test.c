@@ -30,7 +30,7 @@
 #include <string.h>
 #include <ctype.h>
 #include "../hybrid_prov.h"
-#include "../composite_prov.h"
+#include "../composite_sig_prov.h"
 #include "../composite_kem_prov.h"
 
 #define ANCHOR "**Algorithms served:**"
@@ -77,7 +77,7 @@ int main(int argc, char **argv)
     }
     /* Below 3.5 the standardized (seed) composite tiers withdraw as well. */
     for (size_t i = 0; i < COMPOSITE_SIG_ALG_COUNT; i++)
-        xsig += composite_sig_table[i].tier == COMPOSITE_TIER_EXPERIMENTAL;
+        xsig += composite_sig_table[i].tier == COMPOSITE_SIG_TIER_EXPERIMENTAL;
     for (size_t i = 0; i < COMPOSITE_KEM_ALG_COUNT; i++)
         xkem += composite_kem_table[i].tier == COMPOSITE_KEM_TIER_EXPERIMENTAL;
 

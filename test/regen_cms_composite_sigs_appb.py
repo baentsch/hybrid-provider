@@ -2,7 +2,7 @@
 """Regenerate test/cms_composite_sigs_appb.pem from the CMS composite
 signatures draft's own example.
 
-The example is vendored so composite_kat_test (K9) stays hermetic, but it must
+The example is vendored so composite_sig_kat_test (K9) stays hermetic, but it must
 not silently go stale: run this to refresh it from the pinned draft revision
 (test/spec_pins.txt), after bumping the pin.
 
@@ -15,7 +15,7 @@ Source of truth: Appendix B "Examples" of the draft, the one artwork holding a
 "-----BEGIN CMS-----" block in its XML source on the IETF archive. The XML is
 used rather than the text rendering because the text breaks the block across
 pages. K9 takes the signer's algorithm from the SignedData itself and verifies
-it under the x5c of that composite in test/composite_kat.txt.
+it under the x5c of that composite in test/composite_sig_kat.txt.
 
 scripts/check-spec-drift.py (.github/workflows/spec-drift.yml) re-runs this and
 fails if the vendored copy differs from its output.

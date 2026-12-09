@@ -26,7 +26,7 @@
  * As a guard against regressing into managed space, advertisement below refuses
  * any code point outside the private-use range.
  */
-#include "composite_prov.h"
+#include "composite_sig_prov.h"
 #include <openssl/core_names.h>
 #include <openssl/prov_ssl.h>   /* TLS1_3_VERSION */
 #include <string.h>
@@ -36,22 +36,22 @@ typedef struct {
     unsigned int secbits;
     int mintls;
     int maxtls;
-} COMPOSITE_TLS_SIGALG_CONSTANTS;
+} COMPOSITE_SIG_TLS_SIGALG_CONSTANTS;
 
 /* Per-algorithm constants, generated in master-list order from the list's
  * tls_codepoint / security_bits columns. */
-#define COMPOSITE_CAPS_CONST_ROW(cf, nm, pq, tr, grp, bits, oid, lbl, ph, tmd,  \
-                                 seed, tier, cp, sb)                            \
+#define COMPOSITE_SIG_CAPS_CONST_ROW(cf, nm, pq, tr, grp, bits, oid, lbl, ph,\
+                                     tmd, seed, tier, cp, sb)                \
     { (unsigned int)(cp), (unsigned int)(sb), TLS1_3_VERSION, 0 },
-static const COMPOSITE_TLS_SIGALG_CONSTANTS composite_sigalg_list[] = {
-    COMPOSITE_SIG_LIST(COMPOSITE_CAPS_CONST_ROW)
+static const COMPOSITE_SIG_TLS_SIGALG_CONSTANTS composite_sig_sigalg_list[] = {
+    COMPOSITE_SIG_LIST(COMPOSITE_SIG_CAPS_CONST_ROW)
 };
-#undef COMPOSITE_CAPS_CONST_ROW
+#undef COMPOSITE_SIG_CAPS_CONST_ROW
 
 /* One OSSL_PARAM array per signature. NAME is the algorithm the TLS layer fetches
  * to build the signature context; OID matches the SPKI/PKCS8 encoders. The row
  * index (COMPOSITE_SIG_IDX_*) keeps this aligned with the constants table. */
-#define COMPOSITE_TLS_SIGALG_ENTRY(signame, sigoid, idx)                       \
+#define COMPOSITE_SIG_TLS_SIGALG_ENTRY(signame, sigoid, idx)                   \
     {                                                                          \
         OSSL_PARAM_utf8_string(OSSL_CAPABILITY_TLS_SIGALG_IANA_NAME,           \
             signame, sizeof(signame)),                                         \
@@ -60,13 +60,13 @@ static const COMPOSITE_TLS_SIGALG_CONSTANTS composite_sigalg_list[] = {
         OSSL_PARAM_utf8_string(OSSL_CAPABILITY_TLS_SIGALG_OID,                 \
             sigoid, sizeof(sigoid)),                                           \
         OSSL_PARAM_uint(OSSL_CAPABILITY_TLS_SIGALG_CODE_POINT,                 \
-            (unsigned int *)&composite_sigalg_list[idx].code_point),          \
+            (unsigned int *)&composite_sig_sigalg_list[idx].code_point),      \
         OSSL_PARAM_uint(OSSL_CAPABILITY_TLS_SIGALG_SECURITY_BITS,             \
-            (unsigned int *)&composite_sigalg_list[idx].secbits),             \
+            (unsigned int *)&composite_sig_sigalg_list[idx].secbits),         \
         OSSL_PARAM_int(OSSL_CAPABILITY_TLS_SIGALG_MIN_TLS,                     \
-            (int *)&composite_sigalg_list[idx].mintls),                        \
+            (int *)&composite_sig_sigalg_list[idx].mintls),                    \
         OSSL_PARAM_int(OSSL_CAPABILITY_TLS_SIGALG_MAX_TLS,                     \
-            (int *)&composite_sigalg_list[idx].maxtls),                        \
+            (int *)&composite_sig_sigalg_list[idx].maxtls),                    \
         OSSL_PARAM_END                                                         \
     }
 
@@ -74,16 +74,16 @@ static const COMPOSITE_TLS_SIGALG_CONSTANTS composite_sigalg_list[] = {
  * directly keeps sizeof() a compile-time length as in hybrid_caps.c. The
  * experimental row carries code point 0 and is skipped at advertisement time, so
  * its NULL oid entry is never handed to the callback. */
-#define COMPOSITE_CAPS_PARAM_ROW(cf, nm, pq, tr, grp, bits, oid, lbl, ph, tmd,  \
-                                 seed, tier, cp, sb)                            \
-    COMPOSITE_TLS_SIGALG_ENTRY(nm, oid, COMPOSITE_SIG_IDX_##cf),
-static const OSSL_PARAM composite_param_sigalg_list[][8] = {
-    COMPOSITE_SIG_LIST(COMPOSITE_CAPS_PARAM_ROW)
+#define COMPOSITE_SIG_CAPS_PARAM_ROW(cf, nm, pq, tr, grp, bits, oid, lbl, ph,\
+                                     tmd, seed, tier, cp, sb)                \
+    COMPOSITE_SIG_TLS_SIGALG_ENTRY(nm, oid, COMPOSITE_SIG_IDX_##cf),
+static const OSSL_PARAM composite_sig_param_sigalg_list[][8] = {
+    COMPOSITE_SIG_LIST(COMPOSITE_SIG_CAPS_PARAM_ROW)
 };
-#undef COMPOSITE_CAPS_PARAM_ROW
+#undef COMPOSITE_SIG_CAPS_PARAM_ROW
 
-int composite_get_capabilities(void *provctx, const char *capability,
-                               OSSL_CALLBACK *cb, void *arg)
+int composite_sig_get_capabilities(void *provctx, const char *capability,
+                                   OSSL_CALLBACK *cb, void *arg)
 {
     size_t i;
 
@@ -92,14 +92,14 @@ int composite_get_capabilities(void *provctx, const char *capability,
         return 0;
 
     for (i = 0; i < COMPOSITE_SIG_ALG_COUNT; i++) {
-        if (composite_sigalg_list[i].code_point == 0)
+        if (composite_sig_sigalg_list[i].code_point == 0)
             continue;   /* no (provisional) TLS code point -> not advertised */
         /* Advertise only private-use code points (RFC 8446 SignatureScheme
          * 0xFE00-0xFFFF). A provisional value in IANA-managed space can be
          * silently shadowed by a later native sigalg (SLH-DSA took 0x0911-0x091C
          * in OpenSSL 4.1, overrunning draft-reddy's 0x0912; issue #38), so any
          * code point outside the private-use range is refused here. */
-        if (composite_sigalg_list[i].code_point < 0xFE00)
+        if (composite_sig_sigalg_list[i].code_point < 0xFE00)
             continue;
         /* Withdrawn because the default provider serves it (cede-to-default,
          * e.g. once OpenSSL ships native composite signatures). */
@@ -107,7 +107,7 @@ int composite_get_capabilities(void *provctx, const char *capability,
             continue;
         /* Advertise only what the routing (algN-propquery) can build, as for
          * the hybrid families (#239). Composite slot order: alg1 is the
-         * traditional half, alg2 the PQ half (composite_keymgmt.c). */
+         * traditional half, alg2 the PQ half (composite_sig_keymgmt.c). */
         {
             const char *names[] = { composite_sig_table[i].trad_alg,
                                     composite_sig_table[i].pq_alg };
@@ -116,7 +116,7 @@ int composite_get_capabilities(void *provctx, const char *capability,
                                             sizeof(names) / sizeof(names[0])))
                 continue;
         }
-        if (!cb(composite_param_sigalg_list[i], arg))
+        if (!cb(composite_sig_param_sigalg_list[i], arg))
             return 0;
     }
     return 1;

@@ -4,7 +4,7 @@
  *
  * Composite (LAMPS) KAT interop test (issue #6) — the cross-implementation
  * check against the test vectors of RFC 10073 (Appendix E, distilled into
- * test/composite_kat.txt by test/regen_composite_kat.py). EVERY field the RFC
+ * test/composite_sig_kat.txt by test/regen_composite_sig_kat.py). EVERY field the RFC
  * ships is exercised, per vector:
  *
  *   K1. `s` (over m, empty ctx) verifies under the reference `pk`.
@@ -43,7 +43,7 @@
 #include <openssl/pem.h>   /* before cms.h: it declares PEM_read_bio_CMS */
 #include <openssl/cms.h>
 #include "hybrid_asn1_compat.h"
-#include "composite_prov.h"   /* composite_sig_table: map KAT name -> PQ component */
+#include "composite_sig_prov.h"   /* composite_sig_table: map KAT name -> PQ component */
 #include "prov_util.h"   /* hybrid_test_load, hybrid_test_libctx_free */
 #include "key_util.h"    /* hybrid_test_other_digest */
 
@@ -93,8 +93,8 @@ static int pq_available(OSSL_LIB_CTX *ctx, const char *pq_alg)
 }
 
 /*
- * Column offsets of a composite_kat.txt vector row: the name, then the FIELDS
- * of regen_composite_kat.py in order. The file's "#! columns:" header names
+ * Column offsets of a composite_sig_kat.txt vector row: the name, then the FIELDS
+ * of regen_composite_sig_kat.py in order. The file's "#! columns:" header names
  * them, and main() refuses a file whose header differs from kat_col_name.
  */
 enum {
@@ -218,7 +218,7 @@ static int prehash(OSSL_LIB_CTX *ctx, const COMPOSITE_SIG_INFO *info,
             && EVP_DigestUpdate(mc, msg, msglen) > 0;
 
     if (r && (EVP_MD_get_flags(md) & EVP_MD_FLAG_XOF) != 0) {
-        *phlen = COMPOSITE_XOF_PH_BYTES;
+        *phlen = COMPOSITE_SIG_XOF_PH_BYTES;
         r = EVP_DigestFinalXOF(mc, ph, *phlen) > 0;
     } else if (r) {
         r = EVP_DigestFinal_ex(mc, ph, &l) > 0;
@@ -479,7 +479,7 @@ int main(int argc, char **argv)
 {
     OSSL_LIB_CTX *ctx = OSSL_LIB_CTX_new();
     const char *mods = getenv("OPENSSL_MODULES");
-    const char *katfile = argc > 1 ? argv[1] : "composite_kat.txt";
+    const char *katfile = argc > 1 ? argv[1] : "composite_sig_kat.txt";
     FILE *f;
     char *line = NULL;
     size_t cap = 0, msglen = 0, cslen = 0;
@@ -493,7 +493,7 @@ int main(int argc, char **argv)
     if (hybrid_test_load_platform(ctx) == NULL
             || hybrid_test_load(ctx, "hybrid") == NULL
             || hybrid_test_roles_require(ctx, HYBRID_TEST_STD | HYBRID_TEST_TRAD,
-                                         "composite_kat_test", NULL) == 0) {
+                                         "composite_sig_kat_test", NULL) == 0) {
         fprintf(stderr, "failed to load default/hybrid/role providers\n");
         hybrid_test_libctx_free(ctx);
         return 1;

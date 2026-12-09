@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  *
  * Composite (LAMPS) ML-KEM family — shared types + master info table. The KEM
- * analogue of composite_prov.h; a build-flag-gated capability *inside* this
+ * analogue of composite_sig_prov.h; a build-flag-gated capability *inside* this
  * provider (-DHYBRID_COMPOSITE), NOT a separate module.
  *
  * Construction (draft-ietf-lamps-pq-composite-kem-23, combiner stable since -14):
@@ -55,7 +55,7 @@
  * RSA levels. */
 #define COMPOSITE_KEM_RSA_OAEP_MD  "SHA2-256"
 
-/* Key material states (parallels the composite-sig family's COMPOSITE_HAVE_*). */
+/* Key material states (parallels the composite-sig family's COMPOSITE_SIG_HAVE_*). */
 enum {
     COMPOSITE_KEM_HAVE_NOKEYS = 0,
     COMPOSITE_KEM_HAVE_PUBKEY,
@@ -71,7 +71,7 @@ enum {
     COMPOSITE_KEM_TIER_EXPERIMENTAL   /* other PQ KEM; our experimental arc; raw */
 };
 
-/* KEM twin of COMPOSITE_PQ_CARRIES_PUB; see design.md "Precondition". */
+/* KEM twin of COMPOSITE_SIG_PQ_CARRIES_PUB; see design.md "Precondition". */
 #define COMPOSITE_KEM_PQ_CARRIES_PUB(info) \
     ((info)->tier == COMPOSITE_KEM_TIER_EXPERIMENTAL)
 
@@ -118,7 +118,7 @@ typedef struct {
 
 /*
  * Composite ML-KEM key: an ML-KEM component + a classical component, sourced by
- * EVP. Parallels COMPOSITE_KEY (the sig family); a distinct type because the
+ * EVP. Parallels COMPOSITE_SIG_KEY (the sig family); a distinct type because the
  * component algorithms and the KEM operation differ.
  */
 typedef struct composite_kem_key_st {

@@ -2,7 +2,7 @@
  * Copyright 2026 hybrid-provider contributors
  * SPDX-License-Identifier: Apache-2.0
  *
- * Composite (LAMPS) ML-KEM key decoder — the KEM analogue of composite_decoder.c.
+ * Composite (LAMPS) ML-KEM key decoder — the KEM analogue of composite_sig_decoder.c.
  * DER SubjectPublicKeyInfo / PKCS#8 -> composite ML-KEM key: read the structure,
  * match the AlgorithmIdentifier OID against the composite-KEM table, split the raw
  * concat (mlkemPK||tradPK or mlkemSeed||tradSK — the ML-KEM part is fixed-size),
