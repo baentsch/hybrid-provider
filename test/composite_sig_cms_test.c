@@ -500,10 +500,13 @@ static CMS_SignerInfo *signer_of(CMS_ContentInfo *cms, X509 *cert)
  * co-signer (with co_md), then received (a DER round trip) and the composite
  * SignerInfo rewritten for digest md_name as described above; returned as DER.
  */
-static int forge(OSSL_LIB_CTX *libctx, EVP_PKEY *pkey, X509 *cert,
-                 const COSIGNER *co, const char *co_md, const char *md_name,
-                 SIGNER_MODE mode, const unsigned char *content,
-                 size_t contentlen, unsigned char **der, long *derlen)
+static int build_peer_signerinfo(OSSL_LIB_CTX *libctx, EVP_PKEY *pkey,
+                                 X509 *cert, const COSIGNER *co,
+                                 const char *co_md, const char *md_name,
+                                 SIGNER_MODE mode,
+                                 const unsigned char *content,
+                                 size_t contentlen, unsigned char **der,
+                                 long *derlen)
 {
     unsigned int flags = CMS_BINARY | CMS_PARTIAL | CMS_DETACHED;
     unsigned int signer_flags = CMS_BINARY
@@ -562,14 +565,16 @@ end:
 }
 
 /*
- * CMS_verify of a forged SignedData. 1 verified, 0 rejected, -1 could not be
+ * CMS_verify of a peer's SignedData. 1 verified, 0 rejected, -1 could not be
  * checked -- including a composite digestAlgorithm other than md_name, so a
  * rewrite that did not take is never mistaken for a rejection.
  */
-static int verify_forged(OSSL_LIB_CTX *libctx, const unsigned char *der,
-                         long derlen, X509 *cert, const COSIGNER *co,
-                         const char *md_name, const unsigned char *content,
-                         size_t contentlen)
+static int verify_peer_message(OSSL_LIB_CTX *libctx,
+                               const unsigned char *der, long derlen,
+                               X509 *cert, const COSIGNER *co,
+                               const char *md_name,
+                               const unsigned char *content,
+                               size_t contentlen)
 {
     CMS_ContentInfo *cms = cms_from_der(libctx, der, derlen);
     X509_STORE *store = X509_STORE_new();
@@ -608,10 +613,10 @@ static void mismatched_one(OSSL_LIB_CTX *libctx, EVP_PKEY *pkey, X509 *cert,
     int r;
 
     /* Control: the same construction with PH verifies. */
-    if (!forge(libctx, pkey, cert, co, wrong, ph, mode, payload, contentlen,
-               &der, &derlen)
-            || verify_forged(libctx, der, derlen, cert, co, ph, payload,
-                             contentlen) != 1) {
+    if (!build_peer_signerinfo(libctx, pkey, cert, co, wrong, ph, mode,
+                               payload, contentlen, &der, &derlen)
+            || verify_peer_message(libctx, der, derlen, cert, co, ph,
+                                   payload, contentlen) != 1) {
         printf("FAIL (control: the construction with %s does not verify)\n",
                ph);
         ERR_print_errors_fp(stdout);
@@ -620,15 +625,15 @@ static void mismatched_one(OSSL_LIB_CTX *libctx, EVP_PKEY *pkey, X509 *cert,
     }
     OPENSSL_free(der);
     der = NULL;
-    if (!forge(libctx, pkey, cert, co, wrong, wrong, mode, payload,
-               contentlen, &der, &derlen)) {
+    if (!build_peer_signerinfo(libctx, pkey, cert, co, wrong, wrong, mode,
+                               payload, contentlen, &der, &derlen)) {
         printf("FAIL (could not build the %s SignerInfo)\n", wrong);
         ERR_print_errors_fp(stdout);
         failed++;
         goto done;
     }
-    r = verify_forged(libctx, der, derlen, cert, co, wrong, payload,
-                      contentlen);
+    r = verify_peer_message(libctx, der, derlen, cert, co, wrong, payload,
+                            contentlen);
     if (r == 0) {
         printf("PASS\n");
         passed++;
