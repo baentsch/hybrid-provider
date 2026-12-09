@@ -44,6 +44,32 @@ static inline int hybrid_test_cert_set_cn(X509 *cert, const char *cn)
 }
 
 /*
+ * A self-signed v3 certificate for pkey, subject and issuer CN=<cn>, made in
+ * libctx and signed with md (NULL: the key's own digest, or none for a
+ * one-shot signature). NULL on failure.
+ */
+static inline X509 *hybrid_test_self_signed(OSSL_LIB_CTX *libctx,
+                                            EVP_PKEY *pkey, const char *cn,
+                                            const EVP_MD *md)
+{
+    X509 *cert = X509_new_ex(libctx, NULL);
+
+    if (cert == NULL
+            || !X509_set_version(cert, X509_VERSION_3)
+            || !ASN1_INTEGER_set(X509_get_serialNumber(cert), 1)
+            || X509_gmtime_adj(X509_getm_notBefore(cert), 0) == NULL
+            || X509_gmtime_adj(X509_getm_notAfter(cert),
+                               HYBRID_TEST_CERT_VALIDITY_SECS) == NULL
+            || !X509_set_pubkey(cert, pkey)
+            || !hybrid_test_cert_set_cn(cert, cn)
+            || X509_sign(cert, pkey, md) == 0) {
+        X509_free(cert);
+        return NULL;
+    }
+    return cert;
+}
+
+/*
  * Whether a (digest, key) -> signature OID triple is found for `pkey` under
  * digest `md_nid`. OpenSSL's CMS before 3.5 names a SignerInfo's
  * signatureAlgorithm only from such a triple, so without one the key cannot

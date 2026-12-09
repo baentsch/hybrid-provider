@@ -33,26 +33,17 @@ static inline int hybrid_test_tls_server_cert(OSSL_LIB_CTX *libctx,
                                               X509 **cert_out)
 {
     EVP_PKEY *pkey = EVP_PKEY_Q_keygen(libctx, NULL, "EC", "P-256");
-    X509 *cert = NULL;
+    X509 *cert = pkey == NULL ? NULL
+                 : hybrid_test_self_signed(libctx, pkey, "hybrid-test",
+                                           EVP_sha256());
 
-    if (pkey == NULL || (cert = X509_new_ex(libctx, NULL)) == NULL)
-        goto err;
-    if (!X509_set_version(cert, X509_VERSION_3)
-            || !ASN1_INTEGER_set(X509_get_serialNumber(cert), 1)
-            || X509_gmtime_adj(X509_getm_notBefore(cert), 0) == NULL
-            || X509_gmtime_adj(X509_getm_notAfter(cert),
-                               HYBRID_TEST_CERT_VALIDITY_SECS) == NULL
-            || !X509_set_pubkey(cert, pkey)
-            || !hybrid_test_cert_set_cn(cert, "hybrid-test")
-            || !X509_sign(cert, pkey, EVP_sha256()))
-        goto err;
+    if (cert == NULL) {
+        EVP_PKEY_free(pkey);
+        return 0;
+    }
     *pkey_out = pkey;
     *cert_out = cert;
     return 1;
-err:
-    EVP_PKEY_free(pkey);
-    X509_free(cert);
-    return 0;
 }
 
 /*

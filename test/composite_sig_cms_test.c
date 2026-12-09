@@ -51,9 +51,9 @@
 #include <openssl/err.h>
 #include "hybrid_asn1_compat.h"   /* hybrid_asn1_string_length */
 #include "composite_sig_prov.h"
-#include "cert_util.h"   /* hybrid_test_cert_set_cn */
+#include "cert_util.h"   /* hybrid_test_self_signed */
 #include "prov_util.h"   /* hybrid_test_load, hybrid_test_libctx_free */
-#include "key_util.h"    /* hybrid_test_mandatory_digest/_other_digest */
+#include "key_util.h"    /* hybrid_test_*_digest helpers */
 #include "avail_util.h"  /* hybrid_test_skip_unavailable */
 
 /* The two RFC 5652 sec. 5.4 SignerInfo modes. */
@@ -65,29 +65,8 @@ typedef enum { SI_SIGNED_ATTRS, SI_NOATTR } SIGNER_MODE;
 
 static int tests, passed, failed, skipped;
 
-/* The content every SignedData here signs (detached). */
-static const unsigned char payload[] = "composite CMS SignedData payload";
-
-/* A self-signed certificate for pkey. md NULL: the key's own (one-shot or
- * mandatory) signature digest. */
-static X509 *self_signed(OSSL_LIB_CTX *libctx, EVP_PKEY *pkey, const char *cn)
-{
-    X509 *cert = X509_new_ex(libctx, NULL);
-
-    if (cert == NULL
-            || !X509_set_version(cert, X509_VERSION_3)
-            || !ASN1_INTEGER_set(X509_get_serialNumber(cert), 1)
-            || X509_gmtime_adj(X509_getm_notBefore(cert), 0) == NULL
-            || X509_gmtime_adj(X509_getm_notAfter(cert),
-                               HYBRID_TEST_CERT_VALIDITY_SECS) == NULL
-            || !X509_set_pubkey(cert, pkey)
-            || !hybrid_test_cert_set_cn(cert, cn)
-            || X509_sign(cert, pkey, NULL) == 0) {
-        X509_free(cert);
-        return NULL;
-    }
-    return cert;
-}
+/* What every SignedData here signs (detached). */
+static const unsigned char content[] = "composite CMS SignedData payload";
 
 static int make_cert(OSSL_LIB_CTX *libctx, const char *alg,
                      EVP_PKEY **pkey_out, X509 **cert_out)
@@ -100,7 +79,8 @@ static int make_cert(OSSL_LIB_CTX *libctx, const char *alg,
     if (g == NULL || EVP_PKEY_keygen_init(g) <= 0
             || EVP_PKEY_keygen(g, &pkey) <= 0)
         goto end;                                   /* components unavailable */
-    if ((cert = self_signed(libctx, pkey, "composite-cms")) == NULL)
+    if ((cert = hybrid_test_self_signed(libctx, pkey, "composite-cms",
+                                        NULL)) == NULL)
         goto end;
     *pkey_out = pkey; pkey = NULL;
     *cert_out = cert;
@@ -108,33 +88,6 @@ static int make_cert(OSSL_LIB_CTX *libctx, const char *alg,
 end:
     EVP_PKEY_CTX_free(g);
     EVP_PKEY_free(pkey);
-    return ok;
-}
-
-/*
- * Digest of content under md as CMS carries it: the full output, or 64 bytes
- * for SHAKE256 (RFC 10082 sec. 3.4).
- */
-static int content_digest(OSSL_LIB_CTX *libctx, const char *md_name,
-                          const unsigned char *content, size_t contentlen,
-                          unsigned char *out, size_t *outlen)
-{
-    EVP_MD *md = EVP_MD_fetch(libctx, md_name, NULL);
-    EVP_MD_CTX *mc = EVP_MD_CTX_new();
-    unsigned int l = 0;
-    int ok = md != NULL && mc != NULL
-             && EVP_DigestInit_ex2(mc, md, NULL) > 0
-             && EVP_DigestUpdate(mc, content, contentlen) > 0;
-
-    if (ok && (EVP_MD_get_flags(md) & EVP_MD_FLAG_XOF) != 0) {
-        *outlen = COMPOSITE_SIG_XOF_PH_BYTES;
-        ok = EVP_DigestFinalXOF(mc, out, *outlen) > 0;
-    } else if (ok) {
-        ok = EVP_DigestFinal_ex(mc, out, &l) > 0;
-        *outlen = l;
-    }
-    EVP_MD_CTX_free(mc);
-    EVP_MD_free(md);
     return ok;
 }
 
@@ -221,7 +174,8 @@ static int digest_is_ph(OSSL_LIB_CTX *libctx, EVP_PKEY *pkey,
         return 0;
     if (mode == SI_NOATTR)
         return 1;
-    if (!content_digest(libctx, ph, content, contentlen, want, &wantlen))
+    if (!hybrid_test_digest(libctx, ph, content, contentlen,
+                            COMPOSITE_SIG_XOF_PH_BYTES, want, &wantlen))
         return 0;
     got = CMS_signed_get0_data_by_OBJ(si, OBJ_nid2obj(NID_pkcs9_messageDigest),
                                       ATTR_EXACTLY_ONE, V_ASN1_OCTET_STRING);
@@ -264,7 +218,7 @@ static void check_wrong_digest(OSSL_LIB_CTX *libctx,
         failed++;
         goto done;
     }
-    in = BIO_new_mem_buf(payload, sizeof(payload) - 1);
+    in = BIO_new_mem_buf(content, sizeof(content) - 1);
     cms = CMS_sign_ex(NULL, NULL, NULL, in, flags, libctx, NULL);
     signed_ok = cms != NULL
         && md != NULL
@@ -332,7 +286,7 @@ static void check(OSSL_LIB_CTX *libctx, const char *alg, SIGNER_MODE mode)
      * including the generic digest, which the composite provider does not
      * implement. The signature is bound to the composite key via `pkey`, so
      * it stays composite regardless. */
-    in = BIO_new_mem_buf(payload, sizeof(payload) - 1);
+    in = BIO_new_mem_buf(content, sizeof(content) - 1);
     cms = CMS_sign_ex(NULL, NULL, NULL, in, flags, libctx, NULL);
     if (cms == NULL
             || (si = CMS_add1_signer(cms, cert, pkey, NULL,
@@ -344,13 +298,13 @@ static void check(OSSL_LIB_CTX *libctx, const char *alg, SIGNER_MODE mode)
     /* -noattr: the SignerInfo signature is Composite-Sign over the content
      * itself (sec. 3.3), however CMS computed it (here via external prehash).
      * Check it through the message route, not through CMS. */
-    if (mode == SI_NOATTR && !signs_content(libctx, pkey, si, payload,
-                                 sizeof(payload) - 1)) {
+    if (mode == SI_NOATTR && !signs_content(libctx, pkey, si, content,
+                                 sizeof(content) - 1)) {
         printf("FAIL (-noattr signature does not verify over the content)\n");
         failed++;
         goto done;
     }
-    if (!digest_is_ph(libctx, pkey, si, mode, payload, sizeof(payload) - 1)) {
+    if (!digest_is_ph(libctx, pkey, si, mode, content, sizeof(content) - 1)) {
         printf("FAIL (digestAlgorithm / messageDigest is not the Table 1 "
                "digest)\n");
         failed++;
@@ -372,7 +326,7 @@ static void check(OSSL_LIB_CTX *libctx, const char *alg, SIGNER_MODE mode)
     /* Verify against the correct detached content -> must succeed. */
     CMS_ContentInfo_free(cms);
     cms = cms_from_der(libctx, der, derlen);
-    good = BIO_new_mem_buf(payload, sizeof(payload) - 1);
+    good = BIO_new_mem_buf(content, sizeof(content) - 1);
     if (cms == NULL || good == NULL
             || CMS_verify(cms, certs, store, good, NULL, CMS_BINARY) <= 0)
         goto fail;
@@ -452,17 +406,18 @@ static int resign_attrs(OSSL_LIB_CTX *libctx, EVP_PKEY *pkey,
         int alen = i2d_X509_ATTRIBUTE(CMS_signed_get_attr(si, i), &a);
         ASN1_STRING *s = ASN1_STRING_type_new(V_ASN1_SEQUENCE);
         ASN1_TYPE *t = ASN1_TYPE_new();
-        int pushed = alen > 0 && s != NULL && t != NULL
-                     && hybrid_asn1_octet_set(s, a, (size_t)alen);
 
-        OPENSSL_free(a);
-        if (pushed) {
-            ASN1_TYPE_set(t, V_ASN1_SEQUENCE, s);       /* t owns s now */
-            s = NULL;
-            pushed = sk_ASN1_TYPE_push(set, t) > 0;
-        }
-        if (!pushed) {
+        /* Each attribute's DER goes into the set as an ANY (SEQUENCE). */
+        if (alen <= 0 || s == NULL || t == NULL
+                || !hybrid_asn1_octet_set(s, a, (size_t)alen)) {
+            OPENSSL_free(a);
             ASN1_STRING_free(s);
+            ASN1_TYPE_free(t);
+            goto end;
+        }
+        OPENSSL_free(a);
+        ASN1_TYPE_set(t, V_ASN1_SEQUENCE, s);           /* t owns s now */
+        if (sk_ASN1_TYPE_push(set, t) <= 0) {
             ASN1_TYPE_free(t);
             goto end;
         }
@@ -544,8 +499,10 @@ static int build_peer_signerinfo(OSSL_LIB_CTX *libctx, EVP_PKEY *pkey,
         goto end;
     if (mode == SI_SIGNED_ATTRS) {
         loc = CMS_signed_get_attr_by_NID(si, NID_pkcs9_messageDigest, -1);
-        if (loc < 0 || !content_digest(libctx, md_name, content, contentlen,
-                                       mval, &mlen))
+        if (loc < 0 || !hybrid_test_digest(libctx, md_name, content,
+                                           contentlen,
+                                           COMPOSITE_SIG_XOF_PH_BYTES, mval,
+                                           &mlen))
             goto end;
         X509_ATTRIBUTE_free(CMS_signed_delete_attr(si, loc));
         if (!CMS_signed_add1_attr_by_NID(si, NID_pkcs9_messageDigest,
@@ -607,16 +564,16 @@ static void mismatched_one(OSSL_LIB_CTX *libctx, EVP_PKEY *pkey, X509 *cert,
                            const COSIGNER *co, const char *ph,
                            const char *wrong, SIGNER_MODE mode)
 {
-    const size_t contentlen = sizeof(payload) - 1;
+    const size_t contentlen = sizeof(content) - 1;
     unsigned char *der = NULL;
     long derlen = 0;
     int r;
 
     /* Control: the same construction with PH verifies. */
     if (!build_peer_signerinfo(libctx, pkey, cert, co, wrong, ph, mode,
-                               payload, contentlen, &der, &derlen)
+                               content, contentlen, &der, &derlen)
             || verify_peer_message(libctx, der, derlen, cert, co, ph,
-                                   payload, contentlen) != 1) {
+                                   content, contentlen) != 1) {
         printf("FAIL (control: the construction with %s does not verify)\n",
                ph);
         ERR_print_errors_fp(stdout);
@@ -626,13 +583,13 @@ static void mismatched_one(OSSL_LIB_CTX *libctx, EVP_PKEY *pkey, X509 *cert,
     OPENSSL_free(der);
     der = NULL;
     if (!build_peer_signerinfo(libctx, pkey, cert, co, wrong, wrong, mode,
-                               payload, contentlen, &der, &derlen)) {
+                               content, contentlen, &der, &derlen)) {
         printf("FAIL (could not build the %s SignerInfo)\n", wrong);
         ERR_print_errors_fp(stdout);
         failed++;
         goto done;
     }
-    r = verify_peer_message(libctx, der, derlen, cert, co, wrong, payload,
+    r = verify_peer_message(libctx, der, derlen, cert, co, wrong, content,
                             contentlen);
     if (r == 0) {
         printf("PASS\n");
@@ -804,8 +761,13 @@ int main(void)
     hybrid_test_roles_load(ctx, HYBRID_TEST_STD | HYBRID_TEST_TRAD);
     have_peers = hybrid_test_roles_load(ctx, HYBRID_TEST_EXP) > 0;
     ERR_clear_error();
+    /* The co-signer only carries the other digest into digestAlgorithms
+     * (check_mismatched_digest); RFC 10082 says nothing about it. Any signer
+     * taking SHA-256 and SHA-512 will do: ECDSA P-256, the suite's usual
+     * classical fixture (tls_util.h), is quick to generate. */
     if ((co.pkey = EVP_PKEY_Q_keygen(ctx, NULL, "EC", "P-256")) == NULL
-            || (co.cert = self_signed(ctx, co.pkey, "cms-cosigner")) == NULL) {
+            || (co.cert = hybrid_test_self_signed(ctx, co.pkey, "cms-cosigner",
+                                                  NULL)) == NULL) {
         fprintf(stderr, "failed to make the ECDSA co-signer\n");
         ERR_print_errors_fp(stderr);
         EVP_PKEY_free(co.pkey);
