@@ -1377,7 +1377,9 @@ extern const OSSL_DISPATCH hybrid_pkcs8_der_decoder_functions[];
  * SPKI (public) and PKCS#8 (private) decoders, and the hand-back of a decoded
  * key to the core as an object reference of type |dtype| (the algorithm name),
  * which the keymgmt's LOAD takes over. |keyref| is the address of the
- * caller's key pointer, |refsz| its size.
+ * caller's key pointer, |refsz| its size. LOAD takes the key by clearing that
+ * pointer; the caller frees whatever is left after the call (the core may not
+ * load it), as OpenSSL's own decoders do (decode_der2key.c).
  */
 typedef struct {
     HYBRID_PROV_CTX *provctx;

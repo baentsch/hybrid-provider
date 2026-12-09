@@ -125,9 +125,13 @@ int hybrid_dec_read_all(OSSL_FUNC_BIO_read_ex_fn *bio_read_ex,
 /*
  * Find the table variant whose OID matches, across both the signature and KEM
  * tables. Sets *is_kem accordingly. Returns -1 if no algorithm claims the OID
- * (NULL-OID rows are skipped: those algorithms are not key-file encodable).
+ * (NULL-OID rows are skipped: those algorithms are not key-file encodable), or
+ * if this instance has withdrawn the row (hybrid_is_ceded): its keymgmt is not
+ * served, so the key is not ours to decode. OpenSSL routes a key to the
+ * decoders of its OID's algorithm, which for a withdrawn row are withdrawn too;
+ * this covers a decoder reached first in the chain, before any such routing.
  */
-static int variant_for_oid(const char *oid, int *is_kem)
+static int variant_for_oid(void *provctx, const char *oid, int *is_kem)
 {
     size_t i;
 
@@ -135,13 +139,15 @@ static int variant_for_oid(const char *oid, int *is_kem)
         if (hybrid_sig_table[i].oid != NULL
             && strcmp(hybrid_sig_table[i].oid, oid) == 0) {
             *is_kem = 0;
-            return (int)i;
+            return hybrid_is_ceded(provctx, hybrid_sig_table[i].hybrid_name)
+                ? -1 : (int)i;
         }
     for (i = 0; i < HYBRID_KEM_ALG_COUNT; i++)
         if (hybrid_kem_table[i].oid != NULL
             && strcmp(hybrid_kem_table[i].oid, oid) == 0) {
             *is_kem = 1;
-            return (int)i;
+            return hybrid_is_ceded(provctx, hybrid_kem_table[i].hybrid_name)
+                ? -1 : (int)i;
         }
     return -1;
 }
@@ -152,10 +158,8 @@ static int handback(HYBRID_KEY **key, int variant, int is_kem,
 {
     const char *dtype = is_kem ? hybrid_kem_table[variant].hybrid_name
                                : hybrid_sig_table[variant].hybrid_name;
-    int r = hybrid_dec_handback(key, sizeof(*key), dtype, data_cb, cbarg);
 
-    *key = NULL;   /* ownership passed to the caller's reference */
-    return r;
+    return hybrid_dec_handback(key, sizeof(*key), dtype, data_cb, cbarg);
 }
 
 /*
@@ -265,7 +269,7 @@ static int hybrid_decode(void *vctx, OSSL_CORE_BIO *cin, int selection,
         || OBJ_obj2txt(oidbuf, sizeof(oidbuf), alg_oid, 1) <= 0)
         goto end;
 
-    variant = variant_for_oid(oidbuf, &is_kem);
+    variant = variant_for_oid(ctx->provctx, oidbuf, &is_kem);
     if (variant < 0)
         goto end;                        /* OID not ours; continue chain */
 
@@ -344,7 +348,7 @@ static int hybrid_decode_p8(void *vctx, OSSL_CORE_BIO *cin, int selection,
     if (!PKCS8_pkey_get0(&alg_oid, &inner, &innerlen, NULL, p8)
         || OBJ_obj2txt(oidbuf, sizeof(oidbuf), alg_oid, 1) <= 0)
         goto end;
-    variant = variant_for_oid(oidbuf, &is_kem);
+    variant = variant_for_oid(ctx->provctx, oidbuf, &is_kem);
     if (variant < 0)
         goto end;
 
