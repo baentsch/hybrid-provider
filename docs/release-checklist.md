@@ -56,32 +56,27 @@ issue left untriaged.
 - [ ] No open issue with any of these labels, or each one is triaged as
       upstream churn that does not affect the release:
       `gh issue list --state open --label <label>` for `weekly-ci`, `fuzz`,
-      `deprecation`, `oqs-hybrid-drift`, `xwing-kat-drift`, `pqc-certs-drift`,
+      `deprecation`, `oqs-hybrid-drift`, `spec-drift`, `pqc-certs-drift`,
       `xwing-interop`.
 - [ ] Dispatch the drift and interop workflows and confirm they pass:
-      `oqs-hybrid-drift.yml`, `xwing-kat-drift.yml`, `pqc-certs-interop.yml`,
+      `oqs-hybrid-drift.yml`, `spec-drift.yml`, `pqc-certs-interop.yml`,
       `xwing-interop.yml`, `deprecation-tripwire.yml`.
 
 ### Standards conformance ([STANDARDS.md](../STANDARDS.md))
 
-- [ ] Every cited spec revision in STANDARDS.md §2 is the latest one, or its pin
-      is deliberate and the reason is stated there. Check each draft on the IETF
-      datatracker.
+- [ ] Every pin in `test/spec_pins.txt` is the latest revision, or its pin is
+      deliberate and the reason is stated in STANDARDS.md §2. A draft published
+      as an RFC is cited and tested as the RFC. `spec-drift.yml` (dispatched
+      above) checks the datatracker for each pin and passes.
 - [ ] Each §2 *Conformance evidence* block matches what the tests do, and no
       claim in README.md, STANDARDS.md or the release notes goes beyond what the
       block lists as tested.
 - [ ] Each vendored vector file is identical to its regeneration script's output
-      at the pinned revision. Only `xwing_kat.txt` is checked automatically
-      (`xwing-kat-drift.yml`). The others need a manual diff:
-
-      ```sh
-      python3 test/regen_composite_kat.py     | diff - test/composite_kat.txt
-      python3 test/regen_composite_kem_kat.py | diff - test/composite_kem_kat.txt
-      ```
-
-      `test/cms_composite_sigs_appb.pem` (the CMS composite signatures draft's
-      Appendix B) has no regeneration script: compare it by hand with the
-      pinned draft.
+      at the pinned revision. `spec-drift.yml` checks every file that declares
+      itself with a `regenerate:` line; its `inventory` check fails on any other
+      data file under `test/` not listed as ours, and on a `test/regen_*.py`
+      no file names (locally:
+      `python3 scripts/check-spec-drift.py inventory vendored`).
 - [ ] Provisional identifiers: the private-use TLS code points (composite
       signatures, the HQC hybrid groups) and the private OID arc of the
       experimental composite tiers. If IANA or the draft has since assigned

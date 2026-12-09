@@ -249,8 +249,9 @@ the functional suite without them (the fast inner loop). See design.md
 - **probe_oqs_hybrid.c** — Small helper that probes which hybrids a given oqsprovider serves.
 - **pqc_*_interop.sh** (4 scripts) + **setup_oqs_interop.sh** / **setup_liboqs.sh** — External-corpus / oqs
   build-and-link harnesses used by CI and by hand, not registered as ctests.
-- **KAT fixtures + regen scripts** — `*_kat*.txt`, `xwing_kat*.txt`, `regen_*.py`
-  (vectors and their offline regenerators); `bench_util.{c,h}` (shared bench helpers).
+- **KAT fixtures + regen scripts** — `*_kat*.txt`, `xwing_*.pem`, `cms_composite_sigs_appb.pem`,
+  `regen_*.py`, `spec_pins.{txt,py}` (vectors, their regenerators, and the pinned draft
+  revisions they fetch); `bench_util.{c,h}` (shared bench helpers).
 
 ## Per-algorithm coverage
 

@@ -3,13 +3,13 @@
 
 The KAT file is vendored so the tests stay hermetic (no network at test time),
 but it must not silently go stale: run this to refresh it from the pinned draft
-revision, and bump DEFAULT_TAG when moving to a newer draft.
+revision (test/spec_pins.txt), after bumping the pin.
 
     python3 test/regen_composite_kem_kat.py [draft-tag] > test/composite_kem_kat.txt
 
-The draft revision may be passed as the first argument (e.g.
-`draft-ietf-lamps-pq-composite-kem-24`) to refresh from a newer draft without
-editing this script; it defaults to the pinned tag below. The chosen tag is
+Another revision may be passed as the first argument (the draft name and
+revision, as the git tag reads) to try a newer draft before bumping the pin;
+it defaults to the pinned one. The chosen tag is
 recorded in the output as a "# draft:" header so the KAT consumers can report
 the provenance rather than hard-coding it.
 
@@ -30,11 +30,15 @@ deliberate exclusion (NOT_OURS).
 """
 import base64
 import json
+import os
 import re
 import sys
 import urllib.request
 
-DEFAULT_TAG = "draft-ietf-lamps-pq-composite-kem-23"
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import spec_pins  # noqa: E402
+
+DEFAULT_TAG = spec_pins.tag("draft-ietf-lamps-pq-composite-kem")
 TAG = sys.argv[1] if len(sys.argv) > 1 else DEFAULT_TAG
 BASE = "https://raw.githubusercontent.com/lamps-wg/draft-composite-kem/" + TAG
 DRAFT = BASE + "/draft-ietf-lamps-pq-composite-kem.md"

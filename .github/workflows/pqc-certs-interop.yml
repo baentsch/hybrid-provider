@@ -10,7 +10,7 @@ name: PQC certs interop drift
 # a newer artifact round. The report also lists per-peer OID coverage (info only). On drift it opens a tracking issue
 # in this repo; it auto-closes that issue once back in sync.
 #
-# Unlike the buildless oqs-hybrid-drift / xwing-kat-drift jobs this one builds
+# Unlike the buildless oqs-hybrid-drift / spec-drift jobs this one builds
 # OpenSSL + the provider: OID alignment is only proven by reading third-party
 # artifacts. Latest OpenSSL release, since the CMS KEMRI read needs 3.6.0+. The
 # OpenSSL cache key matches ci.yml's, so the build is normally a cache hit.

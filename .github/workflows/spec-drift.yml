@@ -1,0 +1,154 @@
+name: Spec drift
+
+# The spec revisions we cite and the reference vectors we vendor, against
+# test/spec_pins.txt (the one record of the pinned draft revisions) and
+# upstream. scripts/check-spec-drift.py runs four checks:
+#   pins      every draft citation in the tree is at its pin (offline);
+#   inventory every data file under test/ either declares itself vendored
+#             (a "regenerate:" line) or is listed as ours, so a copy added by
+#             hand cannot escape the vendored check (offline);
+#   vendored  each vendored vector file equals its regeneration script's
+#             output at the pin (catches a hand-edit, a corrupted file, or a
+#             pin bumped without regenerating);
+#   upstream  the IETF datatracker lists no newer revision of a pinned draft,
+#             and does not list it as an RFC.
+#
+# Every PR, and every push to main, runs `pins` and `inventory`: they are
+# offline, take seconds, and a docs-only change can cite a revision too
+# (ci.yml skips those). They fail only on what the change itself makes
+# inconsistent, never on upstream news.
+# Pushes to main are checked so that a direct push cannot leave main red for
+# the next unrelated PR. A PR or main push touching the pins, a regen script
+# or a vendored file also runs `vendored`. Only the weekly run looks upstream:
+# it checks all four, opens a tracking issue on drift and closes it once back
+# in sync. A newer revision is a prompt to evaluate a bump, not to chase it:
+# the vectors only compare at a matched revision.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: "45 6 * * 1"   # Mondays 06:45 UTC (just after the OQS drift job)
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: spec-drift-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pins:
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Every cited draft revision is at its pin
+        run: python3 scripts/check-spec-drift.py pins
+      - name: Every data file under test/ is vendored or listed as ours
+        run: python3 scripts/check-spec-drift.py inventory
+
+  vendored:
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      # Fetch upstream only when the change can move a vendored file or its
+      # pin; the weekly run checks the rest.
+      - name: Changed pins, regen scripts or vendored files?
+        id: changed
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BASE: ${{ github.event.before }}
+        run: |
+          BASE="${PR_BASE:-$PUSH_BASE}"
+          relevant='^(test/spec_pins\.|test/regen_.*\.py$|test/.*\.(txt|pem)$'
+          relevant+='|scripts/check-spec-drift\.py$|\.github/workflows/spec-drift\.yml$)'
+          if ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+              echo "run=true" >> "$GITHUB_OUTPUT"   # no base to diff against
+          elif git diff --name-only "$BASE" HEAD | grep -qE "$relevant"; then
+              echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+              echo "run=false" >> "$GITHUB_OUTPUT"
+              echo "nothing that can move a vendored file changed"
+          fi
+      - name: Vendored vectors equal their regeneration at the pins
+        if: steps.changed.outputs.run == 'true'
+        run: python3 scripts/check-spec-drift.py vendored
+
+  drift:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      LABEL: spec-drift
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check pins, vendored vectors and upstream revisions
+        id: check
+        run: |
+          set +e
+          python3 scripts/check-spec-drift.py | tee report.txt
+          echo "status=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
+
+      # status 2 = fetch/tooling error; surface as a failed run, not an issue.
+      - name: Fail on tooling error
+        if: steps.check.outputs.status == '2'
+        run: |
+          echo "drift check errored (see log above)"
+          exit 1
+
+      - name: Open tracking issue on drift
+        if: steps.check.outputs.status == '1'
+        run: |
+          set -euo pipefail
+          gh label create "$LABEL" --color BFD4F2 --force \
+            --description "cited spec revisions or vendored vectors drifted"
+          existing=$(gh issue list --label "$LABEL" --state open \
+                       --json number --jq '.[0].number // empty')
+          {
+            echo "Automated weekly check: the spec revisions pinned in"
+            echo "\`test/spec_pins.txt\` or the vendored vectors drifted."
+            echo
+            echo '```'
+            cat report.txt
+            echo '```'
+            echo
+            echo "**vendored**: regenerate with the command each file's"
+            echo "\`regenerate:\` line gives."
+            echo
+            echo "**upstream**: review the draft diff first. Bump the pin in"
+            echo "\`test/spec_pins.txt\` in its own PR, regenerate the vendored"
+            echo "vectors, re-run the tests, and update every citation"
+            echo "\`python3 scripts/check-spec-drift.py pins\` then lists,"
+            echo "including the STANDARDS.md *Conformance evidence* blocks."
+            echo "For a draft published as an RFC, cite and test against the"
+            echo "RFC and mark the pin with it."
+            echo
+            echo "_This check runs weekly and will not re-notify while this issue"
+            echo "is open; it auto-closes once back in sync._"
+            echo "_Source: .github/workflows/spec-drift.yml · run ${{ github.run_id }}_"
+          } > body.md
+          if [ -n "$existing" ]; then
+            echo "drift already tracked in #$existing — leaving it open"
+          else
+            gh issue create --title "Spec revisions or vendored vectors drifted" \
+              --label "$LABEL" --body-file body.md
+          fi
+
+      - name: Close tracking issue when back in sync
+        if: steps.check.outputs.status == '0'
+        run: |
+          set -euo pipefail
+          for n in $(gh issue list --label "$LABEL" --state open \
+                       --json number --jq '.[].number'); do
+            gh issue comment "$n" \
+              --body "Back in sync as of run ${{ github.run_id }} — closing."
+            gh issue close "$n"
+          done

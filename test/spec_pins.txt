@@ -1,0 +1,35 @@
+# Pinned revision of every Internet-Draft this repository cites by revision.
+#
+# This is the one record of those revisions. Everything else cites a draft as
+# <name>-<rev> and must agree with the pin here:
+#   - the regen scripts (test/regen_*.py) fetch the pinned revision, via
+#     test/spec_pins.py;
+#   - scripts/check-spec-drift.py pins fails on any tracked file that cites a
+#     listed draft at another revision, cites an unlisted draft with a
+#     revision, or on a pin that nothing cites;
+#   - scripts/check-spec-drift.py upstream (weekly, spec-drift.yml) flags a
+#     newer revision on the IETF datatracker, or a draft published as an RFC.
+#
+# Cite a pinned draft in full (draft-ietf-lamps-pq-composite-kem-23 §4.2, not
+# "draft-23 §4.2"), so the check sees it: section numbers belong to a
+# revision, and a bump has to revisit each one. To mention a revision we do
+# not implement (a newer draft, a peer's older one), use the short form
+# ("-24", "kemri_toy implements -12"): the check ignores it.
+#
+# Bump a pin in its own PR: update the line here, regenerate the vendored
+# vectors (each file's "regenerate:" line), re-run the tests, and update every
+# citation the pins check then lists.
+#
+# Format: <draft name> <pinned revision> [<RFC it was published as>]
+# A third column marks a draft that is now an RFC: we implement the RFC, and
+# the pin is the last draft revision, cited only as history. Its upstream is
+# no longer checked.
+
+draft-connolly-cfrg-xwing-kem            11
+draft-ietf-lamps-cms-composite-sigs      05
+draft-ietf-lamps-pq-composite-kem        23
+draft-ietf-lamps-pq-composite-sigs       19  rfc10073
+draft-irtf-cfrg-concrete-hybrid-kems     04
+draft-irtf-cfrg-hybrid-kems              12
+draft-preussmattsson-tls-hqckem          03
+draft-rosomakho-tls-ecdhe-mlkem512       01

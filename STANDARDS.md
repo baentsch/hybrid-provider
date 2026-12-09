@@ -659,9 +659,17 @@ above, not here.
 
 **Internet-Drafts (work in progress)**
 
-- [draft-ietf-lamps-pq-composite-kem](https://datatracker.ietf.org/doc/draft-ietf-lamps-pq-composite-kem/) (v23) — composite ML-KEM
-- [draft-connolly-cfrg-xwing-kem](https://datatracker.ietf.org/doc/draft-connolly-cfrg-xwing-kem/) — X-Wing strongly-binding KEM combiner
-- [draft-preussmattsson-tls-hqckem](https://datatracker.ietf.org/doc/draft-preussmattsson-tls-hqckem/) — HQC-KEM hybrid TLS groups
-- [draft-rosomakho-tls-ecdhe-mlkem512](https://datatracker.ietf.org/doc/draft-rosomakho-tls-ecdhe-mlkem512/) — ML-KEM-512 TLS groups
-- [draft-irtf-cfrg-hybrid-kems](https://datatracker.ietf.org/doc/draft-irtf-cfrg-hybrid-kems/) (v12) — generic PQ/T hybrid KEM frameworks
-- [draft-irtf-cfrg-concrete-hybrid-kems](https://datatracker.ietf.org/doc/draft-irtf-cfrg-concrete-hybrid-kems/) (v04) — concrete instances (MLKEM768-P256, MLKEM768-X25519 = X-Wing, MLKEM1024-P384)
+Each draft is cited at the revision pinned in
+[`test/spec_pins.txt`](test/spec_pins.txt), the one record of those revisions.
+`scripts/check-spec-drift.py` keeps every citation in the repository at its
+pin, the vendored vectors equal to what their regeneration scripts produce at
+it, and flags a newer revision or an RFC weekly
+([`spec-drift.yml`](.github/workflows/spec-drift.yml)).
+
+- [draft-ietf-lamps-pq-composite-kem-23](https://datatracker.ietf.org/doc/draft-ietf-lamps-pq-composite-kem/) — composite ML-KEM
+- [draft-ietf-lamps-cms-composite-sigs-05](https://datatracker.ietf.org/doc/draft-ietf-lamps-cms-composite-sigs/) — composite ML-DSA in CMS
+- [draft-connolly-cfrg-xwing-kem-11](https://datatracker.ietf.org/doc/draft-connolly-cfrg-xwing-kem/) — X-Wing strongly-binding KEM combiner
+- [draft-preussmattsson-tls-hqckem-03](https://datatracker.ietf.org/doc/draft-preussmattsson-tls-hqckem/) — HQC-KEM hybrid TLS groups
+- [draft-rosomakho-tls-ecdhe-mlkem512-01](https://datatracker.ietf.org/doc/draft-rosomakho-tls-ecdhe-mlkem512/) — ML-KEM-512 TLS groups
+- [draft-irtf-cfrg-hybrid-kems-12](https://datatracker.ietf.org/doc/draft-irtf-cfrg-hybrid-kems/) — generic PQ/T hybrid KEM frameworks
+- [draft-irtf-cfrg-concrete-hybrid-kems-04](https://datatracker.ietf.org/doc/draft-irtf-cfrg-concrete-hybrid-kems/) — concrete instances (MLKEM768-P256, MLKEM768-X25519 = X-Wing, MLKEM1024-P384)

@@ -51,6 +51,11 @@ project's "not for production use" status (see [SECURITY.md](SECURITY.md)).
   here.
 - Keep quirks documented with short inline comments and a source reference,
   rather than long prose elsewhere.
+- Cite a draft we implement in full, at its pinned revision
+  (`draft-ietf-lamps-pq-composite-kem-23 §4.2`), as
+  [test/spec_pins.txt](test/spec_pins.txt) records it; PR CI fails on any other
+  full citation. To mention a revision we do not implement (a newer draft, a
+  peer's older one), use the short form (`-24`), which the check ignores.
 - Tests load providers with `hybrid_test_load()` and free each libctx with
   `hybrid_test_libctx_free()` ([test/prov_util.h](test/prov_util.h)) on every
   exit, SKIP included. That keeps them unload-clean, which the sanitizer build's
@@ -280,7 +285,7 @@ so:
 X-Wing (`draft-connolly-cfrg-xwing-kem`, a SHA3-256 strongly-binding combiner) is
 the standards-backed instance — additionally pinned by a KAT against the draft's
 reference vectors (`xwing_kat_test`) with a weekly vector-coherence guard
-(`scripts/check-xwing-kat-drift.sh`), and checked weekly against BoringSSL's
+(`scripts/check-spec-drift.py`), and checked weekly against BoringSSL's
 implementation (`test/xwing_interop.sh`).
 
 ### Three or more components (concat only)
