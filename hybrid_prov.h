@@ -295,6 +295,18 @@ typedef struct {
  */
 #define OPENSSL_SEED_API_AVAILABLE (OPENSSL_VERSION_NUMBER >= 0x30500000L)
 
+/*
+ * Hybrid signatures need OpenSSL 3.2: its TLS-SIGALG provider capability is how
+ * TLS learns of a provider's signature algorithm, and below 3.5 their PQ halves
+ * come from oqsprovider, whose hybrid-signature floor is 3.2 too. Below it the
+ * provider serves the hybrid KEMs only (hybrid_prov.c withdraws every hybrid
+ * signature). Feature-tested on the capability param itself: OpenSSL has no
+ * dedicated macro, and unlike a version number its presence cannot be wrong.
+ */
+#ifdef OSSL_CAPABILITY_TLS_SIGALG_CODE_POINT
+# define HYBRID_HAVE_TLS_SIGALG 1
+#endif
+
 /* The X-Wing row's name, description and OID (id-XWing, draft §5.8), named so
  * the always-on key-file registration in hybrid_prov.c uses the same strings. */
 #define HYBRID_XWING_NAME "X-Wing"

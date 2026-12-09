@@ -21,18 +21,10 @@
 #endif
 
 /*
- * The TLS-SIGALG provider capability params (OSSL_CAPABILITY_TLS_SIGALG_*) were
- * added in OpenSSL 3.2. OpenSSL ships no dedicated "have TLS-SIGALG" macro, so
- * feature-test on the capability param name we actually use — its presence in
- * core_names.h is the real signal, and unlike an OPENSSL_VERSION_NUMBER check it
- * cannot be wrong. On 3.0/3.1 the provider builds KEM-only: the hybrid KEMs and
- * their TLS groups still work; hybrid signatures are simply not advertised as
- * TLS SignatureSchemes (and hybrid signatures need a 3.2+ component provider
- * anyway). TLS-GROUP has existed since 3.0.
+ * TLS-SIGALG advertising is 3.2+ (HYBRID_HAVE_TLS_SIGALG, hybrid_prov.h); below
+ * it the provider serves the hybrid KEMs only, whose TLS-GROUP capability has
+ * existed since 3.0.
  */
-#ifdef OSSL_CAPABILITY_TLS_SIGALG_CODE_POINT
-# define HYBRID_HAVE_TLS_SIGALG 1
-#endif
 
 /* HYBRID_LOG category names (documented in hybrid_prov.h). */
 static const struct {

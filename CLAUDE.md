@@ -26,7 +26,8 @@ make
 ```
 
 Requires OpenSSL 3.0+ (3.0-era EVP only). Effective floor is per component:
-hybrid KEMs 3.0+, hybrid sigs 3.2+ (oqsprovider floor), experimental composite
+hybrid KEMs 3.0+, hybrid sigs 3.2+ (TLS-SIGALG, oqsprovider floor; withdrawn
+below, so 3.0/3.1 builds serve KEMs only), experimental composite
 signatures and KEMs 3.2+ (raw private key, no seed API), standardized composite
 (ML-DSA/ML-KEM) and any use of the default provider's native ML-KEM/ML-DSA 3.5+
 (seed API; native PQ landed in 3.5.0). On 3.0–3.4 the PQ half comes from

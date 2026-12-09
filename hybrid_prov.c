@@ -802,10 +802,10 @@ static int hybrid_cede_group_cb(const OSSL_PARAM params[], void *arg)
 /* Cede any hybrid/composite signature the default provider advertises as a TLS
  * sigalg under the same name, code point or OID (arg is the set).
  *
- * The TLS-SIGALG capability params are 3.2+ (see hybrid_caps.c); the whole
+ * The TLS-SIGALG capability params are 3.2+ (HYBRID_HAVE_TLS_SIGALG); the whole
  * callback — and its registration below — is compiled out on 3.0/3.1, where the
  * default provider advertises no TLS sigalgs and the KEM-only build must link. */
-#ifdef OSSL_CAPABILITY_TLS_SIGALG_CODE_POINT
+#ifdef HYBRID_HAVE_TLS_SIGALG
 static int hybrid_cede_sigalg_cb(const OSSL_PARAM params[], void *arg)
 {
     HYBRID_CEDE_SET *set = arg;
@@ -846,7 +846,7 @@ static int hybrid_cede_sigalg_cb(const OSSL_PARAM params[], void *arg)
 #endif
     return 1;
 }
-#endif /* OSSL_CAPABILITY_TLS_SIGALG_CODE_POINT */
+#endif /* HYBRID_HAVE_TLS_SIGALG */
 
 /* Cede every algorithm the default provider resolves by a direct fetch (KEM by
  * name; signature by name, else by OID) — catching those it serves without a
@@ -959,11 +959,29 @@ static void hybrid_withdraw_seedless_kems(HYBRID_CEDE_SET *set)
             cede_set_add(set, hybrid_kem_table[i].hybrid_name);
 }
 
+#ifndef HYBRID_HAVE_TLS_SIGALG
+/*
+ * Withdraw every hybrid signature below OpenSSL 3.2 (HYBRID_HAVE_TLS_SIGALG):
+ * there the provider serves the hybrid KEMs only. TLS cannot use a provider's
+ * signature algorithm without the 3.2 TLS-SIGALG capability, and the signatures
+ * are documented and tested from 3.2. Like the seed-less rows, withdrawn because
+ * we cannot honor them, independent of cede-to-default.
+ */
+static void hybrid_withdraw_presigalg_sigs(HYBRID_CEDE_SET *set)
+{
+    size_t i;
+
+    for (i = 0; i < HYBRID_SIG_ALG_COUNT; i++)
+        cede_set_add(set, hybrid_sig_table[i].hybrid_name);
+}
+#endif
+
 /*
  * Compute the withdrawal set for this init into `set`, on the stack. Two
  * independent sources:
- *   1. seed-keyed algorithms — always withdrawn below 3.5 (we cannot honor
- *      them): X-Wing and the standardized composites;
+ *   1. algorithms this OpenSSL cannot serve — always withdrawn: the seed-keyed
+ *      ones below 3.5 (X-Wing, the CFRG instances, the standardized
+ *      composites) and every hybrid signature below 3.2;
  *   2. cede-to-default — when `cede`, withdraw everything the default provider
  *      already serves in `libctx`, matched by any shared identifier (name, TLS
  *      code point or OID), tracking whatever it offers now (the hybrid KEM
@@ -982,6 +1000,9 @@ static void hybrid_probe_cede(OSSL_LIB_CTX *libctx, int cede,
 #ifdef HYBRID_COMPOSITE
     hybrid_withdraw_seedless_composites(set);
 #endif
+#ifndef HYBRID_HAVE_TLS_SIGALG
+    hybrid_withdraw_presigalg_sigs(set);
+#endif
 
     if (cede) {
         OSSL_PROVIDER *def = NULL;
@@ -994,7 +1015,7 @@ static void hybrid_probe_cede(OSSL_LIB_CTX *libctx, int cede,
             hybrid_cede_by_fetch(libctx, set);
             (void)OSSL_PROVIDER_get_capabilities(def, "TLS-GROUP",
                                                  hybrid_cede_group_cb, set);
-#ifdef OSSL_CAPABILITY_TLS_SIGALG_CODE_POINT
+#ifdef HYBRID_HAVE_TLS_SIGALG
             (void)OSSL_PROVIDER_get_capabilities(def, "TLS-SIGALG",
                                                  hybrid_cede_sigalg_cb, set);
 #endif

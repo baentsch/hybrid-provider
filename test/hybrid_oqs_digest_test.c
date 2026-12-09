@@ -52,6 +52,7 @@
 #include "cert_util.h"   /* hybrid_test_cert_set_cn, hybrid_test_sigid_registered */
 #include "prov_util.h"   /* hybrid_test_load, hybrid_test_libctx_free */
 #include "key_util.h"    /* hybrid_test_digests, hybrid_test_digest_extremes */
+#include "avail_util.h"  /* hybrid_test_unavailable */
 
 static int tests, passed, failed, skipped;
 /* (row, digest) pairs crossed or skipped through CMS. */
@@ -519,9 +520,18 @@ static int run_peer(const char *mods)
            "\n");
     for (i = 0; i < HYBRID_SIG_ALG_COUNT; i++) {
         const char *alg = hybrid_sig_table[i].hybrid_name;
-        EVP_PKEY *probe = keygen(&o, alg);
+        /* Our side first: below OpenSSL 3.2 the provider serves no hybrid
+         * signature, and a row needs its PQ base loaded. */
+        const char *why = hybrid_test_unavailable(hctx, hctx, alg);
+        EVP_PKEY *probe;
 
         registered += hybrid_test_registers(octx, peer, OSSL_OP_SIGNATURE, alg);
+        if (why != NULL) {
+            printf("  %-26s SKIP (%s)\n", alg, why);
+            skipped++;
+            continue;
+        }
+        probe = keygen(&o, alg);
         if (probe != NULL) {
             check_cross(alg, &o, &h, &ds, pick, npick);
             crossed = 1;
