@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  *
  * Composite (LAMPS) key decoder (issue #6): DER SubjectPublicKeyInfo -> composite
- * public key, the inverse of composite_sig_encoder.c. Reads the SPKI, matches the
+ * public key, the inverse of composite_encoder.c. Reads the SPKI, matches the
  * AlgorithmIdentifier OID against the composite table, splits the raw concat
  * pqPub || tradPub (PQ length from the row's constant sizes — fixed per OID), and
  * rebuilds both components. Lets us consume composite public

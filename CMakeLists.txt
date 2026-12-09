@@ -257,6 +257,7 @@ if(HYBRID_COMPOSITE)
     target_sources(hybrid-provider PRIVATE
         composite_sig_keymgmt.c
         composite_sig.c
+        composite_encoder.c
         composite_sig_encoder.c
         composite_sig_decoder.c
         composite_sig_caps.c

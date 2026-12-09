@@ -348,7 +348,8 @@ int composite_kem_key_load_prv(COMPOSITE_KEM_KEY *key,
 COMPOSITE_KEM_LIST(COMPOSITE_KEM_KMGMT_EXTERN)
 #undef COMPOSITE_KEM_KMGMT_EXTERN
 
-/* SPKI + PKCS#8 encoders and decoders (composite_kem_encoder.c / _decoder.c). */
+/* SPKI + PKCS#8 encoders (composite_kem_encoder.c over the shared
+ * composite_encoder.c) and decoders (composite_kem_decoder.c). */
 extern const OSSL_DISPATCH composite_kem_spki_der_encoder_functions[];
 extern const OSSL_DISPATCH composite_kem_spki_pem_encoder_functions[];
 extern const OSSL_DISPATCH composite_kem_pkcs8_der_encoder_functions[];
