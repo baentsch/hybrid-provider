@@ -2,8 +2,8 @@
 
 Everything that has to be repeated or re-validated for each release. Copy the
 list into the release's tracking issue and tick each item there. An item that
-cannot be ticked blocks the release, or is recorded in the release notes as a
-known gap, with a reason.
+cannot be ticked blocks the release, or is recorded in the release notes
+([CHANGES.md](../CHANGES.md)) as a known gap, with a reason.
 
 Rule for contributors: a PR that adds something to repeat per release (a new
 drift job, a new external interop peer, a new vendored vector file, a new
@@ -126,8 +126,13 @@ issue left untriaged.
 
 ### Release metadata
 
-- [ ] Bump the version that `OSSL_PROV_PARAM_VERSION` reports
-      (`hybrid_get_params` in `hybrid_prov.c`).
+- [ ] Set the release version in `project()` in `CMakeLists.txt`, its one
+      source. The provider reports it as `OSSL_PROV_PARAM_VERSION`, and
+      `hybrid_dispatch_test` (D3) checks that it does.
+- [ ] [CHANGES.md](../CHANGES.md) has the release's entry: contents,
+      requirements, known gaps (including every item above that could not be
+      ticked) and provisional identifiers. Each links to where the facts live
+      instead of copying them.
 - [ ] README.md's *Algorithms served* line matches the tables
       (`hybrid_count_test`).
 - [ ] CLAUDE.md's project structure lists every test file, and TESTING.md

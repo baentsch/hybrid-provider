@@ -1,5 +1,10 @@
 cmake_minimum_required(VERSION 3.16)
-project(hybrid-provider C)
+# The provider reports this name and version (OSSL_PROV_PARAM_NAME /
+# OSSL_PROV_PARAM_VERSION, `openssl list -providers -verbose`): bump the version
+# here and nowhere else (docs/release-checklist.md).
+project(hybrid-provider VERSION 0.1.0 LANGUAGES C)
+set(HYBRID_PROV_DEFS HYBRID_PROV_NAME="${PROJECT_NAME}"
+                     HYBRID_PROV_VERSION="${PROJECT_VERSION}")
 
 set(CMAKE_C_STANDARD 11)
 
@@ -244,6 +249,7 @@ add_library(hybrid-provider MODULE
 )
 target_include_directories(hybrid-provider PRIVATE ${OPENSSL_INCLUDE_DIR})
 target_link_libraries(hybrid-provider PRIVATE OpenSSL::Crypto)
+target_compile_definitions(hybrid-provider PRIVATE ${HYBRID_PROV_DEFS})
 if(HYBRID_KEM_ENCODERS)
     target_compile_definitions(hybrid-provider PRIVATE HYBRID_KEM_ENCODERS)
 endif()
@@ -518,6 +524,8 @@ foreach(_t hybrid_op_neg_test hybrid_dispatch_test hybrid_entry_guard_test)
     set_tests_properties(${_t} PROPERTIES
         ENVIRONMENT "OPENSSL_MODULES=${CMAKE_BINARY_DIR}")
 endforeach()
+# D3 checks the name and version the provider reports against project().
+target_compile_definitions(hybrid_dispatch_test PRIVATE ${HYBRID_PROV_DEFS})
 
 # Allocation-failure injection: fails each provider-site OPENSSL_*alloc in turn
 # and requires a clean, leak-free, fail-closed outcome. A call site counts as the
