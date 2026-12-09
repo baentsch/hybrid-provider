@@ -59,6 +59,14 @@ issue left untriaged.
       `oqs-hybrid-drift.yml`, `spec-drift.yml`, `pqc-certs-interop.yml`,
       `xwing-interop.yml`, `deprecation-tripwire.yml`.
 
+### Security review ([SECURITY.md](../SECURITY.md))
+
+- [ ] AI-assisted security review of `git diff <previous release tag>..<release
+      commit>` (first release: everything since the November 2026 review,
+      #178), covering untrusted input and entry-point misuse. A maintainer
+      checks each finding; each is fixed, or recorded under *Known gaps* in
+      [CHANGES.md](../CHANGES.md).
+
 ### Standards conformance ([STANDARDS.md](../STANDARDS.md))
 
 - [ ] Every pin in `test/spec_pins.txt` is the latest revision, or its pin is

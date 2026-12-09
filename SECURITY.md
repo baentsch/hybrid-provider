@@ -19,6 +19,12 @@ What has been done:
 What has not: an **independent audit**. Until there is one, the status above
 stands.
 
+Each release gets an AI-assisted security review of every change since the
+previous release, with the findings checked by a maintainer. It covers
+untrusted input (key files, wire data, parameters) and misuse of the provider's
+entry points. Its findings are fixed before the release or listed under the
+release's *Known gaps* in [CHANGES.md](CHANGES.md).
+
 Accordingly, the project makes **no security guarantees**, operates **no
 coordinated-disclosure or embargo process**, and does not request or assign CVEs.
 
