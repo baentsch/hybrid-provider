@@ -40,7 +40,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
 #include <openssl/evp.h>
 #include <openssl/provider.h>
 #include <openssl/core_names.h>
@@ -60,13 +59,13 @@ static const char *g_module_dir = ".";
 /* Candidate component providers, by the name they are LOADED under (which is
  * what a "provider=NAME" property query matches). hybrid is handled separately. */
 typedef struct {
-    const char *load;   /* load name: config section / OSSL_PROVIDER_load / .so  */
+    const char *load;   /* load name: config section / OSSL_PROVIDER_load, and   */
+                        /* the module file's name without the platform suffix */
     const char *query;  /* the value a "provider=" property query must use --    */
                         /* NOT always the load name: wolfProvider hardcodes      */
                         /* provider=wolfprov on its algorithms (module is        */
-                        /* libwolfprov.so), so the two genuinely differ.         */
+                        /* libwolfprov), so the two genuinely differ.            */
     const char *disp;   /* human label for the report                           */
-    const char *module; /* module file (NULL for the built-in default)          */
     int         native_mlx; /* implements the standardized IETF MLX groups as    */
                         /* first-class native groups (default, wolfProvider) --  */
                         /* the peers B3 compares the hybrid composition against.  */
@@ -78,24 +77,29 @@ typedef struct {
 } PROV;
 
 /* A fixed catalogue, not the role lists (prov_util.h): this tool compares these
- * known providers, and each row carries facts a role list cannot (the module
- * file, the query name, whether it ships native MLX groups). */
+ * known providers, and each row carries facts a role list cannot (the query
+ * name, whether it ships native MLX groups). */
 static PROV provs[] = {
-    { "default",     "default",     "default (OpenSSL master)", NULL,             1, 0, 0, 0 },
-    { "libwolfprov", "wolfprov",    "wolfProvider",             "libwolfprov.so", 1, 0, 0, 0 },
-    { "mldsanative", "mldsanative", "mldsa-native-provider",    "mldsanative.so", 0, 0, 0, 0 },
-    { "oqsprovider", "oqsprovider", "oqsprovider",              "oqsprovider.so", 0, 0, 0, 0 },
+    { "default",     "default",     "default (OpenSSL master)", 1, 0, 0, 0 },
+    { "libwolfprov", "wolfprov",    "wolfProvider",             1, 0, 0, 0 },
+    { "mldsanative", "mldsanative", "mldsa-native-provider",    0, 0, 0, 0 },
+    { "oqsprovider", "oqsprovider", "oqsprovider",              0, 0, 0, 0 },
 };
 #define NPROV (sizeof(provs) / sizeof(provs[0]))
 
-static int module_exists(const char *file)
+/* 1 iff provider `name` loads from the module path. OpenSSL finds the module
+ * under its name there and adds the platform's suffix, as for the cnf below. */
+static int module_loads(const char *name)
 {
-    char path[1024];
+    OSSL_LIB_CTX *c = OSSL_LIB_CTX_new();
+    OSSL_PROVIDER *p = NULL;
 
-    if (file == NULL)
-        return 1;               /* built-in default */
-    snprintf(path, sizeof(path), "%s/%s", g_module_dir, file);
-    return access(path, R_OK) == 0;
+    if (c != NULL && OSSL_PROVIDER_set_default_search_path(c, g_module_dir))
+        p = OSSL_PROVIDER_try_load(c, name, 0);
+    OSSL_PROVIDER_unload(p);
+    OSSL_LIB_CTX_free(c);
+    ERR_clear_error();
+    return p != NULL;
 }
 
 /*
@@ -118,19 +122,20 @@ static OSSL_LIB_CTX *make_libctx(const char *pq_source)
     for (i = 1; i < NPROV; i++)          /* skip default (index 0) */
         if (provs[i].loaded)
             fprintf(f, "%s = s_%s\n", provs[i].load, provs[i].load);
+    /* No "module" lines: each provider is found on the search path under
+     * its name (module_loads). */
     fprintf(f, "[s_default]\nactivate = 1\n");
-    fprintf(f, "[s_hybrid]\nmodule = %s/hybrid.so\nactivate = 1\n",
-            g_module_dir);
+    fprintf(f, "[s_hybrid]\nactivate = 1\n");
     if (pq_source != NULL)
         fprintf(f, "alg1-propquery = provider=default\nalg2-propquery = provider=%s\n",
                 pq_source);
     for (i = 1; i < NPROV; i++)
         if (provs[i].loaded)
-            fprintf(f, "[s_%s]\nmodule = %s/%s\nactivate = 1\n",
-                    provs[i].load, g_module_dir, provs[i].module);
+            fprintf(f, "[s_%s]\nactivate = 1\n", provs[i].load);
     fclose(f);
 
     if ((libctx = OSSL_LIB_CTX_new()) == NULL
+            || !OSSL_PROVIDER_set_default_search_path(libctx, g_module_dir)
             || !OSSL_LIB_CTX_load_config(libctx, cnf)) {
         OSSL_LIB_CTX_free(libctx);
         libctx = NULL;
@@ -915,9 +920,9 @@ int main(int argc, char **argv)
      * sides to compare. */
     setenv("HYBRID_CEDE_TO_DEFAULT", "0", 1);
 
-    /* Discover which candidate modules are present before building any cnf. */
+    /* Discover which candidate modules load before building any cnf. */
     for (i = 1; i < NPROV; i++)
-        provs[i].loaded = module_exists(provs[i].module);
+        provs[i].loaded = module_loads(provs[i].load);
     provs[0].loaded = 1;        /* built-in default */
 
     collect_pq_inventory();

@@ -75,8 +75,7 @@
 #include <openssl/ec.h>     /* POINT_CONVERSION_* (case 8) */
 #include "hybrid_prov.h"
 #include "hybrid_asn1_compat.h"
-#include "prov_util.h"   /* hybrid_test_load, hybrid_test_libctx_free */
-#include "tmp_util.h"    /* hybrid_test_tmpfile */
+#include "prov_util.h"   /* hybrid_test_load, hybrid_test_cnf_ctx, ... */
 #ifdef HYBRID_COMPOSITE
 # include "composite_sig_prov.h"
 # include "composite_kem_prov.h"
@@ -120,45 +119,20 @@ static unsigned char *encode(EVP_PKEY *pk, int selection, const char *outtype,
 /*
  * A context for the decode checks: default + our provider only. When peers
  * are present, our provider loads them, with default, in its private
- * component context. Before OpenSSL 3.5 the decoder ctx ignores the property
- * query, so in a context that also holds a peer its decoders compete with
- * ours and may take a key first, before ours ever see it: a refusal there
- * proves nothing.
+ * component context (hybrid_test_app_ctx). Before OpenSSL 3.5 the decoder ctx
+ * ignores the property query, so in a context that also holds a peer its
+ * decoders compete with ours and may take a key first, before ours ever see
+ * it: a refusal there proves nothing.
  */
-static OSSL_LIB_CTX *make_dec_ctx(const char *mods, int with_peers)
+static OSSL_LIB_CTX *make_dec_ctx(int with_peers)
 {
-    char cnf[HYBRID_TEST_PATH_MAX];
-    OSSL_LIB_CTX *libctx = OSSL_LIB_CTX_new();
-    FILE *f;
+    OSSL_LIB_CTX *libctx = with_peers ? hybrid_test_app_ctx(NULL)
+                                      : hybrid_test_cnf_ctx(NULL);
 
-    if (libctx == NULL)
-        return NULL;
-    f = hybrid_test_tmpfile(cnf, sizeof(cnf), "hybrid_decode_neg");
-    if (f == NULL) {
-        OSSL_LIB_CTX_free(libctx);
-        return NULL;
-    }
-    fprintf(f, "openssl_conf = c\n[c]\nproviders = p\n"
-               "[p]\ndefault = d\n" OUR_PROVIDER " = h\n"
-               "[d]\nactivate = 1\n"
-               "[h]\nactivate = 1\n");
-    if (with_peers) {
-        char peers[HYBRID_TEST_COMPONENT_LIST_MAX];
-
-        fprintf(f, "component-providers = %s\n",
-                hybrid_test_component_providers(peers, sizeof(peers)));
-    }
-    if (with_peers && mods != NULL)
-        fprintf(f, "component-path = %s\n", mods);
-    fclose(f);
-    if (mods != NULL)
-        OSSL_PROVIDER_set_default_search_path(libctx, mods);
-    if (!OSSL_LIB_CTX_load_config(libctx, cnf)
-            || !OSSL_PROVIDER_available(libctx, OUR_PROVIDER)) {
+    if (libctx != NULL && !OSSL_PROVIDER_available(libctx, OUR_PROVIDER)) {
         OSSL_LIB_CTX_free(libctx);
         libctx = NULL;
     }
-    remove(cnf);
     return libctx;
 }
 
@@ -1591,7 +1565,7 @@ int main(void)
     hybrid_test_roles_load(ctx, HYBRID_TEST_STD | HYBRID_TEST_TRAD);
     with_peers = hybrid_test_roles_load(ctx, HYBRID_TEST_EXP) > 0;
     ERR_clear_error();
-    if ((dctx = make_dec_ctx(mods, with_peers)) == NULL) {
+    if ((dctx = make_dec_ctx(with_peers)) == NULL) {
         fprintf(stderr, "failed to set up the decode context\n");
         ERR_print_errors_fp(stderr);
         hybrid_test_libctx_free(ctx);
