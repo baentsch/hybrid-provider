@@ -182,7 +182,7 @@ kt_advertises() {   # $1 = our alg name, e.g. mlkem1024_bp384
 #   OK    both cross-directions agree.
 #   SKEW  kemri_toy processed the combo but disagreed, while our own output is
 #         self-valid — a revision difference (kemri_toy implements -12), not a
-#         fault (our draft-ietf-lamps-pq-composite-kem-23 correctness is
+#         fault (our draft-ietf-lamps-pq-composite-kem-24 correctness is
 #         asserted by hybrid_cms_kem_test +
 #         pqc_corpus_interop.py against the pqc-certificates corpus).
 #   SKIP  kemri_toy errors on the combo (cannot process it); confirmed absent from

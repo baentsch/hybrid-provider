@@ -272,7 +272,7 @@ same `-DHYBRID_COMPOSITE` flag. The KEM combiner is a single fixed KDF —
 `ss = SHA3-256(mlkemSS || tradSS || tradCT || tradPK || Label)` — with raw-concat
 serialization (`mlkemPK || tradPK`, `mlkemSeed || tradSK`, `mlkemCT || tradCT`).
 
-The **full [draft-ietf-lamps-pq-composite-kem-23](STANDARDS.md#references)
+The **full [draft-ietf-lamps-pq-composite-kem-24](STANDARDS.md#references)
 standardized matrix** (12 combos, OIDs `1.3.6.1.5.5.7.6.55`
 … `.66`) is implemented, verified against the draft's reference test vectors
 (`composite_kem_kat_test`) and interop-tested end-to-end against the LAMPS
@@ -311,7 +311,7 @@ ML-KEM's 32 bytes, so families with a different SS length (e.g. HQC's 64) work.
 - **Interoperability** — verified, as applicable, against the OpenSSL default
   provider's hybrid KEMs, every hybrid KEM and signature supported by
   [oqsprovider](https://github.com/open-quantum-safe/oqs-provider), the
-  composite RFC 10073 signature and draft-ietf-lamps-pq-composite-kem-23 ML-KEM
+  composite RFC 10073 signature and draft-ietf-lamps-pq-composite-kem-24 ML-KEM
   known-answer tests (KATs), and the LAMPS composite-KEM reference
   implementation.
 

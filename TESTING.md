@@ -261,7 +261,7 @@ absent, and FAILs only on a real mismatch:
   could go stale as kemri_toy evolves), handing kemri_toy our cert/key so it needs
   no `--kem` name: per combo kemri_toy encrypts → we decrypt, and we encrypt →
   kemri_toy decrypts. kemri_toy implements composite-kem **-12** and we
-  `draft-ietf-lamps-pq-composite-kem-23`, so it classifies honestly:
+  `draft-ietf-lamps-pq-composite-kem-24`, so it classifies honestly:
   `OK` (both agree), `SKEW` (differ yet our output is re-checked self-valid,
   so a real regression still fails), `SKIP` (kemri_toy
   errors on the combo — `*` if its `--help` advertises the combo yet it still

@@ -10,11 +10,11 @@
 #   - scripts/check-spec-drift.py upstream (weekly, spec-drift.yml) flags a
 #     newer revision on the IETF datatracker, or a draft published as an RFC.
 #
-# Cite a pinned draft in full (draft-ietf-lamps-pq-composite-kem-23 §4.2, not
-# "draft-23 §4.2"), so the check sees it: section numbers belong to a
+# Cite a pinned draft in full (draft-ietf-lamps-pq-composite-kem-24 §4.2, not
+# "draft-24 §4.2"), so the check sees it: section numbers belong to a
 # revision, and a bump has to revisit each one. To mention a revision we do
 # not implement (a newer draft, a peer's older one), use the short form
-# ("-24", "kemri_toy implements -12"): the check ignores it.
+# ("-25", "kemri_toy implements -12"): the check ignores it.
 #
 # Bump a pin in its own PR: update the line here, regenerate the vendored
 # vectors (each file's "regenerate:" line), re-run the tests, and update every
@@ -27,7 +27,7 @@
 
 draft-connolly-cfrg-xwing-kem            11
 draft-ietf-lamps-cms-composite-sigs      05
-draft-ietf-lamps-pq-composite-kem        23
+draft-ietf-lamps-pq-composite-kem        24
 draft-ietf-lamps-pq-composite-sigs       19  rfc10073
 draft-irtf-cfrg-concrete-hybrid-kems     04
 draft-irtf-cfrg-hybrid-kems              12
