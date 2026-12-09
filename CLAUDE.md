@@ -91,7 +91,8 @@ hybrid-provider/
 ├── hybrid_prov.h          ← shared types, HYBRID_KEY, info tables
 ├── composite_*.{c,h}      ← composite (LAMPS) families — only with -DHYBRID_COMPOSITE
 │                            composite_sig_* (keymgmt, ops, caps, encoder, decoder,
-│                            prov.h), composite_kem_* (the same, no caps), common.h
+│                            prov.h), composite_kem_* (the same, no caps); shared by
+│                            both: composite_encoder.c (encoder core), common.h
 ├── test/
     ├── hybrid_test.c              ← interop tests against default provider
     ├── hybrid_tls_test.c          ← in-process TLS 1.3 handshake interop (dual libctx)

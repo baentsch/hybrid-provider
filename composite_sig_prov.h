@@ -397,7 +397,8 @@ COMPOSITE_SIG_LIST(COMPOSITE_SIG_KMGMT_EXTERN)
 
 extern const OSSL_DISPATCH composite_sig_functions[];
 
-/* SubjectPublicKeyInfo encoders (composite_sig_encoder.c). */
+/* SubjectPublicKeyInfo encoders (composite_sig_encoder.c over the shared
+ * composite_encoder.c). */
 extern const OSSL_DISPATCH composite_sig_spki_der_encoder_functions[];
 extern const OSSL_DISPATCH composite_sig_spki_pem_encoder_functions[];
 
