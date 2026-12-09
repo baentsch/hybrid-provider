@@ -107,7 +107,7 @@ int composite_sig_get_capabilities(void *provctx, const char *capability,
             continue;
         /* Advertise only what the routing (algN-propquery) can build, as for
          * the hybrid families (#239). Composite slot order: alg1 is the
-         * traditional half, alg2 the PQ half (composite_sig_keymgmt.c). */
+         * traditional half, alg2 the PQ half (composite_keymgmt.c). */
         {
             const char *names[] = { composite_sig_table[i].trad_alg,
                                     composite_sig_table[i].pq_alg };

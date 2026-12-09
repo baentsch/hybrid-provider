@@ -249,20 +249,10 @@ int composite_kem_decaps(const COMPOSITE_INFO *info,
 /* Provider KEM dispatch (wraps the combiner over a COMPOSITE_KEY). */
 extern const OSSL_DISPATCH composite_kem_functions[];
 
-/* --- keymgmt (composite_kem_keymgmt.c) --- */
-/* Decoder support. */
+/* A key on row idx, for the decoder (composite_keymgmt.c). */
 COMPOSITE_KEY *composite_kem_keymgmt_new_by_index(void *provctx, size_t idx);
-void composite_kem_keymgmt_free(COMPOSITE_KEY *key);
-/* Rebuild both public components from the raw split (mlkemPK then tradPK). */
-int composite_kem_key_load_pub(COMPOSITE_KEY *key,
-                               const unsigned char *pqpub, size_t pqlen,
-                               const unsigned char *tradpub, size_t tradlen);
-/* Rebuild both private components (mlkemSeed then tradSK). */
-int composite_kem_key_load_prv(COMPOSITE_KEY *key,
-                               const unsigned char *pqpriv, size_t pqlen,
-                               const unsigned char *tradpriv, size_t tradlen);
 
-/* Per-algorithm keymgmt dispatch tables (composite_kem_keymgmt.c). */
+/* Per-algorithm keymgmt dispatch tables (composite_keymgmt.c). */
 #define COMPOSITE_KEM_KMGMT_EXTERN(cf, ...) \
     extern const OSSL_DISPATCH composite_##cf##_kem_kmgmt_functions[];
 COMPOSITE_KEM_LIST(COMPOSITE_KEM_KMGMT_EXTERN)

@@ -103,7 +103,7 @@ typedef struct {
 /*
  * Composite key, either family: a PQ component and a classical component as
  * EVP_PKEYs. alg2_propq / trad_propq select the provider for each half
- * (config-driven, see composite_{sig,kem}_key_new). Parallels HYBRID_KEY, but
+ * (config-driven, see composite_key_new). Parallels HYBRID_KEY, but
  * kept apart from it: the composite serialization (raw concatenation, seed
  * private key) and combiners differ from the hybrid families'.
  */
@@ -119,15 +119,20 @@ typedef struct composite_key_st {
 } COMPOSITE_KEY;
 
 /*
- * An EC public key on |group| from its raw point, which must be uncompressed
- * (0x04 || X || Y): the encoding RFC 10073 (composite ML-DSA) and
- * draft-ietf-lamps-pq-composite-kem both require (sec. 4, Serialization).
- * Return NULL (error raised) for any other form or an invalid point.
- * Defined in composite_sig_keymgmt.c.
+ * Key management shared by both families (composite_keymgmt.c). A new key is
+ * empty (COMPOSITE_HAVE_NOKEYS); load_pub / load_prv rebuild both components
+ * from their raw split, PQ half first: pqPub then tradPub, and pqPriv (the
+ * ML-DSA / ML-KEM seed; pqPriv || pqPub on the experimental tier) then
+ * tradPriv. On failure a half may be left set: the caller frees the key.
  */
-EVP_PKEY *composite_component_ec_pub(OSSL_LIB_CTX *libctx, const char *propq,
-                                     const char *group,
-                                     const unsigned char *pub, size_t len);
+COMPOSITE_KEY *composite_key_new(void *provctx, const COMPOSITE_INFO *info);
+void composite_key_free(void *key);
+int composite_key_load_pub(COMPOSITE_KEY *key,
+                           const unsigned char *pqpub, size_t pqlen,
+                           const unsigned char *tradpub, size_t tradlen);
+int composite_key_load_prv(COMPOSITE_KEY *key,
+                           const unsigned char *pqpriv, size_t pqlen,
+                           const unsigned char *tradpriv, size_t tradlen);
 
 /*
  * Key encoders shared by both families (composite_encoder.c). Both specs

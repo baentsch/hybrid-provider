@@ -197,7 +197,7 @@ static int add_row(const char *name, unsigned n, const char *c0, const char *c1,
 /* Every row of every family built in, with its component names from the tables.
  * Slot order is the logical component order the config keys index: for a hybrid
  * KEM/signature alg1/alg2 as tabled; for a composite the classical half is alg1
- * and the PQ half alg2 (composite_sig_keymgmt.c). */
+ * and the PQ half alg2 (composite_keymgmt.c). */
 static int collect_rows(void)
 {
     size_t i;
@@ -228,7 +228,7 @@ static int collect_rows(void)
     for (i = 0; i < COMPOSITE_KEM_ALG_COUNT; i++)
         /* The table names the RSA combos' padding; the key the provider
          * generates for them is a plain RSA key of trad_rsa_bits
-         * (composite_kem_keymgmt.c), which is the algorithm routed. */
+         * (composite_keymgmt.c), which is the algorithm routed. */
         if (!add_row(composite_kem_table[i].name, 2,
                      composite_kem_table[i].trad_rsa_bits > 0
                          ? "RSA" : composite_kem_table[i].trad_alg,

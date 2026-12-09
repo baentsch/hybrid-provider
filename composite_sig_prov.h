@@ -304,7 +304,7 @@ static const COMPOSITE_INFO composite_sig_table[] = {
 #define COMPOSITE_SIG_ROW_SERVABLE(info) \
     (OPENSSL_SEED_API_AVAILABLE || (info)->tier != COMPOSITE_TIER_STANDARD)
 
-/* Per-algorithm keymgmt dispatch tables (composite_sig_keymgmt.c) + the shared
+/* Per-algorithm keymgmt dispatch tables (composite_keymgmt.c) + the shared
  * signature dispatch (composite_sig.c), bound to names in hybrid_prov.c. */
 #define COMPOSITE_SIG_KMGMT_EXTERN(cf, ...) \
     extern const OSSL_DISPATCH composite_##cf##_sig_kmgmt_functions[];
@@ -322,18 +322,8 @@ extern const OSSL_DISPATCH composite_sig_pkcs8_der_decoder_functions[];
 int composite_sig_get_capabilities(void *provctx, const char *capability,
                                    OSSL_CALLBACK *cb, void *arg);
 
-/* Keymgmt helpers used by the decoder (composite_sig_keymgmt.c). */
+/* A key on row idx, for the decoder (composite_keymgmt.c). */
 COMPOSITE_KEY *composite_sig_keymgmt_new_by_index(void *provctx, size_t idx);
-void composite_sig_keymgmt_free(COMPOSITE_KEY *key);
-/* Rebuild both public components from their raw split (pqPub then tradPub). */
-int composite_sig_key_load_pub(COMPOSITE_KEY *key,
-                               const unsigned char *pqpub, size_t pqlen,
-                               const unsigned char *tradpub, size_t tradlen);
-/* Rebuild both private components from their raw split (pqPriv then tradPriv);
- * pqPriv is the ML-DSA seed for the standardized combos. */
-int composite_sig_key_load_prv(COMPOSITE_KEY *key,
-                               const unsigned char *pqpriv, size_t pqlen,
-                               const unsigned char *tradpriv, size_t tradlen);
 
 /* --- Combiner (composite_sig.c) ---
  *
