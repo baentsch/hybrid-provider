@@ -21,7 +21,7 @@ the public EVP API.
   swaps one for the other with a config change.
 - **Any component from any provider.** Each half of a hybrid is fetched through
   EVP, so ML-KEM can come from OpenSSL and HQC from oqsprovider. `openssl.cnf`
-  can choose the provider for each component, and a KEM can have up to four
+  can choose the provider for each component, and a KEM can have more than two
   components (the [3-provider demo](integrations/curl-nginx-3alg/THREE-PROVIDERS.md)
   composes X25519 + ML-KEM-768 + HQC-192 from three providers).
 - **Standards checked against outside sources.** Composite ML-DSA (RFC 10073)
