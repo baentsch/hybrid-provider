@@ -446,7 +446,7 @@ static void check_sig(OSSL_LIB_CTX *ctx, const char *alg, SIG_FAMILY fam)
 #endif
 
     /* S6: caller digests. A composite names its prehash PH as the mandatory
-     * digest and accepts exactly that one (cms-composite-sigs-05 sec. 3.4,
+     * digest and accepts exactly that one (RFC 10082 sec. 3.4,
      * Table 1: CMS passes it as the SignerInfo digestAlgorithm), and refuses
      * the realistic wrong one (SHA-256 for SHA-512 combos, else SHA-512). A
      * hybrid's digest-sign takes every provided digest with a NID and a fixed

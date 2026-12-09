@@ -517,7 +517,7 @@ static int composite_sig_apply_params(COMPOSITE_SIG_CTX *c,
 #endif
 }
 
-/* CMS composite sigs (draft-ietf-lamps-cms-composite-sigs-05 sec. 3.4, Table 1):
+/* CMS composite sigs (RFC 10082 sec. 3.4, Table 1):
  * the SignerInfo digestAlgorithm MUST be the composite's own prehash, and the
  * CMS layer hands it to us as mdname. Accept none, or exactly PH; refuse any
  * other digest instead of signing a message the verifier would mis-hash. */
@@ -708,7 +708,7 @@ static int composite_sig_raw_verify_init(void *vctx, void *vkey,
 
 /*
  * Streaming digest-sign/verify: what libcrypto drives once an mdname is set
- * (CMS signedAttrs, cms-composite-sigs-05 sec. 3.3). The combiner needs the
+ * (CMS signedAttrs, RFC 10082 sec. 3.3). The combiner needs the
  * whole message for M', so buffer it and defer to the one-shot in final.
  */
 static int composite_sig_digest_update(void *vctx, const unsigned char *data,

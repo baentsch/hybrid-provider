@@ -144,11 +144,13 @@ raw-concat serialization. **Normative** (byte-exact vs. BouncyCastle /
 future OpenSSL-native).
 
 These composite signatures are also served through CMS `SignedData` — the
-binding `draft-ietf-lamps-cms-composite-sigs-05` — in both SignerInfo modes
+binding **RFC 10082** (formerly `draft-ietf-lamps-cms-composite-sigs`; its
+normative text and Appendix B example are unchanged from the last draft
+revision, apart from editorial changes) — in both SignerInfo modes
 (signed attributes and `-noattr`), the signature counterpart to the composite
 ML-KEM KEMRI coverage in §2.4. Each composite key names its prehash `PH` as its
-mandatory digest, so CMS uses it as the SignerInfo `digestAlgorithm` (the
-draft's §3.4 Table 1: SHA-256 for the three `*-SHA256` combos, SHAKE256 at 64 bytes
+mandatory digest, so CMS uses it as the SignerInfo `digestAlgorithm` (RFC
+10082 §3.4 Table 1: SHA-256 for the three `*-SHA256` combos, SHAKE256 at 64 bytes
 for `mldsa87_ed448`, SHA-512 otherwise) and refuses any other digest. With
 signed attributes CMS hands the composite the encoded attributes; with
 `-noattr` it hashes the content with `PH` and the composite signs that hash —
@@ -187,7 +189,7 @@ init, a copied operation context, the streaming message-signature API;
 `hybrid_op_neg_test` S4). External prehashing: `s` and `sWithContext` verify
 over `PH(m)`, a signature made over `PH(m)` verifies over `m`, and a wrong-length
 prehash or a digest other than `PH` is refused (`composite_sig_kat_test` K8).
-CMS (`-05`): the draft's Appendix B SignedData verifies under the RFC 10073
+CMS (RFC 10082): its Appendix B SignedData verifies under the RFC 10073
 `x5c`, and fails with a flipped signature byte (K9). For every combo, in both
 SignerInfo modes, `digestAlgorithm` is the §3.4 Table 1 digest with absent
 parameters, the `messageDigest` attribute is `PH(content)` at `PH`'s length, a
@@ -198,7 +200,7 @@ uncompressed point (§4: "MUST be encoded as an uncompressed X9.62"),
 compressed or in hybrid form, is refused by the SPKI decoder and by raw import
 (`hybrid_decode_neg_test` 8). *Not yet tested:*
 verification of a mismatched-digest SignerInfo produced by another
-implementation (the draft's SHOULD-reject); we refuse to produce one.
+implementation (RFC 10082's SHOULD-reject); we refuse to produce one.
 
 ### 2.4 Composite ML-KEM — `draft-ietf-lamps-pq-composite-kem-24`
 
@@ -667,7 +669,7 @@ it, and flags a newer revision or an RFC weekly
 ([`spec-drift.yml`](.github/workflows/spec-drift.yml)).
 
 - [draft-ietf-lamps-pq-composite-kem-24](https://datatracker.ietf.org/doc/draft-ietf-lamps-pq-composite-kem/) — composite ML-KEM
-- [draft-ietf-lamps-cms-composite-sigs-05](https://datatracker.ietf.org/doc/draft-ietf-lamps-cms-composite-sigs/) — composite ML-DSA in CMS
+- [RFC 10082](https://www.rfc-editor.org/rfc/rfc10082) — composite ML-DSA in CMS (formerly draft-ietf-lamps-cms-composite-sigs)
 - [draft-connolly-cfrg-xwing-kem-11](https://datatracker.ietf.org/doc/draft-connolly-cfrg-xwing-kem/) — X-Wing strongly-binding KEM combiner
 - [draft-preussmattsson-tls-hqckem-03](https://datatracker.ietf.org/doc/draft-preussmattsson-tls-hqckem/) — HQC-KEM hybrid TLS groups
 - [draft-rosomakho-tls-ecdhe-mlkem512-01](https://datatracker.ietf.org/doc/draft-rosomakho-tls-ecdhe-mlkem512/) — ML-KEM-512 TLS groups
