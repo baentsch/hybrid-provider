@@ -201,15 +201,15 @@ int main(int argc, char **argv)
 
         for (lv = 0; lv < sizeof(levels) / sizeof(levels[0]); lv++) {
             printf("  %s\n", levels[lv].title);
-            for (tier = COMPOSITE_KEM_TIER_STANDARD;
-                 tier <= COMPOSITE_KEM_TIER_EXPERIMENTAL; tier++) {
+            for (tier = COMPOSITE_TIER_STANDARD;
+                 tier <= COMPOSITE_TIER_EXPERIMENTAL; tier++) {
                 for (i = 0; i < COMPOSITE_KEM_ALG_COUNT; i++) {
-                    const COMPOSITE_KEM_INFO *info = &composite_kem_table[i];
+                    const COMPOSITE_INFO *info = &composite_kem_table[i];
 
                     if (info->security_bits != levels[lv].sb || info->tier != tier)
                         continue;
                     bench_one(ctx, info->name,
-                              tier == COMPOSITE_KEM_TIER_EXPERIMENTAL ? "exp"
+                              tier == COMPOSITE_TIER_EXPERIMENTAL ? "exp"
                                                                       : "std",
                               "provider=hybrid");
                 }
@@ -241,7 +241,7 @@ int main(int argc, char **argv)
         printf("\ncomposition-overhead guard — composite vs sum-of-components "
                "(ceiling %.1fx, keygen excluded)\n", COMPOSITE_OVERHEAD_CEIL);
         for (i = 0; i < COMPOSITE_KEM_ALG_COUNT; i++) {
-            const COMPOSITE_KEM_INFO *info = &composite_kem_table[i];
+            const COMPOSITE_INFO *info = &composite_kem_table[i];
             /* A composite KEM is exactly one classical + one PQ component. */
             const char *names[2]  = { info->trad_alg, info->pq_alg };
             const char *groups[2] = { info->trad_group, NULL };

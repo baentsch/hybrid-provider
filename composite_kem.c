@@ -42,12 +42,12 @@
  * trad_alg is not one this combiner knows how to drive.
  */
 /* An EC (not X25519/X448 or RSA) traditional component. */
-static int trad_is_ec(const COMPOSITE_KEM_INFO *info)
+static int trad_is_ec(const COMPOSITE_INFO *info)
 {
     return strcmp(info->trad_alg, "EC") == 0;
 }
 
-static int trad_classify(const COMPOSITE_KEM_INFO *info, int *is_dh)
+static int trad_classify(const COMPOSITE_INFO *info, int *is_dh)
 {
     if (strcmp(info->trad_alg, "RSA-OAEP") == 0) {
         *is_dh = 0;
@@ -101,7 +101,7 @@ end:
 /* Recipient/ephemeral public key bytes as fed to the combiner (tradPK / tradCT):
  * the raw encoded public key for EC (uncompressed point) and X (raw octets), or
  * i2d_PublicKey (RSAPublicKey DER) for RSA. Caller frees *buf. */
-static int trad_pub_bytes(const COMPOSITE_KEM_INFO *info, EVP_PKEY *pkey,
+static int trad_pub_bytes(const COMPOSITE_INFO *info, EVP_PKEY *pkey,
                           unsigned char **buf, size_t *len)
 {
     int is_dh;
@@ -159,7 +159,7 @@ err:
 }
 
 /* Traditional encapsulation: produce tradCT and tradSS (both malloc'd). */
-static int trad_encaps(const COMPOSITE_KEM_INFO *info, EVP_PKEY *trad_pub,
+static int trad_encaps(const COMPOSITE_INFO *info, EVP_PKEY *trad_pub,
                        OSSL_LIB_CTX *libctx, const char *propq,
                        unsigned char **ct, size_t *ctlen,
                        unsigned char **ss, size_t *sslen)
@@ -227,7 +227,7 @@ eerr:
 }
 
 /* Traditional decapsulation from tradCT: recover tradSS (malloc'd). */
-static int trad_decaps(const COMPOSITE_KEM_INFO *info, EVP_PKEY *trad_priv,
+static int trad_decaps(const COMPOSITE_INFO *info, EVP_PKEY *trad_priv,
                        OSSL_LIB_CTX *libctx, const char *propq,
                        const unsigned char *ct, size_t ctlen,
                        unsigned char **ss, size_t *sslen)
@@ -286,7 +286,7 @@ derr:
     }
 }
 
-int composite_kem_encaps(const COMPOSITE_KEM_INFO *info,
+int composite_kem_encaps(const COMPOSITE_INFO *info,
                          EVP_PKEY *pq_pub, EVP_PKEY *trad_pub,
                          OSSL_LIB_CTX *libctx, const char *alg2_propq,
                          const char *trad_propq,
@@ -353,7 +353,7 @@ end:
     return ret;
 }
 
-int composite_kem_decaps(const COMPOSITE_KEM_INFO *info,
+int composite_kem_decaps(const COMPOSITE_INFO *info,
                          EVP_PKEY *pq_priv, EVP_PKEY *trad_priv,
                          OSSL_LIB_CTX *libctx, const char *alg2_propq,
                          const char *trad_propq,
@@ -414,10 +414,10 @@ end:
     return ret;
 }
 
-/* --- Provider KEM dispatch (wraps the combiner over a COMPOSITE_KEM_KEY) --- */
+/* --- Provider KEM dispatch (wraps the combiner over a COMPOSITE_KEY) --- */
 
 typedef struct {
-    COMPOSITE_KEM_KEY *key;
+    COMPOSITE_KEY *key;
     int op;
 } COMPOSITE_KEM_CTX;
 
@@ -445,12 +445,12 @@ static int composite_kem_encaps_init(void *vctx, void *vkey,
                                      const OSSL_PARAM params[])
 {
     COMPOSITE_KEM_CTX *c = vctx;
-    COMPOSITE_KEM_KEY *k = vkey;
+    COMPOSITE_KEY *k = vkey;
 
     if (!HYBRID_ARG(c))
         return 0;
     c->key = NULL;              /* a failed init leaves nothing bound */
-    if (!HYBRID_ARG(k) || k->state < COMPOSITE_KEM_HAVE_PUBKEY)
+    if (!HYBRID_ARG(k) || k->state < COMPOSITE_HAVE_PUBKEY)
         return 0;
     c->key = k;
     c->op = EVP_PKEY_OP_ENCAPSULATE;
@@ -461,12 +461,12 @@ static int composite_kem_decaps_init(void *vctx, void *vkey,
                                      const OSSL_PARAM params[])
 {
     COMPOSITE_KEM_CTX *c = vctx;
-    COMPOSITE_KEM_KEY *k = vkey;
+    COMPOSITE_KEY *k = vkey;
 
     if (!HYBRID_ARG(c))
         return 0;
     c->key = NULL;              /* a failed init leaves nothing bound */
-    if (!HYBRID_ARG(k) || k->state < COMPOSITE_KEM_HAVE_PRVKEY)
+    if (!HYBRID_ARG(k) || k->state < COMPOSITE_HAVE_PRVKEY)
         return 0;
     c->key = k;
     c->op = EVP_PKEY_OP_DECAPSULATE;
@@ -478,7 +478,7 @@ static int composite_kem_encapsulate(void *vctx,
                                      unsigned char *shsec, size_t *slen)
 {
     COMPOSITE_KEM_CTX *c = vctx;
-    COMPOSITE_KEM_KEY *k;
+    COMPOSITE_KEY *k;
     unsigned char *ct = NULL, *ss = NULL;
     size_t ctlen = 0, sslen = 0;
     int ret = 0;
@@ -516,7 +516,7 @@ static int composite_kem_decapsulate(void *vctx,
                                      const unsigned char *ctext, size_t clen)
 {
     COMPOSITE_KEM_CTX *c = vctx;
-    COMPOSITE_KEM_KEY *k;
+    COMPOSITE_KEY *k;
     unsigned char *ss = NULL;
     size_t sslen = 0;
     int ret = 0;

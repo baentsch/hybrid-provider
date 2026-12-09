@@ -21,10 +21,10 @@
 
 /* --- lifecycle --- */
 
-static void *composite_sig_key_new(void *provctx, const COMPOSITE_SIG_INFO *info)
+static void *composite_sig_key_new(void *provctx, const COMPOSITE_INFO *info)
 {
     HYBRID_PROV_CTX *pc = provctx;
-    COMPOSITE_SIG_KEY *k = OPENSSL_zalloc(sizeof(*k));
+    COMPOSITE_KEY *k = OPENSSL_zalloc(sizeof(*k));
 
     if (k == NULL)
         return NULL;
@@ -41,17 +41,17 @@ static void *composite_sig_key_new(void *provctx, const COMPOSITE_SIG_INFO *info
      */
     k->alg2_propq = pc != NULL && pc->comp_propq[HYBRID_COMP_ALG2] != NULL
                       ? pc->comp_propq[HYBRID_COMP_ALG2]
-                      : COMPOSITE_DEFAULT_PQ_PROPQ(info->tier == COMPOSITE_SIG_TIER_EXPERIMENTAL);
+                      : COMPOSITE_DEFAULT_PQ_PROPQ(info->tier == COMPOSITE_TIER_EXPERIMENTAL);
     k->trad_propq = pc != NULL && pc->comp_propq[HYBRID_COMP_ALG1] != NULL
                         ? pc->comp_propq[HYBRID_COMP_ALG1]
                         : COMPOSITE_DEFAULT_TRAD_PROPQ;
-    k->state = COMPOSITE_SIG_HAVE_NOKEYS;
+    k->state = COMPOSITE_HAVE_NOKEYS;
     return k;
 }
 
 static void composite_sig_key_free(void *vkey)
 {
-    COMPOSITE_SIG_KEY *k = vkey;
+    COMPOSITE_KEY *k = vkey;
 
     if (k == NULL)
         return;
@@ -62,15 +62,15 @@ static void composite_sig_key_free(void *vkey)
 
 static int composite_sig_key_has(const void *vkey, int selection)
 {
-    const COMPOSITE_SIG_KEY *k = vkey;
+    const COMPOSITE_KEY *k = vkey;
 
     if (k == NULL)
         return 0;
     if ((selection & OSSL_KEYMGMT_SELECT_PRIVATE_KEY) != 0)
-        return k->state >= COMPOSITE_SIG_HAVE_PRVKEY;
+        return k->state >= COMPOSITE_HAVE_PRVKEY;
     if ((selection & (OSSL_KEYMGMT_SELECT_PUBLIC_KEY
                       | OSSL_KEYMGMT_SELECT_KEYPAIR)) != 0)
-        return k->state >= COMPOSITE_SIG_HAVE_PUBKEY;
+        return k->state >= COMPOSITE_HAVE_PUBKEY;
     return 1;
 }
 
@@ -96,7 +96,7 @@ static const OSSL_PARAM *composite_sig_gettable_params(void *provctx)
 
 static int composite_sig_get_params(void *vkey, OSSL_PARAM params[])
 {
-    COMPOSITE_SIG_KEY *k = vkey;
+    COMPOSITE_KEY *k = vkey;
     OSSL_PARAM *p;
 
     if (!HYBRID_ARG(k))
@@ -143,7 +143,7 @@ static int composite_sig_get_params(void *vkey, OSSL_PARAM params[])
         return 0;
     /* Component extraction: each component's standalone SPKI (public)
      * and PKCS#8 (private) DER. trad_key = classical, pq_key = PQ. */
-    if (k->state >= COMPOSITE_SIG_HAVE_PUBKEY) {
+    if (k->state >= COMPOSITE_HAVE_PUBKEY) {
         p = OSSL_PARAM_locate(params, HYBRID_PKEY_PARAM_CLASSIC_PUB);
         if (p != NULL && !hybrid_component_spki_param(p, k->trad_key))
             return 0;
@@ -151,7 +151,7 @@ static int composite_sig_get_params(void *vkey, OSSL_PARAM params[])
         if (p != NULL && !hybrid_component_spki_param(p, k->pq_key))
             return 0;
     }
-    if (k->state >= COMPOSITE_SIG_HAVE_PRVKEY) {
+    if (k->state >= COMPOSITE_HAVE_PRVKEY) {
         p = OSSL_PARAM_locate(params, HYBRID_PKEY_PARAM_CLASSIC_PRIV);
         if (p != NULL && !hybrid_component_pkcs8_param(p, k->trad_key))
             return 0;
@@ -166,10 +166,10 @@ static int composite_sig_get_params(void *vkey, OSSL_PARAM params[])
 
 typedef struct {
     void *provctx;
-    const COMPOSITE_SIG_INFO *info;
+    const COMPOSITE_INFO *info;
 } COMPOSITE_SIG_GEN_CTX;
 
-static EVP_PKEY *gen_trad(OSSL_LIB_CTX *libctx, const COMPOSITE_SIG_INFO *info,
+static EVP_PKEY *gen_trad(OSSL_LIB_CTX *libctx, const COMPOSITE_INFO *info,
                           const char *p)
 {
     if (strcmp(info->trad_alg, "EC") == 0)
@@ -183,7 +183,7 @@ static EVP_PKEY *gen_trad(OSSL_LIB_CTX *libctx, const COMPOSITE_SIG_INFO *info,
 }
 
 static void *composite_sig_gen_init_info(void *provctx,
-                                     const COMPOSITE_SIG_INFO *info)
+                                     const COMPOSITE_INFO *info)
 {
     COMPOSITE_SIG_GEN_CTX *g = OPENSSL_zalloc(sizeof(*g));
 
@@ -197,7 +197,7 @@ static void *composite_sig_gen_init_info(void *provctx,
 static void *composite_sig_gen(void *vgctx, OSSL_CALLBACK *cb, void *cbarg)
 {
     COMPOSITE_SIG_GEN_CTX *g = vgctx;
-    COMPOSITE_SIG_KEY *k;
+    COMPOSITE_KEY *k;
     EVP_PKEY_CTX *pctx = NULL;
 
     if (!HYBRID_ARG(g)
@@ -210,7 +210,7 @@ static void *composite_sig_gen(void *vgctx, OSSL_CALLBACK *cb, void *cbarg)
     EVP_PKEY_CTX_free(pctx);
     if ((k->trad_key = gen_trad(k->libctx, g->info, k->trad_propq)) == NULL)
         goto err2;
-    k->state = COMPOSITE_SIG_HAVE_PRVKEY;
+    k->state = COMPOSITE_HAVE_PRVKEY;
     return k;
 err:
     EVP_PKEY_CTX_free(pctx);
@@ -241,23 +241,23 @@ static const OSSL_PARAM *composite_sig_gen_settable_params(void *vgctx,
 /* KEYMGMT_LOAD: materialize the key the decoder built and referenced. */
 static void *composite_sig_key_load(const void *reference, size_t reference_sz)
 {
-    COMPOSITE_SIG_KEY *key = NULL;
+    COMPOSITE_KEY *key = NULL;
 
     if (!HYBRID_ARG(reference))
         return NULL;
     if (reference_sz == sizeof(key)) {
-        key = *(COMPOSITE_SIG_KEY **)reference;
-        *(COMPOSITE_SIG_KEY **)reference = NULL;   /* ownership transfers */
+        key = *(COMPOSITE_KEY **)reference;
+        *(COMPOSITE_KEY **)reference = NULL;   /* ownership transfers */
     }
     return key;
 }
 
-COMPOSITE_SIG_KEY *composite_sig_keymgmt_new_by_index(void *provctx, size_t idx)
+COMPOSITE_KEY *composite_sig_keymgmt_new_by_index(void *provctx, size_t idx)
 {
     return composite_sig_key_new(provctx, &composite_sig_table[idx]);
 }
 
-void composite_sig_keymgmt_free(COMPOSITE_SIG_KEY *key)
+void composite_sig_keymgmt_free(COMPOSITE_KEY *key)
 {
     composite_sig_key_free(key);
 }
@@ -292,7 +292,7 @@ EVP_PKEY *composite_component_ec_pub(OSSL_LIB_CTX *libctx, const char *propq,
 
 /* Rebuild one classical public component from its raw bytes. */
 static EVP_PKEY *load_trad_pub(OSSL_LIB_CTX *libctx, const char *propq,
-                               const COMPOSITE_SIG_INFO *info,
+                               const COMPOSITE_INFO *info,
                                const unsigned char *pub, size_t len)
 {
     if (strcmp(info->trad_alg, "EC") == 0)
@@ -307,7 +307,7 @@ static EVP_PKEY *load_trad_pub(OSSL_LIB_CTX *libctx, const char *propq,
                                         info->trad_rsa_bits);
 }
 
-int composite_sig_key_load_pub(COMPOSITE_SIG_KEY *key,
+int composite_sig_key_load_pub(COMPOSITE_KEY *key,
                            const unsigned char *pqpub, size_t pqlen,
                            const unsigned char *tradpub, size_t tradlen)
 {
@@ -324,7 +324,7 @@ int composite_sig_key_load_pub(COMPOSITE_SIG_KEY *key,
             && (key->trad_key = load_trad_pub(key->libctx, key->trad_propq,
                                               key->info, tradpub,
                                               tradlen)) != NULL) {
-        key->state = COMPOSITE_SIG_HAVE_PUBKEY;
+        key->state = COMPOSITE_HAVE_PUBKEY;
         ok = 1;
     }
     EVP_PKEY_CTX_free(c);
@@ -334,7 +334,7 @@ int composite_sig_key_load_pub(COMPOSITE_SIG_KEY *key,
 /* Rebuild one classical private component: raw for Ed, DER (i2d_PrivateKey) for
  * EC/RSA — symmetric with the encoder's component_priv(). */
 static EVP_PKEY *load_trad_priv(OSSL_LIB_CTX *libctx, const char *propq,
-                                const COMPOSITE_SIG_INFO *info,
+                                const COMPOSITE_INFO *info,
                                 const unsigned char *priv, size_t len)
 {
     if (strcmp(info->trad_alg, "ED25519") == 0
@@ -348,7 +348,7 @@ static EVP_PKEY *load_trad_priv(OSSL_LIB_CTX *libctx, const char *propq,
                                      info->trad_group, info->trad_rsa_bits);
 }
 
-int composite_sig_key_load_prv(COMPOSITE_SIG_KEY *key,
+int composite_sig_key_load_prv(COMPOSITE_KEY *key,
                            const unsigned char *pqpriv, size_t pqlen,
                            const unsigned char *tradpriv, size_t tradlen)
 {
@@ -356,13 +356,13 @@ int composite_sig_key_load_prv(COMPOSITE_SIG_KEY *key,
 
     /*
      * Reconstruct the PQ component from the row's serialized private material.
-     * Experimental tier: pqpriv is pqPriv||pqPub (COMPOSITE_SIG_PQ_CARRIES_PUB) — split
+     * Experimental tier: pqpriv is pqPriv||pqPub (COMPOSITE_PQ_CARRIES_PUB) — split
      * off the raw private at its table length and hand the provider both via
      * the shared hybrid_component_load_privpub, since the research sig cannot
      * re-derive the public from the private. Standardized tier: pqpriv is the seed
      * (pq_priv_param), from which the provider re-derives the public itself.
      */
-    if (COMPOSITE_SIG_PQ_CARRIES_PUB(key->info)) {
+    if (COMPOSITE_PQ_CARRIES_PUB(key->info)) {
         size_t privlen = key->info->sizes->pq_priv;
 
         pqok = privlen != 0 && privlen < pqlen
@@ -392,7 +392,7 @@ int composite_sig_key_load_prv(COMPOSITE_SIG_KEY *key,
                                                key->info, tradpriv,
                                                tradlen)) == NULL)
         return 0;
-    key->state = COMPOSITE_SIG_HAVE_PRVKEY;
+    key->state = COMPOSITE_HAVE_PRVKEY;
     return 1;
 }
 
@@ -400,7 +400,7 @@ int composite_sig_key_load_prv(COMPOSITE_SIG_KEY *key,
 
 static int composite_sig_key_match(const void *va, const void *vb, int selection)
 {
-    const COMPOSITE_SIG_KEY *a = va, *b = vb;
+    const COMPOSITE_KEY *a = va, *b = vb;
 
     if (!HYBRID_ARG(a) || !HYBRID_ARG(b))
         return 0;
@@ -417,7 +417,7 @@ static int composite_sig_key_match(const void *va, const void *vb, int selection
 }
 
 /* The PQ split lengths are the row's constants (component sizes are fixed per OID). */
-static int import_pub_blob(COMPOSITE_SIG_KEY *key, const unsigned char *blob,
+static int import_pub_blob(COMPOSITE_KEY *key, const unsigned char *blob,
                            size_t len)
 {
     size_t pqn = key->info->sizes->pq_pub;
@@ -426,14 +426,14 @@ static int import_pub_blob(COMPOSITE_SIG_KEY *key, const unsigned char *blob,
         && composite_sig_key_load_pub(key, blob, pqn, blob + pqn, len - pqn);
 }
 
-static int import_prv_blob(COMPOSITE_SIG_KEY *key, const unsigned char *blob,
+static int import_prv_blob(COMPOSITE_KEY *key, const unsigned char *blob,
                            size_t len)
 {
     size_t pqn = key->info->sizes->pq_priv;
 
     /* Experimental tier appends the PQ raw public to the private (see
-     * COMPOSITE_SIG_PQ_CARRIES_PUB); the pq segment then spans priv + pub. */
-    if (pqn != 0 && COMPOSITE_SIG_PQ_CARRIES_PUB(key->info))
+     * COMPOSITE_PQ_CARRIES_PUB); the pq segment then spans priv + pub. */
+    if (pqn != 0 && COMPOSITE_PQ_CARRIES_PUB(key->info))
         pqn += key->info->sizes->pq_pub;
     return pqn != 0 && pqn < len
         && composite_sig_key_load_prv(key, blob, pqn, blob + pqn, len - pqn);
@@ -453,7 +453,7 @@ static const OSSL_PARAM *composite_sig_imexport_types_fn(int selection)
 
 static int composite_sig_import(void *vkey, int selection, const OSSL_PARAM params[])
 {
-    COMPOSITE_SIG_KEY *key = vkey;
+    COMPOSITE_KEY *key = vkey;
     const OSSL_PARAM *p;
     const void *data;
     size_t len;
@@ -463,7 +463,7 @@ static int composite_sig_import(void *vkey, int selection, const OSSL_PARAM para
             || (selection & OSSL_KEYMGMT_SELECT_KEYPAIR) == 0)
         return 0;
     /* Import fills an empty key; it never replaces (and leaks) material. */
-    if (key->state != COMPOSITE_SIG_HAVE_NOKEYS || key->pq_key != NULL
+    if (key->state != COMPOSITE_HAVE_NOKEYS || key->pq_key != NULL
             || key->trad_key != NULL) {
         ERR_raise_data(ERR_LIB_PROV, ERR_R_PASSED_INVALID_ARGUMENT,
                        "%s import into a key that already holds material",
@@ -487,7 +487,7 @@ static int composite_sig_import(void *vkey, int selection, const OSSL_PARAM para
         EVP_PKEY_free(key->pq_key);
         EVP_PKEY_free(key->trad_key);
         key->pq_key = key->trad_key = NULL;
-        key->state = COMPOSITE_SIG_HAVE_NOKEYS;
+        key->state = COMPOSITE_HAVE_NOKEYS;
     }
     return ok;
 }
@@ -495,7 +495,7 @@ static int composite_sig_import(void *vkey, int selection, const OSSL_PARAM para
 static int composite_sig_export(void *vkey, int selection, OSSL_CALLBACK *cb,
                             void *cbarg)
 {
-    COMPOSITE_SIG_KEY *key = vkey;
+    COMPOSITE_KEY *key = vkey;
     OSSL_PARAM_BLD *bld;
     OSSL_PARAM *params = NULL;
     unsigned char *pub = NULL, *prv = NULL;
@@ -504,20 +504,20 @@ static int composite_sig_export(void *vkey, int selection, OSSL_CALLBACK *cb,
 
     if (!HYBRID_ARG(key) || !HYBRID_ARG(cb)
             || (selection & OSSL_KEYMGMT_SELECT_KEYPAIR) == 0
-            || key->state < COMPOSITE_SIG_HAVE_PUBKEY)
+            || key->state < COMPOSITE_HAVE_PUBKEY)
         return 0;
     if ((bld = OSSL_PARAM_BLD_new()) == NULL)
         return 0;
 
     if ((selection & OSSL_KEYMGMT_SELECT_PUBLIC_KEY) != 0) {
-        if (!composite_sig_encode_pub_blob(key, &pub, &publen)
+        if (!composite_encode_pub_blob(key, &pub, &publen)
                 || !OSSL_PARAM_BLD_push_octet_string(bld, OSSL_PKEY_PARAM_PUB_KEY,
                                                      pub, publen))
             goto err;
     }
     if ((selection & OSSL_KEYMGMT_SELECT_PRIVATE_KEY) != 0
-            && key->state >= COMPOSITE_SIG_HAVE_PRVKEY) {
-        if (!composite_sig_encode_priv_blob(key, &prv, &prvlen)
+            && key->state >= COMPOSITE_HAVE_PRVKEY) {
+        if (!composite_encode_priv_blob(key, &prv, &prvlen)
                 || !OSSL_PARAM_BLD_push_octet_string(bld,
                                                      OSSL_PKEY_PARAM_PRIV_KEY,
                                                      prv, prvlen))

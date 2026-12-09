@@ -36,7 +36,7 @@ below moves bytes between that in-memory key and the outside.
 
 ```mermaid
 flowchart LR
-  subgraph mem["in memory: HYBRID_KEY / COMPOSITE_SIG_KEY / COMPOSITE_KEM_KEY"]
+  subgraph mem["in memory: HYBRID_KEY / COMPOSITE_KEY"]
     K["component EVP_PKEYs<br/>(one per slot, each from its algN-propquery provider)<br/>+ seed for seeded CFRG rows"]
   end
   G["keygen<br/>EVP_PKEY_keygen"] --> K
@@ -131,8 +131,8 @@ key, or RSA's PKCS#1 DER. The experimental tier carries the PQ public key in the
 private key because its research components cannot re-derive it
 ([design.md](design.md), "Precondition: a PQ component must be reconstructable").
 The `OSSL_PARAM` bytes and the key-file contents are the same
-(`composite_sig_encode_pub_blob` / `composite_sig_encode_priv_blob`, and the `_kem_`
-twins).
+(`composite_encode_pub_blob` / `composite_encode_priv_blob`, one implementation
+for both families).
 
 ```mermaid
 flowchart LR
@@ -201,10 +201,10 @@ slot's property query can't fetch.
 
 | Route | Signature | Concatenation / unseeded KEM | Seeded KEM | Composite |
 |---|---|---|---|---|
-| `EVP_PKEY_todata` public | `hybrid_encode_pub_blob` | `extract_pubkey` (each component's raw public key) | as concatenation | `composite_sig_encode_pub_blob` |
-| `EVP_PKEY_todata` private | `hybrid_encode_priv_raw_sig` | `extract_prvkey` (each component's raw `PRIV_KEY`; fails for EC) | `seed` only | `composite_sig_encode_priv_blob` |
-| SPKI encoder | `hybrid_encode_pub_blob` | `hybrid_encode_pub_blob` | `hybrid_key_raw_pub` (`X-Wing`) | `composite_sig_encode_pub_blob` |
-| PKCS#8 encoder | `hybrid_encode_priv_blob` | `hybrid_encode_priv_blob` (1 classical + 1 PQ) | `xwing_to_p8info`: the seed | `composite_sig_encode_priv_blob` |
+| `EVP_PKEY_todata` public | `hybrid_encode_pub_blob` | `extract_pubkey` (each component's raw public key) | as concatenation | `composite_encode_pub_blob` |
+| `EVP_PKEY_todata` private | `hybrid_encode_priv_raw_sig` | `extract_prvkey` (each component's raw `PRIV_KEY`; fails for EC) | `seed` only | `composite_encode_priv_blob` |
+| SPKI encoder | `hybrid_encode_pub_blob` | `hybrid_encode_pub_blob` | `hybrid_key_raw_pub` (`X-Wing`) | `composite_encode_pub_blob` |
+| PKCS#8 encoder | `hybrid_encode_priv_blob` | `hybrid_encode_priv_blob` (1 classical + 1 PQ) | `xwing_to_p8info`: the seed | `composite_encode_priv_blob` |
 
 Key files exist only for rows with an OID:
 

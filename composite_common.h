@@ -2,8 +2,9 @@
  * Copyright 2026 hybrid-provider contributors
  * SPDX-License-Identifier: Apache-2.0
  *
- * Helpers shared by the two composite families (signatures,
- * composite_sig_prov.h; KEMs, composite_kem_prov.h). Built only with -DHYBRID_COMPOSITE: the hybrid
+ * Types and helpers shared by the two composite families (signatures,
+ * composite_sig_prov.h; KEMs, composite_kem_prov.h): one row type, one key
+ * type, one encoder core. Built only with -DHYBRID_COMPOSITE: the hybrid
  * families do not use them.
  */
 #ifndef HYBRID_COMPOSITE_COMMON_H
@@ -12,6 +13,110 @@
 #include <stddef.h>
 #include <openssl/types.h>
 #include <openssl/core_dispatch.h>
+
+/* Which family a row belongs to: its operation (signature or KEM). */
+enum {
+    COMPOSITE_FAMILY_SIG = 1,
+    COMPOSITE_FAMILY_KEM
+};
+
+/* Tier: governs the OID arc and the wire-format contract; never blurred.
+ * Standardized rows use ML-DSA / ML-KEM under the LAMPS OIDs, with a seed as
+ * the PQ private key (OpenSSL 3.5+); experimental rows use any other PQ
+ * algorithm under our private arc, with its raw private key. */
+enum {
+    COMPOSITE_TIER_STANDARD = 0,
+    COMPOSITE_TIER_EXPERIMENTAL
+};
+
+/* The experimental tier's private key carries pqPriv || pqPub: its research
+ * components cannot re-derive the public key (design.md, "Precondition"). */
+#define COMPOSITE_PQ_CARRIES_PUB(info) \
+    ((info)->tier == COMPOSITE_TIER_EXPERIMENTAL)
+
+/* Key material states (parallels the hybrid family's HYBRID_HAVE_*). */
+enum {
+    COMPOSITE_HAVE_NOKEYS = 0,
+    COMPOSITE_HAVE_PUBKEY,
+    COMPOSITE_HAVE_PRVKEY
+};
+
+/*
+ * Constant component lengths for one combo (bytes). Component sizes are fixed
+ * per algorithm, so like the hybrid family's tables they are constants
+ * (composite_sig_sizes[] / composite_kem_sizes[]), never learned at runtime
+ * from a throwaway keygen: a key blob or ciphertext is split before any
+ * component key exists. Only the PQ half needs a length; the traditional half
+ * is the rest. The ciphertext lengths apply to KEMs only (0 for signatures).
+ */
+typedef struct {
+    size_t pq_pub;   /* PQ public key (OSSL_PKEY_PARAM_PUB_KEY)              */
+    size_t pq_priv;  /* PQ private material named by the row's pq_priv_param */
+    size_t pq_ct;    /* KEM: PQ ciphertext                                   */
+    size_t trad_ct;  /* KEM: traditional ciphertext, an ephemeral public key */
+                     /* (ECDH/X) or the RSA-OAEP ciphertext (modulus bytes)  */
+} COMPOSITE_SIZES;
+
+/*
+ * One composite combination, signature or KEM. The operations read a row and
+ * delegate to both components via EVP, with no ML-DSA / ML-KEM hardcoding:
+ * adding a combination is one row in its family's master list.
+ */
+typedef struct {
+    int         family;      /* COMPOSITE_FAMILY_SIG | _KEM                     */
+    const char *name;        /* provider algorithm name we register             */
+    const char *pq_alg;      /* PQ component EVP fetch name ("ML-DSA-44",      */
+                             /* "ML-KEM-768", or a research algorithm)          */
+    const char *trad_alg;    /* sig: "EC" | "RSA" (PKCS#1 v1.5) | "RSA-PSS" |   */
+                             /* "ED25519" | "ED448"; KEM: "EC" | "X25519" |     */
+                             /* "X448" | "RSA-OAEP"                             */
+    const char *trad_group;  /* EC curve group (e.g. "P-256"), else NULL        */
+    int         trad_rsa_bits;/* RSA modulus size (2048/3072/4096); 0 if not RSA */
+    const char *oid;         /* composite OID                                   */
+    const char *label;       /* domain separator: the signature label (ASCII)  */
+                             /* or the KEM combiner label (no embedded NUL, so  */
+                             /* strlen() gives its length, even for the X25519 */
+                             /* raw-byte label 5c 2e 2f 2f 5e 5c)               */
+    const char *pq_priv_param;/* OSSL_PKEY param naming the PQ private material */
+                             /* to serialize: the ML-DSA / ML-KEM seed for the  */
+                             /* standardized tier (the specs mandate it, hence  */
+                             /* OpenSSL 3.5's seed API), the raw private key    */
+                             /* (OSSL_PKEY_PARAM_PRIV_KEY) for the experimental */
+                             /* tier. The code reads this param and never       */
+                             /* assumes ML-DSA or ML-KEM; its length is         */
+                             /* sizes->pq_priv. It touches only the PKCS#8      */
+                             /* private key: SPKI, signatures and ciphertexts   */
+                             /* are the same either way.                        */
+    int         tier;        /* COMPOSITE_TIER_STANDARD | _EXPERIMENTAL         */
+    int         security_bits;/* strength (ML-DSA 44/65/87 -> 128/192/256;     */
+                             /* ML-KEM 768/1024 -> 192/256)                     */
+    const COMPOSITE_SIZES *sizes;/* -> this combo's row of its sizes table    */
+    /* Signatures only (NULL / 0 for KEM rows): */
+    const char *prehash;     /* PH(M) digest name ("SHA256"/"SHA512"/"SHAKE256")*/
+    const char *trad_md;     /* the traditional component's OWN hash, distinct */
+                             /* from prehash (e.g. RSA3072-PSS uses SHA256 even */
+                             /* though the label says SHA512); NULL = pure (Ed) */
+    int         tls_codepoint;/* TLS SignatureScheme code point (0 = none), the */
+                             /* single source for composite_sig_caps.c          */
+} COMPOSITE_INFO;
+
+/*
+ * Composite key, either family: a PQ component and a classical component as
+ * EVP_PKEYs. alg2_propq / trad_propq select the provider for each half
+ * (config-driven, see composite_{sig,kem}_key_new). Parallels HYBRID_KEY, but
+ * kept apart from it: the composite serialization (raw concatenation, seed
+ * private key) and combiners differ from the hybrid families'.
+ */
+typedef struct composite_key_st {
+    OSSL_LIB_CTX *libctx;
+    char *propq;
+    const COMPOSITE_INFO *info;
+    EVP_PKEY *pq_key;           /* PQ component                                 */
+    EVP_PKEY *trad_key;         /* classical component                          */
+    unsigned int state;         /* COMPOSITE_HAVE_*                             */
+    const char *alg2_propq;     /* source for the PQ component                  */
+    const char *trad_propq;     /* source for the classical component           */
+} COMPOSITE_KEY;
 
 /*
  * An EC public key on |group| from its raw point, which must be uncompressed
@@ -31,66 +136,19 @@ EVP_PKEY *composite_component_ec_pub(OSSL_LIB_CTX *libctx, const char *propq,
  * the SPKI BIT STRING is pqPub || tradPub and the PKCS#8 privateKey OCTET
  * STRING is pqPriv || tradPriv (pqPriv = the ML-DSA / ML-KEM seed), under
  * the composite OID. Our experimental tier, which no spec covers, also
- * carries the PQ public key: pqPriv || pqPub || tradPriv. A family supplies
- * a view of its key and declares its dispatch tables with
- * COMPOSITE_ENCODER_TABLES.
+ * carries the PQ public key: pqPriv || pqPub || tradPriv. One set of dispatch
+ * tables serves both families, as hybrid_*_encoder_functions do for the hybrid
+ * families: a key's row says how to encode it.
  */
-typedef struct {
-    const char *name;           /* registered algorithm name               */
-    const char *oid;            /* composite OID; NULL = no standalone form */
-    const char *pq_alg;         /* PQ component name, for the text form     */
-    const char *trad_name;      /* EC group, else the classical algorithm   */
-    const char *pq_priv_param;  /* param holding the PQ private material    */
-    EVP_PKEY *pq, *trad;
-    int has_pub, has_priv;      /* public / private material present        */
-    int pq_carries_pub;         /* PKCS#8 holds pqPriv || pqPub (exp. tier) */
-} COMPOSITE_KEY_VIEW;
-
-typedef struct {
-    /* Fill |v| from one of the family's keys; 0 if |key| is not usable. */
-    int (*view)(const void *key, COMPOSITE_KEY_VIEW *v);
-    /* Text form's PQ private material: the row's pq_priv_param (the seed)
-     * when 1, the PQ component's raw private key when 0. */
-    int text_pq_priv_param;
-} COMPOSITE_ENC_FAMILY;
-
-int composite_encode_pub_blob(const COMPOSITE_KEY_VIEW *v, unsigned char **out,
+int composite_encode_pub_blob(const COMPOSITE_KEY *key, unsigned char **out,
                               size_t *outlen);
-int composite_encode_priv_blob(const COMPOSITE_KEY_VIEW *v, unsigned char **out,
+int composite_encode_priv_blob(const COMPOSITE_KEY *key, unsigned char **out,
                                size_t *outlen);
 
-void *composite_enc_newctx(void *provctx, const COMPOSITE_ENC_FAMILY *fam);
-OSSL_FUNC_encoder_freectx_fn composite_enc_freectx;
-OSSL_FUNC_encoder_does_selection_fn composite_enc_does_selection_pub;
-OSSL_FUNC_encoder_does_selection_fn composite_enc_does_selection_priv;
-OSSL_FUNC_encoder_does_selection_fn composite_enc_does_selection_text;
-OSSL_FUNC_encoder_encode_fn composite_enc_spki_der;
-OSSL_FUNC_encoder_encode_fn composite_enc_spki_pem;
-OSSL_FUNC_encoder_encode_fn composite_enc_pkcs8_der;
-OSSL_FUNC_encoder_encode_fn composite_enc_pkcs8_pem;
-OSSL_FUNC_encoder_encode_fn composite_enc_text;
-
-/* One family's SPKI/PKCS#8 (DER, PEM) and text encoder dispatch tables,
- * <fam>_{spki,pkcs8}_{der,pem}_encoder_functions and
- * <fam>_text_encoder_functions, bound to its COMPOSITE_ENC_FAMILY. */
-#define COMPOSITE_ENCODER_TABLE(fam, kind, sel)                               \
-    const OSSL_DISPATCH fam##_##kind##_encoder_functions[] = {               \
-        { OSSL_FUNC_ENCODER_NEWCTX, (void (*)(void))fam##_enc_newctx },      \
-        { OSSL_FUNC_ENCODER_FREECTX, (void (*)(void))composite_enc_freectx }, \
-        { OSSL_FUNC_ENCODER_DOES_SELECTION,                                   \
-          (void (*)(void))composite_enc_does_selection_##sel },               \
-        { OSSL_FUNC_ENCODER_ENCODE, (void (*)(void))composite_enc_##kind },   \
-        { 0, NULL }                                                           \
-    };
-#define COMPOSITE_ENCODER_TABLES(fam, family)                                 \
-    static void *fam##_enc_newctx(void *provctx)                             \
-    {                                                                         \
-        return composite_enc_newctx(provctx, &(family));                     \
-    }                                                                         \
-    COMPOSITE_ENCODER_TABLE(fam, spki_der, pub)                               \
-    COMPOSITE_ENCODER_TABLE(fam, spki_pem, pub)                               \
-    COMPOSITE_ENCODER_TABLE(fam, pkcs8_der, priv)                             \
-    COMPOSITE_ENCODER_TABLE(fam, pkcs8_pem, priv)                             \
-    COMPOSITE_ENCODER_TABLE(fam, text, text)
+extern const OSSL_DISPATCH composite_spki_der_encoder_functions[];
+extern const OSSL_DISPATCH composite_spki_pem_encoder_functions[];
+extern const OSSL_DISPATCH composite_pkcs8_der_encoder_functions[];
+extern const OSSL_DISPATCH composite_pkcs8_pem_encoder_functions[];
+extern const OSSL_DISPATCH composite_text_encoder_functions[];
 
 #endif /* HYBRID_COMPOSITE_COMMON_H */

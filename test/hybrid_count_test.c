@@ -77,9 +77,9 @@ int main(int argc, char **argv)
     }
     /* Below 3.5 the standardized (seed) composite tiers withdraw as well. */
     for (size_t i = 0; i < COMPOSITE_SIG_ALG_COUNT; i++)
-        xsig += composite_sig_table[i].tier == COMPOSITE_SIG_TIER_EXPERIMENTAL;
+        xsig += composite_sig_table[i].tier == COMPOSITE_TIER_EXPERIMENTAL;
     for (size_t i = 0; i < COMPOSITE_KEM_ALG_COUNT; i++)
-        xkem += composite_kem_table[i].tier == COMPOSITE_KEM_TIER_EXPERIMENTAL;
+        xkem += composite_kem_table[i].tier == COMPOSITE_TIER_EXPERIMENTAL;
 
     if (argc < 2) {
         fprintf(stderr, "usage: %s <path-to-README.md>\n", argv[0]);

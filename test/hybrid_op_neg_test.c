@@ -995,7 +995,7 @@ end:
 #ifdef HYBRID_COMPOSITE
 /* K6 for one composite KEM row; rows without an EC component are skipped. */
 static void check_kem_point_form(OSSL_LIB_CTX *ctx,
-                                 const COMPOSITE_KEM_INFO *row)
+                                 const COMPOSITE_INFO *row)
 {
     const size_t pq = row->sizes->pq_ct, tr = row->sizes->trad_ct;
     const size_t coord = (tr - 1) / 2;   /* uncompressed: 0x04 || X || Y */

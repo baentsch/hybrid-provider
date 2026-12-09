@@ -29,7 +29,7 @@
 
 static int tests, passed, failed, skipped;
 
-static EVP_PKEY *keygen_pq(OSSL_LIB_CTX *ctx, const COMPOSITE_SIG_INFO *info,
+static EVP_PKEY *keygen_pq(OSSL_LIB_CTX *ctx, const COMPOSITE_INFO *info,
                            const char *propq)
 {
     EVP_PKEY_CTX *c = EVP_PKEY_CTX_new_from_name(ctx, info->pq_alg, propq);
@@ -46,7 +46,7 @@ static EVP_PKEY *keygen_pq(OSSL_LIB_CTX *ctx, const COMPOSITE_SIG_INFO *info,
 static char tradprop[HYBRID_TEST_PROPQ_MAX];
 static const char *trad_src = "";
 
-static EVP_PKEY *keygen_trad(OSSL_LIB_CTX *ctx, const COMPOSITE_SIG_INFO *info)
+static EVP_PKEY *keygen_trad(OSSL_LIB_CTX *ctx, const COMPOSITE_INFO *info)
 {
     const char *p = tradprop;
 
@@ -61,7 +61,7 @@ static EVP_PKEY *keygen_trad(OSSL_LIB_CTX *ctx, const COMPOSITE_SIG_INFO *info)
 
 /* One combo with its PQ half from the provider `src` (pqprop selects it): run
  * for every source that serves the PQ algorithm, standardized or not. */
-static void check(OSSL_LIB_CTX *ctx, const COMPOSITE_SIG_INFO *info,
+static void check(OSSL_LIB_CTX *ctx, const COMPOSITE_INFO *info,
                   const char *pqprop, const char *src)
 {
     const unsigned char msg[] = "composite LAMPS combiner self-consistency";
@@ -91,7 +91,7 @@ static void check(OSSL_LIB_CTX *ctx, const COMPOSITE_SIG_INFO *info,
 
     tests++;
     printf("  %-22s %s PQ from %s, classical from %s ... ", info->name,
-           info->tier == COMPOSITE_SIG_TIER_EXPERIMENTAL ? "(exp)" : "(std)", src,
+           info->tier == COMPOSITE_TIER_EXPERIMENTAL ? "(exp)" : "(std)", src,
            trad_src);
     fflush(stdout);
 
@@ -201,7 +201,7 @@ static const struct {
 static void check_mprime_samples(OSSL_LIB_CTX *ctx)
 {
     static const unsigned char m[] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9 };
-    const COMPOSITE_SIG_INFO *info = NULL;
+    const COMPOSITE_INFO *info = NULL;
     size_t i;
 
     for (i = 0; i < COMPOSITE_SIG_ALG_COUNT; i++)
@@ -278,7 +278,7 @@ int main(void)
         trad_src = classic.name[c];
         hybrid_test_propq(tradprop, trad_src, 0);
         for (i = 0; i < COMPOSITE_SIG_ALG_COUNT; i++) {
-            const COMPOSITE_SIG_INFO *info = &composite_sig_table[i];
+            const COMPOSITE_INFO *info = &composite_sig_table[i];
             int any = 0;
 
             for (k = 0; k < src.n; k++) {

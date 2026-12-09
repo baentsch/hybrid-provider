@@ -258,12 +258,10 @@ if(HYBRID_COMPOSITE)
         composite_sig_keymgmt.c
         composite_sig.c
         composite_encoder.c
-        composite_sig_encoder.c
         composite_sig_decoder.c
         composite_sig_caps.c
         composite_kem.c
         composite_kem_keymgmt.c
-        composite_kem_encoder.c
         composite_kem_decoder.c
     )
     target_compile_definitions(hybrid-provider PRIVATE HYBRID_COMPOSITE)

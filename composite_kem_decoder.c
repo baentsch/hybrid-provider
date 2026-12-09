@@ -61,7 +61,7 @@ static int index_for_oid(const char *oid)
 }
 
 /* Hand the decoded key back as an object reference (keymgmt LOAD materializes). */
-static int handback(COMPOSITE_KEM_KEY **key, int idx, OSSL_CALLBACK *data_cb,
+static int handback(COMPOSITE_KEY **key, int idx, OSSL_CALLBACK *data_cb,
                     void *cbarg)
 {
     int object_type = OSSL_OBJECT_PKEY;
@@ -92,7 +92,7 @@ static int composite_kem_decode(void *vctx, OSSL_CORE_BIO *cin, int selection,
     const ASN1_OBJECT *alg_oid = NULL;
     int pklen = 0, idx, ret = 1;           /* default: not ours, continue chain */
     char oidbuf[COMPOSITE_KEM_OID_TXT_MAX];
-    COMPOSITE_KEM_KEY *key = NULL;
+    COMPOSITE_KEY *key = NULL;
 
     if (!HYBRID_ARG(ctx) || !HYBRID_ARG(cin) || !HYBRID_ARG(data_cb))
         return 0;
@@ -166,7 +166,7 @@ static int composite_kem_decode_p8(void *vctx, OSSL_CORE_BIO *cin, int selection
     const ASN1_OBJECT *alg_oid = NULL;
     int privlen = 0, idx, ret = 1;
     char oidbuf[COMPOSITE_KEM_OID_TXT_MAX];
-    COMPOSITE_KEM_KEY *key = NULL;
+    COMPOSITE_KEY *key = NULL;
 
     if (!HYBRID_ARG(ctx) || !HYBRID_ARG(cin) || !HYBRID_ARG(data_cb))
         return 0;
@@ -191,8 +191,8 @@ static int composite_kem_decode_p8(void *vctx, OSSL_CORE_BIO *cin, int selection
     }
     pqn = key->info->sizes->pq_priv;
     /* Experimental tier appends the PQ raw public to the private (see
-     * COMPOSITE_KEM_PQ_CARRIES_PUB); the pq segment then spans priv + pub. */
-    if (pqn != 0 && COMPOSITE_KEM_PQ_CARRIES_PUB(key->info))
+     * COMPOSITE_PQ_CARRIES_PUB); the pq segment then spans priv + pub. */
+    if (pqn != 0 && COMPOSITE_PQ_CARRIES_PUB(key->info))
         pqn += key->info->sizes->pq_pub;
     if (privlen <= 0 || pqn == 0 || pqn >= (size_t)privlen) {
         ret = 0;

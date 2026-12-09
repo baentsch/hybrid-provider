@@ -69,7 +69,7 @@ static const char *const cmb_col_name[CMB_COLS] = {
 };
 #define CMB_HEADER "#! combiner:"
 
-static const COMPOSITE_KEM_INFO *find_info(const char *name)
+static const COMPOSITE_INFO *find_info(const char *name)
 {
     size_t i;
 
@@ -82,7 +82,7 @@ static const COMPOSITE_KEM_INFO *find_info(const char *name)
 /* One worked combiner example: tok[] holds the row's CMB_COLS hex fields. */
 static void combiner_kat(OSSL_LIB_CTX *ctx, char *const tok[CMB_COLS])
 {
-    const COMPOSITE_KEM_INFO *info = find_info(tok[CMB_NAME]);
+    const COMPOSITE_INFO *info = find_info(tok[CMB_NAME]);
     unsigned char *v[CMB_COLS] = { NULL };
     size_t len[CMB_COLS] = { 0 }, c;
     unsigned char got[COMPOSITE_KEM_SS_BYTES];
@@ -201,7 +201,7 @@ static int have_alg(OSSL_LIB_CTX *ctx, const char *name, const char *propq)
 static char tradprop[HYBRID_TEST_PROPQ_MAX];
 static const char *trad_src = "";
 
-static EVP_PKEY *gen_trad(OSSL_LIB_CTX *ctx, const COMPOSITE_KEM_INFO *info)
+static EVP_PKEY *gen_trad(OSSL_LIB_CTX *ctx, const COMPOSITE_INFO *info)
 {
     const char *propq = tradprop;
 
@@ -217,7 +217,7 @@ static EVP_PKEY *gen_trad(OSSL_LIB_CTX *ctx, const COMPOSITE_KEM_INFO *info)
  * the provider `src` (pqprop selects it). Run for every source that serves the
  * PQ algorithm, standardized (ML-KEM) or experimental (Frodo/BIKE/HQC), so the
  * combiner is exercised over every combo with every PQ implementation. */
-static void roundtrip(OSSL_LIB_CTX *ctx, const COMPOSITE_KEM_INFO *info,
+static void roundtrip(OSSL_LIB_CTX *ctx, const COMPOSITE_INFO *info,
                       const char *pqprop, const char *src)
 {
     EVP_PKEY *pq = NULL, *trad = NULL;
@@ -298,7 +298,7 @@ int main(int argc, char **argv)
         trad_src = classic.name[c];
         hybrid_test_propq(tradprop, trad_src, 0);
         for (i = 0; i < COMPOSITE_KEM_ALG_COUNT; i++) {
-            const COMPOSITE_KEM_INFO *info = &composite_kem_table[i];
+            const COMPOSITE_INFO *info = &composite_kem_table[i];
             int any = 0;
 
             for (k = 0; k < src.n; k++) {
