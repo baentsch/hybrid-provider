@@ -24,15 +24,22 @@
 #include <openssl/x509.h>
 #include <openssl/err.h>
 
-/* Hand the decoded key back as an object reference (keymgmt LOAD
- * materializes it). */
+/* Hand the decoded key back as an object reference (keymgmt LOAD takes it;
+ * the caller frees it if not). */
 static int handback(COMPOSITE_KEY **key, OSSL_CALLBACK *data_cb, void *cbarg)
 {
-    int r = hybrid_dec_handback(key, sizeof(*key), (*key)->info->name,
-                                data_cb, cbarg);
+    return hybrid_dec_handback(key, sizeof(*key), (*key)->info->name,
+                               data_cb, cbarg);
+}
 
-    *key = NULL;   /* ownership passed to the caller's reference */
-    return r;
+/* The row carrying |oid|, unless this instance has withdrawn it
+ * (hybrid_is_ceded): see hybrid_decoder.c variant_for_oid. */
+static const COMPOSITE_INFO *served_info_for_oid(void *provctx,
+                                                 const char *oid)
+{
+    const COMPOSITE_INFO *info = composite_info_for_oid(oid);
+
+    return info == NULL || hybrid_is_ceded(provctx, info->name) ? NULL : info;
 }
 
 /* --- SubjectPublicKeyInfo decoder --- */
@@ -62,7 +69,7 @@ static int decode_spki(void *vctx, OSSL_CORE_BIO *cin, int selection,
     if (alg_oid == NULL
             || OBJ_obj2txt(oidbuf, sizeof(oidbuf), alg_oid, 1) <= 0)
         goto end;
-    if ((info = composite_info_for_oid(oidbuf)) == NULL)
+    if ((info = served_info_for_oid(ctx->provctx, oidbuf)) == NULL)
         goto end;                          /* OID not ours; continue chain */
 
     /* From here the OID is a composite one we own, so a failure is a real error
@@ -120,7 +127,7 @@ static int decode_p8(void *vctx, OSSL_CORE_BIO *cin, int selection,
     if (!PKCS8_pkey_get0(&alg_oid, &priv, &privlen, NULL, p8)
             || OBJ_obj2txt(oidbuf, sizeof(oidbuf), alg_oid, 1) <= 0)
         goto end;
-    if ((info = composite_info_for_oid(oidbuf)) == NULL)
+    if ((info = served_info_for_oid(ctx->provctx, oidbuf)) == NULL)
         goto end;
 
     if ((key = composite_key_new(ctx->provctx, info)) == NULL

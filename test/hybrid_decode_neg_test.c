@@ -49,12 +49,16 @@
  *      uncompressed (compressed, or hybrid form) is refused by the SPKI
  *      decoder and by raw import, as both composite specs require.
  *
+ *   9. Decoders called directly, first in the chain (see check_direct): a
+ *      decoded key the core does not load is freed (under LSan), and a row
+ *      this instance withdrew is declined, not decoded.
+ *
  * All families share one SPKI parser (hybrid_spki_parse) and one read-all/OID
  * routing path; the composite families are additionally iterated when built
  * (-DHYBRID_COMPOSITE).
  *
- * Driven through the public OSSL_ENCODER / OSSL_DECODER / PEM APIs by name.
- * Cases 2-8 decode in a context where ours are the only decoders for our OIDs
+ * Driven through the public OSSL_ENCODER / OSSL_DECODER / PEM APIs by name,
+ * except case 9, which calls the provider's decoders directly. Cases 2-8 decode in a context where ours are the only decoders for our OIDs
  * (dctx, from make_dec_ctx), so a refusal is our decoders' on every OpenSSL
  * version.
  */
@@ -79,11 +83,14 @@
 #endif
 #include "avail_util.h"  /* hybrid_test_skip_unavailable */
 
+/* The provider under test. */
+#define OUR_PROVIDER "hybrid"
+
 static int tests, passed, failed, skipped;
 
 static EVP_PKEY *keygen(OSSL_LIB_CTX *ctx, const char *alg)
 {
-    EVP_PKEY_CTX *g = EVP_PKEY_CTX_new_from_name(ctx, alg, "provider=hybrid");
+    EVP_PKEY_CTX *g = EVP_PKEY_CTX_new_from_name(ctx, alg, "provider=" OUR_PROVIDER);
     EVP_PKEY *k = NULL;
 
     if (g != NULL && EVP_PKEY_keygen_init(g) > 0)
@@ -109,8 +116,6 @@ static unsigned char *encode(EVP_PKEY *pk, int selection, const char *outtype,
     return out;
 }
 
-/* The provider under test. */
-#define OUR_PROVIDER "hybrid"
 
 /*
  * A context for the decode checks: default + our provider only. When peers
@@ -414,7 +419,7 @@ static void check_oversize(OSSL_LIB_CTX *ctx, OSSL_LIB_CTX *dctx)
     }
     if ((k = keygen(ctx, hybrid_sig_table[i].hybrid_name)) == NULL
             || (p8 = encode(k, EVP_PKEY_KEYPAIR, "DER", "PrivateKeyInfo",
-                            "provider=hybrid", &p8len)) == NULL) {
+                            "provider=" OUR_PROVIDER, &p8len)) == NULL) {
         printf("FAIL (%s keygen or PKCS#8 encode)\n",
                hybrid_sig_table[i].hybrid_name);
         ERR_print_errors_fp(stdout);
@@ -569,7 +574,7 @@ static void check_multiobj(OSSL_LIB_CTX *ctx, const char *alg)
     /* Leading unrelated object: an EC public key -- NOT a private key, so the
      * generic PEM private-key reader must skip it. */
     ec = EVP_PKEY_Q_keygen(ctx, NULL, "EC", "P-256");
-    hpem = encode(k, EVP_PKEY_KEYPAIR, "PEM", "PrivateKeyInfo", "provider=hybrid",
+    hpem = encode(k, EVP_PKEY_KEYPAIR, "PEM", "PrivateKeyInfo", "provider=" OUR_PROVIDER,
                   &hlen);
     ecpem = encode(ec, EVP_PKEY_PUBLIC_KEY, "PEM", "SubjectPublicKeyInfo", NULL,
                    &eclen);
@@ -634,7 +639,7 @@ static void check_malformed(OSSL_LIB_CTX *ctx, OSSL_LIB_CTX *dctx,
         goto end;
     }
     if ((spki = encode(k, EVP_PKEY_PUBLIC_KEY, "DER", "SubjectPublicKeyInfo",
-                       "provider=hybrid", &spkilen)) == NULL || spkilen < 8) {
+                       "provider=" OUR_PROVIDER, &spkilen)) == NULL || spkilen < 8) {
         printf("FAIL: SPKI encode\n"); ERR_print_errors_fp(stdout); failed++;
         goto end;
     }
@@ -744,7 +749,7 @@ static unsigned char *key_blob(EVP_PKEY *k, int pub, int octet_wrap,
     unsigned char *der = encode(k, pub ? EVP_PKEY_PUBLIC_KEY : EVP_PKEY_KEYPAIR,
                                 "DER", pub ? "SubjectPublicKeyInfo"
                                            : "PrivateKeyInfo",
-                                "provider=hybrid", &derlen);
+                                "provider=" OUR_PROVIDER, &derlen);
     const unsigned char *p = der, *data = NULL;
     unsigned char *out = NULL;
     X509_PUBKEY *xp = NULL;
@@ -1043,7 +1048,7 @@ static void check_pin_composite(OSSL_LIB_CTX *ctx, OSSL_LIB_CTX *dctx,
 static int raw_pub_imports(OSSL_LIB_CTX *ctx, const char *name,
                            unsigned char *blob, size_t len)
 {
-    EVP_PKEY_CTX *c = EVP_PKEY_CTX_new_from_name(ctx, name, "provider=hybrid");
+    EVP_PKEY_CTX *c = EVP_PKEY_CTX_new_from_name(ctx, name, "provider=" OUR_PROVIDER);
     EVP_PKEY *k = NULL;
     OSSL_PARAM p[2];
 
@@ -1236,18 +1241,349 @@ static void check_inner_trailing_family(OSSL_LIB_CTX *ctx, OSSL_LIB_CTX *dctx,
 #endif
 }
 
+/*
+ * --- 9. Decoders called directly, first in the chain -----------------------
+ *
+ * Through OSSL_DECODER, OpenSSL first routes a key to the decoders of its
+ * OID's algorithm, so ours only ever see their own rows. Called directly, as
+ * the first decoder of a chain, a decoder sees any OID. The decoders read only
+ * through their context's bio_read_ex, so a context over memory drives them.
+ */
+typedef struct {
+    const unsigned char *p;
+    size_t left;
+} MEM_IN;
+
+static int mem_read_ex(OSSL_CORE_BIO *bio, void *data, size_t len,
+                       size_t *got)
+{
+    MEM_IN *in = (MEM_IN *)bio;
+    size_t n = len < in->left ? len : in->left;
+
+    memcpy(data, in->p, n);
+    in->p += n;
+    in->left -= n;
+    *got = n;
+    return 1;
+}
+
+/* A data callback that never loads the key: it returns `ret` and counts its
+ * calls. */
+typedef struct {
+    int ret, calls;
+} NO_LOAD;
+
+static int no_load_cb(const OSSL_PARAM params[], void *arg)
+{
+    NO_LOAD *nl = arg;
+
+    nl->calls++;
+    return nl->ret;
+}
+
+/* Decoder `d` run directly on `der` with a callback returning `ret`: its
+ * result, and in *calls how often it handed a key back. */
+static int direct_decode(OSSL_PROVIDER *prov, const OSSL_DISPATCH *d,
+                         const unsigned char *der, size_t len, int ret,
+                         int *calls)
+{
+    OSSL_FUNC_decoder_decode_fn *decode = NULL;
+    NO_LOAD nl;
+    HYBRID_DEC_CTX c;
+    MEM_IN in;
+    int r;
+
+    for (; d->function_id != 0; d++)
+        if (d->function_id == OSSL_FUNC_DECODER_DECODE)
+            decode = (OSSL_FUNC_decoder_decode_fn *)d->function;
+    if (decode == NULL)
+        return -1;
+    c.provctx = OSSL_PROVIDER_get0_provider_ctx(prov);
+    c.bio_read_ex = mem_read_ex;
+    in.p = der;
+    in.left = len;
+    nl.ret = ret;
+    nl.calls = 0;
+    r = decode(&c, (OSSL_CORE_BIO *)&in, 0, no_load_cb, &nl, NULL, NULL);
+    *calls = nl.calls;
+    return r;
+}
+
+/* 1 iff the first name of the "n1:n2:..." list `names` is `name`. */
+static int first_name_is(const char *names, const char *name)
+{
+    size_t n = strcspn(names, ":");
+
+    return strlen(name) == n && strncmp(names, name, n) == 0;
+}
+
+/* The provider's decoder for `name` taking `structure`, or NULL. */
+static const OSSL_DISPATCH *decoder_for(const OSSL_ALGORITHM *decs,
+                                        const char *name,
+                                        const char *structure)
+{
+    char want[64];
+
+    snprintf(want, sizeof(want), "structure=%s", structure);
+    for (; decs != NULL && decs->algorithm_names != NULL; decs++)
+        if (first_name_is(decs->algorithm_names, name)
+                && strstr(decs->property_definition, want) != NULL)
+            return decs->implementation;
+    return NULL;
+}
+
+/* 1 iff the provider serves a keymgmt for `name`. */
+static int keymgmt_served(const OSSL_ALGORITHM *kms, const char *name)
+{
+    for (; kms != NULL && kms->algorithm_names != NULL; kms++)
+        if (first_name_is(kms->algorithm_names, name))
+            return 1;
+    return 0;
+}
+
+/* The rows with OIDs of one table, for the direct-call checks; room for
+ * every row. A row's form picks its hand-back path in the decoder (hybrid
+ * KEMs: seeded key or component blob); 9a runs once per form. */
+#ifdef HYBRID_COMPOSITE
+# define ROWS_MAX (HYBRID_SIG_ALG_COUNT + HYBRID_KEM_ALG_COUNT \
+                   + COMPOSITE_SIG_ALG_COUNT + COMPOSITE_KEM_ALG_COUNT)
+#else
+# define ROWS_MAX (HYBRID_SIG_ALG_COUNT + HYBRID_KEM_ALG_COUNT)
+#endif
+#define FORMS_MAX 2
+
+typedef struct {
+    const char *what;
+    int composite;                      /* which decoder pair serves it */
+    size_t n;
+    const char *name[ROWS_MAX], *oid[ROWS_MAX];
+    int form[ROWS_MAX];
+} ROWS;
+
+static void rows_add(ROWS *r, const char *name, const char *oid, int form)
+{
+    if (oid != NULL) {
+        r->name[r->n] = name;
+        r->oid[r->n] = oid;
+        r->form[r->n++] = form;
+    }
+}
+
+static const char *const st[2] = { "SubjectPublicKeyInfo", "PrivateKeyInfo" };
+
+/* One key of row `name`, encoded and decoded directly in both structures by
+ * its own decoders, with a callback that never loads it (returning 0, then
+ * 1). 1 iff each decode handed back once and returned the callback's
+ * result; a key left with the decoder must be freed (LSan). */
+static int direct_unloaded_row(OSSL_LIB_CTX *ctx, OSSL_PROVIDER *prov,
+                               const OSSL_ALGORITHM *decs, const char *name)
+{
+    EVP_PKEY *k = keygen(ctx, name);
+    int s, ret, calls, ok = k != NULL;
+
+    if (k == NULL)
+        printf("\n    FAIL: %s keygen", name);
+    for (s = 0; ok && s < 2; s++) {
+        size_t len = 0;
+        unsigned char *der = encode(k, s == 0 ? EVP_PKEY_PUBLIC_KEY
+                                              : EVP_PKEY_KEYPAIR,
+                                    "DER", st[s], "provider=" OUR_PROVIDER,
+                                    &len);
+
+        if (der == NULL) {
+            printf("\n    FAIL: %s %s encode", name, st[s]);
+            ok = 0;
+        }
+        for (ret = 0; ok && ret <= 1; ret++)
+            if (direct_decode(prov, decoder_for(decs, name, st[s]), der, len,
+                              ret, &calls) != ret
+                    || calls != 1) {
+                printf("\n    FAIL: %s %s, callback returning %d: no single"
+                       " hand-back", name, st[s], ret);
+                ok = 0;
+            }
+        OPENSSL_free(der);
+    }
+    EVP_PKEY_free(k);
+    return ok;
+}
+
+/*
+ * 9a. A decoded key the core does not take (the callback never loads it) is
+ * freed by the decoder, whatever the callback returns, and the decoder
+ * returns the callback's result. A leak shows under LSan (sanitize CI legs).
+ * Run on the first row of each form that the provider serves with key files
+ * (keymgmt + decoders here) and that is available (hybrid_test_unavailable);
+ * that row must keygen and encode.
+ */
+static void check_direct_unloaded(OSSL_LIB_CTX *ctx, OSSL_PROVIDER *prov,
+                                  const OSSL_ALGORITHM *decs,
+                                  const OSSL_ALGORITHM *kms, const ROWS *r)
+{
+    const char *done[FORMS_MAX] = { NULL };
+    size_t i;
+    int f, all = 1, ran = 0;
+
+    printf("  %-28s unloaded key is freed ... ", r->what);
+    fflush(stdout);
+    tests++;
+    for (i = 0; i < r->n; i++) {
+        f = r->form[i];
+        if (done[f] != NULL || !keymgmt_served(kms, r->name[i])
+                || decoder_for(decs, r->name[i], st[0]) == NULL
+                || decoder_for(decs, r->name[i], st[1]) == NULL
+                || hybrid_test_unavailable(ctx, ctx, r->name[i]) != NULL)
+            continue;
+        done[f] = r->name[i];
+        ran++;
+        all &= direct_unloaded_row(ctx, prov, decs, r->name[i]);
+    }
+    ERR_clear_error();
+    if (ran == 0) {
+        /* Not served with key files by this build, or a component no loaded
+         * provider offers (both probed above). */
+        printf("SKIP (no row served with key files and available here)\n");
+        skipped++; tests--;
+    } else if (all) {
+        printf("PASS (%s%s%s)\n", done[0] != NULL ? done[0] : "",
+               done[0] != NULL && done[1] != NULL ? ", " : "",
+               done[1] != NULL ? done[1] : "");
+        passed++;
+    } else {
+        printf("\n");
+        failed++;
+    }
+}
+
+/* The decoder for `structure` that the rows of every group with this
+ * `composite` flag share: any served row's. */
+static const OSSL_DISPATCH *shared_decoder(const OSSL_ALGORITHM *decs,
+                                           const ROWS *rows, size_t ng,
+                                           int composite,
+                                           const char *structure)
+{
+    const OSSL_DISPATCH *d = NULL;
+    size_t g, i;
+
+    for (g = 0; g < ng; g++)
+        for (i = 0; d == NULL && rows[g].composite == composite
+                    && i < rows[g].n; i++)
+            d = decoder_for(decs, rows[g].name[i], structure);
+    return d;
+}
+
+/*
+ * 9b. A row this instance withdrew (cede-to-default, or not servable by this
+ * OpenSSL) has no keymgmt here, so its keys are not ours: its family's
+ * decoders decline them (return 1, no hand-back), whatever the key bytes.
+ * Every row with an OID, all families.
+ */
+static void check_direct_withdrawn(OSSL_PROVIDER *prov,
+                                   const OSSL_ALGORITHM *decs,
+                                   const OSSL_ALGORITHM *kms,
+                                   const ROWS *rows, size_t ng)
+{
+    static const unsigned char junk[64] = { 0 };
+    size_t g, i, len, n = 0;
+    int s, calls, all = 1;
+
+    printf("  %-28s withdrawn rows declined ... ", "all families");
+    fflush(stdout);
+    tests++;
+    for (g = 0; g < ng; g++) {
+        const ROWS *r = &rows[g];
+
+        for (i = 0; i < r->n; i++) {
+            if (keymgmt_served(kms, r->name[i]))
+                continue;
+            n++;
+            for (s = 0; s < 2; s++) {
+                const OSSL_DISPATCH *d = shared_decoder(decs, rows, ng,
+                                                        r->composite, st[s]);
+                unsigned char *der = s == 0
+                    ? make_spki(r->oid[i], junk, sizeof(junk), &len)
+                    : make_p8(r->oid[i], junk, sizeof(junk), &len);
+
+                if (d == NULL || der == NULL
+                        || direct_decode(prov, d, der, len, 1, &calls) != 1
+                        || calls != 0) {
+                    printf("\n    FAIL: %s %s not declined%s", r->name[i],
+                           st[s], d == NULL ? " (no served decoder)" : "");
+                    all = 0;
+                }
+                OPENSSL_free(der);
+            }
+        }
+    }
+    ERR_clear_error();
+    if (n == 0) {
+        /* Nothing to decline: every row with an OID is served by this build
+         * (OpenSSL 3.5+ withdraws only the four MLX KEMs, which carry no
+         * OID). */
+        printf("SKIP (every row with an OID is served here)\n");
+        skipped++; tests--;
+    } else if (all) {
+        printf("PASS (%zu rows)\n", n);
+        passed++;
+    } else {
+        printf("\n");
+        failed++;
+    }
+}
+
+static void check_direct(OSSL_LIB_CTX *ctx, OSSL_PROVIDER *prov)
+{
+    static ROWS rows[4];
+    const OSSL_ALGORITHM *decs, *kms;
+    size_t i, ng = 0;
+    int nc;
+
+    rows[ng].what = "hybrid signatures";
+    for (i = 0; i < HYBRID_SIG_ALG_COUNT; i++)
+        rows_add(&rows[ng], hybrid_sig_table[i].hybrid_name,
+                 hybrid_sig_table[i].oid, 0);
+    ng++;
+    rows[ng].what = "hybrid KEMs";
+    for (i = 0; i < HYBRID_KEM_ALG_COUNT; i++)
+        rows_add(&rows[ng], hybrid_kem_table[i].hybrid_name,
+                 hybrid_kem_table[i].oid, HYBRID_KEM_ROW_SEEDED(i) ? 1 : 0);
+    ng++;
+#ifdef HYBRID_COMPOSITE
+    rows[ng].what = "composite signatures";
+    rows[ng].composite = 1;
+    for (i = 0; i < COMPOSITE_SIG_ALG_COUNT; i++)
+        rows_add(&rows[ng], composite_sig_table[i].name,
+                 composite_sig_table[i].oid, 0);
+    ng++;
+    rows[ng].what = "composite KEMs";
+    rows[ng].composite = 1;
+    for (i = 0; i < COMPOSITE_KEM_ALG_COUNT; i++)
+        rows_add(&rows[ng], composite_kem_table[i].name,
+                 composite_kem_table[i].oid, 0);
+    ng++;
+#endif
+    decs = OSSL_PROVIDER_query_operation(prov, OSSL_OP_DECODER, &nc);
+    kms = OSSL_PROVIDER_query_operation(prov, OSSL_OP_KEYMGMT, &nc);
+    for (i = 0; i < ng; i++)
+        check_direct_unloaded(ctx, prov, decs, kms, &rows[i]);
+    check_direct_withdrawn(prov, decs, kms, rows, ng);
+    OSSL_PROVIDER_unquery_operation(prov, OSSL_OP_DECODER, decs);
+    OSSL_PROVIDER_unquery_operation(prov, OSSL_OP_KEYMGMT, kms);
+}
+
 int main(void)
 {
     OSSL_LIB_CTX *ctx = OSSL_LIB_CTX_new();
     const char *mods = getenv("OPENSSL_MODULES");
     OSSL_LIB_CTX *dctx;
+    OSSL_PROVIDER *hyb;
     size_t i;
     int with_peers;
 
     if (mods != NULL)
         OSSL_PROVIDER_set_default_search_path(ctx, mods);
     if (hybrid_test_load_platform(ctx) == NULL
-            || hybrid_test_load(ctx, "hybrid") == NULL) {
+            || (hyb = hybrid_test_load(ctx, OUR_PROVIDER)) == NULL) {
         fprintf(stderr, "failed to load default/hybrid providers\n");
         hybrid_test_libctx_free(ctx);
         return 1;
@@ -1338,6 +1674,7 @@ int main(void)
                             composite_kem_table[i].pq_alg,
                             composite_kem_table[i].trad_alg);
 #endif
+    check_direct(ctx, hyb);
 
     printf("\nResults: %d/%d passed, %d failed, %d skipped\n",
            passed, tests, failed, skipped);
