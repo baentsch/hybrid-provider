@@ -696,21 +696,21 @@ int main(void)
     }
 #ifdef HYBRID_COMPOSITE
     for (i = 0; i < COMPOSITE_SIG_ALG_COUNT; i++) {
-        const COMPOSITE_SIG_INFO *in = &composite_sig_table[i];
+        const COMPOSITE_INFO *in = &composite_sig_table[i];
         ROW r = { in->name, 0, 0, 2,
                   { { in->pq_alg, NULL,
-                      COMPOSITE_DEFAULT_PQ_PROPQ(COMPOSITE_SIG_PQ_CARRIES_PUB(in)) },
+                      COMPOSITE_DEFAULT_PQ_PROPQ(COMPOSITE_PQ_CARRIES_PUB(in)) },
                     { in->trad_alg, in->trad_group,
                       COMPOSITE_DEFAULT_TRAD_PROPQ } } };
 
         check_sig(ctx, &r);
     }
     for (i = 0; i < COMPOSITE_KEM_ALG_COUNT; i++) {
-        const COMPOSITE_KEM_INFO *in = &composite_kem_table[i];
+        const COMPOSITE_INFO *in = &composite_kem_table[i];
         ROW r = { in->name, 0, 0, 2,
                   { { in->pq_alg, NULL,
                       COMPOSITE_DEFAULT_PQ_PROPQ(
-                          in->tier == COMPOSITE_KEM_TIER_EXPERIMENTAL) },
+                          in->tier == COMPOSITE_TIER_EXPERIMENTAL) },
                     { in->trad_alg, in->trad_group,
                       COMPOSITE_DEFAULT_TRAD_PROPQ } } };
 

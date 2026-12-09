@@ -34,7 +34,7 @@ static int tests, passed, failed, skipped;
 /* Encode the public key to DER SPKI, decode it back, and verify a signature made
  * by the original key with the *decoded* key — exercises the encoder, decoder and
  * public-component reconstruction. */
-static int spki_roundtrip_ok(OSSL_LIB_CTX *ctx, const COMPOSITE_SIG_INFO *info,
+static int spki_roundtrip_ok(OSSL_LIB_CTX *ctx, const COMPOSITE_INFO *info,
                              EVP_PKEY *key)
 {
     const unsigned char msg[] = "composite SPKI encode/decode round-trip";
@@ -109,7 +109,7 @@ static int x509_selfsign_ok(OSSL_LIB_CTX *ctx, EVP_PKEY *key)
 /* Encode the PRIVATE key to DER PKCS#8, decode it back, and sign with the decoded
  * key + verify with the original — exercises the PKCS#8 encoder/decoder and the
  * private-component (ML-DSA seed) reconstruction. */
-static int pkcs8_roundtrip_ok(OSSL_LIB_CTX *ctx, const COMPOSITE_SIG_INFO *info,
+static int pkcs8_roundtrip_ok(OSSL_LIB_CTX *ctx, const COMPOSITE_INFO *info,
                               EVP_PKEY *key)
 {
     const unsigned char msg[] = "composite PKCS8 encode/decode round-trip";
@@ -159,7 +159,7 @@ end:
 
 /* Export the key to OSSL_PARAMs and re-import it, then compare (exercises the
  * keymgmt import/export + match; OID-independent, so runs for every combo). */
-static int params_roundtrip_ok(OSSL_LIB_CTX *ctx, const COMPOSITE_SIG_INFO *info,
+static int params_roundtrip_ok(OSSL_LIB_CTX *ctx, const COMPOSITE_INFO *info,
                                EVP_PKEY *key)
 {
     OSSL_PARAM *params = NULL;
@@ -182,7 +182,7 @@ end:
     return ok;
 }
 
-static void check(OSSL_LIB_CTX *ctx, const COMPOSITE_SIG_INFO *info)
+static void check(OSSL_LIB_CTX *ctx, const COMPOSITE_INFO *info)
 {
     const unsigned char msg[] = "composite provider EVP round-trip";
     EVP_PKEY_CTX *gctx = NULL;
@@ -193,7 +193,7 @@ static void check(OSSL_LIB_CTX *ctx, const COMPOSITE_SIG_INFO *info)
 
     tests++;
     printf("  %-22s %s ... ", info->name,
-           info->tier == COMPOSITE_SIG_TIER_EXPERIMENTAL ? "(exp)" : "(std)");
+           info->tier == COMPOSITE_TIER_EXPERIMENTAL ? "(exp)" : "(std)");
     fflush(stdout);
 
     if (hybrid_test_skip_unavailable(ctx, ctx, info->name)) {

@@ -70,7 +70,7 @@ static unsigned char *hexdec(const char *h, size_t *outlen)
 }
 
 /* Look up a combo's table row by its registered name. */
-static const COMPOSITE_SIG_INFO *find_info(const char *name)
+static const COMPOSITE_INFO *find_info(const char *name)
 {
     size_t i;
 
@@ -207,7 +207,7 @@ static EVP_PKEY *decode_p8(OSSL_LIB_CTX *ctx, const char *name,
 }
 
 /* ph = PH(msg) for this combo: SHAKE256 at 64 bytes, else the natural size. */
-static int prehash(OSSL_LIB_CTX *ctx, const COMPOSITE_SIG_INFO *info,
+static int prehash(OSSL_LIB_CTX *ctx, const COMPOSITE_INFO *info,
                    const unsigned char *msg, size_t msglen,
                    unsigned char *ph, size_t *phlen)
 {
@@ -354,7 +354,7 @@ static void check(OSSL_LIB_CTX *ctx, const KAT *k,
                   const unsigned char *msg, size_t msglen,
                   const unsigned char *cs, size_t cslen)
 {
-    const COMPOSITE_SIG_INFO *info = find_info(k->name);
+    const COMPOSITE_INFO *info = find_info(k->name);
     EVP_PKEY *pub = NULL, *prv = NULL, *p8 = NULL;
     EVP_MD_CTX *m = NULL;
     X509 *x = NULL;

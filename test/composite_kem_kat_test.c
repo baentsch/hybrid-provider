@@ -66,7 +66,7 @@ static unsigned char *hexdec(const char *h, size_t *outlen)
     return b;
 }
 
-static const COMPOSITE_KEM_INFO *find_info(const char *name)
+static const COMPOSITE_INFO *find_info(const char *name)
 {
     size_t i;
 
@@ -215,7 +215,7 @@ static int encaps_roundtrip(OSSL_LIB_CTX *ctx, EVP_PKEY *pub, EVP_PKEY *prv)
 
 static void check(OSSL_LIB_CTX *ctx, const KAT *k, X509 *cacert)
 {
-    const COMPOSITE_KEM_INFO *info = find_info(k->name);
+    const COMPOSITE_INFO *info = find_info(k->name);
     EVP_PKEY *pub = NULL, *prv = NULL, *p8 = NULL, *capub;
     X509 *x = NULL;
     int ok = 1;
@@ -396,7 +396,7 @@ int main(int argc, char **argv)
         if (hex_ok) {
             /* cacert's key is ML-DSA: check it only where the row's ML-KEM
              * (3.5+, like ML-DSA) is there, i.e. where the row is not skipped. */
-            const COMPOSITE_KEM_INFO *info = find_info(k.name);
+            const COMPOSITE_INFO *info = find_info(k.name);
 
             if (!cacert_checked && info != NULL
                     && hybrid_test_roles_offer(ctx, HYBRID_TEST_STD,

@@ -285,8 +285,7 @@ provider is largely infeasible (per-scheme upstream liboqs work, some needing a
 secret-key format change), and would anyway make our composability depend on one
 provider's capability. So the experimental tier satisfies the precondition itself,
 provider-agnostically, by carrying the public explicitly: the private encoding is
-`pqPriv||pqPub||tradPriv` (keyed off `COMPOSITE_SIG_PQ_CARRIES_PUB` /
-`COMPOSITE_KEM_PQ_CARRIES_PUB`), reconstructed via the shared
+`pqPriv||pqPub||tradPriv` (keyed off `COMPOSITE_PQ_CARRIES_PUB`), reconstructed via the shared
 `hybrid_component_load_privpub` — the same device the concatenation hybrids use
 ("the public handed to the provider so a research keytype that cannot re-derive it
 still loads"). This is our own experimental arc, so there is no external interop to
@@ -353,7 +352,7 @@ KEMs, and the hybrid is at parity with oqsprovider's own hybrid — see *Perform
 
 | | Hybrid (concatenation) | Composite (LAMPS) |
 | --- | --- | --- |
-| **KEM role** | TLS 1.3 hybrid key exchange (RFC 10024 / MLX); registered TLS named groups (`HYBRID_KEM_INFO.tls_codepoint`) | PKI / CMS only; SPKI OID, **no** TLS key-exchange codepoint (`COMPOSITE_KEM_INFO` has no `tls_codepoint`) |
+| **KEM role** | TLS 1.3 hybrid key exchange (RFC 10024 / MLX); registered TLS named groups (`HYBRID_KEM_INFO.tls_codepoint`) | PKI / CMS only; SPKI OID, **no** TLS key-exchange codepoint (composite KEM rows leave `COMPOSITE_INFO.tls_codepoint` 0) |
 | **Signature role** | oqsprovider-compatible concat sigs; any PQ family | X.509 / CMS certificate signatures; standardized tier is ML-DSA-only |
 | **Binding** | two independent signatures with a length prefix (separable) | joint message representative `M'` — **non-separable** |
 | **Interop peer** | default provider + oqsprovider (TLS wire, OQS ecosystem) | LAMPS implementations (BouncyCastle, future OpenSSL-native) in certificates |

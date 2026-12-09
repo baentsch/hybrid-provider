@@ -231,7 +231,7 @@ static void one_dir(OSSL_LIB_CTX *ctx, const char *alg, const char *label,
  * (keygen). A combo that is not built on this version (standardized ML-KEM tier
  * below 3.5) or whose PQ half is absent self-skips rather than failing.
  */
-static int composite_available(OSSL_LIB_CTX *ctx, const COMPOSITE_KEM_INFO *info)
+static int composite_available(OSSL_LIB_CTX *ctx, const COMPOSITE_INFO *info)
 {
     EVP_PKEY_CTX *c;
     EVP_PKEY *k = NULL;
@@ -371,7 +371,7 @@ int main(void)
     printf("\ncomposite (LAMPS) KEM key-file round-trips\n");
     printf("=========================================\n");
     for (i = 0; i < COMPOSITE_KEM_ALG_COUNT; i++) {
-        const COMPOSITE_KEM_INFO *info = &composite_kem_table[i];
+        const COMPOSITE_INFO *info = &composite_kem_table[i];
 
         if (composite_available(ctx, info))
             one_dir(ctx, info->name, "composite self", "provider=hybrid",

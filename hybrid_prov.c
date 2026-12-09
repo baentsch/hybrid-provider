@@ -550,35 +550,35 @@ static const OSSL_ALGORITHM hybrid_signatures[] = {
 #ifdef HYBRID_COMPOSITE
 # define COMPOSITE_SIG_ENC_REG(cf, nm, ...)                                   \
     { nm, "provider=hybrid,output=der,structure=SubjectPublicKeyInfo",       \
-      composite_sig_spki_der_encoder_functions,                              \
+      composite_spki_der_encoder_functions,                              \
       "composite signature SPKI DER encoder" },                              \
     { nm, "provider=hybrid,output=pem,structure=SubjectPublicKeyInfo",       \
-      composite_sig_spki_pem_encoder_functions,                              \
+      composite_spki_pem_encoder_functions,                              \
       "composite signature SPKI PEM encoder" },                              \
     { nm, "provider=hybrid,output=der,structure=PrivateKeyInfo",             \
-      composite_sig_pkcs8_der_encoder_functions,                             \
+      composite_pkcs8_der_encoder_functions,                             \
       "composite signature PKCS8 DER encoder" },                             \
     { nm, "provider=hybrid,output=pem,structure=PrivateKeyInfo",             \
-      composite_sig_pkcs8_pem_encoder_functions,                             \
+      composite_pkcs8_pem_encoder_functions,                             \
       "composite signature PKCS8 PEM encoder" },                             \
     { nm, "provider=hybrid,output=text",                                     \
-      composite_sig_text_encoder_functions,                                  \
+      composite_text_encoder_functions,                                  \
       "composite signature text encoder" },
 # define COMPOSITE_KEM_ENC_REG(cf, nm, ...)                                   \
     { nm, "provider=hybrid,output=der,structure=SubjectPublicKeyInfo",       \
-      composite_kem_spki_der_encoder_functions,                              \
+      composite_spki_der_encoder_functions,                              \
       "composite ML-KEM SPKI DER encoder" },                                 \
     { nm, "provider=hybrid,output=pem,structure=SubjectPublicKeyInfo",       \
-      composite_kem_spki_pem_encoder_functions,                              \
+      composite_spki_pem_encoder_functions,                              \
       "composite ML-KEM SPKI PEM encoder" },                                 \
     { nm, "provider=hybrid,output=der,structure=PrivateKeyInfo",             \
-      composite_kem_pkcs8_der_encoder_functions,                             \
+      composite_pkcs8_der_encoder_functions,                             \
       "composite ML-KEM PKCS8 DER encoder" },                                \
     { nm, "provider=hybrid,output=pem,structure=PrivateKeyInfo",             \
-      composite_kem_pkcs8_pem_encoder_functions,                             \
+      composite_pkcs8_pem_encoder_functions,                             \
       "composite ML-KEM PKCS8 PEM encoder" },                                \
     { nm, "provider=hybrid,output=text",                                     \
-      composite_kem_text_encoder_functions, "composite ML-KEM text encoder" },
+      composite_text_encoder_functions, "composite ML-KEM text encoder" },
 #endif
 static const OSSL_ALGORITHM hybrid_encoders[] = {
     HYBRID_SIG_LIST(HYBRID_SIG_ENC_REG)
@@ -836,7 +836,7 @@ static int hybrid_cede_sigalg_cb(const OSSL_PARAM params[], void *arg)
     }
 #ifdef HYBRID_COMPOSITE
     for (i = 0; i < COMPOSITE_SIG_ALG_COUNT; i++) {
-        const COMPOSITE_SIG_INFO *r = &composite_sig_table[i];
+        const COMPOSITE_INFO *r = &composite_sig_table[i];
 
         if ((cp != 0 && (unsigned int)r->tls_codepoint == cp)
                 || (nm != NULL && strcmp(nm, r->name) == 0)
@@ -876,7 +876,7 @@ static void hybrid_cede_by_fetch(OSSL_LIB_CTX *libctx, HYBRID_CEDE_SET *set)
     }
 #ifdef HYBRID_COMPOSITE
     for (i = 0; i < COMPOSITE_SIG_ALG_COUNT; i++) {
-        const COMPOSITE_SIG_INFO *r = &composite_sig_table[i];
+        const COMPOSITE_INFO *r = &composite_sig_table[i];
         EVP_SIGNATURE *s = EVP_SIGNATURE_fetch(libctx, r->name,
                                                "provider=default");
 
@@ -887,7 +887,7 @@ static void hybrid_cede_by_fetch(OSSL_LIB_CTX *libctx, HYBRID_CEDE_SET *set)
         EVP_SIGNATURE_free(s);
     }
     for (i = 0; i < COMPOSITE_KEM_ALG_COUNT; i++) {
-        const COMPOSITE_KEM_INFO *r = &composite_kem_table[i];
+        const COMPOSITE_INFO *r = &composite_kem_table[i];
         EVP_KEM *k = EVP_KEM_fetch(libctx, r->name, "provider=default");
 
         if (k == NULL && r->oid != NULL)
@@ -1250,7 +1250,7 @@ int OSSL_provider_init(const OSSL_CORE_HANDLE *handle,
             size_t ci;
 
             for (ci = 0; ci < COMPOSITE_SIG_ALG_COUNT; ci++) {
-                const COMPOSITE_SIG_INFO *cin = &composite_sig_table[ci];
+                const COMPOSITE_INFO *cin = &composite_sig_table[ci];
 
                 if (cin->oid == NULL)
                     continue;
@@ -1269,7 +1269,7 @@ int OSSL_provider_init(const OSSL_CORE_HANDLE *handle,
             size_t ki;
 
             for (ki = 0; ki < COMPOSITE_KEM_ALG_COUNT; ki++) {
-                const COMPOSITE_KEM_INFO *kin = &composite_kem_table[ki];
+                const COMPOSITE_INFO *kin = &composite_kem_table[ki];
 
                 if (!COMPOSITE_KEM_ROW_SERVABLE(kin))
                     continue;

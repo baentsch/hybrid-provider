@@ -14,8 +14,8 @@
  *           ML-DSA / ML-KEM seed for standardized rows). Our experimental
  *           tier, which no spec covers, inserts the PQ public key after it:
  *           pqPriv || pqPub || tradPriv.
- * A family reaches these through a COMPOSITE_KEY_VIEW of its key and its
- * dispatch tables (COMPOSITE_ENCODER_TABLES, composite_common.h).
+ * Both families register the same dispatch tables (composite_common.h); the
+ * key's row (COMPOSITE_INFO) carries everything the encoding needs.
  */
 #include "composite_common.h"
 #include "hybrid_prov.h"
@@ -26,17 +26,17 @@
 #include <openssl/err.h>
 #include <string.h>
 
-int composite_encode_pub_blob(const COMPOSITE_KEY_VIEW *v, unsigned char **out,
+int composite_encode_pub_blob(const COMPOSITE_KEY *key, unsigned char **out,
                               size_t *outlen)
 {
     unsigned char *pqbuf = NULL, *trbuf = NULL, *buf = NULL;
     size_t pqlen = 0, trlen = 0;
     int ret = 0;
 
-    if (!v->has_pub)
+    if (key->state < COMPOSITE_HAVE_PUBKEY)
         return 0;
-    if (!hybrid_component_raw_pub(v->pq, &pqbuf, &pqlen)
-            || !hybrid_component_raw_pub(v->trad, &trbuf, &trlen))
+    if (!hybrid_component_raw_pub(key->pq_key, &pqbuf, &pqlen)
+            || !hybrid_component_raw_pub(key->trad_key, &trbuf, &trlen))
         goto end;
     if ((buf = OPENSSL_malloc(pqlen + trlen)) == NULL)
         goto end;
@@ -54,16 +54,16 @@ end:
 }
 
 /* X509_PUBKEY = AlgorithmIdentifier(compositeOID) + BIT STRING(pub blob). */
-static X509_PUBKEY *view_to_x509_pubkey(const COMPOSITE_KEY_VIEW *v)
+static X509_PUBKEY *key_to_x509_pubkey(const COMPOSITE_KEY *key)
 {
     X509_PUBKEY *xpk = NULL;
     ASN1_OBJECT *oid = NULL;
     unsigned char *blob = NULL;
     size_t bloblen = 0;
 
-    if (v->oid == NULL
-            || (oid = OBJ_txt2obj(v->oid, 1)) == NULL
-            || !composite_encode_pub_blob(v, &blob, &bloblen)
+    if (key->info->oid == NULL
+            || (oid = OBJ_txt2obj(key->info->oid, 1)) == NULL
+            || !composite_encode_pub_blob(key, &blob, &bloblen)
             || (xpk = X509_PUBKEY_new()) == NULL)
         goto err;
     if (!X509_PUBKEY_set0_param(xpk, oid, V_ASN1_UNDEF, NULL, blob,
@@ -121,22 +121,22 @@ static int component_pq_priv(EVP_PKEY *pq, const char *param,
     return 1;
 }
 
-int composite_encode_priv_blob(const COMPOSITE_KEY_VIEW *v, unsigned char **out,
+int composite_encode_priv_blob(const COMPOSITE_KEY *key, unsigned char **out,
                                size_t *outlen)
 {
     unsigned char *pqbuf = NULL, *pqpub = NULL, *trbuf = NULL, *buf = NULL;
     size_t pqlen = 0, pqpublen = 0, trlen = 0, total = 0;
     int ret = 0;
 
-    if (!v->has_priv)
+    if (key->state < COMPOSITE_HAVE_PRVKEY)
         return 0;
-    if (!component_pq_priv(v->pq, v->pq_priv_param, &pqbuf, &pqlen)
-            || !component_priv(v->trad, &trbuf, &trlen))
+    if (!component_pq_priv(key->pq_key, key->info->pq_priv_param, &pqbuf, &pqlen)
+            || !component_priv(key->trad_key, &trbuf, &trlen))
         goto end;
     /* The experimental tier appends the PQ raw public key:
      * pqPriv || pqPub || tradPriv; the decoders split symmetrically. */
-    if (v->pq_carries_pub
-            && !hybrid_component_raw_pub(v->pq, &pqpub, &pqpublen))
+    if (COMPOSITE_PQ_CARRIES_PUB(key->info)
+            && !hybrid_component_raw_pub(key->pq_key, &pqpub, &pqpublen))
         goto end;
     total = pqlen + pqpublen + trlen;
     if ((buf = OPENSSL_malloc(total)) == NULL)
@@ -157,16 +157,16 @@ end:
     return ret;
 }
 
-static PKCS8_PRIV_KEY_INFO *view_to_p8info(const COMPOSITE_KEY_VIEW *v)
+static PKCS8_PRIV_KEY_INFO *key_to_p8info(const COMPOSITE_KEY *key)
 {
     PKCS8_PRIV_KEY_INFO *p8 = NULL;
     ASN1_OBJECT *oid = NULL;
     unsigned char *blob = NULL;
     size_t bloblen = 0;
 
-    if (v->oid == NULL
-            || (oid = OBJ_txt2obj(v->oid, 1)) == NULL
-            || !composite_encode_priv_blob(v, &blob, &bloblen)
+    if (key->info->oid == NULL
+            || (oid = OBJ_txt2obj(key->info->oid, 1)) == NULL
+            || !composite_encode_priv_blob(key, &blob, &bloblen)
             || (p8 = PKCS8_PRIV_KEY_INFO_new()) == NULL)
         goto err;
     /* Transfers ownership of oid and blob to p8. */
@@ -185,40 +185,36 @@ err:
 typedef struct {
     OSSL_LIB_CTX *libctx;
     OSSL_FUNC_BIO_write_ex_fn *bio_write_ex;
-    const COMPOSITE_ENC_FAMILY *fam;
 } COMPOSITE_ENC_CTX;
 
-void *composite_enc_newctx(void *provctx, const COMPOSITE_ENC_FAMILY *fam)
+static void *enc_newctx(void *provctx)
 {
     HYBRID_PROV_CTX *pctx = provctx;
     COMPOSITE_ENC_CTX *ctx = OPENSSL_zalloc(sizeof(*ctx));
 
-    if (ctx != NULL) {
-        ctx->fam = fam;
-        if (pctx != NULL) {
-            ctx->libctx = pctx->libctx;
-            ctx->bio_write_ex = pctx->bio_write_ex;
-        }
+    if (ctx != NULL && pctx != NULL) {
+        ctx->libctx = pctx->libctx;
+        ctx->bio_write_ex = pctx->bio_write_ex;
     }
     return ctx;
 }
 
-void composite_enc_freectx(void *vctx)
+static void enc_freectx(void *vctx)
 {
     OPENSSL_free(vctx);
 }
 
-int composite_enc_does_selection_pub(void *provctx, int selection)
+static int enc_does_selection_pub(void *provctx, int selection)
 {
     return (selection & OSSL_KEYMGMT_SELECT_PUBLIC_KEY) != 0;
 }
 
-int composite_enc_does_selection_priv(void *provctx, int selection)
+static int enc_does_selection_priv(void *provctx, int selection)
 {
     return (selection & OSSL_KEYMGMT_SELECT_PRIVATE_KEY) != 0;
 }
 
-int composite_enc_does_selection_text(void *provctx, int selection)
+static int enc_does_selection_text(void *provctx, int selection)
 {
     return (selection & OSSL_KEYMGMT_SELECT_KEYPAIR) != 0;
 }
@@ -236,29 +232,25 @@ static int write_out(const COMPOSITE_ENC_CTX *ctx, OSSL_CORE_BIO *cout,
            && written == (size_t)datalen;
 }
 
-/* The family's view of |key|, after the argument checks every encode entry
- * point makes; 0 (nothing written) if one fails. */
-static int enc_view(const COMPOSITE_ENC_CTX *ctx, OSSL_CORE_BIO *cout,
-                    const void *key, COMPOSITE_KEY_VIEW *v)
+/* The argument checks every encode entry point makes; 0: nothing written. */
+static int enc_args(const COMPOSITE_ENC_CTX *ctx, OSSL_CORE_BIO *cout,
+                    const COMPOSITE_KEY *key)
 {
-    if (!HYBRID_ARG(ctx) || !HYBRID_ARG(key) || !HYBRID_ARG(cout))
-        return 0;
-    memset(v, 0, sizeof(*v));
-    return ctx->fam->view(key, v);
+    return HYBRID_ARG(ctx) && HYBRID_ARG(key) && HYBRID_ARG(cout);
 }
 
-static int encode_spki(void *vctx, OSSL_CORE_BIO *cout, const void *key,
+static int encode_spki(void *vctx, OSSL_CORE_BIO *cout, const void *vkey,
                        int selection, int pem)
 {
     COMPOSITE_ENC_CTX *ctx = vctx;
-    COMPOSITE_KEY_VIEW v;
+    const COMPOSITE_KEY *key = vkey;
     X509_PUBKEY *xpk = NULL;
     BIO *mem = NULL;
     int ret = 0;
 
-    if (!enc_view(ctx, cout, key, &v))
+    if (!enc_args(ctx, cout, key))
         return 0;
-    if (!v.has_pub) {
+    if (key->state < COMPOSITE_HAVE_PUBKEY) {
         ERR_raise_data(ERR_LIB_PROV, ERR_R_PASSED_INVALID_ARGUMENT,
                        "encoder: key has no public key");
         return 0;
@@ -267,7 +259,7 @@ static int encode_spki(void *vctx, OSSL_CORE_BIO *cout, const void *key,
             || ctx->bio_write_ex == NULL)
         return 0;
     if ((mem = BIO_new(BIO_s_mem())) == NULL
-            || (xpk = view_to_x509_pubkey(&v)) == NULL)
+            || (xpk = key_to_x509_pubkey(key)) == NULL)
         goto end;
     if ((pem ? PEM_write_bio_X509_PUBKEY(mem, xpk)
              : i2d_X509_PUBKEY_bio(mem, xpk)) <= 0)
@@ -279,18 +271,18 @@ end:
     return ret;
 }
 
-static int encode_pkcs8(void *vctx, OSSL_CORE_BIO *cout, const void *key,
+static int encode_pkcs8(void *vctx, OSSL_CORE_BIO *cout, const void *vkey,
                         int selection, int pem)
 {
     COMPOSITE_ENC_CTX *ctx = vctx;
-    COMPOSITE_KEY_VIEW v;
+    const COMPOSITE_KEY *key = vkey;
     PKCS8_PRIV_KEY_INFO *p8 = NULL;
     BIO *mem = NULL;
     int ret = 0;
 
-    if (!enc_view(ctx, cout, key, &v))
+    if (!enc_args(ctx, cout, key))
         return 0;
-    if (!v.has_priv) {
+    if (key->state < COMPOSITE_HAVE_PRVKEY) {
         ERR_raise_data(ERR_LIB_PROV, ERR_R_PASSED_INVALID_ARGUMENT,
                        "encoder: key has no private key");
         return 0;
@@ -299,7 +291,7 @@ static int encode_pkcs8(void *vctx, OSSL_CORE_BIO *cout, const void *key,
             || ctx->bio_write_ex == NULL)
         return 0;
     if ((mem = BIO_new(BIO_s_mem())) == NULL
-            || (p8 = view_to_p8info(&v)) == NULL)
+            || (p8 = key_to_p8info(key)) == NULL)
         goto end;
     if ((pem ? PEM_write_bio_PKCS8_PRIV_KEY_INFO(mem, p8)
              : i2d_PKCS8_PRIV_KEY_INFO_bio(mem, p8)) <= 0)
@@ -311,28 +303,28 @@ end:
     return ret;
 }
 
-int composite_enc_spki_der(void *vctx, OSSL_CORE_BIO *cout, const void *key,
+static int enc_spki_der(void *vctx, OSSL_CORE_BIO *cout, const void *key,
                            const OSSL_PARAM key_abstract[], int selection,
                            OSSL_PASSPHRASE_CALLBACK *cb, void *cbarg)
 {
     return encode_spki(vctx, cout, key, selection, 0);
 }
 
-int composite_enc_spki_pem(void *vctx, OSSL_CORE_BIO *cout, const void *key,
+static int enc_spki_pem(void *vctx, OSSL_CORE_BIO *cout, const void *key,
                            const OSSL_PARAM key_abstract[], int selection,
                            OSSL_PASSPHRASE_CALLBACK *cb, void *cbarg)
 {
     return encode_spki(vctx, cout, key, selection, 1);
 }
 
-int composite_enc_pkcs8_der(void *vctx, OSSL_CORE_BIO *cout, const void *key,
+static int enc_pkcs8_der(void *vctx, OSSL_CORE_BIO *cout, const void *key,
                             const OSSL_PARAM key_abstract[], int selection,
                             OSSL_PASSPHRASE_CALLBACK *cb, void *cbarg)
 {
     return encode_pkcs8(vctx, cout, key, selection, 0);
 }
 
-int composite_enc_pkcs8_pem(void *vctx, OSSL_CORE_BIO *cout, const void *key,
+static int enc_pkcs8_pem(void *vctx, OSSL_CORE_BIO *cout, const void *key,
                             const OSSL_PARAM key_abstract[], int selection,
                             OSSL_PASSPHRASE_CALLBACK *cb, void *cbarg)
 {
@@ -348,40 +340,48 @@ static int text_block(BIO *mem, const char *label, const unsigned char *buf,
            && ASN1_buf_print(mem, buf, len, 4) > 0;
 }
 
-int composite_enc_text(void *vctx, OSSL_CORE_BIO *cout, const void *key,
+static int enc_text(void *vctx, OSSL_CORE_BIO *cout, const void *vkey,
                        const OSSL_PARAM key_abstract[], int selection,
                        OSSL_PASSPHRASE_CALLBACK *cb, void *cbarg)
 {
     COMPOSITE_ENC_CTX *ctx = vctx;
-    COMPOSITE_KEY_VIEW v;
+    const COMPOSITE_KEY *key = vkey;
+    const COMPOSITE_INFO *info;
     BIO *mem = NULL;
     unsigned char *pqbuf = NULL, *trbuf = NULL;
     size_t pqlen = 0, trlen = 0;
     int priv, ret = 0;
 
-    if (!enc_view(ctx, cout, key, &v) || ctx->bio_write_ex == NULL)
+    if (!enc_args(ctx, cout, key) || ctx->bio_write_ex == NULL)
         return 0;
-    priv = (selection & OSSL_KEYMGMT_SELECT_PRIVATE_KEY) != 0 && v.has_priv;
+    info = key->info;
+    priv = (selection & OSSL_KEYMGMT_SELECT_PRIVATE_KEY) != 0
+           && key->state >= COMPOSITE_HAVE_PRVKEY;
 
     /* Component material, PQ then classical (the composite concatenation
-     * order). */
+     * order). A KEM's PQ private half shows as its PKCS#8 material (the
+     * seed), a signature's as the PQ component's raw private key: each
+     * family's form before the encoders were shared. */
     if (priv) {
-        if (!(ctx->fam->text_pq_priv_param
-                  ? component_pq_priv(v.pq, v.pq_priv_param, &pqbuf, &pqlen)
-                  : component_priv(v.pq, &pqbuf, &pqlen))
-            || !component_priv(v.trad, &trbuf, &trlen))
+        if (!(info->family == COMPOSITE_FAMILY_KEM
+                  ? component_pq_priv(key->pq_key, info->pq_priv_param,
+                                      &pqbuf, &pqlen)
+                  : component_priv(key->pq_key, &pqbuf, &pqlen))
+            || !component_priv(key->trad_key, &trbuf, &trlen))
             goto end;
-    } else if (!v.has_pub
-            || !hybrid_component_raw_pub(v.pq, &pqbuf, &pqlen)
-            || !hybrid_component_raw_pub(v.trad, &trbuf, &trlen)) {
+    } else if (key->state < COMPOSITE_HAVE_PUBKEY
+            || !hybrid_component_raw_pub(key->pq_key, &pqbuf, &pqlen)
+            || !hybrid_component_raw_pub(key->trad_key, &trbuf, &trlen)) {
         goto end;
     }
 
     if ((mem = BIO_new(BIO_s_mem())) == NULL
-        || BIO_printf(mem, "%s composite %s key:\n", v.name,
+        || BIO_printf(mem, "%s composite %s key:\n", info->name,
                       priv ? "private" : "public") <= 0
-        || !text_block(mem, v.pq_alg, pqbuf, pqlen)
-        || !text_block(mem, v.trad_name, trbuf, trlen))
+        || !text_block(mem, info->pq_alg, pqbuf, pqlen)
+        || !text_block(mem, info->trad_group != NULL ? info->trad_group
+                                                     : info->trad_alg,
+                       trbuf, trlen))
         goto end;
     ret = write_out(ctx, cout, mem);
 end:
@@ -390,3 +390,21 @@ end:
     BIO_free(mem);
     return ret;
 }
+
+/* --- Dispatch tables, one set for both families --- */
+
+#define COMPOSITE_ENCODER_TABLE(kind, sel)                                    \
+    const OSSL_DISPATCH composite_##kind##_encoder_functions[] = {           \
+        { OSSL_FUNC_ENCODER_NEWCTX, (void (*)(void))enc_newctx },             \
+        { OSSL_FUNC_ENCODER_FREECTX, (void (*)(void))enc_freectx },           \
+        { OSSL_FUNC_ENCODER_DOES_SELECTION,                                   \
+          (void (*)(void))enc_does_selection_##sel },                         \
+        { OSSL_FUNC_ENCODER_ENCODE, (void (*)(void))enc_##kind },             \
+        { 0, NULL }                                                           \
+    };
+COMPOSITE_ENCODER_TABLE(spki_der, pub)
+COMPOSITE_ENCODER_TABLE(spki_pem, pub)
+COMPOSITE_ENCODER_TABLE(pkcs8_der, priv)
+COMPOSITE_ENCODER_TABLE(pkcs8_pem, priv)
+COMPOSITE_ENCODER_TABLE(text, text)
+#undef COMPOSITE_ENCODER_TABLE

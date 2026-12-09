@@ -193,7 +193,7 @@ end:
 
 /* Traditional ciphertext length: a real RSA-OAEP encryption of a 32-byte
  * secret, or the encoded ephemeral public key for ECDH / X25519 / X448. */
-static int disc_composite_trad_ct(OSSL_LIB_CTX *lc, const COMPOSITE_KEM_INFO *r,
+static int disc_composite_trad_ct(OSSL_LIB_CTX *lc, const COMPOSITE_INFO *r,
                                   size_t *ct)
 {
     int is_rsa = strcmp(r->trad_alg, "RSA-OAEP") == 0;
@@ -240,7 +240,7 @@ static const char *const composite_kem_cf[] = {
  * trad_ct]}); 0 when a component is unavailable in this build. */
 static int disc_composite_sig(OSSL_LIB_CTX *lc, size_t i, size_t out[2])
 {
-    const COMPOSITE_SIG_INFO *r = &composite_sig_table[i];
+    const COMPOSITE_INFO *r = &composite_sig_table[i];
     size_t ct;
 
     return disc_composite_pq(lc, r->pq_alg, r->pq_priv_param, 0,
@@ -249,7 +249,7 @@ static int disc_composite_sig(OSSL_LIB_CTX *lc, size_t i, size_t out[2])
 
 static int disc_composite_kem(OSSL_LIB_CTX *lc, size_t i, size_t out[4])
 {
-    const COMPOSITE_KEM_INFO *r = &composite_kem_table[i];
+    const COMPOSITE_INFO *r = &composite_kem_table[i];
 
     return disc_composite_pq(lc, r->pq_alg, r->pq_priv_param, 1,
                              &out[0], &out[1], &out[2])
@@ -261,8 +261,8 @@ static void verify_composite(OSSL_LIB_CTX *lc)
     size_t i, live[4];
 
     for (i = 0; i < COMPOSITE_SIG_ALG_COUNT; i++) {
-        const COMPOSITE_SIG_INFO *r = &composite_sig_table[i];
-        const COMPOSITE_SIG_SIZES *t = r->sizes;
+        const COMPOSITE_INFO *r = &composite_sig_table[i];
+        const COMPOSITE_SIZES *t = r->sizes;
 
         /* A missing row is all-zero: fail it whatever this build can resolve. */
         if (t->pq_pub == 0 || t->pq_priv == 0) {
@@ -280,8 +280,8 @@ static void verify_composite(OSSL_LIB_CTX *lc)
         cmp(r->name, "pq_priv", t->pq_priv, live[1]);
     }
     for (i = 0; i < COMPOSITE_KEM_ALG_COUNT; i++) {
-        const COMPOSITE_KEM_INFO *r = &composite_kem_table[i];
-        const COMPOSITE_KEM_SIZES *t = r->sizes;
+        const COMPOSITE_INFO *r = &composite_kem_table[i];
+        const COMPOSITE_SIZES *t = r->sizes;
 
         if (t->pq_pub == 0 || t->pq_priv == 0 || t->pq_ct == 0
                 || t->trad_ct == 0) {

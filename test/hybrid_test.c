@@ -684,7 +684,7 @@ err:
  * former composite_kem_prov_test did per combo.
  */
 static int composite_kem_available(OSSL_LIB_CTX *libctx,
-                                   const COMPOSITE_KEM_INFO *info)
+                                   const COMPOSITE_INFO *info)
 {
     EVP_PKEY_CTX *c;
     EVP_PKEY *k = NULL;
@@ -1351,7 +1351,7 @@ int main(int argc, char **argv)
         ERR_clear_error();
         printf("[composite (LAMPS) ML-KEM]\n");
         for (size_t i = 0; i < COMPOSITE_KEM_ALG_COUNT; i++) {
-            const COMPOSITE_KEM_INFO *info = &composite_kem_table[i];
+            const COMPOSITE_INFO *info = &composite_kem_table[i];
 
             if (!composite_kem_available(libctx, info))
                 continue;

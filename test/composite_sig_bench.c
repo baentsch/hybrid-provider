@@ -205,16 +205,16 @@ int main(int argc, char **argv)
 
         for (lv = 0; lv < sizeof(levels) / sizeof(levels[0]); lv++) {
             printf("  %s\n", levels[lv].title);
-            for (tier = COMPOSITE_SIG_TIER_STANDARD;
-                 tier <= COMPOSITE_SIG_TIER_EXPERIMENTAL; tier++) {
+            for (tier = COMPOSITE_TIER_STANDARD;
+                 tier <= COMPOSITE_TIER_EXPERIMENTAL; tier++) {
                 for (i = 0; i < COMPOSITE_SIG_ALG_COUNT; i++) {
-                    const COMPOSITE_SIG_INFO *info = &composite_sig_table[i];
+                    const COMPOSITE_INFO *info = &composite_sig_table[i];
 
                     if (info->security_bits != levels[lv].sb
                             || info->tier != tier)
                         continue;
                     bench_one(ctx, info->name,
-                              tier == COMPOSITE_SIG_TIER_EXPERIMENTAL ? "exp" : "std",
+                              tier == COMPOSITE_TIER_EXPERIMENTAL ? "exp" : "std",
                               "provider=hybrid");
                 }
             }
@@ -246,7 +246,7 @@ int main(int argc, char **argv)
         printf("\ncomposition-overhead guard — composite vs sum-of-components "
                "(ceiling %.1fx, keygen excluded)\n", COMPOSITE_OVERHEAD_CEIL);
         for (i = 0; i < COMPOSITE_SIG_ALG_COUNT; i++) {
-            const COMPOSITE_SIG_INFO *info = &composite_sig_table[i];
+            const COMPOSITE_INFO *info = &composite_sig_table[i];
 
             bench_guard_sig(ctx, info->name, "provider=hybrid", info->pq_alg,
                             info->trad_alg, info->trad_group,

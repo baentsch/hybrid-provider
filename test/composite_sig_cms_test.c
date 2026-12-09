@@ -214,7 +214,7 @@ end:
  * SHA-512.
  */
 static void check_wrong_digest(OSSL_LIB_CTX *libctx,
-                               const COMPOSITE_SIG_INFO *info,
+                               const COMPOSITE_INFO *info,
                                SIGNER_MODE mode)
 {
     const char *alg = info->name;
@@ -517,9 +517,9 @@ int main(void)
      * one. Each combo additionally self-skips if its components are unavailable
      * (e.g. the standardized tier below 3.5). */
     for (i = 0; i < COMPOSITE_SIG_ALG_COUNT; i++) {
-        const COMPOSITE_SIG_INFO *info = &composite_sig_table[i];
+        const COMPOSITE_INFO *info = &composite_sig_table[i];
 
-        if (info->tier == COMPOSITE_SIG_TIER_STANDARD || have_peers) {
+        if (info->tier == COMPOSITE_TIER_STANDARD || have_peers) {
             check(ctx, info->name, SI_SIGNED_ATTRS);
             check(ctx, info->name, SI_NOATTR);
             check_wrong_digest(ctx, info, SI_SIGNED_ATTRS);
