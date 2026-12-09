@@ -52,7 +52,7 @@ project's "not for production use" status (see [SECURITY.md](SECURITY.md)).
 - Keep quirks documented with short inline comments and a source reference,
   rather than long prose elsewhere.
 - Cite a draft we implement in full, at its pinned revision
-  (`draft-ietf-lamps-pq-composite-kem-23 §4.2`), as
+  (`draft-ietf-lamps-pq-composite-kem-24 §4.2`), as
   [test/spec_pins.txt](test/spec_pins.txt) records it; PR CI fails on any other
   full citation. To mention a revision we do not implement (a newer draft, a
   peer's older one), use the short form (`-24`), which the check ignores.

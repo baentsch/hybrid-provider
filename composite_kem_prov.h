@@ -6,7 +6,7 @@
  * analogue of composite_sig_prov.h; a build-flag-gated capability *inside* this
  * provider (-DHYBRID_COMPOSITE), NOT a separate module.
  *
- * Construction (draft-ietf-lamps-pq-composite-kem-23, combiner stable since -14):
+ * Construction (draft-ietf-lamps-pq-composite-kem-24, combiner stable since -14):
  *     ss = SHA3-256( mlkemSS || tradSS || tradCT || tradPK || Label )
  * One fixed KDF for every combo (always SHA3-256, always a 256-bit output); no
  * length-prefixing because each component is fixed-size per OID. This is markedly
@@ -46,11 +46,11 @@
                             * it shares HYBRID_PROV_CTX (libctx + BIO up-calls). */
 
 /* Composite ss and the ML-KEM component ss are both 256-bit
- * (draft-ietf-lamps-pq-composite-kem-23 §3.2/§3.4); RSA-OAEP also carries a
+ * (draft-ietf-lamps-pq-composite-kem-24 §3.2/§3.4); RSA-OAEP also carries a
  * 32-byte tradSS "at all security levels". */
 #define COMPOSITE_KEM_SS_BYTES  32
 
-/* RSA-OAEP parameters for the RSA combos (draft-ietf-lamps-pq-composite-kem-23
+/* RSA-OAEP parameters for the RSA combos (draft-ietf-lamps-pq-composite-kem-24
  * §6.1 Table 2): SHA-256 hash, MGF1-SHA-256, empty pSource. Shared by all three
  * RSA levels. */
 #define COMPOSITE_KEM_RSA_OAEP_MD  "SHA2-256"
@@ -140,7 +140,7 @@ typedef struct composite_kem_key_st {
  *   pq_priv_param, tier)
  *
  * Two tiers, mirroring the composite-signature family:
- *   - standardized: the FULL draft-ietf-lamps-pq-composite-kem-23 matrix
+ *   - standardized: the FULL draft-ietf-lamps-pq-composite-kem-24 matrix
  *     (12 combos, OIDs 1.3.6.1.5.5.7.6.55 .. .66), each field taken from
  *     lamps-wg/draft-composite-kem src/algParams.md and the draft §6.1
  *     parameter table. ML-KEM only; PQ private = ML-KEM seed

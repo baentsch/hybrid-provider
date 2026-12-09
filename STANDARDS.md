@@ -200,7 +200,7 @@ compressed or in hybrid form, is refused by the SPKI decoder and by raw import
 verification of a mismatched-digest SignerInfo produced by another
 implementation (the draft's SHOULD-reject); we refuse to produce one.
 
-### 2.4 Composite ML-KEM — `draft-ietf-lamps-pq-composite-kem-23`
+### 2.4 Composite ML-KEM — `draft-ietf-lamps-pq-composite-kem-24`
 
 LAMPS standards-track (combiner stable since -14; reference vectors and
 combiner examples byte-identical since -18). Full
@@ -666,7 +666,7 @@ pin, the vendored vectors equal to what their regeneration scripts produce at
 it, and flags a newer revision or an RFC weekly
 ([`spec-drift.yml`](.github/workflows/spec-drift.yml)).
 
-- [draft-ietf-lamps-pq-composite-kem-23](https://datatracker.ietf.org/doc/draft-ietf-lamps-pq-composite-kem/) — composite ML-KEM
+- [draft-ietf-lamps-pq-composite-kem-24](https://datatracker.ietf.org/doc/draft-ietf-lamps-pq-composite-kem/) — composite ML-KEM
 - [draft-ietf-lamps-cms-composite-sigs-05](https://datatracker.ietf.org/doc/draft-ietf-lamps-cms-composite-sigs/) — composite ML-DSA in CMS
 - [draft-connolly-cfrg-xwing-kem-11](https://datatracker.ietf.org/doc/draft-connolly-cfrg-xwing-kem/) — X-Wing strongly-binding KEM combiner
 - [draft-preussmattsson-tls-hqckem-03](https://datatracker.ietf.org/doc/draft-preussmattsson-tls-hqckem/) — HQC-KEM hybrid TLS groups
