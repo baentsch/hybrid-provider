@@ -43,6 +43,9 @@ void hybrid_dec_freectx(void *vctx)
     OPENSSL_free(vctx);
 }
 
+/* Selection 0 = the caller does not know what the input holds (OSSL_STORE
+ * with no expected type): accept it and let the decode decide, as OpenSSL's
+ * own DER decoders do (der2key_check_selection). */
 int hybrid_dec_does_selection_pub(void *provctx, int selection)
 {
     return selection == 0
