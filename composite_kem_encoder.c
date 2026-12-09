@@ -3,9 +3,10 @@
  * SPDX-License-Identifier: Apache-2.0
  *
  * Composite (LAMPS) ML-KEM key encoders — the KEM analogue of
- * composite_encoder.c. Per draft-23 the composite public key is the raw
- * CONCATENATION mlkemPK || tradPK and the private key is mlkemSeed || tradSK (no
- * length prefix — component sizes are fixed per OID), carried under the single
+ * composite_encoder.c. Per draft-ietf-lamps-pq-composite-kem-23 the composite
+ * public key is the raw CONCATENATION mlkemPK || tradPK and the private key is
+ * mlkemSeed || tradSK (no length prefix — component sizes are fixed per OID),
+ * carried under the single
  * composite OID:
  *   SPKI  = SEQUENCE { AlgorithmIdentifier{ compositeOID }, BIT STRING(mlkemPK||tradPK) }
  *   PKCS8 = the raw mlkemSeed||tradSK carried DIRECTLY as the privateKey OCTET

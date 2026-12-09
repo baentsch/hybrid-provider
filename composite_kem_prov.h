@@ -45,12 +45,14 @@
 #include "hybrid_prov.h"   /* composite is a capability OF the hybrid provider;
                             * it shares HYBRID_PROV_CTX (libctx + BIO up-calls). */
 
-/* Composite ss and the ML-KEM component ss are both 256-bit (draft-23 §3.2/§3.4);
- * RSA-OAEP also carries a 32-byte tradSS "at all security levels". */
+/* Composite ss and the ML-KEM component ss are both 256-bit
+ * (draft-ietf-lamps-pq-composite-kem-23 §3.2/§3.4); RSA-OAEP also carries a
+ * 32-byte tradSS "at all security levels". */
 #define COMPOSITE_KEM_SS_BYTES  32
 
-/* RSA-OAEP parameters for the RSA combos (draft-23 §6.1 Table 2): SHA-256 hash,
- * MGF1-SHA-256, empty pSource. Shared by all three RSA levels. */
+/* RSA-OAEP parameters for the RSA combos (draft-ietf-lamps-pq-composite-kem-23
+ * §6.1 Table 2): SHA-256 hash, MGF1-SHA-256, empty pSource. Shared by all three
+ * RSA levels. */
 #define COMPOSITE_KEM_RSA_OAEP_MD  "SHA2-256"
 
 /* Key material states (parallels the composite-sig family's COMPOSITE_HAVE_*). */
@@ -97,7 +99,7 @@ typedef struct {
     const char *trad_alg;    /* "EC" | "X25519" | "X448" | "RSA-OAEP"            */
     const char *trad_group;  /* EC curve group (e.g. "P-256"), else NULL         */
     int         trad_rsa_bits;/* RSA modulus size (2048/3072/4096); 0 if not RSA */
-    const char *oid;         /* composite OID (draft-23)                         */
+    const char *oid;         /* composite OID                                    */
     const char *label;       /* combiner domain-separator bytes (no embedded NUL,*/
                              /* so strlen() gives the length — true even for the */
                              /* X25519 raw-byte label 5c 2e 2f 2f 5e 5c)         */
@@ -138,9 +140,10 @@ typedef struct composite_kem_key_st {
  *   pq_priv_param, tier)
  *
  * Two tiers, mirroring the composite-signature family:
- *   - standardized: the FULL draft-23 matrix (12 combos, OIDs 1.3.6.1.5.5.7.6.55
- *     .. .66), each field taken from lamps-wg/draft-composite-kem src/algParams.md
- *     and the draft §6.1 parameter table. ML-KEM only; PQ private = ML-KEM seed
+ *   - standardized: the FULL draft-ietf-lamps-pq-composite-kem-23 matrix
+ *     (12 combos, OIDs 1.3.6.1.5.5.7.6.55 .. .66), each field taken from
+ *     lamps-wg/draft-composite-kem src/algParams.md and the draft §6.1
+ *     parameter table. ML-KEM only; PQ private = ML-KEM seed
  *     (OSSL_PKEY_PARAM_ML_KEM_SEED), so 3.5+. Labels are verbatim; the X25519
  *     label is the raw 6-byte value, written as separate \x escapes so the
  *     compiler does not fold it into one over-long hex escape.
@@ -320,7 +323,8 @@ int composite_kem_decaps(const COMPOSITE_KEM_INFO *info,
 extern const OSSL_DISPATCH composite_kem_functions[];
 
 /* --- keymgmt (composite_kem_keymgmt.c) --- */
-/* Build the raw-concat public blob mlkemPK||tradPK (draft-23 order). Caller frees. */
+/* Build the raw-concat public blob mlkemPK||tradPK (the draft's order). Caller
+ * frees. */
 int composite_kem_encode_pub_blob(COMPOSITE_KEM_KEY *key, unsigned char **out,
                                   size_t *outlen);
 /* Build the raw-concat private blob mlkemSeed||tradSK. Caller frees (clear). */

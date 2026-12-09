@@ -424,9 +424,10 @@ int main(void)
     printf("====================================================\n");
     printf("  CMS KEMRI driveable by this OpenSSL (needs 3.6.0+): %s\n",
            kemri_supported ? "yes" : "no");
-    /* Both tiers: standardized ML-KEM combos (draft-23 OIDs .55..66, PQ from the
-     * default provider on 3.5+) and experimental Frodo/BIKE/HQC combos (private
-     * OID arc, PQ from oqsprovider) — the same SPKI+KEMRI path over different PQ. */
+    /* Both tiers: standardized ML-KEM combos
+     * (draft-ietf-lamps-pq-composite-kem-23 OIDs .55..66, PQ from the default
+     * provider on 3.5+) and experimental Frodo/BIKE/HQC combos (private OID arc,
+     * PQ from oqsprovider) — the same SPKI+KEMRI path over different PQ. */
     for (i = 0; i < COMPOSITE_KEM_ALG_COUNT; i++)
         check(ctx, composite_kem_table[i].name,
               composite_kem_table[i].pq_alg, kemri_supported, 0);

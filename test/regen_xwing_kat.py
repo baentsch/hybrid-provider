@@ -3,7 +3,7 @@
 
 The KAT file is vendored so xwing_kat_test stays hermetic (no network at test
 time), but it must not silently go stale: run this to refresh it from the pinned
-draft revision, and bump TAG when moving to a newer draft. The vectors are
+draft revision (test/spec_pins.txt), after bumping the pin. The vectors are
 version-sensitive — the combiner label and the ML-KEM-768 finalisation shifted
 across early revisions — so they only compare at a matched draft version.
 
@@ -21,30 +21,30 @@ field this script does not know stops it, as does one missing.
     seed   the 32-byte GenerateKeyPairDerand input that gave (sk, pk)
     eseed  the 64-byte EncapsulateDerand input that gave (ct, ss) under pk
 
-The scheduled coherence check (.github/workflows/xwing-kat-drift.yml via
-scripts/check-xwing-kat-drift.sh) re-runs this against the pinned tag and flags
-any drift between upstream and the vendored copy.
+scripts/check-spec-drift.py (.github/workflows/spec-drift.yml) re-runs this and
+fails if the vendored copies differ from its output.
 
 """
 import json
+import os
 import sys
 import urllib.request
 
-# Upstream source of truth. These three lines are the ONLY place the upstream
-# identity lives; scripts/check-xwing-kat-drift.sh reads REPO and TAG back out of
-# this file (never hardcoding them), and everything else (URL, the vendored file
-# header, the git ref for tag listing) is derived from them. Bump TAG (and, if the
-# repo ever moves, REPO) to track a new draft revision.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import spec_pins  # noqa: E402
+
+# Upstream source of truth: the draft's repository, at the git tag of the pinned
+# revision (the draft name plus revision, as test/spec_pins.txt records it).
 REPO = "dconnolly/draft-connolly-cfrg-xwing-kem"   # GitHub owner/name
-TAG = "draft-connolly-cfrg-xwing-kem-11"           # pinned draft tag
+TAG = spec_pins.tag("draft-connolly-cfrg-xwing-kem")
 VECTORS_PATH = "spec/test-vectors.json"            # path within the repo
 URL = "https://raw.githubusercontent.com/%s/%s/%s" % (REPO, TAG, VECTORS_PATH)
 # The draft's X.509 example (appendix "Example of use in X.509": the key pair of
 # the decapsulation key 00 01 .. 1f), vendored verbatim by the x509 mode.
 X509_PATHS = ("x509/xwing.priv", "x509/xwing.pub")
 
-# Column order: the first four are what decapsulation needs (and what
-# regen_xwing_kat_keys.py reads sk from); the derandomization inputs follow.
+# Column order: the first four are what decapsulation needs; the
+# derandomization inputs follow.
 FIELDS = ("sk", "pk", "ct", "ss", "seed", "eseed")
 
 

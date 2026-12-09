@@ -16,7 +16,7 @@
  * The vectors are the draft's, verbatim (sk pk ct ss seed eseed, every field
  * the draft publishes) in test/xwing_kat.txt, distilled by
  * test/regen_xwing_kat.py and guarded buildlessly by
- * scripts/check-xwing-kat-drift.sh.
+ * scripts/check-spec-drift.py.
  *
  * X-Wing's key is its 32-byte seed, so the provider serves it only from OpenSSL
  * 3.5 (OPENSSL_SEED_API_AVAILABLE), where the default provider's ML-KEM imports a

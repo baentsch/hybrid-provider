@@ -260,9 +260,10 @@ absent, and FAILs only on a real mismatch:
   that the provider serves** (discovered at run time — no frozen combo list that
   could go stale as kemri_toy evolves), handing kemri_toy our cert/key so it needs
   no `--kem` name: per combo kemri_toy encrypts → we decrypt, and we encrypt →
-  kemri_toy decrypts. kemri_toy pins composite-kem **draft-12** vs our **-23**, so
-  it classifies honestly: `OK` (both agree), `SKEW` (differ yet our output is
-  re-checked self-valid, so a real regression still fails), `SKIP` (kemri_toy
+  kemri_toy decrypts. kemri_toy implements composite-kem **-12** and we
+  `draft-ietf-lamps-pq-composite-kem-23`, so it classifies honestly:
+  `OK` (both agree), `SKEW` (differ yet our output is re-checked self-valid,
+  so a real regression still fails), `SKIP` (kemri_toy
   errors on the combo — `*` if its `--help` advertises the combo yet it still
   errored, so the discrepancy stays visible). Representative run: 7 OK, 1 SKEW
   (`.56`), 4 SKIP (`.61`/`.64` absent; `.58`/`.65` advertised-but-errored), 0 FAIL.
@@ -360,6 +361,21 @@ source diff against any
 workflow (`.github/workflows/oqs-hybrid-drift.yml`) runs it weekly against
 [oqsprovider](https://github.com/open-quantum-safe/oqs-provider) `main` and opens
 a tracking issue if upstream adds a hybrid this provider does not yet serve.
+
+The spec revisions the tree cites and the reference vectors it vendors are held
+to `test/spec_pins.txt`, the one record of the pinned draft revisions, by
+`scripts/check-spec-drift.py` (`.github/workflows/spec-drift.yml`). Every push
+and PR checks that each `<draft>-<rev>` citation in a tracked file is at its pin
+(`pins`, offline), and that every data file under `test/` either declares
+itself vendored with a `regenerate:` line naming its regeneration script or is
+listed as ours in the script's `NOT_VENDORED` (`inventory`, offline), so a copy
+added by hand fails. A push or PR touching the pins, a `test/regen_*.py` or a
+vendored file also checks that each vendored file equals its regeneration
+script's output at the pin (`vendored`). The weekly run adds `upstream`: the
+IETF datatracker lists no newer revision of a pinned draft and no RFC. On drift
+it opens a `spec-drift` tracking issue. Run all four locally with
+`python3 scripts/check-spec-drift.py`; it exits 0 in sync, 1 on drift, and 2
+on a tooling error.
 
 `hybrid_tls_test` verifies **TLS 1.3 handshake interop**: an in-process
 handshake between two `OSSL_LIB_CTX`s connected by memory BIOs, with one peer

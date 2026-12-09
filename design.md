@@ -357,7 +357,7 @@ KEMs, and the hybrid is at parity with oqsprovider's own hybrid — see *Perform
 | **Signature role** | oqsprovider-compatible concat sigs; any PQ family | X.509 / CMS certificate signatures; standardized tier is ML-DSA-only |
 | **Binding** | two independent signatures with a length prefix (separable) | joint message representative `M'` — **non-separable** |
 | **Interop peer** | default provider + oqsprovider (TLS wire, OQS ecosystem) | LAMPS implementations (BouncyCastle, future OpenSSL-native) in certificates |
-| **Standardization** | MLX KEM is IETF-standard (RFC 10024); concat sigs follow the oqsprovider convention | IETF/LAMPS standards-track (composite-sigs RFC 10073, composite-kem draft-23) |
+| **Standardization** | MLX KEM is IETF-standard (RFC 10024); concat sigs follow the oqsprovider convention | IETF/LAMPS standards-track (composite-sigs RFC 10073, draft-ietf-lamps-pq-composite-kem-23) |
 | **Performance** | primitive-bound; ~1.0× glue (up to ~1.2× fastest KEMs), at parity with oqsprovider's own hybrid | primitive-bound; ~1.0× glue incl. one SHA3-256 combiner pass (up to ~1.2× fastest KEM) |
 
 **Can the hybrids be dropped in favour of composites only? No.**
@@ -1028,13 +1028,18 @@ have no paths filter — they always run in full.
   drift/tripwire workflows). This closes a real gap: neither dedicated workflow
   catches a weekly-matrix failure — the deprecation tripwire is a master *build*
   only (a runtime undefined-symbol at provider load stays green there), and the
-  drift check is a buildless algorithm-set diff. A sibling buildless weekly job,
-  `xwing-kat-drift` (`scripts/check-xwing-kat-drift.sh`), guards the vendored
-  X-Wing reference vectors (`test/xwing_kat.txt`) against the pinned CFRG draft —
-  both the coherence of the local copy with the pinned tag and the appearance of
-  a newer draft tag — filing and auto-closing a tracking issue the same way (the
-  combiner and vectors are version-sensitive, so a newer draft is a prompt to
-  evaluate a bump, never an auto-chase). A third weekly job, `pqc-certs-interop`
+  drift check is a buildless algorithm-set diff. A sibling buildless job,
+  `spec-drift` (`scripts/check-spec-drift.py`), holds every cited draft
+  revision and every vendored reference-vector file to `test/spec_pins.txt`,
+  the one record of the pinned revisions. On each PR and push to main it
+  checks that every draft citation in the tree is at its pin, that every data
+  file under `test/` is either vendored (with the command that regenerates it)
+  or listed as ours, and, when the change touches them, that each vendored
+  file equals its regeneration script's output at the pin. Weekly it also asks
+  the IETF datatracker for a newer revision or an RFC, filing and
+  auto-closing a tracking issue the same way (combiners and vectors are
+  version-sensitive, so a newer draft is a prompt to evaluate a bump, never an
+  auto-chase). A third weekly job, `pqc-certs-interop`
   (`scripts/check-pqc-certs-drift.sh`), keeps the composite OIDs aligned with the
   IETF Hackathon pqc-certificates corpus. It is the one watcher that builds
   OpenSSL and the provider, because OID alignment is only proven by reading
