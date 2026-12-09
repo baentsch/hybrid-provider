@@ -14,10 +14,10 @@ automated check replaces a manual step, the item here points to the check.
 
 These hold the first release and do not repeat afterwards.
 
-- [ ] Every open item of #183 is closed: X-Wing key format and `eseed`
+- [x] Every open item of #183 is closed: X-Wing key format and `eseed`
       vectors, the unused composite ML-KEM vector fields, the validation
       requirements tested through our hybrids, and recorded revision pins with
-      drift checks.
+      drift checks. #183 closed on 2026-12-09.
 - [x] File and function names are orthogonal across the families, so a name
       says which family it belongs to: the composite signature family is
       `composite_sig_*` / `COMPOSITE_SIG_*` (files, functions, types, tests)
