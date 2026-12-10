@@ -45,7 +45,7 @@
 #include "hybrid_asn1_compat.h"
 #include "composite_sig_prov.h"   /* composite_sig_table: map KAT name -> PQ component */
 #include "prov_util.h"   /* hybrid_test_load, hybrid_test_libctx_free */
-#include "key_util.h"    /* hybrid_test_other_digest, hybrid_test_digest */
+#include "key_util.h"    /* hybrid_test_import_raw, _digest, _other_digest */
 
 static int tests, passed, failed, skipped;
 
@@ -152,24 +152,6 @@ static int verifies(OSSL_LIB_CTX *ctx, EVP_PKEY *key,
     EVP_MD_CTX_free(m);
     ERR_clear_error();
     return r;
-}
-
-/* Import a raw key blob as `name` (`param` PUB_KEY or PRIV_KEY). */
-static EVP_PKEY *import_raw(OSSL_LIB_CTX *ctx, const char *name,
-                            const char *param, int selection,
-                            unsigned char *blob, size_t len)
-{
-    EVP_PKEY_CTX *fc = EVP_PKEY_CTX_new_from_name(ctx, name, PROPQ);
-    EVP_PKEY *key = NULL;
-    OSSL_PARAM p[2];
-
-    p[0] = OSSL_PARAM_construct_octet_string(param, blob, len);
-    p[1] = OSSL_PARAM_construct_end();
-    if (fc == NULL || EVP_PKEY_fromdata_init(fc) <= 0
-            || EVP_PKEY_fromdata(fc, &key, selection, p) <= 0)
-        key = NULL;
-    EVP_PKEY_CTX_free(fc);
-    return key;
 }
 
 /* 1 iff `key`'s exported raw private key equals want[0..wantlen). */
@@ -364,7 +346,7 @@ static void check(OSSL_LIB_CTX *ctx, const KAT *k,
         skipped++; tests--;
         return;
     }
-    EXPECT((pub = import_raw(ctx, k->name, OSSL_PKEY_PARAM_PUB_KEY,
+    EXPECT((pub = hybrid_test_import_raw(ctx, k->name, OSSL_PKEY_PARAM_PUB_KEY,
                              EVP_PKEY_PUBLIC_KEY, KAT_FIELD(k, KAT_PK)))
            != NULL,
            "pk import");
@@ -378,7 +360,7 @@ static void check(OSSL_LIB_CTX *ctx, const KAT *k,
     EXPECT(!verifies(ctx, pub, KAT_FIELD(k, KAT_S), msg, msglen, cs, cslen),
            "K3: s verifies under ctx");
     /* K4-K5 */
-    EXPECT((prv = import_raw(ctx, k->name, OSSL_PKEY_PARAM_PRIV_KEY,
+    EXPECT((prv = hybrid_test_import_raw(ctx, k->name, OSSL_PKEY_PARAM_PRIV_KEY,
                              EVP_PKEY_KEYPAIR, KAT_FIELD(k, KAT_SK))) != NULL,
            "K4: sk import");
     EXPECT(EVP_PKEY_eq(prv, pub) == 1, "K4: sk's public key != pk");

@@ -306,6 +306,7 @@ static int keygen_row(OSSL_LIB_CTX *libctx, const char *name)
     EVP_PKEY *pkey = hybrid_test_keygen(libctx, name);
 
     EVP_PKEY_free(pkey);
+    ERR_clear_error();          /* a refused row is an expected outcome */
     return pkey != NULL;
 }
 
@@ -447,6 +448,7 @@ static int baseline_row(OSSL_LIB_CTX *libctx, ROUTED_ALG *r)
 
     if (pkey == NULL) {
         printf("  %s: servable but does not keygen unpinned\n", r->name);
+        ERR_print_errors_fp(stdout);
         return 1;
     }
     r->baseline = 1;

@@ -71,14 +71,11 @@ static const unsigned char content[] = "composite CMS SignedData payload";
 static int make_cert(OSSL_LIB_CTX *libctx, const char *alg,
                      EVP_PKEY **pkey_out, X509 **cert_out)
 {
-    EVP_PKEY_CTX *g = EVP_PKEY_CTX_new_from_name(libctx, alg,
-                                                 HYBRID_TEST_PROPQ);
     EVP_PKEY *pkey = NULL;
     X509 *cert = NULL;
     int ok = 0;
 
-    if (g == NULL || EVP_PKEY_keygen_init(g) <= 0
-            || EVP_PKEY_keygen(g, &pkey) <= 0)
+    if ((pkey = hybrid_test_keygen(libctx, alg)) == NULL)
         goto end;                                   /* components unavailable */
     if ((cert = hybrid_test_self_signed(libctx, pkey, "composite-cms",
                                         NULL)) == NULL)
@@ -87,7 +84,6 @@ static int make_cert(OSSL_LIB_CTX *libctx, const char *alg,
     *cert_out = cert;
     ok = 1;
 end:
-    EVP_PKEY_CTX_free(g);
     EVP_PKEY_free(pkey);
     return ok;
 }
@@ -656,8 +652,6 @@ static void check_mismatched_digest(OSSL_LIB_CTX *libctx,
 #ifdef OSSL_SIGNATURE_PARAM_SIGNATURE
 static void check_message_api(OSSL_LIB_CTX *libctx, const char *alg)
 {
-    EVP_PKEY_CTX *g = EVP_PKEY_CTX_new_from_name(libctx, alg,
-                                                 HYBRID_TEST_PROPQ);
     EVP_PKEY *pkey = NULL;
     EVP_SIGNATURE *sig = NULL;
     EVP_PKEY_CTX *sc = NULL, *vc = NULL, *vc2 = NULL;
@@ -677,8 +671,7 @@ static void check_message_api(OSSL_LIB_CTX *libctx, const char *alg)
         goto done;
     }
     /* Prerequisites probed above: a keygen failure is a FAIL. */
-    if (g == NULL || EVP_PKEY_keygen_init(g) <= 0
-            || EVP_PKEY_keygen(g, &pkey) <= 0) {
+    if ((pkey = hybrid_test_keygen(libctx, alg)) == NULL) {
         printf("FAIL (keygen)\n");
         ERR_print_errors_fp(stdout);
         failed++;
@@ -740,7 +733,6 @@ done:
     EVP_PKEY_CTX_free(vc2);
     EVP_SIGNATURE_free(sig);
     EVP_PKEY_free(pkey);
-    EVP_PKEY_CTX_free(g);
 }
 #endif /* OSSL_SIGNATURE_PARAM_SIGNATURE */
 

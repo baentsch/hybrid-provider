@@ -24,6 +24,7 @@
 #include <openssl/err.h>
 #include "hybrid_prov.h"   /* HYBRID_SIG_* master table (issue #78) */
 #include "prov_util.h"   /* hybrid_test_load, hybrid_test_libctx_free */
+#include "key_util.h"   /* hybrid_test_keygen_from */
 
 static int tests, passed, failed, skipped;
 
@@ -347,18 +348,6 @@ static int same_part(EVP_PKEY *a, EVP_PKEY *b, const char *name)
     return ok;
 }
 
-/* EVP_PKEY_Q_keygen takes only built-in key types before OpenSSL 3.5. */
-static EVP_PKEY *keygen(OSSL_LIB_CTX *ctx, const char *alg, const char *propq)
-{
-    EVP_PKEY_CTX *g = EVP_PKEY_CTX_new_from_name(ctx, alg, propq);
-    EVP_PKEY *k = NULL;
-
-    if (g == NULL || EVP_PKEY_keygen_init(g) <= 0 || EVP_PKEY_keygen(g, &k) <= 0)
-        k = NULL;
-    EVP_PKEY_CTX_free(g);
-    return k;
-}
-
 /* Raw key material (keymgmt export/import, the OSSL_PARAM PUB_KEY / PRIV_KEY
  * blobs) matches the peer's, both ways. This is also what libcrypto does
  * when a key of one provider is used with the other's operation, e.g. an
@@ -378,7 +367,7 @@ static void check_raw(OSSL_LIB_CTX *ctx, const char *alg)
         tests++;
         printf("  %-26s raw keypair %s (%s) ... ", alg, dir[i], peer);
         fflush(stdout);
-        ok = (a = keygen(ctx, alg, from)) != NULL
+        ok = (a = hybrid_test_keygen_from(ctx, alg, from)) != NULL
             && (stage = "export/import",
                 (b = raw_transfer(ctx, a, alg, to)) != NULL)
             /* the receiving provider signs with the transferred key */

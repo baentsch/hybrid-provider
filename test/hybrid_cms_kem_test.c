@@ -83,6 +83,7 @@
 #include "hybrid_prov.h"   /* hybrid_kem_table: the (non-composite) hybrid family */
 #include "cert_util.h"     /* hybrid_test_cert_set_cn */
 #include "prov_util.h"   /* hybrid_test_load, hybrid_test_libctx_free */
+#include "key_util.h"   /* hybrid_test_keygen */
 
 static int tests, passed, failed, skipped;
 
@@ -103,19 +104,6 @@ static int have_alg(OSSL_LIB_CTX *ctx, const char *name)
     EVP_PKEY_CTX_free(c);
     ERR_clear_error();
     return ok;
-}
-
-/* Generate a provider KEM keypair through the hybrid provider, by registered
- * name (a composite combo from either tier). */
-static EVP_PKEY *gen_kem(OSSL_LIB_CTX *ctx, const char *name)
-{
-    EVP_PKEY_CTX *c = EVP_PKEY_CTX_new_from_name(ctx, name, HYBRID_TEST_PROPQ);
-    EVP_PKEY *k = NULL;
-
-    if (c != NULL && EVP_PKEY_keygen_init(c) > 0)
-        EVP_PKEY_keygen(c, &k);
-    EVP_PKEY_CTX_free(c);
-    return k;
 }
 
 /*
@@ -335,7 +323,7 @@ static void check(OSSL_LIB_CTX *ctx, const char *name, const char *pq_alg,
         return;
     }
     /* Prerequisites probed above: a keygen or cert failure is a FAIL. */
-    if ((kem = gen_kem(ctx, name)) == NULL) {
+    if ((kem = hybrid_test_keygen(ctx, name)) == NULL) {
         printf("FAIL (keygen)\n");
         ERR_print_errors_fp(stdout);
         failed++;
@@ -368,7 +356,7 @@ static void check(OSSL_LIB_CTX *ctx, const char *name, const char *pq_alg,
     /* Negative: a different key of the same type, same cert identity. The
      * recipient matches by issuer/serial, decapsulation yields a different KEK,
      * and the AES key-unwrap integrity check rejects it -> decrypt must fail. */
-    if ((kem_wrong = gen_kem(ctx, name)) == NULL)
+    if ((kem_wrong = hybrid_test_keygen(ctx, name)) == NULL)
         goto fail;
     if (cms_decrypt_der(ctx, der, derlen, kem_wrong, cert, NULL, NULL)) {
         printf("FAIL (decrypt succeeded with wrong key)\n");

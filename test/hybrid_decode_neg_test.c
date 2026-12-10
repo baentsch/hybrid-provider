@@ -76,6 +76,7 @@
 #include "hybrid_prov.h"
 #include "hybrid_asn1_compat.h"
 #include "prov_util.h"   /* hybrid_test_load, hybrid_test_cnf_ctx, ... */
+#include "key_util.h"   /* hybrid_test_keygen */
 #ifdef HYBRID_COMPOSITE
 # include "composite_sig_prov.h"
 # include "composite_kem_prov.h"
@@ -86,17 +87,6 @@
 #define OUR_PROVIDER "hybrid"
 
 static int tests, passed, failed, skipped;
-
-static EVP_PKEY *keygen(OSSL_LIB_CTX *ctx, const char *alg)
-{
-    EVP_PKEY_CTX *g = EVP_PKEY_CTX_new_from_name(ctx, alg, HYBRID_TEST_PROPQ);
-    EVP_PKEY *k = NULL;
-
-    if (g != NULL && EVP_PKEY_keygen_init(g) > 0)
-        EVP_PKEY_keygen(g, &k);
-    EVP_PKEY_CTX_free(g);
-    return k;
-}
 
 /* Encode `selection` of `pk` to a text/DER blob via provider `prop`. */
 static unsigned char *encode(EVP_PKEY *pk, int selection, const char *outtype,
@@ -391,7 +381,7 @@ static void check_oversize(OSSL_LIB_CTX *ctx, OSSL_LIB_CTX *dctx)
         skipped++; tests--;
         goto end;
     }
-    if ((k = keygen(ctx, hybrid_sig_table[i].hybrid_name)) == NULL
+    if ((k = hybrid_test_keygen(ctx, hybrid_sig_table[i].hybrid_name)) == NULL
             || (p8 = encode(k, EVP_PKEY_KEYPAIR, "DER", "PrivateKeyInfo",
                             HYBRID_TEST_PROPQ, &p8len)) == NULL) {
         printf("FAIL (%s keygen or PKCS#8 encode)\n",
@@ -539,7 +529,7 @@ static void check_multiobj(OSSL_LIB_CTX *ctx, const char *alg)
         goto end;
     }
     /* Prerequisites probed above: a keygen failure is a FAIL. */
-    if ((k = keygen(ctx, alg)) == NULL) {
+    if ((k = hybrid_test_keygen(ctx, alg)) == NULL) {
         printf("FAIL (keygen)\n");
         ERR_print_errors_fp(stdout);
         failed++;
@@ -606,7 +596,7 @@ static void check_malformed(OSSL_LIB_CTX *ctx, OSSL_LIB_CTX *dctx,
         goto end;
     }
     /* Prerequisites probed above: a keygen failure is a FAIL. */
-    if ((k = keygen(ctx, alg)) == NULL) {
+    if ((k = hybrid_test_keygen(ctx, alg)) == NULL) {
         printf("FAIL (keygen)\n");
         ERR_print_errors_fp(stdout);
         failed++;
@@ -859,7 +849,7 @@ static void check_pin_hybrid_sig(OSSL_LIB_CTX *ctx, OSSL_LIB_CTX *dctx,
         return;
     }
     /* Prerequisites probed above: a keygen failure is a FAIL. */
-    if ((k = keygen(ctx, row->hybrid_name)) == NULL) {
+    if ((k = hybrid_test_keygen(ctx, row->hybrid_name)) == NULL) {
         printf("FAIL (keygen)\n");
         ERR_print_errors_fp(stdout);
         failed++;
@@ -981,7 +971,7 @@ static void check_pin_composite(OSSL_LIB_CTX *ctx, OSSL_LIB_CTX *dctx,
         return;
     }
     /* Prerequisites probed above: a keygen failure is a FAIL. */
-    if ((k = keygen(ctx, name)) == NULL) {
+    if ((k = hybrid_test_keygen(ctx, name)) == NULL) {
         printf("FAIL (keygen)\n");
         ERR_print_errors_fp(stdout);
         failed++;
@@ -1067,7 +1057,7 @@ static void check_ec_point_form(OSSL_LIB_CTX *ctx, OSSL_LIB_CTX *dctx,
         return;
     }
     /* Prerequisites probed above: a keygen failure is a FAIL. */
-    if ((k = keygen(ctx, name)) == NULL) {
+    if ((k = hybrid_test_keygen(ctx, name)) == NULL) {
         printf("FAIL (keygen)\n");
         ERR_print_errors_fp(stdout);
         failed++;
@@ -1133,7 +1123,7 @@ static int check_inner_trailing(OSSL_LIB_CTX *ctx, OSSL_LIB_CTX *dctx,
     size_t bloblen = 0, wraplen = 0, innerlen = 0;
     int n;
 
-    if ((k = keygen(ctx, alg)) == NULL
+    if ((k = hybrid_test_keygen(ctx, alg)) == NULL
             || (blob = key_blob(k, 0, 1, &bloblen)) == NULL) {
         ERR_clear_error();
         goto end;
@@ -1352,7 +1342,7 @@ static const char *const st[2] = { "SubjectPublicKeyInfo", "PrivateKeyInfo" };
 static int direct_unloaded_row(OSSL_LIB_CTX *ctx, OSSL_PROVIDER *prov,
                                const OSSL_ALGORITHM *decs, const char *name)
 {
-    EVP_PKEY *k = keygen(ctx, name);
+    EVP_PKEY *k = hybrid_test_keygen(ctx, name);
     int s, ret, calls, ok = k != NULL;
 
     if (k == NULL)

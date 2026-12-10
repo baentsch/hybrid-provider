@@ -33,7 +33,7 @@
 #include <openssl/err.h>
 #include "hybrid_prov.h"
 #include "prov_util.h"   /* hybrid_test_load, hybrid_test_libctx_free */
-#include "key_util.h"    /* hybrid_test_comp_raw_priv, hybrid_test_reimport */
+#include "key_util.h"    /* hybrid_test_keygen, _reimport, _comp_raw_priv */
 
 /* The OSSL_DISPATCH terminator is spelled out as { 0, NULL } rather than via the
  * OSSL_DISPATCH_END convenience macro, which only exists from OpenSSL 3.2 — this
@@ -42,17 +42,6 @@
 static int tests, passed, failed, skipped;
 #define FAIL(...) do { failed++; printf("FAIL: "); printf(__VA_ARGS__); \
     printf("\n"); ERR_print_errors_fp(stdout); } while (0)
-
-static EVP_PKEY *keygen(OSSL_LIB_CTX *ctx, const char *alg)
-{
-    EVP_PKEY_CTX *g = EVP_PKEY_CTX_new_from_name(ctx, alg, HYBRID_TEST_PROPQ);
-    EVP_PKEY *k = NULL;
-
-    if (g != NULL && EVP_PKEY_keygen_init(g) > 0)
-        EVP_PKEY_keygen(g, &k);
-    EVP_PKEY_CTX_free(g);
-    return k;
-}
 
 /* Common descriptor-param + public-key todata/fromdata/eq round-trip.
  * Returns 1 on success, 0 on hard failure. */
@@ -292,7 +281,7 @@ static unsigned char *key_pub_bytes(EVP_PKEY *k, size_t *len)
 /* keygen -> the hybrid public-key octet (or NULL if components unavailable). */
 static unsigned char *op_keygen(OSSL_LIB_CTX *ctx, const char *alg, size_t *len)
 {
-    EVP_PKEY *k = keygen(ctx, alg);
+    EVP_PKEY *k = hybrid_test_keygen(ctx, alg);
     unsigned char *b = (k != NULL) ? key_pub_bytes(k, len) : NULL;
 
     EVP_PKEY_free(k);
@@ -347,7 +336,7 @@ static unsigned char *op_keygen_sign(OSSL_LIB_CTX *ctx, const char *alg,
                                      const unsigned char *msg, size_t msglen,
                                      size_t *len)
 {
-    EVP_PKEY *pk = keygen(ctx, alg);
+    EVP_PKEY *pk = hybrid_test_keygen(ctx, alg);
     EVP_MD_CTX *m = EVP_MD_CTX_new();
     unsigned char *sig = NULL;
     size_t n = 0;
@@ -404,7 +393,7 @@ static const char *first_alg(int is_kem)
     for (i = 0; i < n && name == NULL; i++) {
         const char *a = is_kem ? hybrid_kem_table[i].hybrid_name
                                : hybrid_sig_table[i].hybrid_name;
-        EVP_PKEY *k = keygen(e.ctx, a);
+        EVP_PKEY *k = hybrid_test_keygen(e.ctx, a);
 
         if (k != NULL)
             name = a;
@@ -456,7 +445,7 @@ static void check_drbg_encaps(const char *alg)
         FAIL("%s: libctx setup failed", alg);
         goto end;
     }
-    if ((base = keygen(gen.ctx, alg)) == NULL
+    if ((base = hybrid_test_keygen(gen.ctx, alg)) == NULL
             || (publen = EVP_PKEY_get1_encoded_public_key(base, &pub)) == 0) {
         FAIL("%s: base key/public export failed", alg);
         goto end;
@@ -553,7 +542,7 @@ static void check_kem(OSSL_LIB_CTX *ctx, const HYBRID_KEM_INFO *info)
     printf("  %-24s KEM params ... ", alg);
     fflush(stdout);
     tests++;
-    if ((k = keygen(ctx, alg)) == NULL) {
+    if ((k = hybrid_test_keygen(ctx, alg)) == NULL) {
         printf("SKIP (components unavailable)\n");
         skipped++; tests--; ERR_clear_error();
         return;
@@ -640,7 +629,7 @@ static void check_sig(OSSL_LIB_CTX *ctx, const HYBRID_SIG_INFO *info)
     printf("  %-24s SIG params ... ", alg);
     fflush(stdout);
     tests++;
-    if ((k = keygen(ctx, alg)) == NULL) {
+    if ((k = hybrid_test_keygen(ctx, alg)) == NULL) {
         printf("SKIP (components unavailable)\n");
         skipped++; tests--; ERR_clear_error();
         return;
@@ -710,7 +699,7 @@ static void check_match(OSSL_LIB_CTX *ctx, const char *alg)
     printf("  %-24s match commutativity ... ", alg);
     fflush(stdout);
     tests++;
-    if ((priv = keygen(ctx, alg)) == NULL) {
+    if ((priv = hybrid_test_keygen(ctx, alg)) == NULL) {
         printf("SKIP (components unavailable)\n");
         skipped++; tests--; ERR_clear_error();
         return;
@@ -727,7 +716,7 @@ static void check_match(OSSL_LIB_CTX *ctx, const char *alg)
         goto end;
     }
     /* An independent keypair for the negative (must-differ) case. */
-    if ((other = keygen(ctx, alg)) == NULL) {
+    if ((other = hybrid_test_keygen(ctx, alg)) == NULL) {
         FAIL("%s: second keygen failed", alg);
         goto end;
     }
@@ -879,7 +868,7 @@ static void check_kem_raw_neg(OSSL_LIB_CTX *ctx)
     for (i = 0; i < HYBRID_KEM_ALG_COUNT; i++)
         if (strcmp(hybrid_kem_table[i].hybrid_name, alg) == 0)
             comp2 = hybrid_kem_table[i].component[HYBRID_COMP_ALG2].name;
-    if (comp2 == NULL || (k = keygen(ctx, alg)) == NULL) {
+    if (comp2 == NULL || (k = hybrid_test_keygen(ctx, alg)) == NULL) {
         printf("SKIP (not served here)\n");
         skipped++; tests--; ERR_clear_error();
         return;
@@ -946,7 +935,7 @@ static void check_sig_blob_neg(OSSL_LIB_CTX *ctx, const char *alg)
     printf("  %-24s raw blob negatives ... ", alg);
     fflush(stdout);
     tests++;
-    if ((k = keygen(ctx, alg)) == NULL
+    if ((k = hybrid_test_keygen(ctx, alg)) == NULL
             || EVP_PKEY_todata(k, EVP_PKEY_KEYPAIR, &params) <= 0
             || (pp = OSSL_PARAM_locate(params, OSSL_PKEY_PARAM_PUB_KEY)) == NULL
             || !OSSL_PARAM_get_octet_string(pp, (void **)&pub, 0, &publen)
