@@ -24,8 +24,10 @@
  * It drives the full inventory (hybrid signatures + KEMs and, when built,
  * composite signatures + KEMs), so all four provider code modules
  * (hybrid_sig.c, hybrid_kem.c, composite_sig.c, composite_kem_*.c) plus the
- * shared keymgmt / encoder / decoder are exercised. Each algorithm self-skips if
- * its components are not fetchable in this build/version.
+ * shared keymgmt / encoder / decoder are exercised. A row is skipped only when
+ * the probe gives a reason (avail_util.h: not served here, or a version-dependent
+ * component missing), printed with the skip; a keygen failure after the probe
+ * is a FAIL.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -44,6 +46,7 @@
 # include "composite_sig_prov.h"
 # include "composite_kem_prov.h"
 #endif
+#include "avail_util.h"   /* hybrid_test_unavailable (after the tables) */
 
 static int tests, passed, failed, skipped;
 #define OK(cond, ...) do { tests++; if (cond) { passed++; } \
@@ -81,7 +84,25 @@ end:
     return back;
 }
 
-/* Full battery for a signature key type. Silent skip if not operable.
+/* The row's key, or NULL when it is not tested: skipped (the probe's reason
+ * printed) or failed (keygen failed although the probe found everything). */
+static EVP_PKEY *row_key(OSSL_LIB_CTX *ctx, const char *name)
+{
+    const char *why = hybrid_test_unavailable(ctx, ctx, name);
+    EVP_PKEY *k;
+
+    if (why != NULL) {
+        printf("  SKIP %s: %s\n", name, why);
+        skipped++;
+        return NULL;
+    }
+    k = hybrid_test_keygen(ctx, name);
+    if (k == NULL)
+        OK(0, "%s: keygen", name);
+    return k;
+}
+
+/* Full battery for a signature key type (row_key decides skip or FAIL).
  * `serializable` is 0 for an operation-only row (no OID): the SPKI/PKCS8 encoders
  * are still driven (to exercise + free their allocation paths without leaking),
  * but a decline to encode is not a functional failure — the same best-effort
@@ -91,7 +112,7 @@ end:
  * distinction stays for the runtime-declared hybrids #112 will add. */
 static void exercise_sig(OSSL_LIB_CTX *ctx, const char *name, int serializable)
 {
-    EVP_PKEY *k = hybrid_test_keygen(ctx, name);
+    EVP_PKEY *k = row_key(ctx, name);
     EVP_PKEY *k2 = NULL, *spki = NULL, *p8 = NULL;
     EVP_MD_CTX *md = NULL, *mv = NULL;
     unsigned char *sig = NULL;
@@ -99,11 +120,8 @@ static void exercise_sig(OSSL_LIB_CTX *ctx, const char *name, int serializable)
     size_t siglen = 0;
     int ok = 1;
 
-    if (k == NULL) {
-        ERR_clear_error();      /* an inoperable algorithm is a skip */
-        skipped++;
+    if (k == NULL)
         return;
-    }
 
     /* export/import + match */
     k2 = hybrid_test_reimport(ctx, name, k, EVP_PKEY_PUBLIC_KEY);
@@ -145,23 +163,20 @@ static void exercise_sig(OSSL_LIB_CTX *ctx, const char *name, int serializable)
     EVP_PKEY_free(k);
 }
 
-/* Full battery for a KEM key type. Silent skip if not operable. `c2pri` says the
+/* Full battery for a KEM key type (row_key decides skip or FAIL). `c2pri` says the
  * row uses the C2PRI combiner (HYBRID_KEM_ROW_C2PRI), whose secret is one 32-byte
  * digest (checked in the round-trip block). */
 static void exercise_kem(OSSL_LIB_CTX *ctx, const char *name, int c2pri)
 {
-    EVP_PKEY *k = hybrid_test_keygen(ctx, name);
+    EVP_PKEY *k = row_key(ctx, name);
     EVP_PKEY *k2 = NULL, *spki = NULL, *p8 = NULL;
     EVP_PKEY_CTX *ec = NULL, *dc = NULL;
     unsigned char *ct = NULL, *ss = NULL, *ss2 = NULL;
     size_t ctlen = 0, sslen = 0, ss2len = 0;
     int ok = 1;
 
-    if (k == NULL) {
-        ERR_clear_error();      /* an inoperable algorithm is a skip */
-        skipped++;
+    if (k == NULL)
         return;
-    }
 
     k2 = hybrid_test_reimport(ctx, name, k, EVP_PKEY_PUBLIC_KEY);
     ok &= (k2 != NULL && EVP_PKEY_eq(k, k2) == 1);
@@ -255,7 +270,7 @@ int main(void)
     OSSL_PROVIDER_unload(dflt);
     hybrid_test_libctx_free(ctx);   /* unloads the peers, then frees ctx */
 
-    printf("\nResults: %d/%d passed, %d skipped (inoperable here)",
+    printf("\nResults: %d/%d passed, %d skipped (reasons above)",
            passed, tests, skipped);
     if (failed)
         printf(" (%d FAILED)", failed);
