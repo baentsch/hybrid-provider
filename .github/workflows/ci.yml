@@ -92,6 +92,47 @@ jobs:
             echo "branch behind base -> merge differs from pushed tip; running"
           fi
 
+  # ------------------------------------------------------------ duplication ---
+  # Duplication guard (#244): compared with the merge base with main, a change
+  # may not add lizard copy-paste lines (scripts/check-duplication.py). Nothing
+  # is stored, so a change that removes duplication is the new baseline at once.
+  # The escape hatch for a justified addition, read like coverage-drop-ok:
+  # "[duplication-ok]" in the head commit message or the PR label
+  # duplication-ok. Seconds; no build.
+  duplication:
+    needs: gate
+    if: needs.gate.outputs.run == 'true' && github.event_name != 'schedule'
+    name: Duplication guard
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read  # the PR's duplication-ok label on a push run
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # the merge base with main
+      - name: Check duplication against the merge base
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}   # empty on push
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/dup"
+          "$RUNNER_TEMP/dup/bin/pip" install --quiet lizard==1.24.0
+          base=$(git merge-base origin/main HEAD)
+          r=$GITHUB_REPOSITORY
+          head=${PR_HEAD_SHA:-$GITHUB_SHA}
+          msg=$(gh api "repos/$r/commits/$head" --jq .commit.message)
+          labels=$(gh api "repos/$r/commits/$head/pulls" \
+                     --jq '[.[] | select(.state == "open") | .labels[].name] | join(" ")')
+          warn=
+          case "$msg" in *"[duplication-ok]"*) warn=--warn-only ;; esac
+          case " $labels " in *" duplication-ok "*) warn=--warn-only ;; esac
+          echo "comparing with the merge base ${base:0:7}"
+          "$RUNNER_TEMP/dup/bin/python" scripts/check-duplication.py \
+            --base "$base" $warn
+
   # ---------------------------------------------------------------- regular ---
   regular:
     needs: gate
