@@ -51,20 +51,24 @@ static void hybrid_kem_freectx(void *vctx)
         OPENSSL_clear_free(ctx, sizeof(*ctx));   /* the eseed, if any */
 }
 
-static int
-hybrid_kem_encapsulate_init(void *vctx, void *vkey, const OSSL_PARAM params[])
+/* Bind |vkey| for |op|: encapsulation needs the public key, decapsulation the
+ * private one. A failed init leaves nothing bound. */
+static int hybrid_kem_init(void *vctx, void *vkey, const OSSL_PARAM params[],
+                           int op)
 {
     HYBRID_KEM_CTX *ctx = vctx;
     HYBRID_KEY *key = vkey;
 
     if (!HYBRID_ARG(ctx))
         return 0;
-    ctx->key = NULL;            /* a failed init leaves nothing bound */
+    ctx->key = NULL;
     clear_ikme(ctx);
-    if (!HYBRID_ARG(key) || !hybrid_have_pubkey(key))
+    if (!HYBRID_ARG(key)
+            || !(op == EVP_PKEY_OP_ENCAPSULATE ? hybrid_have_pubkey(key)
+                                               : hybrid_have_prvkey(key)))
         return 0;
     ctx->key = key;
-    ctx->op = EVP_PKEY_OP_ENCAPSULATE;
+    ctx->op = op;
     if (!hybrid_kem_set_ctx_params(ctx, params)) {
         ctx->key = NULL;
         return 0;
@@ -73,24 +77,15 @@ hybrid_kem_encapsulate_init(void *vctx, void *vkey, const OSSL_PARAM params[])
 }
 
 static int
+hybrid_kem_encapsulate_init(void *vctx, void *vkey, const OSSL_PARAM params[])
+{
+    return hybrid_kem_init(vctx, vkey, params, EVP_PKEY_OP_ENCAPSULATE);
+}
+
+static int
 hybrid_kem_decapsulate_init(void *vctx, void *vkey, const OSSL_PARAM params[])
 {
-    HYBRID_KEM_CTX *ctx = vctx;
-    HYBRID_KEY *key = vkey;
-
-    if (!HYBRID_ARG(ctx))
-        return 0;
-    ctx->key = NULL;            /* a failed init leaves nothing bound */
-    clear_ikme(ctx);
-    if (!HYBRID_ARG(key) || !hybrid_have_prvkey(key))
-        return 0;
-    ctx->key = key;
-    ctx->op = EVP_PKEY_OP_DECAPSULATE;
-    if (!hybrid_kem_set_ctx_params(ctx, params)) {
-        ctx->key = NULL;
-        return 0;
-    }
-    return 1;
+    return hybrid_kem_init(vctx, vkey, params, EVP_PKEY_OP_DECAPSULATE);
 }
 
 /*
@@ -298,6 +293,43 @@ end:
 }
 
 /*
+ * Where each component's ciphertext and secret sit: their sizes (ctl, ssl),
+ * their offsets in the concatenated ciphertext and in the component-secret
+ * buffer (coff, soff), and the totals. For a key-exchange component the
+ * "ciphertext" is the ephemeral public key; for a native KEM it is the KEM
+ * ciphertext. The offsets follow the row's wire[] permutation
+ * (hybrid_wire_to_comp): the PQ component first for reverse-share KEMs,
+ * component ALG1 first otherwise. The output secret (comb_slen) is the C2PRI
+ * combiner's fixed 32 bytes, or for plain concat the component secrets'
+ * concatenation. Shared by encapsulation and decapsulation, so both split the
+ * same way.
+ */
+typedef struct {
+    size_t ctl[HYBRID_MAX_COMP], ssl[HYBRID_MAX_COMP];
+    size_t coff[HYBRID_MAX_COMP], soff[HYBRID_MAX_COMP];
+    size_t total_clen, total_slen, comb_slen;
+} HYBRID_KEM_LAYOUT;
+
+static void hybrid_kem_layout(const HYBRID_KEY *key, HYBRID_KEM_LAYOUT *l)
+{
+    unsigned n = HYBRID_KEY_NCOMP(key), w, i;
+
+    l->total_clen = l->total_slen = 0;
+    for (i = 0; i < n; i++) {
+        l->ctl[i] = hybrid_key_comp_ct_bytes(key, i);
+        l->ssl[i] = hybrid_key_comp_ss_bytes(key, i);
+    }
+    for (w = 0; w < n; w++) {
+        i = hybrid_wire_to_comp(key, w);
+        l->coff[i] = l->total_clen;
+        l->soff[i] = l->total_slen;
+        l->total_clen += l->ctl[i];
+        l->total_slen += l->ssl[i];
+    }
+    l->comb_slen = key->cfrg != NULL ? HYBRID_CFRG_SS_LEN : l->total_slen;
+}
+
+/*
  * C2PRI combiner (draft-irtf-cfrg-hybrid-kems-12 §5.1.3; X-Wing's combiner,
  * draft-connolly-cfrg-xwing-kem-11 §5.3), with the row's label
  * (hybrid_kem_cfrg[]):
@@ -306,10 +338,13 @@ end:
  *
  * ss_PQ is the PQ (alg2) secret, ss_T and ct_T the classical (alg1) secret and
  * ciphertext (an ephemeral public key), and ek_T the recipient's classical
- * public key, read here at its own length. Folding ct_T and ek_T in is what
- * makes the secret bind them, unlike the RFC 10024 concatenation; the PQ
- * component's ciphertext and key are left to its C2PRI. Nothing here is specific
- * to a component: the PQ/PQ row combines the same way with a KEM as alg1.
+ * public key, read here at its own length. The secrets are read from |ss| and
+ * ct_T from |ct| at their offsets in |l|; these rows have exactly two
+ * components (n == 2), wherever they sit on the wire. Folding ct_T and ek_T in
+ * is what makes the secret bind them, unlike the RFC 10024 concatenation; the
+ * PQ component's ciphertext and key are left to its C2PRI. Nothing here is
+ * specific to a component: the PQ/PQ row combines the same way with a KEM as
+ * alg1.
  * The output is always one SHA3-256 digest; the digest is fetched with a NULL
  * property query (not the component propq, which may pin a provider without
  * SHA-3) so it resolves from the default provider in key->libctx. ek_T is
@@ -317,12 +352,10 @@ end:
  * scratch, which the caller cleanses.
  */
 static int
-hybrid_cfrg_combine(const HYBRID_KEY *key,
-                     const uint8_t *ss_pq, size_t ss_pq_len,
-                     const uint8_t *ss_cl, size_t ss_cl_len,
-                     const uint8_t *ct_cl, size_t ct_cl_len,
-                     uint8_t *out, size_t outlen)
+hybrid_cfrg_combine(const HYBRID_KEY *key, const HYBRID_KEM_LAYOUT *l,
+                    const uint8_t *ss, const uint8_t *ct, uint8_t *out)
 {
+    const unsigned pq = HYBRID_COMP_ALG2, cl = HYBRID_COMP_ALG1;
     EVP_MD *sha3 = NULL;
     EVP_MD_CTX *mdctx = NULL;
     size_t pklen = hybrid_key_comp_pub_bytes(key, HYBRID_COMP_ALG1), pkgot = 0;
@@ -330,7 +363,8 @@ hybrid_cfrg_combine(const HYBRID_KEY *key,
     unsigned int dlen = 0;
     int ret = 0;
 
-    if (outlen != HYBRID_CFRG_SS_LEN || (pk_cl = OPENSSL_malloc(pklen)) == NULL)
+    if (l->comb_slen != HYBRID_CFRG_SS_LEN
+            || (pk_cl = OPENSSL_malloc(pklen)) == NULL)
         return 0;
     /* Recipient classical public key (pk_cl). Works for both an encapsulation
      * (public) key and a decapsulation (private) key, since the classical key
@@ -344,13 +378,13 @@ hybrid_cfrg_combine(const HYBRID_KEY *key,
     mdctx = EVP_MD_CTX_new();
     if (sha3 == NULL || mdctx == NULL
         || EVP_DigestInit_ex(mdctx, sha3, NULL) <= 0
-        || EVP_DigestUpdate(mdctx, ss_pq, ss_pq_len) <= 0
-        || EVP_DigestUpdate(mdctx, ss_cl, ss_cl_len) <= 0
-        || EVP_DigestUpdate(mdctx, ct_cl, ct_cl_len) <= 0
+        || EVP_DigestUpdate(mdctx, ss + l->soff[pq], l->ssl[pq]) <= 0
+        || EVP_DigestUpdate(mdctx, ss + l->soff[cl], l->ssl[cl]) <= 0
+        || EVP_DigestUpdate(mdctx, ct + l->coff[cl], l->ctl[cl]) <= 0
         || EVP_DigestUpdate(mdctx, pk_cl, pkgot) <= 0
         || EVP_DigestUpdate(mdctx, key->cfrg->label, key->cfrg->label_len) <= 0
         || EVP_DigestFinal_ex(mdctx, out, &dlen) <= 0
-        || dlen != outlen)
+        || dlen != l->comb_slen)
         goto end;
     ret = 1;
 end:
@@ -367,16 +401,16 @@ static int hybrid_kem_encapsulate(void *vctx,
     HYBRID_KEM_CTX *ctx = vctx;
     HYBRID_KEY *key;
     int c2pri;
-    unsigned n, w, i;
-    size_t total_clen = 0, total_slen = 0, comb_slen, coff, soff;
+    unsigned n, i;
+    HYBRID_KEM_LAYOUT l;
     /* Scratch for the component secrets when the C2PRI combiner derives the
      * output into shsec itself. 2*EVP_MAX_MD_SIZE comfortably holds both. */
     uint8_t sscomp[2 * EVP_MAX_MD_SIZE];
     uint8_t *ssbuf;
-    /* Per-component ciphertext/secret destinations and lengths. Fixed-capacity
-     * (HYBRID_MAX_COMP) stack arrays; only the key's n_comp entries are used. */
+    /* Per-component ciphertext/secret destinations. Fixed-capacity
+     * (HYBRID_MAX_COMP) stack arrays; only the key's n_comp entries are used.
+     * The components write their actual lengths into l.ctl / l.ssl. */
     uint8_t *ctp[HYBRID_MAX_COMP], *ssp[HYBRID_MAX_COMP];
-    size_t ctl[HYBRID_MAX_COMP], ssl[HYBRID_MAX_COMP];
     const OSSL_PROVIDER *prov[HYBRID_MAX_COMP] = { NULL };   /* HYBRID_LOG ops */
     /* Per-component fixed randomness (derandomized encapsulation), else NULL. */
     const uint8_t *rnd[HYBRID_MAX_COMP] = { NULL };
@@ -389,56 +423,30 @@ static int hybrid_kem_encapsulate(void *vctx,
         return 0;
     c2pri = key->cfrg != NULL;
     n = HYBRID_KEY_NCOMP(key);
-
-    /*
-     * Per-component ciphertext/secret sizes. For a key-exchange component the
-     * "ciphertext" is the ephemeral public key; for a native KEM it is the KEM
-     * ciphertext.
-     */
-    for (i = 0; i < n; i++) {
-        ctl[i] = hybrid_key_comp_ct_bytes(key, i);
-        ssl[i] = hybrid_key_comp_ss_bytes(key, i);
-        total_clen += ctl[i];
-        total_slen += ssl[i];           /* concatenated component secrets */
-    }
-    /* Output secret length: the C2PRI combiner hashes the component secrets
-     * down to a fixed 32 bytes; plain concat returns their concatenation. */
-    comb_slen = c2pri ? HYBRID_CFRG_SS_LEN : total_slen;
+    hybrid_kem_layout(key, &l);
 
     /* Size query */
     if (ctext == NULL) {
-        if (clen != NULL) *clen = total_clen;
-        if (slen != NULL) *slen = comb_slen;
+        if (clen != NULL) *clen = l.total_clen;
+        if (slen != NULL) *slen = l.comb_slen;
         return 1;
     }
     if (shsec == NULL || clen == NULL || slen == NULL)
         return 0;
-    if (*clen < total_clen || *slen < comb_slen)
+    if (*clen < l.total_clen || *slen < l.comb_slen)
         return 0;
-    if (c2pri && total_slen > sizeof(sscomp))
+    if (c2pri && l.total_slen > sizeof(sscomp))
         return 0;
-    *clen = total_clen;
-    *slen = comb_slen;
+    *clen = l.total_clen;
+    *slen = l.comb_slen;
 
     /* The C2PRI combiner assembles the component secrets in scratch and
      * derives the output into shsec; plain concat writes them straight into the
      * caller's secret, in wire order. */
     ssbuf = c2pri ? sscomp : shsec;
-
-    /*
-     * Lay each component's ciphertext and secret at its wire offset. The wire
-     * iterator (the row's wire[] permutation) places the PQ component first for
-     * reverse-share KEMs and component ALG1 first otherwise; for a two-element
-     * list this reproduces today's [alg2|alg1] / [alg1|alg2] layout exactly.
-     */
-    coff = soff = 0;
-    for (w = 0; w < n; w++) {
-        unsigned ci = hybrid_wire_to_comp(key, w);
-
-        ctp[ci] = ctext + coff;
-        coff += ctl[ci];
-        ssp[ci] = ssbuf + soff;
-        soff += ssl[ci];
+    for (i = 0; i < n; i++) {
+        ctp[i] = ctext + l.coff[i];
+        ssp[i] = ssbuf + l.soff[i];
     }
 
     /* The eseed (set only on a seeded key, hybrid_kem_set_ctx_params): the
@@ -456,28 +464,23 @@ static int hybrid_kem_encapsulate(void *vctx,
         if (hybrid_key_comp_is_kem(key, i)) {
             if (!encap_kem(key->libctx, hybrid_key_comp_propq(key, i),
                            HYBRID_KEY_COMP(key, i), rnd[i], rndl[i],
-                           ctp[i], &ctl[i], ssp[i], &ssl[i], &prov[i]))
+                           ctp[i], &l.ctl[i], ssp[i], &l.ssl[i], &prov[i]))
                 goto err;
         } else {
             if (!encap_keyexchange(key->libctx, hybrid_key_comp_propq(key, i),
                                    hybrid_key_comp_name(key, i),
                                    HYBRID_KEY_COMP(key, i), rnd[i], rndl[i],
-                                   ctp[i], &ctl[i], ssp[i], &ssl[i], &prov[i]))
+                                   ctp[i], &l.ctl[i], ssp[i], &l.ssl[i],
+                                   &prov[i]))
                 goto err;
         }
     }
     clear_ikme(ctx);
 
     /* C2PRI combiner: derive the bound secret from the component outputs and
-     * the recipient classical public key (read inside, per the key's row).
-     * These rows are exactly one PQ (ALG2) + one classical (ALG1) component
-     * (n == 2); ss_PQ/ss_T/ct_T are those components wherever they sit on wire. */
+     * the recipient classical public key (read inside, per the key's row). */
     if (c2pri) {
-        if (!hybrid_cfrg_combine(key,
-                                  ssp[HYBRID_COMP_ALG2], ssl[HYBRID_COMP_ALG2],
-                                  ssp[HYBRID_COMP_ALG1], ssl[HYBRID_COMP_ALG1],
-                                  ctp[HYBRID_COMP_ALG1], ctl[HYBRID_COMP_ALG1],
-                                  shsec, comb_slen))
+        if (!hybrid_cfrg_combine(key, &l, sscomp, ctext, shsec))
             goto err;
         OPENSSL_cleanse(sscomp, sizeof(sscomp));
     }
@@ -490,7 +493,7 @@ err:
     clear_ikme(ctx);
     if (c2pri)
         OPENSSL_cleanse(sscomp, sizeof(sscomp));
-    OPENSSL_cleanse(shsec, comb_slen);
+    OPENSSL_cleanse(shsec, l.comb_slen);
     return 0;
 }
 
@@ -501,15 +504,14 @@ static int hybrid_kem_decapsulate(void *vctx,
     HYBRID_KEM_CTX *ctx = vctx;
     HYBRID_KEY *key;
     int c2pri;
-    unsigned n, w, i;
-    size_t total_clen = 0, total_slen = 0, comb_slen, coff, soff;
+    unsigned n, i;
+    HYBRID_KEM_LAYOUT l;
     uint8_t sscomp[2 * EVP_MAX_MD_SIZE];
     uint8_t *ssbuf;
     /* Per-component ciphertext sources (read-only) and secret destinations.
      * Fixed-capacity (HYBRID_MAX_COMP); only the key's n_comp entries are used. */
     const uint8_t *ctp[HYBRID_MAX_COMP];
     uint8_t *ssp[HYBRID_MAX_COMP];
-    size_t ctl[HYBRID_MAX_COMP], ssl[HYBRID_MAX_COMP];
     const OSSL_PROVIDER *prov[HYBRID_MAX_COMP] = { NULL };   /* HYBRID_LOG ops */
 
     if (!HYBRID_INITED(ctx, EVP_PKEY_OP_DECAPSULATE)
@@ -520,25 +522,18 @@ static int hybrid_kem_decapsulate(void *vctx,
         return 0;
     c2pri = key->cfrg != NULL;
     n = HYBRID_KEY_NCOMP(key);
-
-    for (i = 0; i < n; i++) {
-        ctl[i] = hybrid_key_comp_ct_bytes(key, i);
-        ssl[i] = hybrid_key_comp_ss_bytes(key, i);
-        total_clen += ctl[i];
-        total_slen += ssl[i];           /* concatenated component secrets */
-    }
-    comb_slen = c2pri ? HYBRID_CFRG_SS_LEN : total_slen;  /* see hybrid_kem_encapsulate */
+    hybrid_kem_layout(key, &l);
 
     /* Size query */
     if (shsec == NULL) {
-        if (slen != NULL) *slen = comb_slen;
+        if (slen != NULL) *slen = l.comb_slen;
         return 1;
     }
     if (slen == NULL)
         return 0;
-    if (*slen < comb_slen)
+    if (*slen < l.comb_slen)
         return 0;
-    if (c2pri && total_slen > sizeof(sscomp))
+    if (c2pri && l.total_slen > sizeof(sscomp))
         return 0;
     /*
      * Length/count sanity check BEFORE splitting the concatenated ciphertext at
@@ -548,26 +543,20 @@ static int hybrid_kem_decapsulate(void *vctx,
      * make the component pointers below run past the caller's buffer. Reject it
      * with a defined error rather than reading out of bounds or splitting garbage.
      */
-    if (clen != total_clen) {
+    if (clen != l.total_clen) {
         ERR_raise_data(ERR_LIB_PROV, ERR_R_PASSED_INVALID_ARGUMENT,
                        "hybrid KEM decapsulate: ciphertext length %zu != "
-                       "expected %zu", clen, total_clen);
+                       "expected %zu", clen, l.total_clen);
         return 0;
     }
-    *slen = comb_slen;
-
-    ssbuf = c2pri ? sscomp : shsec;
+    *slen = l.comb_slen;
 
     /* Split the concatenated ciphertext and place each secret at its wire
-     * offset (see hybrid_kem_encapsulate for the ordering). */
-    coff = soff = 0;
-    for (w = 0; w < n; w++) {
-        unsigned ci = hybrid_wire_to_comp(key, w);
-
-        ctp[ci] = ctext + coff;
-        coff += ctl[ci];
-        ssp[ci] = ssbuf + soff;
-        soff += ssl[ci];
+     * offset, as hybrid_kem_encapsulate laid them out. */
+    ssbuf = c2pri ? sscomp : shsec;
+    for (i = 0; i < n; i++) {
+        ctp[i] = ctext + l.coff[i];
+        ssp[i] = ssbuf + l.soff[i];
     }
 
     /* Decapsulate each component by kind: native KEM or key-exchange. */
@@ -575,23 +564,20 @@ static int hybrid_kem_decapsulate(void *vctx,
         if (hybrid_key_comp_is_kem(key, i)) {
             if (!decap_kem(key->libctx, hybrid_key_comp_propq(key, i),
                            HYBRID_KEY_COMP(key, i),
-                           ctp[i], ctl[i], ssp[i], &ssl[i], &prov[i]))
+                           ctp[i], l.ctl[i], ssp[i], &l.ssl[i], &prov[i]))
                 goto err;
         } else {
             if (!decap_keyexchange(key->libctx, hybrid_key_comp_propq(key, i),
                                    HYBRID_KEY_COMP(key, i),
-                                   ctp[i], ctl[i], ssp[i], &ssl[i], &prov[i]))
+                                   ctp[i], l.ctl[i], ssp[i], &l.ssl[i],
+                                   &prov[i]))
                 goto err;
         }
     }
 
     /* C2PRI combiner: derive the bound secret (see hybrid_kem_encapsulate). */
     if (c2pri) {
-        if (!hybrid_cfrg_combine(key,
-                                  ssp[HYBRID_COMP_ALG2], ssl[HYBRID_COMP_ALG2],
-                                  ssp[HYBRID_COMP_ALG1], ssl[HYBRID_COMP_ALG1],
-                                  ctp[HYBRID_COMP_ALG1], ctl[HYBRID_COMP_ALG1],
-                                  shsec, comb_slen))
+        if (!hybrid_cfrg_combine(key, &l, sscomp, ctext, shsec))
             goto err;
         OPENSSL_cleanse(sscomp, sizeof(sscomp));
     }
@@ -603,7 +589,7 @@ err:
     /* Don't leave a partial shared secret in the caller's buffer or scratch. */
     if (c2pri)
         OPENSSL_cleanse(sscomp, sizeof(sscomp));
-    OPENSSL_cleanse(shsec, comb_slen);
+    OPENSSL_cleanse(shsec, l.comb_slen);
     return 0;
 }
 

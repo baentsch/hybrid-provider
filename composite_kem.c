@@ -441,36 +441,35 @@ static void *composite_kem_dupctx(void *vctx)
     return c;
 }
 
-static int composite_kem_encaps_init(void *vctx, void *vkey,
-                                     const OSSL_PARAM params[])
+/* Bind |vkey| for |op|: encapsulation needs the public key, decapsulation the
+ * private one. A failed init leaves nothing bound. */
+static int composite_kem_init(void *vctx, void *vkey, int op)
 {
     COMPOSITE_KEM_CTX *c = vctx;
     COMPOSITE_KEY *k = vkey;
+    unsigned int min_state = op == EVP_PKEY_OP_ENCAPSULATE
+                             ? COMPOSITE_HAVE_PUBKEY : COMPOSITE_HAVE_PRVKEY;
 
     if (!HYBRID_ARG(c))
         return 0;
-    c->key = NULL;              /* a failed init leaves nothing bound */
-    if (!HYBRID_ARG(k) || k->state < COMPOSITE_HAVE_PUBKEY)
+    c->key = NULL;
+    if (!HYBRID_ARG(k) || k->state < min_state)
         return 0;
     c->key = k;
-    c->op = EVP_PKEY_OP_ENCAPSULATE;
+    c->op = op;
     return 1;
+}
+
+static int composite_kem_encaps_init(void *vctx, void *vkey,
+                                     const OSSL_PARAM params[])
+{
+    return composite_kem_init(vctx, vkey, EVP_PKEY_OP_ENCAPSULATE);
 }
 
 static int composite_kem_decaps_init(void *vctx, void *vkey,
                                      const OSSL_PARAM params[])
 {
-    COMPOSITE_KEM_CTX *c = vctx;
-    COMPOSITE_KEY *k = vkey;
-
-    if (!HYBRID_ARG(c))
-        return 0;
-    c->key = NULL;              /* a failed init leaves nothing bound */
-    if (!HYBRID_ARG(k) || k->state < COMPOSITE_HAVE_PRVKEY)
-        return 0;
-    c->key = k;
-    c->op = EVP_PKEY_OP_DECAPSULATE;
-    return 1;
+    return composite_kem_init(vctx, vkey, EVP_PKEY_OP_DECAPSULATE);
 }
 
 static int composite_kem_encapsulate(void *vctx,

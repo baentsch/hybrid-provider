@@ -180,60 +180,10 @@ err:
     return NULL;
 }
 
-/* --- Encoder context --- */
-
-typedef struct {
-    OSSL_LIB_CTX *libctx;
-    OSSL_FUNC_BIO_write_ex_fn *bio_write_ex;
-} COMPOSITE_ENC_CTX;
-
-static void *enc_newctx(void *provctx)
-{
-    HYBRID_PROV_CTX *pctx = provctx;
-    COMPOSITE_ENC_CTX *ctx = OPENSSL_zalloc(sizeof(*ctx));
-
-    if (ctx != NULL && pctx != NULL) {
-        ctx->libctx = pctx->libctx;
-        ctx->bio_write_ex = pctx->bio_write_ex;
-    }
-    return ctx;
-}
-
-static void enc_freectx(void *vctx)
-{
-    OPENSSL_free(vctx);
-}
-
-static int enc_does_selection_pub(void *provctx, int selection)
-{
-    return (selection & OSSL_KEYMGMT_SELECT_PUBLIC_KEY) != 0;
-}
-
-static int enc_does_selection_priv(void *provctx, int selection)
-{
-    return (selection & OSSL_KEYMGMT_SELECT_PRIVATE_KEY) != 0;
-}
-
-static int enc_does_selection_text(void *provctx, int selection)
-{
-    return (selection & OSSL_KEYMGMT_SELECT_KEYPAIR) != 0;
-}
-
-/* Copy |mem|'s contents to the core BIO; 1 iff all of it was written. */
-static int write_out(const COMPOSITE_ENC_CTX *ctx, OSSL_CORE_BIO *cout,
-                     BIO *mem)
-{
-    char *data = NULL;
-    long datalen = BIO_get_mem_data(mem, &data);
-    size_t written = 0;
-
-    return datalen > 0
-           && ctx->bio_write_ex(cout, data, (size_t)datalen, &written)
-           && written == (size_t)datalen;
-}
+/* --- Encoders (context and plumbing: hybrid_encoder.c) --- */
 
 /* The argument checks every encode entry point makes; 0: nothing written. */
-static int enc_args(const COMPOSITE_ENC_CTX *ctx, OSSL_CORE_BIO *cout,
+static int enc_args(const HYBRID_ENC_CTX *ctx, OSSL_CORE_BIO *cout,
                     const COMPOSITE_KEY *key)
 {
     return HYBRID_ARG(ctx) && HYBRID_ARG(key) && HYBRID_ARG(cout);
@@ -242,7 +192,7 @@ static int enc_args(const COMPOSITE_ENC_CTX *ctx, OSSL_CORE_BIO *cout,
 static int encode_spki(void *vctx, OSSL_CORE_BIO *cout, const void *vkey,
                        int selection, int pem)
 {
-    COMPOSITE_ENC_CTX *ctx = vctx;
+    HYBRID_ENC_CTX *ctx = vctx;
     const COMPOSITE_KEY *key = vkey;
     X509_PUBKEY *xpk = NULL;
     BIO *mem = NULL;
@@ -264,7 +214,7 @@ static int encode_spki(void *vctx, OSSL_CORE_BIO *cout, const void *vkey,
     if ((pem ? PEM_write_bio_X509_PUBKEY(mem, xpk)
              : i2d_X509_PUBKEY_bio(mem, xpk)) <= 0)
         goto end;
-    ret = write_out(ctx, cout, mem);
+    ret = hybrid_enc_write_out(ctx, cout, mem);
 end:
     X509_PUBKEY_free(xpk);
     BIO_free(mem);
@@ -274,7 +224,7 @@ end:
 static int encode_pkcs8(void *vctx, OSSL_CORE_BIO *cout, const void *vkey,
                         int selection, int pem)
 {
-    COMPOSITE_ENC_CTX *ctx = vctx;
+    HYBRID_ENC_CTX *ctx = vctx;
     const COMPOSITE_KEY *key = vkey;
     PKCS8_PRIV_KEY_INFO *p8 = NULL;
     BIO *mem = NULL;
@@ -296,7 +246,7 @@ static int encode_pkcs8(void *vctx, OSSL_CORE_BIO *cout, const void *vkey,
     if ((pem ? PEM_write_bio_PKCS8_PRIV_KEY_INFO(mem, p8)
              : i2d_PKCS8_PRIV_KEY_INFO_bio(mem, p8)) <= 0)
         goto end;
-    ret = write_out(ctx, cout, mem);
+    ret = hybrid_enc_write_out(ctx, cout, mem);
 end:
     PKCS8_PRIV_KEY_INFO_free(p8);
     BIO_free(mem);
@@ -333,18 +283,11 @@ static int enc_pkcs8_pem(void *vctx, OSSL_CORE_BIO *cout, const void *key,
 
 /* --- Human-readable text encoder (openssl pkey -text) --- */
 
-static int text_block(BIO *mem, const char *label, const unsigned char *buf,
-                      size_t len)
-{
-    return BIO_printf(mem, "%s key material:\n", label) > 0
-           && ASN1_buf_print(mem, buf, len, 4) > 0;
-}
-
 static int enc_text(void *vctx, OSSL_CORE_BIO *cout, const void *vkey,
                        const OSSL_PARAM key_abstract[], int selection,
                        OSSL_PASSPHRASE_CALLBACK *cb, void *cbarg)
 {
-    COMPOSITE_ENC_CTX *ctx = vctx;
+    HYBRID_ENC_CTX *ctx = vctx;
     const COMPOSITE_KEY *key = vkey;
     const COMPOSITE_INFO *info;
     BIO *mem = NULL;
@@ -378,12 +321,12 @@ static int enc_text(void *vctx, OSSL_CORE_BIO *cout, const void *vkey,
     if ((mem = BIO_new(BIO_s_mem())) == NULL
         || BIO_printf(mem, "%s composite %s key:\n", info->name,
                       priv ? "private" : "public") <= 0
-        || !text_block(mem, info->pq_alg, pqbuf, pqlen)
-        || !text_block(mem, info->trad_group != NULL ? info->trad_group
-                                                     : info->trad_alg,
-                       trbuf, trlen))
+        || !hybrid_enc_text_block(mem, info->pq_alg, pqbuf, pqlen)
+        || !hybrid_enc_text_block(mem, info->trad_group != NULL
+                                       ? info->trad_group : info->trad_alg,
+                                  trbuf, trlen))
         goto end;
-    ret = write_out(ctx, cout, mem);
+    ret = hybrid_enc_write_out(ctx, cout, mem);
 end:
     OPENSSL_clear_free(pqbuf, pqlen);
     OPENSSL_clear_free(trbuf, trlen);
@@ -393,18 +336,8 @@ end:
 
 /* --- Dispatch tables, one set for both families --- */
 
-#define COMPOSITE_ENCODER_TABLE(kind, sel)                                    \
-    const OSSL_DISPATCH composite_##kind##_encoder_functions[] = {           \
-        { OSSL_FUNC_ENCODER_NEWCTX, (void (*)(void))enc_newctx },             \
-        { OSSL_FUNC_ENCODER_FREECTX, (void (*)(void))enc_freectx },           \
-        { OSSL_FUNC_ENCODER_DOES_SELECTION,                                   \
-          (void (*)(void))enc_does_selection_##sel },                         \
-        { OSSL_FUNC_ENCODER_ENCODE, (void (*)(void))enc_##kind },             \
-        { 0, NULL }                                                           \
-    };
-COMPOSITE_ENCODER_TABLE(spki_der, pub)
-COMPOSITE_ENCODER_TABLE(spki_pem, pub)
-COMPOSITE_ENCODER_TABLE(pkcs8_der, priv)
-COMPOSITE_ENCODER_TABLE(pkcs8_pem, priv)
-COMPOSITE_ENCODER_TABLE(text, text)
-#undef COMPOSITE_ENCODER_TABLE
+HYBRID_ENCODER_TABLE(composite_spki_der, enc_spki_der, pub);
+HYBRID_ENCODER_TABLE(composite_spki_pem, enc_spki_pem, pub);
+HYBRID_ENCODER_TABLE(composite_pkcs8_der, enc_pkcs8_der, priv);
+HYBRID_ENCODER_TABLE(composite_pkcs8_pem, enc_pkcs8_pem, priv);
+HYBRID_ENCODER_TABLE(composite_text, enc_text, text);

@@ -539,50 +539,50 @@ static int composite_sig_check_digest(const COMPOSITE_KEY *k,
     return ok;
 }
 
-static int composite_sig_sign_init(void *vctx, const char *mdname, void *vkey,
-                                   const OSSL_PARAM params[])
+/*
+ * Bind |vkey| for |op|: signing needs the private key, verification the public
+ * one. A failed init leaves nothing bound and no message buffered.
+ */
+static int composite_sig_init(void *vctx, const char *mdname, void *vkey,
+                              const OSSL_PARAM params[], int op)
 {
     COMPOSITE_SIG_CTX *c = vctx;
     COMPOSITE_KEY *k = vkey;
+    int sign = op == EVP_PKEY_OP_SIGN;
+    unsigned int min_state = sign ? COMPOSITE_HAVE_PRVKEY
+                                  : COMPOSITE_HAVE_PUBKEY;
 
     if (!HYBRID_ARG(c))
         return 0;
-    c->key = NULL;              /* a failed init leaves nothing bound */
-    if (k == NULL || k->state < COMPOSITE_HAVE_PRVKEY) {
-        ERR_raise_data(ERR_LIB_PROV, PROV_R_NOT_A_PRIVATE_KEY,
-                       "composite signing requires a private key");
+    c->key = NULL;
+    hybrid_msg_accum_reset(&c->stream);
+    if (k == NULL || k->state < min_state) {
+        if (sign)
+            ERR_raise_data(ERR_LIB_PROV, PROV_R_NOT_A_PRIVATE_KEY,
+                           "composite signing requires a private key");
+        else
+            ERR_raise_data(ERR_LIB_PROV, PROV_R_NOT_A_PUBLIC_KEY,
+                           "composite verification requires a public key");
         return 0;
     }
     if (!composite_sig_check_digest(k, mdname))
         return 0;
     c->key = k;
-    c->op = EVP_PKEY_OP_SIGN;
+    c->op = op;
     c->input = COMPOSITE_SIG_INPUT_MESSAGE;
-    hybrid_msg_accum_reset(&c->stream);
     return composite_sig_apply_params(c, params);
+}
+
+static int composite_sig_sign_init(void *vctx, const char *mdname, void *vkey,
+                                   const OSSL_PARAM params[])
+{
+    return composite_sig_init(vctx, mdname, vkey, params, EVP_PKEY_OP_SIGN);
 }
 
 static int composite_sig_verify_init(void *vctx, const char *mdname, void *vkey,
                                      const OSSL_PARAM params[])
 {
-    COMPOSITE_SIG_CTX *c = vctx;
-    COMPOSITE_KEY *k = vkey;
-
-    if (!HYBRID_ARG(c))
-        return 0;
-    c->key = NULL;              /* a failed init leaves nothing bound */
-    if (k == NULL || k->state < COMPOSITE_HAVE_PUBKEY) {
-        ERR_raise_data(ERR_LIB_PROV, PROV_R_NOT_A_PUBLIC_KEY,
-                       "composite verification requires a public key");
-        return 0;
-    }
-    if (!composite_sig_check_digest(k, mdname))
-        return 0;
-    c->key = k;
-    c->op = EVP_PKEY_OP_VERIFY;
-    c->input = COMPOSITE_SIG_INPUT_MESSAGE;
-    hybrid_msg_accum_reset(&c->stream);
-    return composite_sig_apply_params(c, params);
+    return composite_sig_init(vctx, mdname, vkey, params, EVP_PKEY_OP_VERIFY);
 }
 
 static int composite_sig_do_sign(void *vctx, COMPOSITE_SIG_INPUT input,
@@ -683,10 +683,6 @@ static int composite_sig_verify(void *vctx, const unsigned char *sig,
 }
 
 /* Raw sign/verify init (EVP_PKEY_sign_init): the input is ph = PH(M). */
-static int composite_sig_sign_init(void *vctx, const char *mdname, void *vkey,
-                                   const OSSL_PARAM params[]);
-static int composite_sig_verify_init(void *vctx, const char *mdname, void *vkey,
-                                     const OSSL_PARAM params[]);
 
 static int composite_sig_raw_sign_init(void *vctx, void *vkey,
                                        const OSSL_PARAM params[])
@@ -707,11 +703,13 @@ static int composite_sig_raw_verify_init(void *vctx, void *vkey,
 }
 
 /*
- * Streaming digest-sign/verify: what libcrypto drives once an mdname is set
- * (CMS signedAttrs, RFC 10082 sec. 3.3). The combiner needs the
- * whole message for M', so buffer it and defer to the one-shot in final.
+ * Streaming sign/verify, both the digest-sign path libcrypto drives once an
+ * mdname is set (CMS signedAttrs, RFC 10082 sec. 3.3) and the message-signature
+ * path: the combiner needs the whole message for M', so buffer it and defer to
+ * the one-shot in final. The update and the sign final serve both paths; the
+ * verify finals differ in where the signature comes from.
  */
-static int composite_sig_digest_update(void *vctx, const unsigned char *data,
+static int composite_sig_stream_update(void *vctx, const unsigned char *data,
                                        size_t datalen)
 {
     COMPOSITE_SIG_CTX *c = vctx;
@@ -721,7 +719,7 @@ static int composite_sig_digest_update(void *vctx, const unsigned char *data,
     return hybrid_msg_accum_append(&c->stream, data, datalen);
 }
 
-static int composite_sig_digest_sign_final(void *vctx, unsigned char *sig,
+static int composite_sig_stream_sign_final(void *vctx, unsigned char *sig,
                                            size_t *siglen, size_t sigsize)
 {
     COMPOSITE_SIG_CTX *c = vctx;
@@ -761,49 +759,13 @@ static int composite_sig_digest_verify_final(void *vctx,
 static int composite_sig_sign_message_init(void *vctx, void *vkey,
                                            const OSSL_PARAM params[])
 {
-    COMPOSITE_SIG_CTX *c = vctx;
-
-    if (!HYBRID_ARG(c))
-        return 0;
-    hybrid_msg_accum_reset(&c->stream);
     return composite_sig_sign_init(vctx, NULL, vkey, params);
 }
 
 static int composite_sig_verify_message_init(void *vctx, void *vkey,
                                              const OSSL_PARAM params[])
 {
-    COMPOSITE_SIG_CTX *c = vctx;
-
-    if (!HYBRID_ARG(c))
-        return 0;
-    hybrid_msg_accum_reset(&c->stream);
     return composite_sig_verify_init(vctx, NULL, vkey, params);
-}
-
-/* Accumulate a message fragment for the streaming message-signature path. */
-static int composite_sig_signverify_message_update(void *vctx,
-                                                    const unsigned char *data,
-                                                    size_t datalen)
-{
-    COMPOSITE_SIG_CTX *c = vctx;
-
-    if (!HYBRID_ARG(c) || !HYBRID_ARG(c->key))
-        return 0;
-    return hybrid_msg_accum_append(&c->stream, data, datalen);
-}
-
-/* Finish a streaming sign: one-shot over the accumulated message. */
-static int composite_sig_sign_message_final(void *vctx, unsigned char *sig,
-                                            size_t *siglen, size_t sigsize)
-{
-    COMPOSITE_SIG_CTX *c = vctx;
-    const unsigned char *m;
-    size_t mlen;
-
-    if (!HYBRID_INITED(c, EVP_PKEY_OP_SIGN)
-            || !hybrid_msg_accum_get(&c->stream, &m, &mlen))
-        return 0;
-    return composite_sig_digest_sign(vctx, sig, siglen, sigsize, m, mlen);
 }
 
 /*
@@ -926,11 +888,11 @@ const OSSL_DISPATCH composite_sig_functions[] = {
     { OSSL_FUNC_SIGNATURE_DIGEST_VERIFY,
       (void (*)(void))composite_sig_digest_verify },
     { OSSL_FUNC_SIGNATURE_DIGEST_SIGN_UPDATE,
-      (void (*)(void))composite_sig_digest_update },
+      (void (*)(void))composite_sig_stream_update },
     { OSSL_FUNC_SIGNATURE_DIGEST_SIGN_FINAL,
-      (void (*)(void))composite_sig_digest_sign_final },
+      (void (*)(void))composite_sig_stream_sign_final },
     { OSSL_FUNC_SIGNATURE_DIGEST_VERIFY_UPDATE,
-      (void (*)(void))composite_sig_digest_update },
+      (void (*)(void))composite_sig_stream_update },
     { OSSL_FUNC_SIGNATURE_DIGEST_VERIFY_FINAL,
       (void (*)(void))composite_sig_digest_verify_final },
 #ifdef COMPOSITE_SIG_HAVE_MSG_SIG
@@ -938,13 +900,13 @@ const OSSL_DISPATCH composite_sig_functions[] = {
     { OSSL_FUNC_SIGNATURE_SIGN_MESSAGE_INIT,
       (void (*)(void))composite_sig_sign_message_init },
     { OSSL_FUNC_SIGNATURE_SIGN_MESSAGE_UPDATE,
-      (void (*)(void))composite_sig_signverify_message_update },
+      (void (*)(void))composite_sig_stream_update },
     { OSSL_FUNC_SIGNATURE_SIGN_MESSAGE_FINAL,
-      (void (*)(void))composite_sig_sign_message_final },
+      (void (*)(void))composite_sig_stream_sign_final },
     { OSSL_FUNC_SIGNATURE_VERIFY_MESSAGE_INIT,
       (void (*)(void))composite_sig_verify_message_init },
     { OSSL_FUNC_SIGNATURE_VERIFY_MESSAGE_UPDATE,
-      (void (*)(void))composite_sig_signverify_message_update },
+      (void (*)(void))composite_sig_stream_update },
     { OSSL_FUNC_SIGNATURE_VERIFY_MESSAGE_FINAL,
       (void (*)(void))composite_sig_verify_message_final },
 #endif

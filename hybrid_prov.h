@@ -1379,6 +1379,39 @@ int hybrid_encode_priv_blob(HYBRID_KEY *key, unsigned char **out,
 int hybrid_encode_priv_raw_sig(HYBRID_KEY *key, unsigned char **out,
                                size_t *outlen);
 
+/*
+ * Encoder plumbing shared by the hybrid and composite encoders
+ * (hybrid_encoder.c): the encoder context, the selection predicates of the
+ * SPKI (public), PKCS#8 (private) and text (whatever is present) encoders,
+ * the copy of a rendered memory BIO to the core BIO (1 iff all of it was
+ * written), and one component's block in the `pkey -text` layout, so both
+ * families print alike. HYBRID_ENCODER_TABLE defines |name|_encoder_functions
+ * around one encode function.
+ */
+typedef struct {
+    OSSL_FUNC_BIO_write_ex_fn *bio_write_ex;
+} HYBRID_ENC_CTX;
+
+void *hybrid_enc_newctx(void *provctx);
+void hybrid_enc_freectx(void *vctx);
+int hybrid_enc_does_selection_pub(void *provctx, int selection);
+int hybrid_enc_does_selection_priv(void *provctx, int selection);
+int hybrid_enc_does_selection_text(void *provctx, int selection);
+int hybrid_enc_write_out(const HYBRID_ENC_CTX *ctx, OSSL_CORE_BIO *cout,
+                         BIO *mem);
+int hybrid_enc_text_block(BIO *mem, const char *label,
+                          const unsigned char *buf, size_t len);
+
+#define HYBRID_ENCODER_TABLE(name, encode, sel)                               \
+    const OSSL_DISPATCH name##_encoder_functions[] = {                        \
+        { OSSL_FUNC_ENCODER_NEWCTX, (void (*)(void))hybrid_enc_newctx },      \
+        { OSSL_FUNC_ENCODER_FREECTX, (void (*)(void))hybrid_enc_freectx },    \
+        { OSSL_FUNC_ENCODER_DOES_SELECTION,                                   \
+          (void (*)(void))hybrid_enc_does_selection_##sel },                  \
+        { OSSL_FUNC_ENCODER_ENCODE, (void (*)(void))(encode) },               \
+        { 0, NULL }                                                           \
+    }
+
 /* Decoders (hybrid_decoder.c) */
 extern const OSSL_DISPATCH hybrid_spki_der_decoder_functions[];
 extern const OSSL_DISPATCH hybrid_pkcs8_der_decoder_functions[];
