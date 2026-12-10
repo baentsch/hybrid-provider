@@ -155,12 +155,14 @@ static int do_kem(OSSL_LIB_CTX *libctx, const char *alg)
     size_t ctlen = 0, ss1len = 0, ss2len = 0;
     int ret = 0;
 
-    if ((gctx = EVP_PKEY_CTX_new_from_name(libctx, alg, "provider=hybrid")) == NULL
+    if ((gctx = EVP_PKEY_CTX_new_from_name(libctx, alg,
+                                           HYBRID_TEST_PROPQ)) == NULL
             || EVP_PKEY_keygen_init(gctx) <= 0
             || EVP_PKEY_keygen(gctx, &key) <= 0)
         goto err;
 
-    if ((ectx = EVP_PKEY_CTX_new_from_pkey(libctx, key, "provider=hybrid")) == NULL
+    if ((ectx = EVP_PKEY_CTX_new_from_pkey(libctx, key,
+                                           HYBRID_TEST_PROPQ)) == NULL
             || EVP_PKEY_encapsulate_init(ectx, NULL) <= 0
             || EVP_PKEY_encapsulate(ectx, NULL, &ctlen, NULL, &ss1len) <= 0)
         goto err;
@@ -169,7 +171,8 @@ static int do_kem(OSSL_LIB_CTX *libctx, const char *alg)
             || EVP_PKEY_encapsulate(ectx, ct, &ctlen, ss1, &ss1len) <= 0)
         goto err;
 
-    if ((dctx = EVP_PKEY_CTX_new_from_pkey(libctx, key, "provider=hybrid")) == NULL
+    if ((dctx = EVP_PKEY_CTX_new_from_pkey(libctx, key,
+                                           HYBRID_TEST_PROPQ)) == NULL
             || EVP_PKEY_decapsulate_init(dctx, NULL) <= 0
             || EVP_PKEY_decapsulate(dctx, NULL, &ss2len, ct, ctlen) <= 0)
         goto err;
@@ -198,7 +201,8 @@ static int kem_encap_decap(OSSL_LIB_CTX *libctx, EVP_PKEY *key)
     size_t ctlen = 0, ss1len = 0, ss2len = 0;
     int ret = 0;
 
-    if ((ectx = EVP_PKEY_CTX_new_from_pkey(libctx, key, "provider=hybrid")) == NULL
+    if ((ectx = EVP_PKEY_CTX_new_from_pkey(libctx, key,
+                                           HYBRID_TEST_PROPQ)) == NULL
             || EVP_PKEY_encapsulate_init(ectx, NULL) <= 0
             || EVP_PKEY_encapsulate(ectx, NULL, &ctlen, NULL, &ss1len) <= 0)
         goto err;
@@ -206,7 +210,8 @@ static int kem_encap_decap(OSSL_LIB_CTX *libctx, EVP_PKEY *key)
             || (ss1 = OPENSSL_malloc(ss1len)) == NULL
             || EVP_PKEY_encapsulate(ectx, ct, &ctlen, ss1, &ss1len) <= 0)
         goto err;
-    if ((dctx = EVP_PKEY_CTX_new_from_pkey(libctx, key, "provider=hybrid")) == NULL
+    if ((dctx = EVP_PKEY_CTX_new_from_pkey(libctx, key,
+                                           HYBRID_TEST_PROPQ)) == NULL
             || EVP_PKEY_decapsulate_init(dctx, NULL) <= 0
             || (ss2 = OPENSSL_malloc(ss1len)) == NULL
             || (ss2len = ss1len,
@@ -233,7 +238,8 @@ static int do_sig(OSSL_LIB_CTX *libctx, const char *alg)
 
     if (alg == NULL)
         return 1;                       /* no signature served here */
-    if ((gctx = EVP_PKEY_CTX_new_from_name(libctx, alg, "provider=hybrid")) == NULL
+    if ((gctx = EVP_PKEY_CTX_new_from_name(libctx, alg,
+                                           HYBRID_TEST_PROPQ)) == NULL
             || EVP_PKEY_keygen_init(gctx) <= 0
             || EVP_PKEY_keygen(gctx, &key) <= 0)
         goto err;
@@ -355,13 +361,14 @@ static int test_shared_key(OSSL_LIB_CTX *libctx)
     a.msglen = sizeof(msg) - 1;
 
     /* Generate the shared keys, then hand the same objects to every thread. */
-    if ((gk = EVP_PKEY_CTX_new_from_name(libctx, KEM_ALG, "provider=hybrid")) == NULL
+    if ((gk = EVP_PKEY_CTX_new_from_name(libctx, KEM_ALG,
+                                         HYBRID_TEST_PROPQ)) == NULL
             || EVP_PKEY_keygen_init(gk) <= 0
             || EVP_PKEY_keygen(gk, &a.kem_key) <= 0)
         goto err;
     if (sig_alg != NULL
             && ((gs = EVP_PKEY_CTX_new_from_name(libctx, sig_alg,
-                                                 "provider=hybrid")) == NULL
+                                                 HYBRID_TEST_PROPQ)) == NULL
                 || EVP_PKEY_keygen_init(gs) <= 0
                 || EVP_PKEY_keygen(gs, &a.sig_key) <= 0))
         goto err;

@@ -429,7 +429,7 @@ static void compare_kem(OSSL_LIB_CTX *libctx, const char *alg,
     snprintf(lbl, sizeof(lbl), "  %s (native)", native);
     bench_kem(libctx, alg, prop, NULL, lbl, it, NULL);
     snprintf(lbl, sizeof(lbl), "  hybrid (PQ from %s)", native);
-    bench_kem(libctx, alg, "provider=hybrid", comp, lbl, it, NULL);
+    bench_kem(libctx, alg, HYBRID_TEST_PROPQ, comp, lbl, it, NULL);
 }
 
 /* Same, for a signature hybrid (the native peer is a peer provider: the
@@ -445,7 +445,7 @@ static void compare_sig(OSSL_LIB_CTX *libctx, const char *alg,
     snprintf(lbl, sizeof(lbl), "  %s (native)", native);
     printf("%s:\n", alg);
     bench_sig(libctx, alg, prop, NULL, lbl, it, NULL);
-    bench_sig(libctx, alg, "provider=hybrid", comp, "  hybrid", it, NULL);
+    bench_sig(libctx, alg, HYBRID_TEST_PROPQ, comp, "  hybrid", it, NULL);
 }
 
 int main(int argc, char **argv)
@@ -558,7 +558,7 @@ int main(int argc, char **argv)
                 is_kem[j] = r->component[j].is_kem;
                 rsa_bits[j] = 0;   /* no hybrid KEM has an RSA classical half */
             }
-            bench_guard_kem(libctx, r->hybrid_name, "provider=hybrid",
+            bench_guard_kem(libctx, r->hybrid_name, HYBRID_TEST_PROPQ,
                             r->n_comp, names, groups, is_kem, rsa_bits,
                             HYBRID_OVERHEAD_CEIL, &guard_failures);
         }
@@ -569,7 +569,7 @@ int main(int argc, char **argv)
                            : r->nist_level <= 3 ? "SHA384" : "SHA512";
             int rsa_bits = (strcmp(r->alg1_name, "RSA") == 0) ? 3072 : 0;
 
-            bench_guard_sig(libctx, r->hybrid_name, "provider=hybrid",
+            bench_guard_sig(libctx, r->hybrid_name, HYBRID_TEST_PROPQ,
                             r->alg2_name, r->alg1_name, r->alg1_group, rsa_bits,
                             md, HYBRID_OVERHEAD_CEIL, &guard_failures);
         }

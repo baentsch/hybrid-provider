@@ -427,11 +427,11 @@ int main(void)
      */
     for (i = 0; i < HYBRID_SIG_ALG_COUNT; i++)
         if (hybrid_sig_table[i].tls_codepoint != 0)
-            check(ctx, "provider=hybrid", hybrid_sig_table[i].hybrid_name,
+            check(ctx, HYBRID_TEST_PROPQ, hybrid_sig_table[i].hybrid_name,
                   hybrid_sig_table[i].tls_codepoint, sizeof(uint32_t));
     for (i = 0; i < COMPOSITE_SIG_ALG_COUNT; i++)
         if (composite_sig_table[i].tls_codepoint != 0)
-            check(ctx, "provider=hybrid", composite_sig_table[i].name,
+            check(ctx, HYBRID_TEST_PROPQ, composite_sig_table[i].name,
                   composite_sig_table[i].tls_codepoint, 0);
     printf("\nResults: %d/%d passed, %d failed, %d skipped\n",
            passed, tests, failed, skipped);

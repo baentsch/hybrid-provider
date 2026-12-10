@@ -244,7 +244,7 @@ static int composite_available(OSSL_LIB_CTX *ctx, const COMPOSITE_INFO *info)
         ERR_clear_error();
         return 0;
     }
-    c = EVP_PKEY_CTX_new_from_name(ctx, info->name, "provider=hybrid");
+    c = EVP_PKEY_CTX_new_from_name(ctx, info->name, HYBRID_TEST_PROPQ);
     ok = c != NULL && EVP_PKEY_keygen_init(c) > 0 && EVP_PKEY_keygen(c, &k) > 0;
     EVP_PKEY_free(k);
     EVP_PKEY_CTX_free(c);
@@ -337,8 +337,8 @@ int main(void)
                 }
                 snprintf(to, sizeof(to), "hybrid->%s", peers.name[k]);
                 snprintf(from, sizeof(from), "%s->hybrid", peers.name[k]);
-                one_dir(ctx, alg, to, "provider=hybrid", prop);
-                one_dir(ctx, alg, from, prop, "provider=hybrid");
+                one_dir(ctx, alg, to, HYBRID_TEST_PROPQ, prop);
+                one_dir(ctx, alg, from, prop, HYBRID_TEST_PROPQ);
                 peered = 1;
             }
             if (!peered) {
@@ -353,8 +353,8 @@ int main(void)
                  * which is exactly how the decode gap went unnoticed). It works only
                  * because the provider registers the hybrid KEM OID<->name mapping
                  * (hybrid_prov.c), so OpenSSL resolves the SPKI OID to our keytype. */
-                one_dir(ctx, alg, "hybrid->hybrid self", "provider=hybrid",
-                        "provider=hybrid");
+                one_dir(ctx, alg, "hybrid->hybrid self", HYBRID_TEST_PROPQ,
+                        HYBRID_TEST_PROPQ);
             }
         }
     }
@@ -374,8 +374,8 @@ int main(void)
         const COMPOSITE_INFO *info = &composite_kem_table[i];
 
         if (composite_available(ctx, info))
-            one_dir(ctx, info->name, "composite self", "provider=hybrid",
-                    "provider=hybrid");
+            one_dir(ctx, info->name, "composite self", HYBRID_TEST_PROPQ,
+                    HYBRID_TEST_PROPQ);
     }
 #endif /* HYBRID_COMPOSITE */
 

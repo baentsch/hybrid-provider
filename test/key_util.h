@@ -25,8 +25,7 @@
 #include <openssl/objects.h>
 #include <openssl/core_names.h>
 #include <openssl/params.h>
-
-#define HYBRID_TEST_PROPQ "provider=hybrid"
+#include "prov_util.h"          /* HYBRID_TEST_PROPQ */
 
 /* Fail the current check: print `what` and the error queue, clear `ok`, and
  * jump to the caller's `end:` label. */

@@ -22,6 +22,9 @@
 #include <openssl/encoder.h>
 #include "tmp_util.h"     /* hybrid_test_tmpfile, HYBRID_TEST_PATH_MAX */
 
+/* The property query that pins a fetch to this provider. */
+#define HYBRID_TEST_PROPQ "provider=hybrid"
+
 /*
  * Explicitly loaded providers, recorded per libctx so they are unloaded before
  * that libctx is freed. OSSL_LIB_CTX_free does not drop the reference that

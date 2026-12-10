@@ -74,7 +74,8 @@ static int is_standardized_pq_sig(const char *pq_name)
 static int make_cert(OSSL_LIB_CTX *libctx, const char *alg,
                      EVP_PKEY **pkey_out, X509 **cert_out)
 {
-    EVP_PKEY_CTX *g = EVP_PKEY_CTX_new_from_name(libctx, alg, "provider=hybrid");
+    EVP_PKEY_CTX *g = EVP_PKEY_CTX_new_from_name(libctx, alg,
+                                                 HYBRID_TEST_PROPQ);
     EVP_PKEY *pkey = NULL;
     X509 *cert = NULL;
     int ok = 0;
@@ -363,7 +364,8 @@ done:
 #ifdef OSSL_SIGNATURE_PARAM_SIGNATURE
 static void check_message_api(OSSL_LIB_CTX *libctx, const char *alg)
 {
-    EVP_PKEY_CTX *g = EVP_PKEY_CTX_new_from_name(libctx, alg, "provider=hybrid");
+    EVP_PKEY_CTX *g = EVP_PKEY_CTX_new_from_name(libctx, alg,
+                                                 HYBRID_TEST_PROPQ);
     EVP_PKEY *pkey = NULL;
     EVP_SIGNATURE *sig = NULL;
     EVP_PKEY_CTX *sc = NULL, *vc = NULL, *vc2 = NULL;
@@ -392,7 +394,7 @@ static void check_message_api(OSSL_LIB_CTX *libctx, const char *alg)
     }
 
     /* streaming sign: size query, then the real signature */
-    sig = EVP_SIGNATURE_fetch(libctx, alg, "provider=hybrid");
+    sig = EVP_SIGNATURE_fetch(libctx, alg, HYBRID_TEST_PROPQ);
     sc = EVP_PKEY_CTX_new_from_pkey(libctx, pkey, NULL);
     if (sig == NULL || sc == NULL
             || EVP_PKEY_sign_message_init(sc, sig, NULL) <= 0

@@ -49,7 +49,7 @@ static int tests, passed, failed, skipped;
     else { failed++; printf("  FAIL: "); printf(__VA_ARGS__); printf("\n"); \
            ERR_print_errors_fp(stdout); } } while (0)
 
-#define PROP "provider=hybrid"
+#define PROP HYBRID_TEST_PROPQ
 
 /* Keygen via the hybrid provider; NULL if the algorithm is not operable here. */
 static EVP_PKEY *keygen(OSSL_LIB_CTX *ctx, const char *name)

@@ -113,7 +113,7 @@ typedef struct {
     size_t len[KAT_COLS];
 } KAT;
 
-#define PROPQ "provider=hybrid"
+#define PROPQ HYBRID_TEST_PROPQ
 #define EXPECT(cond, what)                                                 \
     do {                                                                   \
         if (!(cond)) {                                                     \

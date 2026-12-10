@@ -107,7 +107,7 @@ static int test_self_consistency(OSSL_LIB_CTX *libctx, const char *algname,
     TEST_START(label);
 
     /* Generate keypair using hybrid provider */
-    gctx = EVP_PKEY_CTX_new_from_name(libctx, algname, "provider=hybrid");
+    gctx = EVP_PKEY_CTX_new_from_name(libctx, algname, HYBRID_TEST_PROPQ);
     if (gctx == NULL || EVP_PKEY_keygen_init(gctx) <= 0) {
         TEST_FAIL("keygen init failed");
         goto err;
@@ -122,7 +122,7 @@ static int test_self_consistency(OSSL_LIB_CTX *libctx, const char *algname,
     }
 
     /* Encapsulate */
-    ectx = EVP_PKEY_CTX_new_from_pkey(libctx, key, "provider=hybrid");
+    ectx = EVP_PKEY_CTX_new_from_pkey(libctx, key, HYBRID_TEST_PROPQ);
     if (ectx == NULL || EVP_PKEY_encapsulate_init(ectx, NULL) <= 0)  {
         TEST_FAIL("encapsulate_init failed");
         goto err;
@@ -147,7 +147,7 @@ static int test_self_consistency(OSSL_LIB_CTX *libctx, const char *algname,
     }
 
     /* Decapsulate */
-    dctx = EVP_PKEY_CTX_new_from_pkey(libctx, key, "provider=hybrid");
+    dctx = EVP_PKEY_CTX_new_from_pkey(libctx, key, HYBRID_TEST_PROPQ);
     if (dctx == NULL || EVP_PKEY_decapsulate_init(dctx, NULL) <= 0) {
         TEST_FAIL("decapsulate_init failed");
         goto err;
@@ -250,7 +250,7 @@ static int test_cross_encap_default_encaps(OSSL_LIB_CTX *libctx,
     TEST_START(label);
 
     /* Generate keypair with hybrid provider */
-    gctx = EVP_PKEY_CTX_new_from_name(libctx, algname, "provider=hybrid");
+    gctx = EVP_PKEY_CTX_new_from_name(libctx, algname, HYBRID_TEST_PROPQ);
     if (gctx == NULL || EVP_PKEY_keygen_init(gctx) <= 0) {
         TEST_FAIL("hybrid keygen init failed");
         goto err;
@@ -299,7 +299,7 @@ static int test_cross_encap_default_encaps(OSSL_LIB_CTX *libctx,
     }
 
     /* Decapsulate with hybrid provider */
-    dctx = EVP_PKEY_CTX_new_from_pkey(libctx, hybrid_key, "provider=hybrid");
+    dctx = EVP_PKEY_CTX_new_from_pkey(libctx, hybrid_key, HYBRID_TEST_PROPQ);
     if (dctx == NULL || EVP_PKEY_decapsulate_init(dctx, NULL) <= 0) {
         TEST_FAIL("hybrid decapsulate_init failed");
         goto err;
@@ -376,7 +376,7 @@ static int test_cross_encap_hybrid_encaps(OSSL_LIB_CTX *libctx,
     }
 
     /* Import public key into hybrid provider */
-    import_ctx = EVP_PKEY_CTX_new_from_name(libctx, algname, "provider=hybrid");
+    import_ctx = EVP_PKEY_CTX_new_from_name(libctx, algname, HYBRID_TEST_PROPQ);
     if (import_ctx == NULL) {
         TEST_FAIL("hybrid provider CTX creation failed");
         goto err;
@@ -398,7 +398,7 @@ static int test_cross_encap_hybrid_encaps(OSSL_LIB_CTX *libctx,
     }
 
     /* Encapsulate with hybrid provider */
-    ectx = EVP_PKEY_CTX_new_from_pkey(libctx, hybrid_pub, "provider=hybrid");
+    ectx = EVP_PKEY_CTX_new_from_pkey(libctx, hybrid_pub, HYBRID_TEST_PROPQ);
     if (ectx == NULL || EVP_PKEY_encapsulate_init(ectx, NULL) <= 0) {
         TEST_FAIL("hybrid encapsulate_init failed");
         goto err;
@@ -471,7 +471,7 @@ static int test_key_roundtrip(OSSL_LIB_CTX *libctx, const char *algname)
     TEST_START(label);
 
     /* Generate */
-    gctx = EVP_PKEY_CTX_new_from_name(libctx, algname, "provider=hybrid");
+    gctx = EVP_PKEY_CTX_new_from_name(libctx, algname, HYBRID_TEST_PROPQ);
     if (gctx == NULL || EVP_PKEY_keygen_init(gctx) <= 0
         || EVP_PKEY_keygen(gctx, &key1) <= 0) {
         TEST_FAIL("keygen failed");
@@ -486,7 +486,7 @@ static int test_key_roundtrip(OSSL_LIB_CTX *libctx, const char *algname)
     }
 
     /* Import back */
-    ictx = EVP_PKEY_CTX_new_from_name(libctx, algname, "provider=hybrid");
+    ictx = EVP_PKEY_CTX_new_from_name(libctx, algname, HYBRID_TEST_PROPQ);
     if (ictx == NULL) {
         TEST_FAIL("import CTX creation failed");
         goto err;
@@ -556,7 +556,7 @@ static int test_kem_negative(OSSL_LIB_CTX *libctx, const char *algname)
     snprintf(label, sizeof(label), "kem negative paths %s", algname);
     TEST_START(label);
 
-    gctx = EVP_PKEY_CTX_new_from_name(libctx, algname, "provider=hybrid");
+    gctx = EVP_PKEY_CTX_new_from_name(libctx, algname, HYBRID_TEST_PROPQ);
     if (gctx == NULL || EVP_PKEY_keygen_init(gctx) <= 0
         || EVP_PKEY_keygen(gctx, &key) <= 0) {
         TEST_FAIL("keygen failed");
@@ -564,7 +564,7 @@ static int test_kem_negative(OSSL_LIB_CTX *libctx, const char *algname)
     }
 
     /* Produce a valid ciphertext + shared secret to work from. */
-    ectx = EVP_PKEY_CTX_new_from_pkey(libctx, key, "provider=hybrid");
+    ectx = EVP_PKEY_CTX_new_from_pkey(libctx, key, HYBRID_TEST_PROPQ);
     if (ectx == NULL || EVP_PKEY_encapsulate_init(ectx, NULL) <= 0
         || EVP_PKEY_encapsulate(ectx, NULL, &ctlen, NULL, &ss_enc_len) <= 0) {
         TEST_FAIL("encapsulate size query failed");
@@ -609,7 +609,7 @@ static int test_kem_negative(OSSL_LIB_CTX *libctx, const char *algname)
         ERR_clear_error();
     }
 
-    dctx = EVP_PKEY_CTX_new_from_pkey(libctx, key, "provider=hybrid");
+    dctx = EVP_PKEY_CTX_new_from_pkey(libctx, key, HYBRID_TEST_PROPQ);
     if (dctx == NULL || EVP_PKEY_decapsulate_init(dctx, NULL) <= 0
         || EVP_PKEY_decapsulate(dctx, NULL, &ss_dec_len, ctext, ctlen) <= 0) {
         TEST_FAIL("decapsulate size query failed");
@@ -698,7 +698,7 @@ static int composite_kem_available(OSSL_LIB_CTX *libctx,
         ERR_clear_error();
         return 0;
     }
-    c = EVP_PKEY_CTX_new_from_name(libctx, info->name, "provider=hybrid");
+    c = EVP_PKEY_CTX_new_from_name(libctx, info->name, HYBRID_TEST_PROPQ);
     ok = c != NULL && EVP_PKEY_keygen_init(c) > 0 && EVP_PKEY_keygen(c, &k) > 0;
     EVP_PKEY_free(k);
     EVP_PKEY_CTX_free(c);
@@ -735,7 +735,7 @@ static int test_sig_self_consistency(OSSL_LIB_CTX *libctx, const char *algname,
     TEST_START(label);
 
     /* Generate keypair */
-    gctx = EVP_PKEY_CTX_new_from_name(libctx, algname, "provider=hybrid");
+    gctx = EVP_PKEY_CTX_new_from_name(libctx, algname, HYBRID_TEST_PROPQ);
     if (gctx == NULL || EVP_PKEY_keygen_init(gctx) <= 0) {
         TEST_FAIL("keygen init failed");
         goto err;
@@ -756,7 +756,7 @@ static int test_sig_self_consistency(OSSL_LIB_CTX *libctx, const char *algname,
         goto err;
     }
     if (EVP_DigestSignInit_ex(sctx, NULL, NULL, libctx,
-                               "provider=hybrid", key, NULL) <= 0) {
+                               HYBRID_TEST_PROPQ, key, NULL) <= 0) {
         TEST_FAIL("DigestSignInit failed");
         goto err;
     }
@@ -782,7 +782,7 @@ static int test_sig_self_consistency(OSSL_LIB_CTX *libctx, const char *algname,
         goto err;
     }
     if (EVP_DigestVerifyInit_ex(vctx, NULL, NULL, libctx,
-                                 "provider=hybrid", key, NULL) <= 0) {
+                                 HYBRID_TEST_PROPQ, key, NULL) <= 0) {
         TEST_FAIL("DigestVerifyInit failed");
         goto err;
     }
@@ -824,7 +824,7 @@ static int test_sig_raw_signverify(OSSL_LIB_CTX *libctx, const char *algname)
     snprintf(label, sizeof(label), "sig raw sign/verify %s", algname);
     TEST_START(label);
 
-    gctx = EVP_PKEY_CTX_new_from_name(libctx, algname, "provider=hybrid");
+    gctx = EVP_PKEY_CTX_new_from_name(libctx, algname, HYBRID_TEST_PROPQ);
     if (gctx == NULL || EVP_PKEY_keygen_init(gctx) <= 0
             || EVP_PKEY_keygen(gctx, &key) <= 0) {
         TEST_FAIL("keygen failed");
@@ -832,7 +832,7 @@ static int test_sig_raw_signverify(OSSL_LIB_CTX *libctx, const char *algname)
     }
 
     /* Raw sign via EVP_PKEY_sign_init/EVP_PKEY_sign. */
-    sctx = EVP_PKEY_CTX_new_from_pkey(libctx, key, "provider=hybrid");
+    sctx = EVP_PKEY_CTX_new_from_pkey(libctx, key, HYBRID_TEST_PROPQ);
     if (sctx == NULL || EVP_PKEY_sign_init(sctx) <= 0) {
         TEST_FAIL("EVP_PKEY_sign_init failed");
         goto err;
@@ -852,7 +852,7 @@ static int test_sig_raw_signverify(OSSL_LIB_CTX *libctx, const char *algname)
     }
 
     /* Raw verify via EVP_PKEY_verify_init/EVP_PKEY_verify. */
-    vctx = EVP_PKEY_CTX_new_from_pkey(libctx, key, "provider=hybrid");
+    vctx = EVP_PKEY_CTX_new_from_pkey(libctx, key, HYBRID_TEST_PROPQ);
     if (vctx == NULL || EVP_PKEY_verify_init(vctx) <= 0) {
         TEST_FAIL("EVP_PKEY_verify_init failed");
         goto err;
@@ -907,7 +907,7 @@ static int test_sig_wrong_message(OSSL_LIB_CTX *libctx, const char *algname)
     TEST_START(label);
 
     /* Generate keypair */
-    gctx = EVP_PKEY_CTX_new_from_name(libctx, algname, "provider=hybrid");
+    gctx = EVP_PKEY_CTX_new_from_name(libctx, algname, HYBRID_TEST_PROPQ);
     if (gctx == NULL || EVP_PKEY_keygen_init(gctx) <= 0
         || EVP_PKEY_keygen(gctx, &key) <= 0) {
         TEST_FAIL("keygen failed");
@@ -921,7 +921,7 @@ static int test_sig_wrong_message(OSSL_LIB_CTX *libctx, const char *algname)
         goto err;
     }
     if (EVP_DigestSignInit_ex(sctx, NULL, NULL, libctx,
-                               "provider=hybrid", key, NULL) <= 0) {
+                               HYBRID_TEST_PROPQ, key, NULL) <= 0) {
         TEST_FAIL("DigestSignInit failed");
         goto err;
     }
@@ -946,7 +946,7 @@ static int test_sig_wrong_message(OSSL_LIB_CTX *libctx, const char *algname)
         goto err;
     }
     if (EVP_DigestVerifyInit_ex(vctx, NULL, NULL, libctx,
-                                 "provider=hybrid", key, NULL) <= 0) {
+                                 HYBRID_TEST_PROPQ, key, NULL) <= 0) {
         TEST_FAIL("DigestVerifyInit failed");
         goto err;
     }
@@ -993,7 +993,7 @@ static int test_sig_empty_message(OSSL_LIB_CTX *libctx, const char *algname)
     snprintf(label, sizeof(label), "sig empty-message %s", algname);
     TEST_START(label);
 
-    gctx = EVP_PKEY_CTX_new_from_name(libctx, algname, "provider=hybrid");
+    gctx = EVP_PKEY_CTX_new_from_name(libctx, algname, HYBRID_TEST_PROPQ);
     if (gctx == NULL || EVP_PKEY_keygen_init(gctx) <= 0
         || EVP_PKEY_keygen(gctx, &key) <= 0) {
         TEST_FAIL("keygen failed");
@@ -1003,7 +1003,7 @@ static int test_sig_empty_message(OSSL_LIB_CTX *libctx, const char *algname)
     sctx = EVP_MD_CTX_new();
     if (sctx == NULL
         || EVP_DigestSignInit_ex(sctx, NULL, NULL, libctx,
-                                 "provider=hybrid", key, NULL) <= 0) {
+                                 HYBRID_TEST_PROPQ, key, NULL) <= 0) {
         TEST_FAIL("DigestSignInit failed");
         goto err;
     }
@@ -1023,7 +1023,7 @@ static int test_sig_empty_message(OSSL_LIB_CTX *libctx, const char *algname)
     vctx = EVP_MD_CTX_new();
     if (vctx == NULL
         || EVP_DigestVerifyInit_ex(vctx, NULL, NULL, libctx,
-                                   "provider=hybrid", key, NULL) <= 0) {
+                                   HYBRID_TEST_PROPQ, key, NULL) <= 0) {
         TEST_FAIL("DigestVerifyInit failed");
         goto err;
     }
@@ -1037,7 +1037,7 @@ static int test_sig_empty_message(OSSL_LIB_CTX *libctx, const char *algname)
     vctx = EVP_MD_CTX_new();
     if (vctx == NULL
         || EVP_DigestVerifyInit_ex(vctx, NULL, NULL, libctx,
-                                   "provider=hybrid", key, NULL) <= 0) {
+                                   HYBRID_TEST_PROPQ, key, NULL) <= 0) {
         TEST_FAIL("DigestVerifyInit (2) failed");
         goto err;
     }
@@ -1094,7 +1094,7 @@ static int test_sig_context_string(OSSL_LIB_CTX *libctx, const char *algname)
         OSSL_SIGNATURE_PARAM_CONTEXT_STRING, (void *)"ctx-B", 5);
     vp[1] = OSSL_PARAM_construct_end();
 
-    gctx = EVP_PKEY_CTX_new_from_name(libctx, algname, "provider=hybrid");
+    gctx = EVP_PKEY_CTX_new_from_name(libctx, algname, HYBRID_TEST_PROPQ);
     if (gctx == NULL || EVP_PKEY_keygen_init(gctx) <= 0
         || EVP_PKEY_keygen(gctx, &key) <= 0) {
         TEST_FAIL("keygen failed");
@@ -1104,7 +1104,7 @@ static int test_sig_context_string(OSSL_LIB_CTX *libctx, const char *algname)
     sctx = EVP_MD_CTX_new();
     if (sctx == NULL
         || EVP_DigestSignInit_ex(sctx, NULL, NULL, libctx,
-                                 "provider=hybrid", key, sp) <= 0) {
+                                 HYBRID_TEST_PROPQ, key, sp) <= 0) {
         TEST_FAIL("DigestSignInit with context string failed");
         goto err;
     }
@@ -1119,7 +1119,7 @@ static int test_sig_context_string(OSSL_LIB_CTX *libctx, const char *algname)
     vctx = EVP_MD_CTX_new();
     if (vctx == NULL
         || EVP_DigestVerifyInit_ex(vctx, NULL, NULL, libctx,
-                                   "provider=hybrid", key, sp) <= 0) {
+                                   HYBRID_TEST_PROPQ, key, sp) <= 0) {
         TEST_FAIL("DigestVerifyInit with matching context failed");
         goto err;
     }
@@ -1133,7 +1133,7 @@ static int test_sig_context_string(OSSL_LIB_CTX *libctx, const char *algname)
     vctx = EVP_MD_CTX_new();
     if (vctx == NULL
         || EVP_DigestVerifyInit_ex(vctx, NULL, NULL, libctx,
-                                   "provider=hybrid", key, vp) <= 0) {
+                                   HYBRID_TEST_PROPQ, key, vp) <= 0) {
         TEST_FAIL("DigestVerifyInit with mismatched context failed");
         goto err;
     }

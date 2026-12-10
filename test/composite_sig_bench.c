@@ -215,7 +215,7 @@ int main(int argc, char **argv)
                         continue;
                     bench_one(ctx, info->name,
                               tier == COMPOSITE_TIER_EXPERIMENTAL ? "exp" : "std",
-                              "provider=hybrid");
+                              HYBRID_TEST_PROPQ);
                 }
             }
         }
@@ -248,7 +248,7 @@ int main(int argc, char **argv)
         for (i = 0; i < COMPOSITE_SIG_ALG_COUNT; i++) {
             const COMPOSITE_INFO *info = &composite_sig_table[i];
 
-            bench_guard_sig(ctx, info->name, "provider=hybrid", info->pq_alg,
+            bench_guard_sig(ctx, info->name, HYBRID_TEST_PROPQ, info->pq_alg,
                             info->trad_alg, info->trad_group,
                             info->trad_rsa_bits, info->trad_md,
                             COMPOSITE_OVERHEAD_CEIL, &guard_failures);

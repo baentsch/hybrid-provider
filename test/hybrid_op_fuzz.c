@@ -57,7 +57,7 @@
 # define FUZZ_COMPOSITE_KEMS 0
 #endif
 
-#define PROPQ "provider=hybrid"
+#define PROPQ HYBRID_TEST_PROPQ
 #define FUZZ_MSG "hybrid-provider operation fuzz message"
 /* A key, plus a signature or ciphertext, each within the decoder's key cap */
 #define FUZZ_MAX_INPUT (2 * (size_t)HYBRID_MAX_KEY_DER)

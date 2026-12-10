@@ -96,7 +96,7 @@ static unsigned char *hexdec(const char *h, size_t *outlen)
 }
 
 #define ALG   "X-Wing"
-#define PROPQ "provider=hybrid"
+#define PROPQ HYBRID_TEST_PROPQ
 
 /* An X-Wing key from params (fromdata, KEYPAIR selection), or NULL. */
 static EVP_PKEY *from_params(OSSL_LIB_CTX *ctx, const char *alg,

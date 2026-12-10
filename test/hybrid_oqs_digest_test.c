@@ -63,7 +63,7 @@ static const char *peer = "";
 
 /* The name the hybrid provider is loaded under (new_side_ctx). */
 #define HNAME "hybrid"
-#define HPROP "provider=" HNAME
+#define HPROP HYBRID_TEST_PROPQ
 
 static const unsigned char msg[] = "hybrid signature under a caller digest";
 static const unsigned char cms_content[] = "hybrid CMS SignedData payload";

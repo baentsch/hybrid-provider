@@ -114,7 +114,7 @@ done:
  */
 static void sig_selfcheck(OSSL_LIB_CTX *ctx, const char *alg)
 {
-    EVP_PKEY_CTX *g = EVP_PKEY_CTX_new_from_name(ctx, alg, "provider=hybrid");
+    EVP_PKEY_CTX *g = EVP_PKEY_CTX_new_from_name(ctx, alg, HYBRID_TEST_PROPQ);
     EVP_PKEY *pkey = NULL;
     EVP_MD_CTX *md = NULL;
     unsigned char *sig = NULL;
@@ -139,7 +139,7 @@ static void sig_selfcheck(OSSL_LIB_CTX *ctx, const char *alg)
 
     md = EVP_MD_CTX_new();
     if (md == NULL
-        || EVP_DigestSignInit_ex(md, NULL, NULL, ctx, "provider=hybrid",
+        || EVP_DigestSignInit_ex(md, NULL, NULL, ctx, HYBRID_TEST_PROPQ,
                                  pkey, NULL) <= 0
         || EVP_DigestSign(md, NULL, &siglen, msg, sizeof(msg)) <= 0)
         goto fail;
@@ -150,7 +150,7 @@ static void sig_selfcheck(OSSL_LIB_CTX *ctx, const char *alg)
     EVP_MD_CTX_free(md);
     md = EVP_MD_CTX_new();
     if (md == NULL
-        || EVP_DigestVerifyInit_ex(md, NULL, NULL, ctx, "provider=hybrid",
+        || EVP_DigestVerifyInit_ex(md, NULL, NULL, ctx, HYBRID_TEST_PROPQ,
                                    pkey, NULL) <= 0
         || EVP_DigestVerify(md, sig, siglen, msg, sizeof(msg)) != 1)
         goto fail;
@@ -161,7 +161,7 @@ static void sig_selfcheck(OSSL_LIB_CTX *ctx, const char *alg)
     EVP_MD_CTX_free(md);
     md = EVP_MD_CTX_new();
     if (md == NULL
-        || EVP_DigestVerifyInit_ex(md, NULL, NULL, ctx, "provider=hybrid",
+        || EVP_DigestVerifyInit_ex(md, NULL, NULL, ctx, HYBRID_TEST_PROPQ,
                                    pkey, NULL) <= 0
         || EVP_DigestVerify(md, sig, siglen, bad, sizeof(bad)) == 1)
         goto fail;
@@ -187,7 +187,7 @@ static void sig_selfcheck(OSSL_LIB_CTX *ctx, const char *alg)
         EVP_MD_CTX_free(md);
         md = EVP_MD_CTX_new();
         cok = md != NULL
-            && EVP_DigestSignInit_ex(md, NULL, NULL, ctx, "provider=hybrid",
+            && EVP_DigestSignInit_ex(md, NULL, NULL, ctx, HYBRID_TEST_PROPQ,
                                      pkey, cp) > 0
             && EVP_DigestSign(md, NULL, &cslen, msg, sizeof(msg)) > 0
             && (csig = OPENSSL_malloc(cslen)) != NULL
@@ -197,8 +197,8 @@ static void sig_selfcheck(OSSL_LIB_CTX *ctx, const char *alg)
             EVP_MD_CTX_free(md);
             md = EVP_MD_CTX_new();
             cok = md != NULL
-                && EVP_DigestVerifyInit_ex(md, NULL, NULL, ctx, "provider=hybrid",
-                                           pkey, cp) > 0
+                && EVP_DigestVerifyInit_ex(md, NULL, NULL, ctx,
+                                           HYBRID_TEST_PROPQ, pkey, cp) > 0
                 && EVP_DigestVerify(md, csig, cslen, msg, sizeof(msg)) == 1;
         }
         OPENSSL_free(csig);
@@ -267,8 +267,8 @@ int main(void)
             any = 1;
             snprintf(ab, sizeof(ab), "hybrid-gen / %s-encaps", peers.name[k]);
             snprintf(ba, sizeof(ba), "%s-gen / hybrid-encaps", peers.name[k]);
-            cross(ctx, alg, "provider=hybrid", prop, ab);
-            cross(ctx, alg, prop, "provider=hybrid", ba);
+            cross(ctx, alg, HYBRID_TEST_PROPQ, prop, ab);
+            cross(ctx, alg, prop, HYBRID_TEST_PROPQ, ba);
         }
         if (!any) {
             printf("  %-16s SKIPPED (no peer serves it here)\n", alg);

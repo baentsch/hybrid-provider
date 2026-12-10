@@ -162,7 +162,7 @@ end:
 
 static int kem_hybrid(OSSL_LIB_CTX *c, const char *a)
 {
-    return kem_roundtrip(c, a, "provider=hybrid");
+    return kem_roundtrip(c, a, HYBRID_TEST_PROPQ);
 }
 
 static int kem_default(OSSL_LIB_CTX *c, const char *a)
@@ -174,7 +174,7 @@ static int kem_default(OSSL_LIB_CTX *c, const char *a)
 static int sig_hybrid(OSSL_LIB_CTX *ctx, const char *alg)
 {
     static const unsigned char msg[] = "hybrid_log_test";
-    EVP_PKEY_CTX *kc = EVP_PKEY_CTX_new_from_name(ctx, alg, "provider=hybrid");
+    EVP_PKEY_CTX *kc = EVP_PKEY_CTX_new_from_name(ctx, alg, HYBRID_TEST_PROPQ);
     EVP_PKEY *pk = NULL;
     EVP_MD_CTX *mc = EVP_MD_CTX_new();
     unsigned char sig[65536];

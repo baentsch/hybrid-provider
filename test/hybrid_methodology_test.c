@@ -83,7 +83,7 @@ end:
 /* Can `alg` be generated from the hybrid provider (pinned)? */
 static int hybrid_serves(OSSL_LIB_CTX *ctx, const char *alg)
 {
-    EVP_PKEY_CTX *g = EVP_PKEY_CTX_new_from_name(ctx, alg, "provider=hybrid");
+    EVP_PKEY_CTX *g = EVP_PKEY_CTX_new_from_name(ctx, alg, HYBRID_TEST_PROPQ);
     EVP_PKEY *k = NULL;
     int ok = g != NULL && EVP_PKEY_keygen_init(g) > 0
              && EVP_PKEY_keygen(g, &k) > 0;
@@ -104,7 +104,7 @@ static void check_dual_run(OSSL_LIB_CTX *ctx, const char *alg)
     printf("  %-16s pinned + unpinned sign/verify ... ", alg);
     fflush(stdout);
 
-    pinned = sig_roundtrip(ctx, alg, "provider=hybrid");
+    pinned = sig_roundtrip(ctx, alg, HYBRID_TEST_PROPQ);
     if (pinned < 0) {
         printf("SKIP (unavailable)\n");
         skipped++; tests--;

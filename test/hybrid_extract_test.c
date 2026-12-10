@@ -56,7 +56,7 @@ enum family { HYBRID, HYBRID_SIG, COMPOSITE };
 
 static EVP_PKEY *gen(OSSL_LIB_CTX *ctx, const char *alg)
 {
-    EVP_PKEY_CTX *g = EVP_PKEY_CTX_new_from_name(ctx, alg, "provider=hybrid");
+    EVP_PKEY_CTX *g = EVP_PKEY_CTX_new_from_name(ctx, alg, HYBRID_TEST_PROPQ);
     EVP_PKEY *k = NULL;
 
     if (g != NULL && EVP_PKEY_keygen_init(g) > 0)
@@ -257,7 +257,7 @@ end:
 static EVP_PKEY *import_pub(OSSL_LIB_CTX *ctx, const char *alg,
                            const unsigned char *blob, size_t len)
 {
-    EVP_PKEY_CTX *c = EVP_PKEY_CTX_new_from_name(ctx, alg, "provider=hybrid");
+    EVP_PKEY_CTX *c = EVP_PKEY_CTX_new_from_name(ctx, alg, HYBRID_TEST_PROPQ);
     EVP_PKEY *k = NULL;
     OSSL_PARAM p[2];
 

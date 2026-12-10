@@ -109,7 +109,7 @@ static int have_alg(OSSL_LIB_CTX *ctx, const char *name)
  * name (a composite combo from either tier). */
 static EVP_PKEY *gen_kem(OSSL_LIB_CTX *ctx, const char *name)
 {
-    EVP_PKEY_CTX *c = EVP_PKEY_CTX_new_from_name(ctx, name, "provider=hybrid");
+    EVP_PKEY_CTX *c = EVP_PKEY_CTX_new_from_name(ctx, name, HYBRID_TEST_PROPQ);
     EVP_PKEY *k = NULL;
 
     if (c != NULL && EVP_PKEY_keygen_init(c) > 0)

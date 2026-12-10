@@ -41,7 +41,7 @@
 #include "prov_util.h"   /* hybrid_test_load, hybrid_test_libctx_free */
 #include "avail_util.h"  /* hybrid_test_is_classical */
 
-#define HYB "provider=hybrid"
+#define HYB HYBRID_TEST_PROPQ
 #define LABEL_PREFIX "hybrid-provider/"
 
 /* The labels draft-irtf-cfrg-concrete-hybrid-kems-04 §6 registers (frozen
