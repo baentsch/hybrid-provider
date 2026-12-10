@@ -51,14 +51,14 @@ static void check(OSSL_LIB_CTX *ctx, const char *alg)
     fflush(stdout);
 
     /* keygen + sign with the hybrid provider */
-    g = EVP_PKEY_CTX_new_from_name(ctx, alg, "provider=hybrid");
+    g = EVP_PKEY_CTX_new_from_name(ctx, alg, HYBRID_TEST_PROPQ);
     if (g == NULL || EVP_PKEY_keygen_init(g) <= 0
         || EVP_PKEY_keygen(g, &hkey) <= 0)
         goto fail;
     stage = "sign";
     md = EVP_MD_CTX_new();
     if (md == NULL
-        || EVP_DigestSignInit_ex(md, NULL, NULL, ctx, "provider=hybrid",
+        || EVP_DigestSignInit_ex(md, NULL, NULL, ctx, HYBRID_TEST_PROPQ,
                                  hkey, NULL) <= 0
         || EVP_DigestSign(md, NULL, &siglen, msg, sizeof(msg)) <= 0)
         goto fail;
@@ -70,7 +70,7 @@ static void check(OSSL_LIB_CTX *ctx, const char *alg)
     stage = "encoder-ctx";
     ectx = OSSL_ENCODER_CTX_new_for_pkey(hkey, EVP_PKEY_PUBLIC_KEY, "DER",
                                          "SubjectPublicKeyInfo",
-                                         "provider=hybrid");
+                                         HYBRID_TEST_PROPQ);
     if (ectx == NULL || OSSL_ENCODER_CTX_get_num_encoders(ectx) == 0)
         goto fail;
     stage = "encode";
@@ -158,7 +158,7 @@ static void check_decode(OSSL_LIB_CTX *ctx, const char *alg)
     stage = "decode(hybrid)";
     dctx = OSSL_DECODER_CTX_new_for_pkey(&hkey, "DER", "SubjectPublicKeyInfo",
                                          NULL, EVP_PKEY_PUBLIC_KEY, ctx,
-                                         "provider=hybrid");
+                                         HYBRID_TEST_PROPQ);
     p = spki;
     if (dctx == NULL || OSSL_DECODER_from_data(dctx, &p, &spkilen) <= 0
         || hkey == NULL)
@@ -168,7 +168,7 @@ static void check_decode(OSSL_LIB_CTX *ctx, const char *alg)
     EVP_MD_CTX_free(md);
     md = EVP_MD_CTX_new();
     if (md == NULL
-        || EVP_DigestVerifyInit_ex(md, NULL, NULL, ctx, "provider=hybrid",
+        || EVP_DigestVerifyInit_ex(md, NULL, NULL, ctx, HYBRID_TEST_PROPQ,
                                    hkey, NULL) <= 0
         || EVP_DigestVerify(md, sig, siglen, msg, sizeof(msg)) != 1)
         goto fail;
@@ -258,11 +258,11 @@ static void check_priv(OSSL_LIB_CTX *ctx, const char *alg)
     tests++;
     printf("  %-26s priv hybrid->%s (PKCS8) ... ", alg, peer);
     fflush(stdout);
-    g = EVP_PKEY_CTX_new_from_name(ctx, alg, "provider=hybrid");
+    g = EVP_PKEY_CTX_new_from_name(ctx, alg, HYBRID_TEST_PROPQ);
     if (g != NULL && EVP_PKEY_keygen_init(g) > 0 && EVP_PKEY_keygen(g, &a) > 0
-        && enc_p8(ctx, a, "provider=hybrid", &der, &derlen)
+        && enc_p8(ctx, a, HYBRID_TEST_PROPQ, &der, &derlen)
         && (b = dec_p8(ctx, alg, peerprop, der, derlen)) != NULL
-        && sign_verify(ctx, b, peerprop, a, "provider=hybrid")) {
+        && sign_verify(ctx, b, peerprop, a, HYBRID_TEST_PROPQ)) {
         printf("PASS\n"); passed++;
     } else {
         printf("FAIL\n"); ERR_print_errors_fp(stdout); failed++;
@@ -279,8 +279,8 @@ static void check_priv(OSSL_LIB_CTX *ctx, const char *alg)
     g = EVP_PKEY_CTX_new_from_name(ctx, alg, peerprop);
     if (g != NULL && EVP_PKEY_keygen_init(g) > 0 && EVP_PKEY_keygen(g, &a) > 0
         && enc_p8(ctx, a, peerprop, &der, &derlen)
-        && (b = dec_p8(ctx, alg, "provider=hybrid", der, derlen)) != NULL
-        && sign_verify(ctx, b, "provider=hybrid", a, peerprop)) {
+        && (b = dec_p8(ctx, alg, HYBRID_TEST_PROPQ, der, derlen)) != NULL
+        && sign_verify(ctx, b, HYBRID_TEST_PROPQ, a, peerprop)) {
         printf("PASS\n"); passed++;
     } else {
         printf("FAIL\n"); ERR_print_errors_fp(stdout); failed++;
@@ -365,7 +365,7 @@ static EVP_PKEY *keygen(OSSL_LIB_CTX *ctx, const char *alg, const char *propq)
  * unpinned fetch that resolves to the other provider. */
 static void check_raw(OSSL_LIB_CTX *ctx, const char *alg)
 {
-    const char *const prov[2] = { peerprop, "provider=hybrid" };
+    const char *const prov[2] = { peerprop, HYBRID_TEST_PROPQ };
     static const char *const dir[2] = { "peer->hybrid", "hybrid->peer" };
     int i;
 

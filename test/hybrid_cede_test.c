@@ -196,7 +196,8 @@ int main(void)
         served += kem_in_default[i];
         /* A row this build cannot serve (seed-only below 3.5) is withdrawn
          * whatever the cede setting. */
-        OK(kem_resolves(ctx, nm, "provider=hybrid") == HYBRID_KEM_ROW_SERVABLE(i),
+        OK(kem_resolves(ctx, nm,
+                        HYBRID_TEST_PROPQ) == HYBRID_KEM_ROW_SERVABLE(i),
            "KEM %s: provider=hybrid must %sresolve with cede off", nm,
            HYBRID_KEM_ROW_SERVABLE(i) ? "" : "NOT ");
     }
@@ -206,7 +207,7 @@ int main(void)
         sig_in_default[i] = sig_resolves(ctx, nm, HYBRID_TEST_PLATFORM_PROPQ)
                             || sig_cap[i];
         served += sig_in_default[i];
-        OK(sig_resolves(ctx, nm, "provider=hybrid"),
+        OK(sig_resolves(ctx, nm, HYBRID_TEST_PROPQ),
            "SIG %s: provider=hybrid must resolve with cede off", nm);
     }
     hybrid_test_libctx_free(ctx);
@@ -220,7 +221,7 @@ int main(void)
     for (i = 0; i < HYBRID_KEM_ALG_COUNT; i++) {
         const char *nm = hybrid_kem_table[i].hybrid_name;
 
-        OK(kem_resolves(ctx, nm, "provider=hybrid")
+        OK(kem_resolves(ctx, nm, HYBRID_TEST_PROPQ)
            == (HYBRID_KEM_ROW_SERVABLE(i) && !kem_in_default[i]),
            "KEM %s: with cede on, hybrid should %sresolve (default %s serve it)",
            nm, kem_in_default[i] ? "NOT " : "",
@@ -229,7 +230,7 @@ int main(void)
     for (i = 0; i < HYBRID_SIG_ALG_COUNT; i++) {
         const char *nm = hybrid_sig_table[i].hybrid_name;
 
-        OK(sig_resolves(ctx, nm, "provider=hybrid") == !sig_in_default[i],
+        OK(sig_resolves(ctx, nm, HYBRID_TEST_PROPQ) == !sig_in_default[i],
            "SIG %s: with cede on, hybrid should %sresolve (default %s serve it)",
            nm, sig_in_default[i] ? "NOT " : "",
            sig_in_default[i] ? "does" : "does not");

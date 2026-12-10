@@ -158,7 +158,7 @@ static unsigned char *encode_der(EVP_PKEY *k, int sel, const char *structure,
 {
     OSSL_ENCODER_CTX *e = OSSL_ENCODER_CTX_new_for_pkey(k, sel, "DER",
                                                         structure,
-                                                        "provider=hybrid");
+                                                        HYBRID_TEST_PROPQ);
     unsigned char *out = NULL;
 
     if (e == NULL || OSSL_ENCODER_CTX_get_num_encoders(e) == 0
@@ -177,7 +177,7 @@ static int decodes_to(const unsigned char *der, size_t len, EVP_PKEY *k)
     EVP_PKEY *got = NULL;
     OSSL_DECODER_CTX *d = OSSL_DECODER_CTX_new_for_pkey(&got, "DER", NULL,
                                                         NULL, 0, g_libctx,
-                                                        "provider=hybrid");
+                                                        HYBRID_TEST_PROPQ);
     int ok = d != NULL && OSSL_DECODER_from_data(d, &der, &len) > 0
         && got != NULL && EVP_PKEY_eq(k, got) == 1;
 
@@ -193,7 +193,7 @@ static int gen_alg(const char *dir, const char *alg)
         { EVP_PKEY_PUBLIC_KEY, "SubjectPublicKeyInfo", "spki" },
         { EVP_PKEY_KEYPAIR, "PrivateKeyInfo", "p8" },
     };
-    EVP_PKEY *k = EVP_PKEY_Q_keygen(g_libctx, "provider=hybrid", alg);
+    EVP_PKEY *k = EVP_PKEY_Q_keygen(g_libctx, HYBRID_TEST_PROPQ, alg);
     char name[256];
     int i, ok = 1, wrote = 0;
 

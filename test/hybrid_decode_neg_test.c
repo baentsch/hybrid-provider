@@ -89,7 +89,7 @@ static int tests, passed, failed, skipped;
 
 static EVP_PKEY *keygen(OSSL_LIB_CTX *ctx, const char *alg)
 {
-    EVP_PKEY_CTX *g = EVP_PKEY_CTX_new_from_name(ctx, alg, "provider=" OUR_PROVIDER);
+    EVP_PKEY_CTX *g = EVP_PKEY_CTX_new_from_name(ctx, alg, HYBRID_TEST_PROPQ);
     EVP_PKEY *k = NULL;
 
     if (g != NULL && EVP_PKEY_keygen_init(g) > 0)
@@ -147,7 +147,7 @@ static EVP_PKEY *decode_der(OSSL_LIB_CTX *dctx, int pub,
     OSSL_DECODER_CTX *d = OSSL_DECODER_CTX_new_for_pkey(
         &pk, "DER", pub ? "SubjectPublicKeyInfo" : "PrivateKeyInfo", NULL,
         pub ? EVP_PKEY_PUBLIC_KEY : EVP_PKEY_KEYPAIR, dctx,
-        "provider=" OUR_PROVIDER);
+        HYBRID_TEST_PROPQ);
     const unsigned char *p = der;
     size_t l = derlen;
 
@@ -393,7 +393,7 @@ static void check_oversize(OSSL_LIB_CTX *ctx, OSSL_LIB_CTX *dctx)
     }
     if ((k = keygen(ctx, hybrid_sig_table[i].hybrid_name)) == NULL
             || (p8 = encode(k, EVP_PKEY_KEYPAIR, "DER", "PrivateKeyInfo",
-                            "provider=" OUR_PROVIDER, &p8len)) == NULL) {
+                            HYBRID_TEST_PROPQ, &p8len)) == NULL) {
         printf("FAIL (%s keygen or PKCS#8 encode)\n",
                hybrid_sig_table[i].hybrid_name);
         ERR_print_errors_fp(stdout);
@@ -548,8 +548,8 @@ static void check_multiobj(OSSL_LIB_CTX *ctx, const char *alg)
     /* Leading unrelated object: an EC public key -- NOT a private key, so the
      * generic PEM private-key reader must skip it. */
     ec = EVP_PKEY_Q_keygen(ctx, NULL, "EC", "P-256");
-    hpem = encode(k, EVP_PKEY_KEYPAIR, "PEM", "PrivateKeyInfo", "provider=" OUR_PROVIDER,
-                  &hlen);
+    hpem = encode(k, EVP_PKEY_KEYPAIR, "PEM", "PrivateKeyInfo",
+                  HYBRID_TEST_PROPQ, &hlen);
     ecpem = encode(ec, EVP_PKEY_PUBLIC_KEY, "PEM", "SubjectPublicKeyInfo", NULL,
                    &eclen);
     if (ec == NULL || hpem == NULL || ecpem == NULL) {
@@ -613,7 +613,7 @@ static void check_malformed(OSSL_LIB_CTX *ctx, OSSL_LIB_CTX *dctx,
         goto end;
     }
     if ((spki = encode(k, EVP_PKEY_PUBLIC_KEY, "DER", "SubjectPublicKeyInfo",
-                       "provider=" OUR_PROVIDER, &spkilen)) == NULL || spkilen < 8) {
+                       HYBRID_TEST_PROPQ, &spkilen)) == NULL || spkilen < 8) {
         printf("FAIL: SPKI encode\n"); ERR_print_errors_fp(stdout); failed++;
         goto end;
     }
@@ -723,7 +723,7 @@ static unsigned char *key_blob(EVP_PKEY *k, int pub, int octet_wrap,
     unsigned char *der = encode(k, pub ? EVP_PKEY_PUBLIC_KEY : EVP_PKEY_KEYPAIR,
                                 "DER", pub ? "SubjectPublicKeyInfo"
                                            : "PrivateKeyInfo",
-                                "provider=" OUR_PROVIDER, &derlen);
+                                HYBRID_TEST_PROPQ, &derlen);
     const unsigned char *p = der, *data = NULL;
     unsigned char *out = NULL;
     X509_PUBKEY *xp = NULL;
@@ -1022,7 +1022,7 @@ static void check_pin_composite(OSSL_LIB_CTX *ctx, OSSL_LIB_CTX *dctx,
 static int raw_pub_imports(OSSL_LIB_CTX *ctx, const char *name,
                            unsigned char *blob, size_t len)
 {
-    EVP_PKEY_CTX *c = EVP_PKEY_CTX_new_from_name(ctx, name, "provider=" OUR_PROVIDER);
+    EVP_PKEY_CTX *c = EVP_PKEY_CTX_new_from_name(ctx, name, HYBRID_TEST_PROPQ);
     EVP_PKEY *k = NULL;
     OSSL_PARAM p[2];
 
@@ -1361,7 +1361,7 @@ static int direct_unloaded_row(OSSL_LIB_CTX *ctx, OSSL_PROVIDER *prov,
         size_t len = 0;
         unsigned char *der = encode(k, s == 0 ? EVP_PKEY_PUBLIC_KEY
                                               : EVP_PKEY_KEYPAIR,
-                                    "DER", st[s], "provider=" OUR_PROVIDER,
+                                    "DER", st[s], HYBRID_TEST_PROPQ,
                                     &len);
 
         if (der == NULL) {

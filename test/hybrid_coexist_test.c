@@ -123,7 +123,7 @@ int main(void)
     /* --- KEMs --- */
     for (i = 0; i < HYBRID_KEM_ALG_COUNT; i++) {
         const char *nm = hybrid_kem_table[i].hybrid_name;
-        const char *h = kem_prov(ctx, nm, "provider=hybrid");
+        const char *h = kem_prov(ctx, nm, HYBRID_TEST_PROPQ);
         const char *d = kem_prov(ctx, nm, HYBRID_TEST_PLATFORM_PROPQ);
 
         if (!HYBRID_KEM_ROW_SERVABLE(i)) {
@@ -159,7 +159,7 @@ int main(void)
     /* --- signatures --- */
     for (i = 0; i < HYBRID_SIG_ALG_COUNT; i++) {
         const char *nm = hybrid_sig_table[i].hybrid_name;
-        const char *h = sig_prov(ctx, nm, "provider=hybrid");
+        const char *h = sig_prov(ctx, nm, HYBRID_TEST_PROPQ);
         const char *d = sig_prov(ctx, nm, HYBRID_TEST_PLATFORM_PROPQ);
 
         OK(name_is(h, "hybrid"), "SIG %s: ?provider=hybrid -> %s (want hybrid)",

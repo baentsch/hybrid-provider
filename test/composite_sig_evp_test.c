@@ -48,7 +48,7 @@ static int spki_roundtrip_ok(OSSL_LIB_CTX *ctx, const COMPOSITE_INFO *info,
     int ok = 0;
 
     if (m == NULL
-            || EVP_DigestSignInit_ex(m, NULL, NULL, ctx, "provider=hybrid",
+            || EVP_DigestSignInit_ex(m, NULL, NULL, ctx, HYBRID_TEST_PROPQ,
                                      key, NULL) <= 0
             || EVP_DigestSign(m, NULL, &siglen, msg, sizeof(msg) - 1) <= 0
             || (sig = OPENSSL_malloc(siglen)) == NULL
@@ -57,13 +57,13 @@ static int spki_roundtrip_ok(OSSL_LIB_CTX *ctx, const COMPOSITE_INFO *info,
 
     ec = OSSL_ENCODER_CTX_new_for_pkey(key, EVP_PKEY_PUBLIC_KEY, "DER",
                                        "SubjectPublicKeyInfo",
-                                       "provider=hybrid");
+                                       HYBRID_TEST_PROPQ);
     if (ec == NULL || OSSL_ENCODER_to_data(ec, &der, &derlen) <= 0)
         goto end;
 
     dc = OSSL_DECODER_CTX_new_for_pkey(&dec, "DER", "SubjectPublicKeyInfo",
                                        info->name, EVP_PKEY_PUBLIC_KEY, ctx,
-                                       "provider=hybrid");
+                                       HYBRID_TEST_PROPQ);
     p = der;
     if (dc == NULL || OSSL_DECODER_from_data(dc, &p, &derlen) <= 0 || dec == NULL)
         goto end;
@@ -71,7 +71,7 @@ static int spki_roundtrip_ok(OSSL_LIB_CTX *ctx, const COMPOSITE_INFO *info,
     EVP_MD_CTX_free(m);
     m = EVP_MD_CTX_new();
     ok = m != NULL
-        && EVP_DigestVerifyInit_ex(m, NULL, NULL, ctx, "provider=hybrid",
+        && EVP_DigestVerifyInit_ex(m, NULL, NULL, ctx, HYBRID_TEST_PROPQ,
                                    dec, NULL) > 0
         && EVP_DigestVerify(m, sig, siglen, msg, sizeof(msg) - 1) == 1;
 end:
@@ -123,11 +123,12 @@ static int pkcs8_roundtrip_ok(OSSL_LIB_CTX *ctx, const COMPOSITE_INFO *info,
     int ok = 0;
 
     ec = OSSL_ENCODER_CTX_new_for_pkey(key, EVP_PKEY_KEYPAIR, "DER",
-                                       "PrivateKeyInfo", "provider=hybrid");
+                                       "PrivateKeyInfo", HYBRID_TEST_PROPQ);
     if (ec == NULL || OSSL_ENCODER_to_data(ec, &der, &derlen) <= 0)
         goto end;
     dc = OSSL_DECODER_CTX_new_for_pkey(&dec, "DER", "PrivateKeyInfo", info->name,
-                                       EVP_PKEY_KEYPAIR, ctx, "provider=hybrid");
+                                       EVP_PKEY_KEYPAIR, ctx,
+                                       HYBRID_TEST_PROPQ);
     p = der;
     if (dc == NULL || OSSL_DECODER_from_data(dc, &p, &derlen) <= 0 || dec == NULL)
         goto end;
@@ -135,7 +136,7 @@ static int pkcs8_roundtrip_ok(OSSL_LIB_CTX *ctx, const COMPOSITE_INFO *info,
     /* Sign with the decoded private key, verify with the original. */
     m = EVP_MD_CTX_new();
     if (m == NULL
-            || EVP_DigestSignInit_ex(m, NULL, NULL, ctx, "provider=hybrid",
+            || EVP_DigestSignInit_ex(m, NULL, NULL, ctx, HYBRID_TEST_PROPQ,
                                      dec, NULL) <= 0
             || EVP_DigestSign(m, NULL, &siglen, msg, sizeof(msg) - 1) <= 0
             || (sig = OPENSSL_malloc(siglen)) == NULL
@@ -144,7 +145,7 @@ static int pkcs8_roundtrip_ok(OSSL_LIB_CTX *ctx, const COMPOSITE_INFO *info,
     EVP_MD_CTX_free(m);
     m = EVP_MD_CTX_new();
     ok = m != NULL
-        && EVP_DigestVerifyInit_ex(m, NULL, NULL, ctx, "provider=hybrid",
+        && EVP_DigestVerifyInit_ex(m, NULL, NULL, ctx, HYBRID_TEST_PROPQ,
                                    key, NULL) > 0
         && EVP_DigestVerify(m, sig, siglen, msg, sizeof(msg) - 1) == 1;
 end:
@@ -169,7 +170,7 @@ static int params_roundtrip_ok(OSSL_LIB_CTX *ctx, const COMPOSITE_INFO *info,
 
     if (EVP_PKEY_todata(key, EVP_PKEY_KEYPAIR, &params) <= 0 || params == NULL)
         goto end;
-    fc = EVP_PKEY_CTX_new_from_name(ctx, info->name, "provider=hybrid");
+    fc = EVP_PKEY_CTX_new_from_name(ctx, info->name, HYBRID_TEST_PROPQ);
     if (fc == NULL || EVP_PKEY_fromdata_init(fc) <= 0
             || EVP_PKEY_fromdata(fc, &copy, EVP_PKEY_KEYPAIR, params) <= 0
             || copy == NULL)
@@ -201,7 +202,7 @@ static void check(OSSL_LIB_CTX *ctx, const COMPOSITE_INFO *info)
         goto done;
     }
     /* Prerequisites probed above: a keygen failure is a FAIL. */
-    gctx = EVP_PKEY_CTX_new_from_name(ctx, info->name, "provider=hybrid");
+    gctx = EVP_PKEY_CTX_new_from_name(ctx, info->name, HYBRID_TEST_PROPQ);
     if (gctx == NULL || EVP_PKEY_keygen_init(gctx) <= 0
             || EVP_PKEY_keygen(gctx, &key) <= 0) {
         printf("FAIL (keygen)\n");
@@ -212,7 +213,7 @@ static void check(OSSL_LIB_CTX *ctx, const COMPOSITE_INFO *info)
 
     m = EVP_MD_CTX_new();
     if (m == NULL
-            || EVP_DigestSignInit_ex(m, NULL, NULL, ctx, "provider=hybrid",
+            || EVP_DigestSignInit_ex(m, NULL, NULL, ctx, HYBRID_TEST_PROPQ,
                                      key, NULL) <= 0
             || EVP_DigestSign(m, NULL, &siglen, msg, sizeof(msg) - 1) <= 0
             || (sig = OPENSSL_malloc(siglen)) == NULL
@@ -225,7 +226,7 @@ static void check(OSSL_LIB_CTX *ctx, const COMPOSITE_INFO *info)
     EVP_MD_CTX_free(m);
     m = EVP_MD_CTX_new();
     if (m == NULL
-            || EVP_DigestVerifyInit_ex(m, NULL, NULL, ctx, "provider=hybrid",
+            || EVP_DigestVerifyInit_ex(m, NULL, NULL, ctx, HYBRID_TEST_PROPQ,
                                        key, NULL) <= 0
             || EVP_DigestVerify(m, sig, siglen, msg, sizeof(msg) - 1) != 1) {
         printf("FAIL (verify)\n");
@@ -245,7 +246,7 @@ static void check(OSSL_LIB_CTX *ctx, const COMPOSITE_INFO *info)
         m = EVP_MD_CTX_new();
         if (m != NULL
                 && EVP_DigestVerifyInit_ex(m, NULL, NULL, ctx,
-                                           "provider=hybrid", key, NULL) > 0
+                                           HYBRID_TEST_PROPQ, key, NULL) > 0
                 && EVP_DigestVerify(m, sig, siglen, msg, sizeof(msg) - 1) == 1) {
             printf("FAIL (signature tampered in the %s half verified)\n",
                    pos == 0 ? "first" : "last");

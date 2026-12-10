@@ -211,7 +211,7 @@ int main(int argc, char **argv)
                     bench_one(ctx, info->name,
                               tier == COMPOSITE_TIER_EXPERIMENTAL ? "exp"
                                                                       : "std",
-                              "provider=hybrid");
+                              HYBRID_TEST_PROPQ);
                 }
             }
         }
@@ -248,7 +248,7 @@ int main(int argc, char **argv)
             const int is_kem[2]   = { 0, 1 };
             const int rsa_bits[2] = { info->trad_rsa_bits, 0 };
 
-            bench_guard_kem(ctx, info->name, "provider=hybrid", 2,
+            bench_guard_kem(ctx, info->name, HYBRID_TEST_PROPQ, 2,
                             names, groups, is_kem, rsa_bits,
                             COMPOSITE_OVERHEAD_CEIL, &guard_failures);
         }

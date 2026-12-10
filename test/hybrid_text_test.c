@@ -40,7 +40,7 @@ static int tests, passed, failed, skipped;
 
 static EVP_PKEY *keygen(OSSL_LIB_CTX *ctx, const char *alg)
 {
-    EVP_PKEY_CTX *g = EVP_PKEY_CTX_new_from_name(ctx, alg, "provider=hybrid");
+    EVP_PKEY_CTX *g = EVP_PKEY_CTX_new_from_name(ctx, alg, HYBRID_TEST_PROPQ);
     EVP_PKEY *k = NULL;
 
     if (g != NULL && EVP_PKEY_keygen_init(g) > 0)
@@ -60,7 +60,8 @@ static EVP_PKEY *keygen(OSSL_LIB_CTX *ctx, const char *alg)
  */
 static int hybrid_text_encoder_present(OSSL_LIB_CTX *ctx, const char *alg)
 {
-    OSSL_ENCODER *e = OSSL_ENCODER_fetch(ctx, alg, "provider=hybrid,output=text");
+    OSSL_ENCODER *e = OSSL_ENCODER_fetch(ctx, alg,
+                                         HYBRID_TEST_PROPQ ",output=text");
     int present = e != NULL;
 
     ERR_clear_error();
@@ -75,7 +76,8 @@ static int hybrid_text_encoder_present(OSSL_LIB_CTX *ctx, const char *alg)
 static char *text_encode(EVP_PKEY *k, int selection, size_t *outlen)
 {
     OSSL_ENCODER_CTX *e = OSSL_ENCODER_CTX_new_for_pkey(k, selection, "TEXT",
-                                                        NULL, "provider=hybrid");
+                                                        NULL,
+                                                        HYBRID_TEST_PROPQ);
     unsigned char *data = NULL;
     size_t len = 0;
     char *out = NULL;

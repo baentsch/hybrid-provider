@@ -45,7 +45,7 @@ static int tests, passed, failed, skipped;
 
 static EVP_PKEY *keygen(OSSL_LIB_CTX *ctx, const char *alg)
 {
-    EVP_PKEY_CTX *g = EVP_PKEY_CTX_new_from_name(ctx, alg, "provider=hybrid");
+    EVP_PKEY_CTX *g = EVP_PKEY_CTX_new_from_name(ctx, alg, HYBRID_TEST_PROPQ);
     EVP_PKEY *k = NULL;
 
     if (g != NULL && EVP_PKEY_keygen_init(g) > 0)
@@ -75,7 +75,7 @@ static int common_params(OSSL_LIB_CTX *ctx, EVP_PKEY *k, const char *alg)
     /* Export public key to OSSL_PARAMs, re-import, compare. */
     if (EVP_PKEY_todata(k, EVP_PKEY_PUBLIC_KEY, &params) <= 0 || params == NULL)
         { FAIL("%s: todata(PUBLIC) failed", alg); goto end; }
-    fc = EVP_PKEY_CTX_new_from_name(ctx, alg, "provider=hybrid");
+    fc = EVP_PKEY_CTX_new_from_name(ctx, alg, HYBRID_TEST_PROPQ);
     if (fc == NULL || EVP_PKEY_fromdata_init(fc) <= 0
             || EVP_PKEY_fromdata(fc, &copy, EVP_PKEY_PUBLIC_KEY, params) <= 0
             || copy == NULL)
@@ -305,7 +305,7 @@ static unsigned char *op_encaps(OSSL_LIB_CTX *ctx, const char *alg,
                                 const unsigned char *pub, size_t publen,
                                 size_t *len)
 {
-    EVP_PKEY_CTX *fc = EVP_PKEY_CTX_new_from_name(ctx, alg, "provider=hybrid");
+    EVP_PKEY_CTX *fc = EVP_PKEY_CTX_new_from_name(ctx, alg, HYBRID_TEST_PROPQ);
     EVP_PKEY *pk = NULL;
     EVP_PKEY_CTX *kc = NULL;
     unsigned char *ct = NULL, *ss = NULL;
@@ -318,7 +318,7 @@ static unsigned char *op_encaps(OSSL_LIB_CTX *ctx, const char *alg,
     if (fc == NULL || EVP_PKEY_fromdata_init(fc) <= 0
             || EVP_PKEY_fromdata(fc, &pk, EVP_PKEY_PUBLIC_KEY, pp) <= 0)
         goto end;
-    kc = EVP_PKEY_CTX_new_from_pkey(ctx, pk, "provider=hybrid");
+    kc = EVP_PKEY_CTX_new_from_pkey(ctx, pk, HYBRID_TEST_PROPQ);
     if (kc == NULL || EVP_PKEY_encapsulate_init(kc, NULL) <= 0
             || EVP_PKEY_encapsulate(kc, NULL, &ctlen, NULL, &sslen) <= 0
             || (ct = OPENSSL_malloc(ctlen)) == NULL
@@ -353,7 +353,7 @@ static unsigned char *op_keygen_sign(OSSL_LIB_CTX *ctx, const char *alg,
     size_t n = 0;
 
     if (pk == NULL || m == NULL
-            || EVP_DigestSignInit_ex(m, NULL, NULL, ctx, "provider=hybrid",
+            || EVP_DigestSignInit_ex(m, NULL, NULL, ctx, HYBRID_TEST_PROPQ,
                                      pk, NULL) <= 0
             || EVP_DigestSign(m, NULL, &n, msg, msglen) <= 0
             || (sig = OPENSSL_malloc(n)) == NULL
@@ -569,7 +569,7 @@ static void check_kem(OSSL_LIB_CTX *ctx, const HYBRID_KEM_INFO *info)
     enclen = EVP_PKEY_get1_encoded_public_key(k, &enc);
     /* component pub sizes via throwaway single-component keys */
     {
-        EVP_PKEY *c1 = EVP_PKEY_Q_keygen(ctx, "provider=hybrid",
+        EVP_PKEY *c1 = EVP_PKEY_Q_keygen(ctx, HYBRID_TEST_PROPQ,
                                          info->component[0].group ? "EC"
                                              : info->component[0].name,
                                          info->component[0].group);
@@ -612,7 +612,7 @@ static int sig_ok(OSSL_LIB_CTX *ctx, EVP_PKEY *signer, EVP_PKEY *verifier)
     int ok = 0;
 
     if (m == NULL
-            || EVP_DigestSignInit_ex(m, NULL, NULL, ctx, "provider=hybrid",
+            || EVP_DigestSignInit_ex(m, NULL, NULL, ctx, HYBRID_TEST_PROPQ,
                                      signer, NULL) <= 0
             || EVP_DigestSign(m, NULL, &siglen, msg, sizeof(msg)) <= 0
             || (sig = OPENSSL_malloc(siglen)) == NULL
@@ -621,7 +621,7 @@ static int sig_ok(OSSL_LIB_CTX *ctx, EVP_PKEY *signer, EVP_PKEY *verifier)
     EVP_MD_CTX_free(m);
     m = EVP_MD_CTX_new();
     ok = m != NULL
-        && EVP_DigestVerifyInit_ex(m, NULL, NULL, ctx, "provider=hybrid",
+        && EVP_DigestVerifyInit_ex(m, NULL, NULL, ctx, HYBRID_TEST_PROPQ,
                                    verifier, NULL) > 0
         && EVP_DigestVerify(m, sig, siglen, msg, sizeof(msg)) == 1;
 end:
@@ -650,7 +650,8 @@ static void check_sig(OSSL_LIB_CTX *ctx, const HYBRID_SIG_INFO *info)
 
     /* Functional: reimport the public key via params and verify a real sig. */
     if (EVP_PKEY_todata(k, EVP_PKEY_PUBLIC_KEY, &params) <= 0
-            || (fc = EVP_PKEY_CTX_new_from_name(ctx, alg, "provider=hybrid")) == NULL
+            || (fc = EVP_PKEY_CTX_new_from_name(ctx, alg,
+                                                HYBRID_TEST_PROPQ)) == NULL
             || EVP_PKEY_fromdata_init(fc) <= 0
             || EVP_PKEY_fromdata(fc, &copy, EVP_PKEY_PUBLIC_KEY, params) <= 0) {
         FAIL("%s: public reimport failed", alg);
@@ -717,7 +718,8 @@ static void check_match(OSSL_LIB_CTX *ctx, const char *alg)
 
     /* A PUBLIC-only key rebuilt from priv's exported public material. */
     if (EVP_PKEY_todata(priv, EVP_PKEY_PUBLIC_KEY, &params) <= 0
-            || (fc = EVP_PKEY_CTX_new_from_name(ctx, alg, "provider=hybrid")) == NULL
+            || (fc = EVP_PKEY_CTX_new_from_name(ctx, alg,
+                                                HYBRID_TEST_PROPQ)) == NULL
             || EVP_PKEY_fromdata_init(fc) <= 0
             || EVP_PKEY_fromdata(fc, &pub, EVP_PKEY_PUBLIC_KEY, params) <= 0
             || pub == NULL) {
@@ -767,7 +769,7 @@ static void check_neg_import(OSSL_LIB_CTX *ctx, const char *alg)
     tests++;
     empty[0] = OSSL_PARAM_construct_end();
 
-    fc = EVP_PKEY_CTX_new_from_name(ctx, alg, "provider=hybrid");
+    fc = EVP_PKEY_CTX_new_from_name(ctx, alg, HYBRID_TEST_PROPQ);
     if (fc == NULL || EVP_PKEY_fromdata_init(fc) <= 0) {
         printf("SKIP (fromdata unavailable)\n");
         skipped++; tests--; ERR_clear_error();
@@ -801,7 +803,7 @@ static EVP_PKEY *fromdata_raw(OSSL_LIB_CTX *ctx, const char *alg,
                               const unsigned char *pub, size_t publen,
                               const unsigned char *prv, size_t prvlen)
 {
-    EVP_PKEY_CTX *c = EVP_PKEY_CTX_new_from_name(ctx, alg, "provider=hybrid");
+    EVP_PKEY_CTX *c = EVP_PKEY_CTX_new_from_name(ctx, alg, HYBRID_TEST_PROPQ);
     EVP_PKEY *k = NULL;
     OSSL_PARAM p[3];
     size_t n = 0;
@@ -988,7 +990,8 @@ static void check_sig_blob_neg(OSSL_LIB_CTX *ctx, const char *alg)
     REFUSE("truncated public-only import",
            fromdata_raw(ctx, alg, pub, publen - 1, NULL, 0));
     if (what == NULL) {
-        if ((pc = EVP_PKEY_CTX_new_from_name(ctx, alg, "provider=hybrid")) == NULL
+        if ((pc = EVP_PKEY_CTX_new_from_name(ctx, alg,
+                                             HYBRID_TEST_PROPQ)) == NULL
                 || EVP_PKEY_paramgen_init(pc) <= 0
                 || EVP_PKEY_paramgen(pc, &empty) <= 0) {
             FAIL("%s: setup (empty key for set1_encoded_public_key)", alg);

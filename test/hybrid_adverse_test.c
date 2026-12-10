@@ -168,7 +168,8 @@ static void phase_load_before_default(void)
      * whole inventory is served — check every group resolves. */
     for (i = 0; i < HYBRID_KEM_ALG_COUNT; i++) {
         servable += HYBRID_KEM_ROW_SERVABLE(i);
-        if (kem_resolves(ctx, hybrid_kem_table[i].hybrid_name, "provider=hybrid"))
+        if (kem_resolves(ctx, hybrid_kem_table[i].hybrid_name,
+                         HYBRID_TEST_PROPQ))
             retained++;
     }
     OK(retained == servable,
@@ -178,7 +179,7 @@ static void phase_load_before_default(void)
     /* Now load default afterwards; the two coexist without disturbing hybrid. */
     provs[1] = OSSL_PROVIDER_load(ctx, HYBRID_TEST_PLATFORM);
     OK(provs[1] != NULL, "phase B: default loads after hybrid");
-    OK(kem_resolves(ctx, hybrid_kem_table[0].hybrid_name, "provider=hybrid"),
+    OK(kem_resolves(ctx, hybrid_kem_table[0].hybrid_name, HYBRID_TEST_PROPQ),
        "phase B: hybrid still resolves after default is loaded");
 
     drop(ctx, provs, 2);
@@ -205,12 +206,12 @@ static void phase_double_activation(void)
     h1 = OSSL_PROVIDER_load(ctx, "hybrid");
     h2 = OSSL_PROVIDER_load(ctx, "hybrid");
     OK(h1 != NULL && h2 != NULL, "phase C: hybrid activates twice");
-    OK(kem_resolves(ctx, hybrid_kem_table[0].hybrid_name, "provider=hybrid"),
+    OK(kem_resolves(ctx, hybrid_kem_table[0].hybrid_name, HYBRID_TEST_PROPQ),
        "phase C: provider functional after double activation");
 
     /* Dropping one reference must not disable the other. */
     OSSL_PROVIDER_unload(h2);
-    OK(kem_resolves(ctx, hybrid_kem_table[0].hybrid_name, "provider=hybrid"),
+    OK(kem_resolves(ctx, hybrid_kem_table[0].hybrid_name, HYBRID_TEST_PROPQ),
        "phase C: still functional after one unload");
 
     provs[1] = h1;                          /* remaining hybrid ref */
@@ -234,7 +235,7 @@ static void phase_query_not_empty(void)
      * empty table (e.g. because init had not finished registering) OpenSSL would
      * cache that and the provider would be disabled for the process — the fetch
      * would fail. It must succeed. */
-    OK(kem_resolves(ctx, hybrid_kem_table[0].hybrid_name, "provider=hybrid"),
+    OK(kem_resolves(ctx, hybrid_kem_table[0].hybrid_name, HYBRID_TEST_PROPQ),
        "phase D: first fetch after load resolves (query not cached-empty)");
     drop(ctx, provs, 1);
 }
@@ -269,7 +270,8 @@ static void phase_colliding_oid(void)
     /* The whole provider must still be up: every signature it would serve
      * resolves — one colliding OID did not abort registration. */
     for (i = 0; i < HYBRID_SIG_ALG_COUNT; i++)
-        if (sig_resolves(ctx, hybrid_sig_table[i].hybrid_name, "provider=hybrid"))
+        if (sig_resolves(ctx, hybrid_sig_table[i].hybrid_name,
+                         HYBRID_TEST_PROPQ))
             served++;
     OK(served == HYBRID_SIG_ALG_COUNT,
        "phase E: provider serves its whole signature inventory after collision "
@@ -364,7 +366,7 @@ static void phase_no_overlap_and_cede_soundness(void)
     /* --- KEMs --- */
     for (i = 0; i < HYBRID_KEM_ALG_COUNT; i++) {
         const HYBRID_KEM_INFO *r = &hybrid_kem_table[i];
-        int hyb = kem_resolves(on, r->hybrid_name, "provider=hybrid");
+        int hyb = kem_resolves(on, r->hybrid_name, HYBRID_TEST_PROPQ);
         int def = kem_resolves(off, r->hybrid_name, HYBRID_TEST_PLATFORM_PROPQ);
         unsigned int cp = (unsigned int)r->tls_codepoint;
 
@@ -396,7 +398,7 @@ static void phase_no_overlap_and_cede_soundness(void)
     /* --- signatures --- */
     for (i = 0; i < HYBRID_SIG_ALG_COUNT; i++) {
         const HYBRID_SIG_INFO *r = &hybrid_sig_table[i];
-        int hyb = sig_resolves(on, r->hybrid_name, "provider=hybrid");
+        int hyb = sig_resolves(on, r->hybrid_name, HYBRID_TEST_PROPQ);
         int def = sig_resolves(off, r->hybrid_name, HYBRID_TEST_PLATFORM_PROPQ);
         unsigned int cp = (unsigned int)r->tls_codepoint;
 
@@ -514,7 +516,7 @@ static EVP_PKEY *peer_only_key(OSSL_LIB_CTX *ctx, const char *peer,
         OSSL_ENCODER *enc;
 
         if (keymgmt_in(ctx, ps.name[i], HYBRID_TEST_PLATFORM_PROPQ)
-                || keymgmt_in(ctx, ps.name[i], "provider=hybrid")
+                || keymgmt_in(ctx, ps.name[i], HYBRID_TEST_PROPQ)
                 || (enc = OSSL_ENCODER_fetch(ctx, ps.name[i], encprop)) == NULL) {
             ERR_clear_error();
             continue;

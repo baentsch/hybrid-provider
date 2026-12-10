@@ -76,11 +76,11 @@ static int kem_roundtrip(OSSL_LIB_CTX *ctx, const char *alg)
     size_t ctlen = 0, ss1len = 0, ss2len = 0;
     int ok = 0;
 
-    g = EVP_PKEY_CTX_new_from_name(ctx, alg, "provider=hybrid");
+    g = EVP_PKEY_CTX_new_from_name(ctx, alg, HYBRID_TEST_PROPQ);
     if (g == NULL || EVP_PKEY_keygen_init(g) <= 0 || EVP_PKEY_keygen(g, &key) <= 0)
         goto done;
 
-    e = EVP_PKEY_CTX_new_from_pkey(ctx, key, "provider=hybrid");
+    e = EVP_PKEY_CTX_new_from_pkey(ctx, key, HYBRID_TEST_PROPQ);
     if (e == NULL || EVP_PKEY_encapsulate_init(e, NULL) <= 0
         || EVP_PKEY_encapsulate(e, NULL, &ctlen, NULL, &ss1len) <= 0)
         goto done;
@@ -90,7 +90,7 @@ static int kem_roundtrip(OSSL_LIB_CTX *ctx, const char *alg)
         || EVP_PKEY_encapsulate(e, ct, &ctlen, ss1, &ss1len) <= 0)
         goto done;
 
-    d = EVP_PKEY_CTX_new_from_pkey(ctx, key, "provider=hybrid");
+    d = EVP_PKEY_CTX_new_from_pkey(ctx, key, HYBRID_TEST_PROPQ);
     if (d == NULL || EVP_PKEY_decapsulate_init(d, NULL) <= 0
         || EVP_PKEY_decapsulate(d, NULL, &ss2len, ct, ctlen) <= 0)
         goto done;
@@ -114,7 +114,7 @@ done:
 /* Sign/verify self-consistency via provider=hybrid, incl. tamper rejection. */
 static int sig_roundtrip(OSSL_LIB_CTX *ctx, const char *alg)
 {
-    EVP_PKEY_CTX *g = EVP_PKEY_CTX_new_from_name(ctx, alg, "provider=hybrid");
+    EVP_PKEY_CTX *g = EVP_PKEY_CTX_new_from_name(ctx, alg, HYBRID_TEST_PROPQ);
     EVP_PKEY *key = NULL;
     EVP_MD_CTX *md = NULL;
     unsigned char *sig = NULL;
@@ -128,7 +128,7 @@ static int sig_roundtrip(OSSL_LIB_CTX *ctx, const char *alg)
 
     md = EVP_MD_CTX_new();
     if (md == NULL
-        || EVP_DigestSignInit_ex(md, NULL, NULL, ctx, "provider=hybrid", key,
+        || EVP_DigestSignInit_ex(md, NULL, NULL, ctx, HYBRID_TEST_PROPQ, key,
                                  NULL) <= 0
         || EVP_DigestSign(md, NULL, &siglen, msg, sizeof(msg)) <= 0)
         goto done;
@@ -139,7 +139,7 @@ static int sig_roundtrip(OSSL_LIB_CTX *ctx, const char *alg)
     EVP_MD_CTX_free(md);
     md = EVP_MD_CTX_new();
     if (md == NULL
-        || EVP_DigestVerifyInit_ex(md, NULL, NULL, ctx, "provider=hybrid", key,
+        || EVP_DigestVerifyInit_ex(md, NULL, NULL, ctx, HYBRID_TEST_PROPQ, key,
                                    NULL) <= 0
         || EVP_DigestVerify(md, sig, siglen, msg, sizeof(msg)) != 1)
         goto done;
@@ -149,7 +149,7 @@ static int sig_roundtrip(OSSL_LIB_CTX *ctx, const char *alg)
     EVP_MD_CTX_free(md);
     md = EVP_MD_CTX_new();
     if (md == NULL
-        || EVP_DigestVerifyInit_ex(md, NULL, NULL, ctx, "provider=hybrid", key,
+        || EVP_DigestVerifyInit_ex(md, NULL, NULL, ctx, HYBRID_TEST_PROPQ, key,
                                    NULL) <= 0
         || EVP_DigestVerify(md, sig, siglen, bad, sizeof(bad)) == 1)
         goto done;
@@ -304,7 +304,7 @@ int main(void)
                (size_t)COMPOSITE_SIG_ALG_COUNT);
         skipped += (int)COMPOSITE_SIG_ALG_COUNT;
     } else if (!provider_serves(ctx, composite_sig_table[0].name,
-                                "provider=hybrid", 0)) {
+                                HYBRID_TEST_PROPQ, 0)) {
         printf("  SKIP %zu composite (hybrid-provider built without composite)\n",
                (size_t)COMPOSITE_SIG_ALG_COUNT);
         skipped += (int)COMPOSITE_SIG_ALG_COUNT;

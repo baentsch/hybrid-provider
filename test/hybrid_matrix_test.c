@@ -89,8 +89,8 @@ static void kem_with(OSSL_LIB_CTX *ctx, const char *alg, const char *peer)
     printf("  %-24s KEM hybrid<->%-11s (both dirs) ... ", alg, peer);
     fflush(stdout);
     hybrid_test_propq(peerprop, peer, 0);
-    if (kem_cross(ctx, alg, "provider=hybrid", peerprop)
-            && kem_cross(ctx, alg, peerprop, "provider=hybrid")) {
+    if (kem_cross(ctx, alg, HYBRID_TEST_PROPQ, peerprop)
+            && kem_cross(ctx, alg, peerprop, HYBRID_TEST_PROPQ)) {
         printf("PASS\n");
         passed++;
     } else {
@@ -190,8 +190,8 @@ static void check_sig(OSSL_LIB_CTX *ctx, const char *alg)
         tests++;
         printf("  %-24s SIG hybrid<->%s (SPKI+sig) ... ", alg, peers.name[k]);
         fflush(stdout);
-        if (sig_cross(ctx, alg, "provider=hybrid", prop)
-                && sig_cross(ctx, alg, prop, "provider=hybrid")) {
+        if (sig_cross(ctx, alg, HYBRID_TEST_PROPQ, prop)
+                && sig_cross(ctx, alg, prop, HYBRID_TEST_PROPQ)) {
             printf("PASS\n");
             passed++;
         } else {

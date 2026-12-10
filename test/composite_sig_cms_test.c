@@ -71,7 +71,8 @@ static const unsigned char content[] = "composite CMS SignedData payload";
 static int make_cert(OSSL_LIB_CTX *libctx, const char *alg,
                      EVP_PKEY **pkey_out, X509 **cert_out)
 {
-    EVP_PKEY_CTX *g = EVP_PKEY_CTX_new_from_name(libctx, alg, "provider=hybrid");
+    EVP_PKEY_CTX *g = EVP_PKEY_CTX_new_from_name(libctx, alg,
+                                                 HYBRID_TEST_PROPQ);
     EVP_PKEY *pkey = NULL;
     X509 *cert = NULL;
     int ok = 0;
@@ -140,7 +141,7 @@ static int signs_content(OSSL_LIB_CTX *libctx, EVP_PKEY *pkey,
     ASN1_OCTET_STRING *sig = CMS_SignerInfo_get0_signature(si);
     EVP_MD_CTX *m = EVP_MD_CTX_new();
     int r = sig != NULL && m != NULL
-        && EVP_DigestVerifyInit_ex(m, NULL, NULL, libctx, "provider=hybrid",
+        && EVP_DigestVerifyInit_ex(m, NULL, NULL, libctx, HYBRID_TEST_PROPQ,
                                    pkey, NULL) > 0
         && EVP_DigestVerify(m, ASN1_STRING_get0_data(sig),
                             hybrid_asn1_string_length(sig), content,
@@ -423,7 +424,7 @@ static int resign_attrs(OSSL_LIB_CTX *libctx, EVP_PKEY *pkey,
         }
     }
     if ((derlen = i2d_ASN1_SET_ANY(set, &der)) <= 0
-            || EVP_DigestSignInit_ex(m, NULL, NULL, libctx, "provider=hybrid",
+            || EVP_DigestSignInit_ex(m, NULL, NULL, libctx, HYBRID_TEST_PROPQ,
                                      pkey, NULL) <= 0
             || EVP_DigestSign(m, NULL, &siglen, der, (size_t)derlen) <= 0
             || (sig = OPENSSL_malloc(siglen)) == NULL
@@ -655,7 +656,8 @@ static void check_mismatched_digest(OSSL_LIB_CTX *libctx,
 #ifdef OSSL_SIGNATURE_PARAM_SIGNATURE
 static void check_message_api(OSSL_LIB_CTX *libctx, const char *alg)
 {
-    EVP_PKEY_CTX *g = EVP_PKEY_CTX_new_from_name(libctx, alg, "provider=hybrid");
+    EVP_PKEY_CTX *g = EVP_PKEY_CTX_new_from_name(libctx, alg,
+                                                 HYBRID_TEST_PROPQ);
     EVP_PKEY *pkey = NULL;
     EVP_SIGNATURE *sig = NULL;
     EVP_PKEY_CTX *sc = NULL, *vc = NULL, *vc2 = NULL;
@@ -684,7 +686,7 @@ static void check_message_api(OSSL_LIB_CTX *libctx, const char *alg)
     }
 
     /* streaming sign: size query, then the real signature */
-    sig = EVP_SIGNATURE_fetch(libctx, alg, "provider=hybrid");
+    sig = EVP_SIGNATURE_fetch(libctx, alg, HYBRID_TEST_PROPQ);
     sc = EVP_PKEY_CTX_new_from_pkey(libctx, pkey, NULL);
     if (sig == NULL || sc == NULL
             || EVP_PKEY_sign_message_init(sc, sig, NULL) <= 0

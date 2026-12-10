@@ -121,7 +121,6 @@ static int be_decap(const unsigned char *sk, size_t sklen,
 # include "prov_util.h"     /* hybrid_test_load*, hybrid_test_libctx_free */
 
 # define PEER_NAME "hybrid-provider"
-# define PROPQ     "provider=hybrid"
 
 static OSSL_LIB_CTX *ctx;
 
@@ -146,7 +145,8 @@ static void be_done(void)
 static EVP_PKEY *key_from(const char *name, const unsigned char *v,
                           size_t vlen, int selection)
 {
-    EVP_PKEY_CTX *c = EVP_PKEY_CTX_new_from_name(ctx, HYBRID_XWING_NAME, PROPQ);
+    EVP_PKEY_CTX *c = EVP_PKEY_CTX_new_from_name(ctx, HYBRID_XWING_NAME,
+                                                 HYBRID_TEST_PROPQ);
     EVP_PKEY *k = NULL;
     OSSL_PARAM p[2];
 
@@ -191,7 +191,8 @@ static int be_encap(const unsigned char *pk, size_t pklen,
                                              (void *)eseed, eslen);
     p[1] = OSSL_PARAM_construct_end();
     if (k != NULL
-            && (c = EVP_PKEY_CTX_new_from_pkey(ctx, k, PROPQ)) != NULL
+            && (c = EVP_PKEY_CTX_new_from_pkey(ctx, k,
+                                               HYBRID_TEST_PROPQ)) != NULL
             && EVP_PKEY_encapsulate_init(c, eseed != NULL ? p : NULL) > 0
             && EVP_PKEY_encapsulate(c, NULL, ctlen, NULL, sslen) > 0
             && (*ct = OPENSSL_malloc(*ctlen)) != NULL
@@ -213,7 +214,8 @@ static int be_decap(const unsigned char *sk, size_t sklen,
     int r = PEER_REFUSED;
 
     if (k != NULL
-            && (c = EVP_PKEY_CTX_new_from_pkey(ctx, k, PROPQ)) != NULL
+            && (c = EVP_PKEY_CTX_new_from_pkey(ctx, k,
+                                               HYBRID_TEST_PROPQ)) != NULL
             && EVP_PKEY_decapsulate_init(c, NULL) > 0
             && EVP_PKEY_decapsulate(c, NULL, sslen, ct, ctlen) > 0
             && (*ss = OPENSSL_malloc(*sslen)) != NULL

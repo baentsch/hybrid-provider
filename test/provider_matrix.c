@@ -52,6 +52,7 @@
 #endif
 #include "bench_util.h"
 #include "tmp_util.h"             /* hybrid_test_tmpfile */
+#include "prov_util.h"            /* HYBRID_TEST_PROPQ */
 
 static double g_budget_ms = 200.0;
 static const char *g_module_dir = ".";
@@ -566,7 +567,7 @@ static void interop_hybrid_kem(OSSL_LIB_CTX *libctx)
 
         if (!serves(libctx, name, "hybrid"))
             continue;
-        hkey = bench_gen_key(libctx, name, "provider=hybrid");
+        hkey = bench_gen_key(libctx, name, HYBRID_TEST_PROPQ);
         if (hkey == NULL) {
             ERR_clear_error();
             continue;
@@ -589,11 +590,11 @@ static void interop_hybrid_kem(OSSL_LIB_CTX *libctx)
                 continue;
             snprintf(npropq, sizeof(npropq), "provider=%s", provs[p].query);
             /* A: native encapsulates to the hybrid-composed key; hybrid decaps */
-            a = wire_compat(libctx, name, hkey, "provider=hybrid", npropq);
+            a = wire_compat(libctx, name, hkey, HYBRID_TEST_PROPQ, npropq);
             /* B: hybrid encapsulates to a native-generated key; native decaps  */
             nkey = bench_gen_key(libctx, name, npropq);
             b = nkey != NULL
-                && wire_compat(libctx, name, nkey, npropq, "provider=hybrid");
+                && wire_compat(libctx, name, nkey, npropq, HYBRID_TEST_PROPQ);
             EVP_PKEY_free(nkey);
             if (!printed) {
                 printf("  %-20s", name);
@@ -784,14 +785,14 @@ static void perf_one_composed_kem(OSSL_LIB_CTX *libctx, const char *name,
 
     if (!serves(libctx, name, "hybrid"))
         return;
-    kg = time_keygen(libctx, name, "provider=hybrid");
-    key = bench_gen_key(libctx, name, "provider=hybrid");
+    kg = time_keygen(libctx, name, HYBRID_TEST_PROPQ);
+    key = bench_gen_key(libctx, name, HYBRID_TEST_PROPQ);
     if (key == NULL) {
         ERR_clear_error();
         return;
     }
-    en = bench_time_kem_encaps(libctx, key, "provider=hybrid");
-    de = bench_time_kem_decaps(libctx, key, "provider=hybrid");
+    en = bench_time_kem_encaps(libctx, key, HYBRID_TEST_PROPQ);
+    de = bench_time_kem_decaps(libctx, key, HYBRID_TEST_PROPQ);
     printf("    %-34s PQ=%-24s keygen %8.4f  encaps %8.4f  decaps %8.4f\n",
            name, src_disp, kg, en, de);
     EVP_PKEY_free(key);
@@ -807,15 +808,16 @@ static void perf_one_composed_sig(OSSL_LIB_CTX *libctx, const char *name,
 
     if (!serves(libctx, name, "hybrid"))
         return;
-    kg = time_keygen(libctx, name, "provider=hybrid");
-    key = bench_gen_key(libctx, name, "provider=hybrid");
+    kg = time_keygen(libctx, name, HYBRID_TEST_PROPQ);
+    key = bench_gen_key(libctx, name, HYBRID_TEST_PROPQ);
     if (key == NULL) {
         ERR_clear_error();
         return;
     }
-    if (bench_make_sig(libctx, key, NULL, "provider=hybrid", &sig, &siglen)) {
-        sg = bench_time_sign(libctx, key, NULL, "provider=hybrid");
-        vf = bench_time_verify(libctx, key, NULL, "provider=hybrid", sig, siglen);
+    if (bench_make_sig(libctx, key, NULL, HYBRID_TEST_PROPQ, &sig, &siglen)) {
+        sg = bench_time_sign(libctx, key, NULL, HYBRID_TEST_PROPQ);
+        vf = bench_time_verify(libctx, key, NULL,
+                               HYBRID_TEST_PROPQ, sig, siglen);
     }
     printf("    %-34s PQ=%-24s keygen %8.4f  sign   %8.4f  verify %8.4f\n",
            name, src_disp, kg, sg, vf);

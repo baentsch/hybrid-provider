@@ -116,7 +116,7 @@ static long advertised_codepoint(const ADV_SET *set, const char *name)
 static int hybrid_keygen_ok(OSSL_LIB_CTX *libctx, const char *name)
 {
     EVP_PKEY_CTX *kg = EVP_PKEY_CTX_new_from_name(libctx, name,
-                                                  "?provider=hybrid");
+                                                  "?" HYBRID_TEST_PROPQ);
     EVP_PKEY *pk = NULL;
     int ok = kg != NULL && EVP_PKEY_keygen_init(kg) > 0
              && EVP_PKEY_keygen(kg, &pk) > 0 && pk != NULL;
@@ -383,19 +383,19 @@ int main(void)
 
         snprintf(t, sizeof(t), "%s: '?provider=hybrid' routes to hybrid", name);
         TEST_START(t);
-        if (kem_handled_by_provider(app, "?provider=hybrid", name, "hybrid"))
+        if (kem_handled_by_provider(app, "?" HYBRID_TEST_PROPQ, name, "hybrid"))
             TEST_PASS();
         else
             TEST_FAIL("group did not resolve to hybrid provider");
 
-        hs(name, "hybrid server <-> hybrid client", app, "?provider=hybrid",
-           app, "?provider=hybrid", name, cp);
+        hs(name, "hybrid server <-> hybrid client", app, "?" HYBRID_TEST_PROPQ,
+           app, "?" HYBRID_TEST_PROPQ, name, cp);
 
         snprintf(t, sizeof(t), "%s: corrupted key_share -> clean handshake "
                  "failure", name);
         TEST_START(t);
-        if (run_handshake_tampered(app, "?provider=hybrid",
-                                   app, "?provider=hybrid", name))
+        if (run_handshake_tampered(app, "?" HYBRID_TEST_PROPQ,
+                                   app, "?" HYBRID_TEST_PROPQ, name))
             TEST_PASS();
         else
             TEST_FAIL("corrupted key_share did not fail cleanly");
@@ -417,11 +417,11 @@ int main(void)
             else
                 TEST_FAIL("group did not resolve to the peer provider");
             snprintf(what, sizeof(what), "hybrid server <-> %s client", pn);
-            hs(name, what, app, "?provider=hybrid", peer[i].ctx,
+            hs(name, what, app, "?" HYBRID_TEST_PROPQ, peer[i].ctx,
                peer[i].propq, name, cp);
             snprintf(what, sizeof(what), "%s server <-> hybrid client", pn);
             hs(name, what, peer[i].ctx, peer[i].propq, app,
-               "?provider=hybrid", name, cp);
+               "?" HYBRID_TEST_PROPQ, name, cp);
         }
         with_peer += peers > 0;
     }
