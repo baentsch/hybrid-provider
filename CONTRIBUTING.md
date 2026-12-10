@@ -62,6 +62,12 @@ project's "not for production use" status (see [SECURITY.md](SECURITY.md)).
   narrow LeakSanitizer suppressions rely on (see [TESTING.md](TESTING.md)).
   Temporary files come from [test/tmp_util.h](test/tmp_util.h), never a
   hardcoded directory.
+- Share code rather than copy it: a second copy of a fact, helper or block is a
+  place a fix can be missed. CI's duplication guard
+  ([scripts/check-duplication.py](scripts/check-duplication.py)) compares a
+  change with its merge base and fails it if it adds copy-paste lines. A
+  change that must add duplication says why in its PR and carries the
+  `duplication-ok` label (or `[duplication-ok]` in the commit message).
 
 ### Compile-warning policy
 
