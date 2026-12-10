@@ -47,6 +47,7 @@
 
 #include "hybrid_prov.h"
 #include "prov_util.h"     /* hybrid_test_roles_load */
+#include "key_util.h"     /* hybrid_test_import_raw */
 #ifdef HYBRID_COMPOSITE
 # include "composite_sig_prov.h"
 # include "composite_kem_prov.h"
@@ -140,22 +141,11 @@ static void ensure_init(void)
 static EVP_PKEY *import_raw(const char *alg, int priv,
                             const uint8_t *k, size_t klen)
 {
-    EVP_PKEY_CTX *c = EVP_PKEY_CTX_new_from_name(g_libctx, alg, PROPQ);
-    EVP_PKEY *pk = NULL;
-    OSSL_PARAM p[2];
-
-    p[0] = OSSL_PARAM_construct_octet_string(priv ? OSSL_PKEY_PARAM_PRIV_KEY
-                                                  : OSSL_PKEY_PARAM_PUB_KEY,
-                                             (void *)k, klen);
-    p[1] = OSSL_PARAM_construct_end();
-    if (c == NULL || EVP_PKEY_fromdata_init(c) <= 0
-            || EVP_PKEY_fromdata(c, &pk, priv ? EVP_PKEY_KEYPAIR
-                                              : EVP_PKEY_PUBLIC_KEY, p) <= 0) {
-        EVP_PKEY_free(pk);
-        pk = NULL;
-    }
-    EVP_PKEY_CTX_free(c);
-    return pk;
+    return hybrid_test_import_raw(g_libctx, alg,
+                                  priv ? OSSL_PKEY_PARAM_PRIV_KEY
+                                       : OSSL_PKEY_PARAM_PUB_KEY,
+                                  priv ? EVP_PKEY_KEYPAIR : EVP_PKEY_PUBLIC_KEY,
+                                  k, klen);
 }
 
 /* Split UINT32 keylen || key || rest. */

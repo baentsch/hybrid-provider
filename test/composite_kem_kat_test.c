@@ -43,6 +43,7 @@
 #include <openssl/err.h>
 #include "composite_kem_prov.h"
 #include "prov_util.h"   /* hybrid_test_load, hybrid_test_libctx_free */
+#include "key_util.h"   /* hybrid_test_import_raw */
 
 static int tests, passed, failed, skipped;
 
@@ -107,24 +108,6 @@ typedef struct {
             goto end;                                                      \
         }                                                                  \
     } while (0)
-
-/* Import a raw key blob as `name` (`param` PUB_KEY or PRIV_KEY). */
-static EVP_PKEY *import_raw(OSSL_LIB_CTX *ctx, const char *name,
-                            const char *param, int selection,
-                            unsigned char *blob, size_t len)
-{
-    EVP_PKEY_CTX *fc = EVP_PKEY_CTX_new_from_name(ctx, name, PROPQ);
-    EVP_PKEY *key = NULL;
-    OSSL_PARAM p[2];
-
-    p[0] = OSSL_PARAM_construct_octet_string(param, blob, len);
-    p[1] = OSSL_PARAM_construct_end();
-    if (fc == NULL || EVP_PKEY_fromdata_init(fc) <= 0
-            || EVP_PKEY_fromdata(fc, &key, selection, p) <= 0)
-        key = NULL;
-    EVP_PKEY_CTX_free(fc);
-    return key;
-}
 
 /* 1 iff `key`'s exported raw private key equals want[0..wantlen). */
 static int priv_equals(EVP_PKEY *key, const unsigned char *want,
@@ -235,10 +218,10 @@ static void check(OSSL_LIB_CTX *ctx, const KAT *k, X509 *cacert)
         return;
     }
     /* K1-K3 */
-    EXPECT((pub = import_raw(ctx, k->name, OSSL_PKEY_PARAM_PUB_KEY,
+    EXPECT((pub = hybrid_test_import_raw(ctx, k->name, OSSL_PKEY_PARAM_PUB_KEY,
                              EVP_PKEY_PUBLIC_KEY, KAT_FIELD(k, KAT_EK)))
            != NULL, "K1: ek import");
-    EXPECT((prv = import_raw(ctx, k->name, OSSL_PKEY_PARAM_PRIV_KEY,
+    EXPECT((prv = hybrid_test_import_raw(ctx, k->name, OSSL_PKEY_PARAM_PRIV_KEY,
                              EVP_PKEY_KEYPAIR, KAT_FIELD(k, KAT_DK))) != NULL,
            "K2: dk import");
     EXPECT(EVP_PKEY_eq(prv, pub) == 1, "K2: dk's public key != ek");

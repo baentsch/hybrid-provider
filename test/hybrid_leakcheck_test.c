@@ -39,6 +39,7 @@
 #include <openssl/err.h>
 #include "hybrid_prov.h"
 #include "prov_util.h"     /* hybrid_test_roles_load, hybrid_test_libctx_free */
+#include "key_util.h"     /* hybrid_test_keygen, _reimport */
 #ifdef HYBRID_COMPOSITE
 # include "composite_sig_prov.h"
 # include "composite_kem_prov.h"
@@ -50,42 +51,6 @@ static int tests, passed, failed, skipped;
            ERR_print_errors_fp(stdout); } } while (0)
 
 #define PROP HYBRID_TEST_PROPQ
-
-/* Keygen via the hybrid provider; NULL if the algorithm is not operable here. */
-static EVP_PKEY *keygen(OSSL_LIB_CTX *ctx, const char *name)
-{
-    EVP_PKEY_CTX *g = EVP_PKEY_CTX_new_from_name(ctx, name, PROP);
-    EVP_PKEY *k = NULL;
-
-    if (g != NULL && EVP_PKEY_keygen_init(g) > 0)
-        (void)EVP_PKEY_keygen(g, &k);
-    EVP_PKEY_CTX_free(g);
-    ERR_clear_error();       /* an inoperable algorithm is a skip, not a failure */
-    return k;
-}
-
-/* Raw-param export then re-import of the PUBLIC key (keymgmt export/import
- * paths); returns a fresh key that must compare equal to the original, or NULL.
- * Public export is the raw-param path the provider supports across all families
- * (private-key serialization goes through the PKCS8 encoder, exercised
- * separately); this mirrors hybrid_param_test. */
-static EVP_PKEY *todata_fromdata(OSSL_LIB_CTX *ctx, const char *name, EVP_PKEY *k)
-{
-    OSSL_PARAM *params = NULL;
-    EVP_PKEY_CTX *fc = NULL;
-    EVP_PKEY *k2 = NULL;
-
-    if (EVP_PKEY_todata(k, EVP_PKEY_PUBLIC_KEY, &params) <= 0)
-        goto end;
-    if ((fc = EVP_PKEY_CTX_new_from_name(ctx, name, PROP)) == NULL
-            || EVP_PKEY_fromdata_init(fc) <= 0
-            || EVP_PKEY_fromdata(fc, &k2, EVP_PKEY_PUBLIC_KEY, params) <= 0)
-        k2 = NULL;
-end:
-    OSSL_PARAM_free(params);
-    EVP_PKEY_CTX_free(fc);
-    return k2;
-}
 
 /* Encode `k` to DER in `structure`, decode it back, return the round-tripped key
  * (or NULL). Exercises the provider encoder + decoder allocation paths. */
@@ -126,7 +91,8 @@ end:
  * distinction stays for the runtime-declared hybrids #112 will add. */
 static void exercise_sig(OSSL_LIB_CTX *ctx, const char *name, int serializable)
 {
-    EVP_PKEY *k = keygen(ctx, name), *k2 = NULL, *spki = NULL, *p8 = NULL;
+    EVP_PKEY *k = hybrid_test_keygen(ctx, name);
+    EVP_PKEY *k2 = NULL, *spki = NULL, *p8 = NULL;
     EVP_MD_CTX *md = NULL, *mv = NULL;
     unsigned char *sig = NULL;
     const unsigned char msg[] = "hybrid leak-check message";
@@ -134,12 +100,13 @@ static void exercise_sig(OSSL_LIB_CTX *ctx, const char *name, int serializable)
     int ok = 1;
 
     if (k == NULL) {
+        ERR_clear_error();      /* an inoperable algorithm is a skip */
         skipped++;
         return;
     }
 
     /* export/import + match */
-    k2 = todata_fromdata(ctx, name, k);
+    k2 = hybrid_test_reimport(ctx, name, k, EVP_PKEY_PUBLIC_KEY);
     ok &= (k2 != NULL && EVP_PKEY_eq(k, k2) == 1);
 
     /* SPKI (public) and PKCS8 (keypair) encode->decode round-trips; the decoded
@@ -183,18 +150,20 @@ static void exercise_sig(OSSL_LIB_CTX *ctx, const char *name, int serializable)
  * digest (checked in the round-trip block). */
 static void exercise_kem(OSSL_LIB_CTX *ctx, const char *name, int c2pri)
 {
-    EVP_PKEY *k = keygen(ctx, name), *k2 = NULL, *spki = NULL, *p8 = NULL;
+    EVP_PKEY *k = hybrid_test_keygen(ctx, name);
+    EVP_PKEY *k2 = NULL, *spki = NULL, *p8 = NULL;
     EVP_PKEY_CTX *ec = NULL, *dc = NULL;
     unsigned char *ct = NULL, *ss = NULL, *ss2 = NULL;
     size_t ctlen = 0, sslen = 0, ss2len = 0;
     int ok = 1;
 
     if (k == NULL) {
+        ERR_clear_error();      /* an inoperable algorithm is a skip */
         skipped++;
         return;
     }
 
-    k2 = todata_fromdata(ctx, name, k);
+    k2 = hybrid_test_reimport(ctx, name, k, EVP_PKEY_PUBLIC_KEY);
     ok &= (k2 != NULL && EVP_PKEY_eq(k, k2) == 1);
 
     /* KEM key encoders are build-gated (HYBRID_KEM_ENCODERS) and only some KEMs

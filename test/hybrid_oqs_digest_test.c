@@ -51,7 +51,7 @@
 #include "hybrid_prov.h"
 #include "cert_util.h"   /* hybrid_test_cert_set_cn, hybrid_test_sigid_registered */
 #include "prov_util.h"   /* hybrid_test_load, hybrid_test_libctx_free */
-#include "key_util.h"    /* hybrid_test_digests, hybrid_test_digest_extremes */
+#include "key_util.h"    /* hybrid_test_keygen_from, hybrid_test_digests */
 #include "avail_util.h"  /* hybrid_test_unavailable */
 
 static int tests, passed, failed, skipped;
@@ -100,22 +100,6 @@ static OSSL_LIB_CTX *new_side_ctx(const char *mods, int with_hybrid)
 err:
     hybrid_test_libctx_free(c);
     return NULL;
-}
-
-/* Generic keygen: EVP_PKEY_Q_keygen takes only built-in key types before 3.5. */
-static EVP_PKEY *keygen(const SIDE *s, const char *alg)
-{
-    EVP_PKEY_CTX *g = EVP_PKEY_CTX_new_from_name(s->ctx, alg, s->prop);
-    EVP_PKEY *k = NULL;
-
-    if (g == NULL || EVP_PKEY_keygen_init(g) <= 0
-            || EVP_PKEY_keygen(g, &k) <= 0) {
-        EVP_PKEY_free(k);
-        k = NULL;
-    }
-    EVP_PKEY_CTX_free(g);
-    ERR_clear_error();
-    return k;
 }
 
 /* `k`'s public key, moved into side `to` through its SPKI DER. */
@@ -334,7 +318,8 @@ static int leg_init(LEG *l, const char *alg, const SIDE *s, const SIDE *v,
     memset(l, 0, sizeof(*l));
     l->s = s; l->v = v; l->s_prov = s_prov; l->v_prov = v_prov;
     l->what = what;
-    if ((l->sk = keygen(s, alg)) == NULL || !key_from(l->sk, s_prov)
+    if ((l->sk = hybrid_test_keygen_from(s->ctx, alg, s->prop)) == NULL
+            || !key_from(l->sk, s_prov)
             || (l->vk = move_pub(l->sk, s, v)) == NULL
             || !key_from(l->vk, v_prov)
             || (l->x = X509_new_ex(s->ctx, s->cmsprop)) == NULL
@@ -531,12 +516,13 @@ static int run_peer(const char *mods)
             skipped++;
             continue;
         }
-        probe = keygen(&o, alg);
+        probe = hybrid_test_keygen_from(o.ctx, alg, o.prop);
         if (probe != NULL) {
             check_cross(alg, &o, &h, &ds, pick, npick);
             crossed = 1;
         } else {
             printf("  %-26s SKIP (%s does not serve it)\n", alg, peer);
+            ERR_clear_error();
             skipped++;
         }
         EVP_PKEY_free(probe);

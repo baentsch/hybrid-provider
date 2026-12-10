@@ -30,6 +30,7 @@
 #include <openssl/err.h>
 #include "hybrid_prov.h"
 #include "prov_util.h"   /* hybrid_test_load, hybrid_test_libctx_free */
+#include "key_util.h"   /* hybrid_test_keygen */
 #ifdef HYBRID_COMPOSITE
 # include "composite_sig_prov.h"
 # include "composite_kem_prov.h"
@@ -37,17 +38,6 @@
 #include "avail_util.h"  /* hybrid_test_skip_unavailable */
 
 static int tests, passed, failed, skipped;
-
-static EVP_PKEY *keygen(OSSL_LIB_CTX *ctx, const char *alg)
-{
-    EVP_PKEY_CTX *g = EVP_PKEY_CTX_new_from_name(ctx, alg, HYBRID_TEST_PROPQ);
-    EVP_PKEY *k = NULL;
-
-    if (g != NULL && EVP_PKEY_keygen_init(g) > 0)
-        EVP_PKEY_keygen(g, &k);
-    EVP_PKEY_CTX_free(g);
-    return k;
-}
 
 /*
  * Did the HYBRID provider build a TEXT encoder for `alg`? Probe with a
@@ -141,7 +131,7 @@ static void check_text(OSSL_LIB_CTX *ctx, const char *alg, int seed_only)
         return;
     }
     /* Prerequisites probed above: a keygen failure is a FAIL. */
-    if ((k = keygen(ctx, alg)) == NULL) {
+    if ((k = hybrid_test_keygen(ctx, alg)) == NULL) {
         printf("FAIL (keygen)\n");
         ERR_print_errors_fp(stdout);
         failed++;

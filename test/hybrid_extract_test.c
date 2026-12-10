@@ -46,6 +46,7 @@
 #include <openssl/err.h>
 #include "hybrid_prov.h"
 #include "prov_util.h"   /* hybrid_test_load, hybrid_test_libctx_free */
+#include "key_util.h"   /* hybrid_test_keygen, _import_raw */
 #ifdef HYBRID_COMPOSITE
 # include "composite_sig_prov.h"
 #endif
@@ -53,17 +54,6 @@
 static int tests, passed, failed, skipped;
 
 enum family { HYBRID, HYBRID_SIG, COMPOSITE };
-
-static EVP_PKEY *gen(OSSL_LIB_CTX *ctx, const char *alg)
-{
-    EVP_PKEY_CTX *g = EVP_PKEY_CTX_new_from_name(ctx, alg, HYBRID_TEST_PROPQ);
-    EVP_PKEY *k = NULL;
-
-    if (g != NULL && EVP_PKEY_keygen_init(g) > 0)
-        EVP_PKEY_keygen(g, &k);
-    EVP_PKEY_CTX_free(g);
-    return k;
-}
 
 /*
  * Can a component (PQ or classical) be generated in the running provider mix?
@@ -253,23 +243,6 @@ end:
 }
 #endif /* HYBRID_COMPOSITE */
 
-/* Re-import a hybrid/composite public key from a concatenated blob. */
-static EVP_PKEY *import_pub(OSSL_LIB_CTX *ctx, const char *alg,
-                           const unsigned char *blob, size_t len)
-{
-    EVP_PKEY_CTX *c = EVP_PKEY_CTX_new_from_name(ctx, alg, HYBRID_TEST_PROPQ);
-    EVP_PKEY *k = NULL;
-    OSSL_PARAM p[2];
-
-    p[0] = OSSL_PARAM_construct_octet_string(OSSL_PKEY_PARAM_PUB_KEY,
-                                             (void *)blob, len);
-    p[1] = OSSL_PARAM_construct_end();
-    if (c != NULL && EVP_PKEY_fromdata_init(c) > 0)
-        EVP_PKEY_fromdata(c, &k, EVP_PKEY_PUBLIC_KEY, p);
-    EVP_PKEY_CTX_free(c);
-    return k;
-}
-
 static void check(OSSL_LIB_CTX *ctx, const char *alg, enum family fam,
                   const char *pq_alg, const char *classic_alg,
                   const char *classic_group, int seed_only)
@@ -283,7 +256,7 @@ static void check(OSSL_LIB_CTX *ctx, const char *alg, enum family fam,
     printf("  %-24s (%-9s) ... ", alg, fam == COMPOSITE ? "composite" : "hybrid");
     fflush(stdout);
 
-    if ((key = gen(ctx, alg)) == NULL) {
+    if ((key = hybrid_test_keygen(ctx, alg)) == NULL) {
         /* A keygen failure is only benign when a component provider is absent:
          * the PQ half (from whichever provider serves it — oqsprovider,
          * wolfprovider, the default provider on 3.5+, ...) or the classical half
@@ -440,7 +413,9 @@ static void check(OSSL_LIB_CTX *ctx, const char *alg, enum family fam,
 #endif /* HYBRID_COMPOSITE */
 
     /* (3) composition: re-import the rebuilt blob -> must equal the original */
-    composed_key = import_pub(ctx, alg, composed, comlen);
+    composed_key = hybrid_test_import_raw(ctx, alg, OSSL_PKEY_PARAM_PUB_KEY,
+                                          EVP_PKEY_PUBLIC_KEY, composed,
+                                          comlen);
     if (composed_key == NULL || EVP_PKEY_eq(composed_key, key) != 1) {
         printf("FAIL (compose/re-import mismatch)\n");
         ERR_print_errors_fp(stdout); failed++; goto done;
@@ -514,7 +489,7 @@ static void check_ncomp(OSSL_LIB_CTX *ctx, const HYBRID_KEM_INFO *row)
         }
     }
 
-    if ((key = gen(ctx, row->hybrid_name)) == NULL) {
+    if ((key = hybrid_test_keygen(ctx, row->hybrid_name)) == NULL) {
         printf("FAIL (keygen)\n");
         ERR_print_errors_fp(stdout); failed++; return;
     }
@@ -570,7 +545,10 @@ static void check_ncomp(OSSL_LIB_CTX *ctx, const HYBRID_KEM_INFO *row)
 
     /* (3) composition: re-import the rebuilt blob -> must equal the original. */
     {
-        EVP_PKEY *composed_key = import_pub(ctx, row->hybrid_name, composed, total);
+        EVP_PKEY *composed_key
+            = hybrid_test_import_raw(ctx, row->hybrid_name,
+                                     OSSL_PKEY_PARAM_PUB_KEY,
+                                     EVP_PKEY_PUBLIC_KEY, composed, total);
         int eq = composed_key != NULL && EVP_PKEY_eq(composed_key, key) == 1;
 
         EVP_PKEY_free(composed_key);

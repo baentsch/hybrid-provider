@@ -55,6 +55,7 @@
 #include "hybrid_prov.h"
 #include "cert_util.h"   /* hybrid_test_cert_set_cn */
 #include "prov_util.h"   /* hybrid_test_load, hybrid_test_libctx_free */
+#include "key_util.h"    /* hybrid_test_keygen* */
 #include "avail_util.h"  /* hybrid_test_skip_unavailable */
 
 static int tests, passed, failed, skipped;
@@ -74,14 +75,11 @@ static int is_standardized_pq_sig(const char *pq_name)
 static int make_cert(OSSL_LIB_CTX *libctx, const char *alg,
                      EVP_PKEY **pkey_out, X509 **cert_out)
 {
-    EVP_PKEY_CTX *g = EVP_PKEY_CTX_new_from_name(libctx, alg,
-                                                 HYBRID_TEST_PROPQ);
     EVP_PKEY *pkey = NULL;
     X509 *cert = NULL;
     int ok = 0;
 
-    if (g == NULL || EVP_PKEY_keygen_init(g) <= 0
-            || EVP_PKEY_keygen(g, &pkey) <= 0)
+    if ((pkey = hybrid_test_keygen(libctx, alg)) == NULL)
         goto end;                                   /* components unavailable */
     if ((cert = X509_new_ex(libctx, NULL)) == NULL
             || !X509_set_version(cert, X509_VERSION_3)
@@ -98,7 +96,6 @@ static int make_cert(OSSL_LIB_CTX *libctx, const char *alg,
     *cert_out = cert; cert = NULL;
     ok = 1;
 end:
-    EVP_PKEY_CTX_free(g);
     EVP_PKEY_free(pkey);
     X509_free(cert);
     return ok;
@@ -129,8 +126,6 @@ static int mdless_cms_noattr_supported(OSSL_LIB_CTX *libctx)
     /* The platform's ML-DSA, not a role's: this probes libcrypto's CMS path
      * with the reference implementation, and a role's ML-DSA may be the more
      * lenient kind described above (prov_util.h, HYBRID_TEST_PLATFORM). */
-    EVP_PKEY_CTX *g = EVP_PKEY_CTX_new_from_name(libctx, "ML-DSA-44",
-                                                 HYBRID_TEST_PLATFORM_PROPQ);
     EVP_PKEY *pkey = NULL;
     X509 *cert = NULL;
     CMS_ContentInfo *cms = NULL;
@@ -139,8 +134,8 @@ static int mdless_cms_noattr_supported(OSSL_LIB_CTX *libctx)
     unsigned int flags = CMS_BINARY | CMS_PARTIAL | CMS_DETACHED;
     int supported = 0;
 
-    if (g == NULL || EVP_PKEY_keygen_init(g) <= 0
-            || EVP_PKEY_keygen(g, &pkey) <= 0)
+    if ((pkey = hybrid_test_keygen_from(libctx, "ML-DSA-44",
+                                        HYBRID_TEST_PLATFORM_PROPQ)) == NULL)
         goto end;                                   /* no native ML-DSA: give up */
     if ((cert = X509_new_ex(libctx, NULL)) == NULL
             || !X509_set_version(cert, X509_VERSION_3)
@@ -167,7 +162,6 @@ end:
     CMS_ContentInfo_free(cms);
     EVP_PKEY_free(pkey);
     X509_free(cert);
-    EVP_PKEY_CTX_free(g);
     return supported;
 }
 
@@ -364,8 +358,6 @@ done:
 #ifdef OSSL_SIGNATURE_PARAM_SIGNATURE
 static void check_message_api(OSSL_LIB_CTX *libctx, const char *alg)
 {
-    EVP_PKEY_CTX *g = EVP_PKEY_CTX_new_from_name(libctx, alg,
-                                                 HYBRID_TEST_PROPQ);
     EVP_PKEY *pkey = NULL;
     EVP_SIGNATURE *sig = NULL;
     EVP_PKEY_CTX *sc = NULL, *vc = NULL, *vc2 = NULL;
@@ -385,8 +377,7 @@ static void check_message_api(OSSL_LIB_CTX *libctx, const char *alg)
         goto done;
     }
     /* Prerequisites probed above: a keygen failure is a FAIL. */
-    if (g == NULL || EVP_PKEY_keygen_init(g) <= 0
-            || EVP_PKEY_keygen(g, &pkey) <= 0) {
+    if ((pkey = hybrid_test_keygen(libctx, alg)) == NULL) {
         printf("FAIL (keygen)\n");
         ERR_print_errors_fp(stdout);
         failed++;
@@ -448,7 +439,6 @@ done:
     EVP_PKEY_CTX_free(vc2);
     EVP_SIGNATURE_free(sig);
     EVP_PKEY_free(pkey);
-    EVP_PKEY_CTX_free(g);
 }
 #endif /* OSSL_SIGNATURE_PARAM_SIGNATURE */
 

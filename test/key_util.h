@@ -11,11 +11,12 @@
 #define HYBRID_TEST_KEY_UTIL_H
 
 /*
- * Key and operation helpers shared by the table-driven negative/dispatch tests
- * (hybrid_op_neg_test, hybrid_dispatch_test) and the composite digest checks
- * (composite_sig_cms_test, composite_sig_kat_test). Every fetch pins the hybrid
- * provider via HYBRID_TEST_PROPQ; every helper clears the error queue so a
- * probe that fails by design leaves nothing behind for the next check.
+ * Key and operation helpers shared by the tests. Every fetch pins the hybrid
+ * provider via HYBRID_TEST_PROPQ unless a helper takes a propq. The probes
+ * clear the error queue, so one that fails by design leaves nothing behind for
+ * the next check. The key makers (hybrid_test_keygen*, hybrid_test_import_raw)
+ * clear it only on success: a failure leaves its reason there for the caller
+ * to print with the FAIL, or to clear when the failure means a skip.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -73,16 +74,51 @@ static inline int hybrid_test_comp_raw_priv(OSSL_LIB_CTX *ctx,
     return r;
 }
 
-/* A freshly generated `alg` keypair, or NULL (components unavailable). */
-static inline EVP_PKEY *hybrid_test_keygen(OSSL_LIB_CTX *ctx, const char *alg)
+/* A freshly generated `alg` keypair from the provider `propq` selects, or
+ * NULL (e.g. components unavailable) with the reason on the error queue.
+ * Generic keygen: EVP_PKEY_Q_keygen takes only built-in key types before
+ * 3.5. */
+static inline EVP_PKEY *hybrid_test_keygen_from(OSSL_LIB_CTX *ctx,
+                                                const char *alg,
+                                                const char *propq)
 {
-    EVP_PKEY_CTX *g = EVP_PKEY_CTX_new_from_name(ctx, alg, HYBRID_TEST_PROPQ);
+    EVP_PKEY_CTX *g = EVP_PKEY_CTX_new_from_name(ctx, alg, propq);
     EVP_PKEY *k = NULL;
 
     if (g != NULL && EVP_PKEY_keygen_init(g) > 0)
         EVP_PKEY_keygen(g, &k);
     EVP_PKEY_CTX_free(g);
-    ERR_clear_error();
+    if (k != NULL)
+        ERR_clear_error();
+    return k;
+}
+
+/* hybrid_test_keygen_from this provider. */
+static inline EVP_PKEY *hybrid_test_keygen(OSSL_LIB_CTX *ctx, const char *alg)
+{
+    return hybrid_test_keygen_from(ctx, alg, HYBRID_TEST_PROPQ);
+}
+
+/* A raw key blob imported as an `alg` key: `param` is OSSL_PKEY_PARAM_PUB_KEY
+ * or _PRIV_KEY, `selection` the matching EVP_PKEY_PUBLIC_KEY or _KEYPAIR. NULL
+ * if refused, with the reason on the error queue. */
+static inline EVP_PKEY *hybrid_test_import_raw(OSSL_LIB_CTX *ctx,
+                                               const char *alg,
+                                               const char *param, int selection,
+                                               const unsigned char *blob,
+                                               size_t len)
+{
+    EVP_PKEY_CTX *c = EVP_PKEY_CTX_new_from_name(ctx, alg, HYBRID_TEST_PROPQ);
+    EVP_PKEY *k = NULL;
+    OSSL_PARAM p[2];
+
+    p[0] = OSSL_PARAM_construct_octet_string(param, (void *)blob, len);
+    p[1] = OSSL_PARAM_construct_end();
+    if (c != NULL && EVP_PKEY_fromdata_init(c) > 0)
+        EVP_PKEY_fromdata(c, &k, selection, p);
+    EVP_PKEY_CTX_free(c);
+    if (k != NULL)
+        ERR_clear_error();
     return k;
 }
 
