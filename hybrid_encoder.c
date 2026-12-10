@@ -501,34 +501,61 @@ err:
     return NULL;
 }
 
-/* --- Encoder context --- */
+/* --- Encoder context and plumbing, shared with composite_encoder.c --- */
 
-typedef struct {
-    OSSL_LIB_CTX *libctx;
-    OSSL_FUNC_BIO_write_ex_fn *bio_write_ex;
-} HYBRID_ENC_CTX;
-
-static void *hybrid_enc_newctx(void *provctx)
+void *hybrid_enc_newctx(void *provctx)
 {
     HYBRID_PROV_CTX *pctx = provctx;
     HYBRID_ENC_CTX *ctx = OPENSSL_zalloc(sizeof(*ctx));
 
-    if (ctx != NULL && pctx != NULL) {
-        ctx->libctx = pctx->libctx;
+    if (ctx != NULL && pctx != NULL)
         ctx->bio_write_ex = pctx->bio_write_ex;
-    }
     return ctx;
 }
 
-static void hybrid_enc_freectx(void *vctx)
+void hybrid_enc_freectx(void *vctx)
 {
     OPENSSL_free(vctx);
 }
 
-static int hybrid_enc_does_selection(void *provctx, int selection)
+int hybrid_enc_does_selection_pub(void *provctx, int selection)
 {
     return (selection & OSSL_KEYMGMT_SELECT_PUBLIC_KEY) != 0;
 }
+
+int hybrid_enc_does_selection_priv(void *provctx, int selection)
+{
+    return (selection & OSSL_KEYMGMT_SELECT_PRIVATE_KEY) != 0;
+}
+
+int hybrid_enc_does_selection_text(void *provctx, int selection)
+{
+    /* Text is available for whatever key material is present. */
+    return (selection & OSSL_KEYMGMT_SELECT_KEYPAIR) != 0;
+}
+
+int hybrid_enc_write_out(const HYBRID_ENC_CTX *ctx, OSSL_CORE_BIO *cout,
+                         BIO *mem)
+{
+    char *data = NULL;
+    long datalen = BIO_get_mem_data(mem, &data);
+    size_t written = 0;
+
+    return datalen > 0
+           && ctx->bio_write_ex(cout, data, (size_t)datalen, &written)
+           && written == (size_t)datalen;
+}
+
+/* One component's material in the text encoders' layout: a label line, then
+ * a colon-hex dump. */
+int hybrid_enc_text_block(BIO *mem, const char *label,
+                          const unsigned char *buf, size_t len)
+{
+    return BIO_printf(mem, "%s key material:\n", label) > 0
+           && ASN1_buf_print(mem, buf, len, 4) > 0;
+}
+
+/* --- SPKI (SubjectPublicKeyInfo) encoders --- */
 
 static int hybrid_encode_spki(void *vctx, OSSL_CORE_BIO *cout, const void *key,
                               const OSSL_PARAM key_abstract[], int selection,
@@ -538,9 +565,6 @@ static int hybrid_encode_spki(void *vctx, OSSL_CORE_BIO *cout, const void *key,
     HYBRID_KEY *hkey = (HYBRID_KEY *)key;
     X509_PUBKEY *xpk = NULL;
     BIO *mem = NULL;
-    char *data = NULL;
-    long datalen;
-    size_t written = 0;
     int ret = 0;
 
     if (!HYBRID_ARG(ctx) || !HYBRID_ARG(key) || !HYBRID_ARG(cout))
@@ -565,12 +589,7 @@ static int hybrid_encode_spki(void *vctx, OSSL_CORE_BIO *cout, const void *key,
     if ((pem ? PEM_write_bio_X509_PUBKEY(mem, xpk)
              : i2d_X509_PUBKEY_bio(mem, xpk)) <= 0)
         goto end;
-
-    datalen = BIO_get_mem_data(mem, &data);
-    if (datalen <= 0)
-        goto end;
-    ret = ctx->bio_write_ex(cout, data, (size_t)datalen, &written)
-          && written == (size_t)datalen;
+    ret = hybrid_enc_write_out(ctx, cout, mem);
 end:
     X509_PUBKEY_free(xpk);
     BIO_free(mem);
@@ -595,30 +614,10 @@ static int hybrid_encode_spki_pem(void *vctx, OSSL_CORE_BIO *cout,
                               cb, cbarg, 1);
 }
 
-const OSSL_DISPATCH hybrid_spki_der_encoder_functions[] = {
-    { OSSL_FUNC_ENCODER_NEWCTX, (void (*)(void))hybrid_enc_newctx },
-    { OSSL_FUNC_ENCODER_FREECTX, (void (*)(void))hybrid_enc_freectx },
-    { OSSL_FUNC_ENCODER_DOES_SELECTION,
-      (void (*)(void))hybrid_enc_does_selection },
-    { OSSL_FUNC_ENCODER_ENCODE, (void (*)(void))hybrid_encode_spki_der },
-    { 0, NULL }
-};
-
-const OSSL_DISPATCH hybrid_spki_pem_encoder_functions[] = {
-    { OSSL_FUNC_ENCODER_NEWCTX, (void (*)(void))hybrid_enc_newctx },
-    { OSSL_FUNC_ENCODER_FREECTX, (void (*)(void))hybrid_enc_freectx },
-    { OSSL_FUNC_ENCODER_DOES_SELECTION,
-      (void (*)(void))hybrid_enc_does_selection },
-    { OSSL_FUNC_ENCODER_ENCODE, (void (*)(void))hybrid_encode_spki_pem },
-    { 0, NULL }
-};
+HYBRID_ENCODER_TABLE(hybrid_spki_der, hybrid_encode_spki_der, pub);
+HYBRID_ENCODER_TABLE(hybrid_spki_pem, hybrid_encode_spki_pem, pub);
 
 /* --- PKCS8 (PrivateKeyInfo) encoders --- */
-
-static int hybrid_enc_does_selection_priv(void *provctx, int selection)
-{
-    return (selection & OSSL_KEYMGMT_SELECT_PRIVATE_KEY) != 0;
-}
 
 static int hybrid_encode_pkcs8(void *vctx, OSSL_CORE_BIO *cout, const void *key,
                                const OSSL_PARAM key_abstract[], int selection,
@@ -628,9 +627,6 @@ static int hybrid_encode_pkcs8(void *vctx, OSSL_CORE_BIO *cout, const void *key,
     HYBRID_KEY *hkey = (HYBRID_KEY *)key;
     PKCS8_PRIV_KEY_INFO *p8 = NULL;
     BIO *mem = NULL;
-    char *data = NULL;
-    long datalen;
-    size_t written = 0;
     int ret = 0;
 
     if (!HYBRID_ARG(ctx) || !HYBRID_ARG(key) || !HYBRID_ARG(cout))
@@ -649,11 +645,7 @@ static int hybrid_encode_pkcs8(void *vctx, OSSL_CORE_BIO *cout, const void *key,
     if ((pem ? PEM_write_bio_PKCS8_PRIV_KEY_INFO(mem, p8)
              : i2d_PKCS8_PRIV_KEY_INFO_bio(mem, p8)) <= 0)
         goto end;
-    datalen = BIO_get_mem_data(mem, &data);
-    if (datalen <= 0)
-        goto end;
-    ret = ctx->bio_write_ex(cout, data, (size_t)datalen, &written)
-          && written == (size_t)datalen;
+    ret = hybrid_enc_write_out(ctx, cout, mem);
 end:
     PKCS8_PRIV_KEY_INFO_free(p8);
     BIO_free(mem);
@@ -680,39 +672,11 @@ static int hybrid_encode_pkcs8_pem(void *vctx, OSSL_CORE_BIO *cout,
                                cb, cbarg, 1);
 }
 
-const OSSL_DISPATCH hybrid_pkcs8_der_encoder_functions[] = {
-    { OSSL_FUNC_ENCODER_NEWCTX, (void (*)(void))hybrid_enc_newctx },
-    { OSSL_FUNC_ENCODER_FREECTX, (void (*)(void))hybrid_enc_freectx },
-    { OSSL_FUNC_ENCODER_DOES_SELECTION,
-      (void (*)(void))hybrid_enc_does_selection_priv },
-    { OSSL_FUNC_ENCODER_ENCODE, (void (*)(void))hybrid_encode_pkcs8_der },
-    { 0, NULL }
-};
-
-const OSSL_DISPATCH hybrid_pkcs8_pem_encoder_functions[] = {
-    { OSSL_FUNC_ENCODER_NEWCTX, (void (*)(void))hybrid_enc_newctx },
-    { OSSL_FUNC_ENCODER_FREECTX, (void (*)(void))hybrid_enc_freectx },
-    { OSSL_FUNC_ENCODER_DOES_SELECTION,
-      (void (*)(void))hybrid_enc_does_selection_priv },
-    { OSSL_FUNC_ENCODER_ENCODE, (void (*)(void))hybrid_encode_pkcs8_pem },
-    { 0, NULL }
-};
+HYBRID_ENCODER_TABLE(hybrid_pkcs8_der, hybrid_encode_pkcs8_der, priv);
+HYBRID_ENCODER_TABLE(hybrid_pkcs8_pem, hybrid_encode_pkcs8_pem, priv);
 
 /* --- Human-readable text encoder (openssl pkey -text), matching oqsprovider's
  * layout: a header line then a colon-hex dump of each component's material. --- */
-
-static int text_block(BIO *mem, const char *label,
-                      const unsigned char *buf, size_t len)
-{
-    return BIO_printf(mem, "%s key material:\n", label) > 0
-           && ASN1_buf_print(mem, buf, len, 4) > 0;
-}
-
-static int hybrid_enc_does_selection_text(void *provctx, int selection)
-{
-    /* Text is available for whatever key material is present. */
-    return (selection & OSSL_KEYMGMT_SELECT_KEYPAIR) != 0;
-}
 
 static int hybrid_encode_text(void *vctx, OSSL_CORE_BIO *cout, const void *key,
                               const OSSL_PARAM key_abstract[], int selection,
@@ -725,9 +689,6 @@ static int hybrid_encode_text(void *vctx, OSSL_CORE_BIO *cout, const void *key,
     size_t slot1len = 0, slot2len = 0, got = 0;
     const char *slot1name, *slot2name;
     int priv, seeded, ret = 0;
-    char *data = NULL;
-    long datalen;
-    size_t written = 0;
 
     if (!HYBRID_ARG(ctx) || !HYBRID_ARG(hkey) || !HYBRID_ARG(cout)
             || ctx->bio_write_ex == NULL)
@@ -803,16 +764,12 @@ static int hybrid_encode_text(void *vctx, OSSL_CORE_BIO *cout, const void *key,
     if ((mem = BIO_new(BIO_s_mem())) == NULL
         || BIO_printf(mem, "%s hybrid %s key:\n", hybrid_key_name(hkey),
                       priv || seeded ? "private" : "public") <= 0
-        || (seeded && !text_block(mem, "seed", hkey->seed, sizeof(hkey->seed)))
-        || !text_block(mem, slot1name, slot1buf, slot1len)
-        || !text_block(mem, slot2name, slot2buf, slot2len))
+        || (seeded && !hybrid_enc_text_block(mem, "seed", hkey->seed,
+                                             sizeof(hkey->seed)))
+        || !hybrid_enc_text_block(mem, slot1name, slot1buf, slot1len)
+        || !hybrid_enc_text_block(mem, slot2name, slot2buf, slot2len))
         goto end;
-
-    datalen = BIO_get_mem_data(mem, &data);
-    if (datalen <= 0)
-        goto end;
-    ret = ctx->bio_write_ex(cout, data, (size_t)datalen, &written)
-          && written == (size_t)datalen;
+    ret = hybrid_enc_write_out(ctx, cout, mem);
 end:
     OPENSSL_clear_free(slot1buf, slot1len);
     OPENSSL_clear_free(slot2buf, slot2len);
@@ -820,11 +777,4 @@ end:
     return ret;
 }
 
-const OSSL_DISPATCH hybrid_text_encoder_functions[] = {
-    { OSSL_FUNC_ENCODER_NEWCTX, (void (*)(void))hybrid_enc_newctx },
-    { OSSL_FUNC_ENCODER_FREECTX, (void (*)(void))hybrid_enc_freectx },
-    { OSSL_FUNC_ENCODER_DOES_SELECTION,
-      (void (*)(void))hybrid_enc_does_selection_text },
-    { OSSL_FUNC_ENCODER_ENCODE, (void (*)(void))hybrid_encode_text },
-    { 0, NULL }
-};
+HYBRID_ENCODER_TABLE(hybrid_text, hybrid_encode_text, text);

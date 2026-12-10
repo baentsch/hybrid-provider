@@ -34,7 +34,8 @@ enum {
 #define COMPOSITE_PQ_CARRIES_PUB(info) \
     ((info)->tier == COMPOSITE_TIER_EXPERIMENTAL)
 
-/* Key material states (parallels the hybrid family's HYBRID_HAVE_*). */
+/* Key material states (parallels the hybrid family's HYBRID_HAVE_*). Ordered:
+ * each includes the one before, so key->state < X means "lacks X". */
 enum {
     COMPOSITE_HAVE_NOKEYS = 0,
     COMPOSITE_HAVE_PUBKEY,
