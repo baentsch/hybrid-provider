@@ -51,6 +51,11 @@ project's "not for production use" status (see [SECURITY.md](SECURITY.md)).
   here.
 - Keep quirks documented with short inline comments and a source reference,
   rather than long prose elsewhere.
+- Document a parameter where its name and type leave its meaning open: a mode
+  flag (`is_pub`), a buffer whose meaning depends on another parameter, an
+  output buffer (who frees it, and whether with `OPENSSL_clear_free`), or a
+  length the caller must already have checked. Dispatch functions take the
+  parameters OpenSSL documents for them; don't repeat those.
 - Cite a draft we implement in full, at its pinned revision
   (`draft-ietf-lamps-pq-composite-kem-24 §4.2`), as
   [test/spec_pins.txt](test/spec_pins.txt) records it; PR CI fails on any other
