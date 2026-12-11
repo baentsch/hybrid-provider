@@ -1370,6 +1370,9 @@ extern const OSSL_DISPATCH hybrid_spki_pem_encoder_functions[];
 extern const OSSL_DISPATCH hybrid_pkcs8_der_encoder_functions[];
 extern const OSSL_DISPATCH hybrid_pkcs8_pem_encoder_functions[];
 extern const OSSL_DISPATCH hybrid_text_encoder_functions[];
+/* A key's key-file form: the SPKI subjectPublicKey contents, the PKCS#8
+ * privateKey contents (KEYS.md, "Export and key files"). *out is malloc'd for
+ * the caller; free the private one with OPENSSL_clear_free. */
 int hybrid_encode_pub_blob(HYBRID_KEY *key, unsigned char **out,
                            size_t *outlen);
 int hybrid_encode_priv_blob(HYBRID_KEY *key, unsigned char **out,

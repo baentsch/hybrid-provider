@@ -183,6 +183,9 @@ static int composite_sig_mprime(const COMPOSITE_INFO *info,
  * sets it -- after init, where a component must honour or refuse it, and a
  * refusal fails closed. The experimental tier's components (Falcon, MAYO, ...)
  * have no context-string input; the Label still reaches them inside M'.
+ *
+ * sign: 1 signs mp into *osig (malloc'd, caller frees; isig unused), 0
+ * verifies isig over mp (osig unused). propq: the PQ half's property query.
  */
 static int pq_op(int sign, const COMPOSITE_INFO *info, EVP_PKEY *pq,
                  OSSL_LIB_CTX *libctx, const char *propq,
@@ -229,7 +232,8 @@ end:
     return ret;
 }
 
-/* Classical component: sign/verify M' with trad_md (EC/RSA-PSS) or pure (Ed). */
+/* Classical component: sign/verify M' with trad_md (EC/RSA-PSS) or pure (Ed).
+ * Parameters as for pq_op; propq is the classical half's property query. */
 static int trad_op(int sign, const COMPOSITE_INFO *info, EVP_PKEY *trad,
                    OSSL_LIB_CTX *libctx, const char *propq,
                    const unsigned char *mp, size_t mplen,
@@ -280,6 +284,19 @@ end:
     return ret;
 }
 
+/*
+ * The combiner: sig = pqSig || tradSig, both over M' (RFC 10073).
+ *
+ *   input       MESSAGE: msg is M. PREHASH: msg is ph = PH(M), exactly PH's
+ *               length (composite_sig_mprime)
+ *   info        the row: label, prehash, component algorithms
+ *   pq, trad    the PQ and the classical component key
+ *   libctx      where the components' operations are fetched
+ *   alg2_propq  property query for the PQ half (alg2-propquery); trad_propq
+ *               steers the classical half (alg1-propquery)
+ *   ctx         the caller's context string, bound into M'; NULL/0 for none
+ *   sig         out: malloc'd, caller frees
+ */
 static int composite_sig_combiner_sign_ex(COMPOSITE_SIG_INPUT input,
                    const COMPOSITE_INFO *info, EVP_PKEY *pq, EVP_PKEY *trad,
                    OSSL_LIB_CTX *libctx, const char *alg2_propq,
@@ -297,13 +314,13 @@ static int composite_sig_combiner_sign_ex(COMPOSITE_SIG_INPUT input,
                        "composite sign: message prehash (M') failed");
         goto end;
     }
-    if (!pq_op(1, info, pq, libctx, alg2_propq, mp, mplen,
+    if (!pq_op(1 /* sign */, info, pq, libctx, alg2_propq, mp, mplen,
                &pqsig, &pqlen, NULL, 0)) {
         ERR_raise_data(ERR_LIB_PROV, ERR_R_EVP_LIB,
                        "composite sign: PQ component signing failed");
         goto end;
     }
-    if (!trad_op(1, info, trad, libctx, trad_propq, mp, mplen,
+    if (!trad_op(1 /* sign */, info, trad, libctx, trad_propq, mp, mplen,
                  &tradsig, &tradlen, NULL, 0)) {
         ERR_raise_data(ERR_LIB_PROV, ERR_R_EVP_LIB,
                        "composite sign: classical component signing failed");
@@ -323,6 +340,9 @@ end:
     return ret;
 }
 
+/* Parameters as for composite_sig_combiner_sign_ex; sig is the input here,
+ * split at the PQ key's fixed signature size (at least one byte must remain
+ * for the classical half). */
 static int composite_sig_combiner_verify_ex(COMPOSITE_SIG_INPUT input,
                    const COMPOSITE_INFO *info, EVP_PKEY *pq, EVP_PKEY *trad,
                      OSSL_LIB_CTX *libctx, const char *alg2_propq,
@@ -354,13 +374,13 @@ static int composite_sig_combiner_verify_ex(COMPOSITE_SIG_INPUT input,
                        "composite verify: message prehash (M') failed");
         goto end;
     }
-    if (!pq_op(0, info, pq, libctx, alg2_propq, mp, mplen,
+    if (!pq_op(0 /* verify */, info, pq, libctx, alg2_propq, mp, mplen,
                NULL, NULL, sig, (size_t)pqfixed)) {
         ERR_raise_data(ERR_LIB_PROV, ERR_R_EVP_LIB,
                        "composite verify: PQ component verification failed");
         goto end;
     }
-    if (!trad_op(0, info, trad, libctx, trad_propq, mp, mplen,
+    if (!trad_op(0 /* verify */, info, trad, libctx, trad_propq, mp, mplen,
                  NULL, NULL, sig + pqfixed, siglen - (size_t)pqfixed)) {
         ERR_raise_data(ERR_LIB_PROV, ERR_R_EVP_LIB,
                        "composite verify: classical component verification "
@@ -585,6 +605,12 @@ static int composite_sig_verify_init(void *vctx, const char *mdname, void *vkey,
     return composite_sig_init(vctx, mdname, vkey, params, EVP_PKEY_OP_VERIFY);
 }
 
+/*
+ * Every sign entry point ends here: sign tbs into the caller's sig buffer of
+ * sigsize bytes. input says whether tbs is M or ph = PH(M)
+ * (composite_sig_combiner_sign_ex). sig == NULL is a size query: *siglen gets
+ * an upper bound.
+ */
 static int composite_sig_do_sign(void *vctx, COMPOSITE_SIG_INPUT input,
                                  unsigned char *sig, size_t *siglen,
                                  size_t sigsize, const unsigned char *tbs,
@@ -644,6 +670,8 @@ static int composite_sig_sign(void *vctx, unsigned char *sig, size_t *siglen,
                                  tbs, tbslen);
 }
 
+/* Every verify entry point ends here: verify sig over tbs, input as for
+ * composite_sig_do_sign. */
 static int composite_sig_do_verify(void *vctx, COMPOSITE_SIG_INPUT input,
                                    const unsigned char *sig, size_t siglen,
                                    const unsigned char *tbs, size_t tbslen)
