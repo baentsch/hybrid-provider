@@ -353,18 +353,20 @@ hybrid_sig_verify_init(void *vctx, void *vkey, const OSSL_PARAM params[])
 }
 
 /*
- * Digest a digest-taking (classical ECDSA/RSA) component signs, chosen by the
- * hybrid's NIST level. Uses the static (non-fetched) EVP_MD accessors — matching
- * oqsprovider and avoiding an EVP_MD_fetch per operation. Only ever consulted for
- * a digest-taking component; for a PQ/PQ pair (no such component) it is unused.
+ * Name of the digest a digest-taking (classical ECDSA/RSA) component signs,
+ * chosen by the hybrid's NIST level, as oqsprovider chooses it. Fetched per
+ * operation in the key's libctx under the component's property query, like the
+ * component itself: a static EVP_sha256() would be fetched in OpenSSL's global
+ * default libctx with an empty query instead. Only ever consulted for a
+ * digest-taking component; for a PQ/PQ pair (no such component) it is unused.
  */
-static const EVP_MD *classical_md(int nist_level)
+static const char *classical_md_name(int nist_level)
 {
     switch (nist_level) {
-    case 1:  return EVP_sha256();
+    case 1:  return "SHA2-256";
     case 2:
-    case 3:  return EVP_sha384();
-    default: return EVP_sha512();
+    case 3:  return "SHA2-384";
+    default: return "SHA2-512";
     }
 }
 
@@ -437,18 +439,19 @@ static int comp_sig_len_ok(const HYBRID_SIG_COMP *c, size_t got)
  * success.
  */
 static int hybrid_sig_digest_taking_op(const HYBRID_KEY *key,
-                        const HYBRID_SIG_COMP *c, int sign, const EVP_MD *md,
+                        const HYBRID_SIG_COMP *c, int sign, const char *mdname,
                         const unsigned char *tbs, size_t tbslen,
                         unsigned char *sig, size_t *siglen,
                         const OSSL_PROVIDER **prov)
 {
     EVP_PKEY_CTX *pctx = NULL;
+    EVP_MD *md = EVP_MD_fetch(key->libctx, mdname, c->propq);
     unsigned char dig[EVP_MAX_MD_SIZE];
     unsigned int diglen = sizeof(dig);
     int ret = 0;
 
-    if (!EVP_Digest(tbs, tbslen, dig, &diglen, md, NULL))
-        return 0;
+    if (md == NULL || !EVP_Digest(tbs, tbslen, dig, &diglen, md, NULL))
+        goto end;
 
     pctx = EVP_PKEY_CTX_new_from_pkey(key->libctx, c->pkey, c->propq);
     if (pctx == NULL)
@@ -473,6 +476,7 @@ static int hybrid_sig_digest_taking_op(const HYBRID_KEY *key,
     ret = 1;
 end:
     EVP_PKEY_CTX_free(pctx);
+    EVP_MD_free(md);
     return ret;
 }
 
@@ -584,7 +588,7 @@ static int hybrid_sig_component_op(HYBRID_SIG_CTX *ctx, const HYBRID_KEY *key,
 
     if (c->digest_taking)
         return hybrid_sig_digest_taking_op(key, c, sign,
-                                           classical_md(info->nist_level),
+                                           classical_md_name(info->nist_level),
                                            tbs, tbslen, sig, slen, prov);
     return hybrid_sig_mdless_op(ctx, key, c, sign, tbs, tbslen, sig, slen,
                                 prov);

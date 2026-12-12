@@ -160,7 +160,7 @@ TLS-share `ENCODED_PUBLIC_KEY` exchange path for the OQS-legacy ML-KEM hybrids;
 — cede-to-default lever, table-driven over the whole inventory: resolves with ceding off, and only when default doesn't serve it with ceding on.
 #### 38. hybrid_adverse_test
 
-— Provider robustness under adverse load/coexistence/init ordering (issue #47): activation must not break `SSL_CTX_new`; a TIMEOUT fails hangs.
+— Provider robustness under adverse load/coexistence/init ordering (issue #47): activation must not break `SSL_CTX_new`; a TIMEOUT fails hangs. Phase J: with only the null provider in OpenSSL's global libctx, every hybrid signature whose components the default provider ships signs and verifies in the test's own libctx, so the provider fetches nothing in the global one (3.5+; skipped below, where the default provider ships no PQ signature).
 #### 39. hybrid_leakcheck_test
 
 — Leak-check with teeth: exercise+free every allocation path across all 137 algorithms, unload-clean before LSan (no broad libcrypto catch-all).
@@ -277,8 +277,9 @@ their aggregate summary lines rather than per-name output:
 (#37) over the 85 hybrids; `hybrid_leakcheck_test` (#39) over all 137. Single-
 target summary tests are likewise attributed: `hybrid_config_test` (#3) and
 `hybrid_threads_test` (#19) → X25519MLKEM768; #19 → p256_mldsa44;
-`hybrid_log_test` (#11) → p256_frodo640aes. `hybrid_adverse_test` (#38) and
-`hybrid_count_test` (#33) touch no specific inventory algorithm and are omitted.
+`hybrid_log_test` (#11) → p256_frodo640aes. `hybrid_adverse_test` (#38) names
+an algorithm only when it fails, and `hybrid_count_test` (#33) touches no
+specific inventory algorithm; both are omitted.
 
 ### Hybrid KEMs (55)
 
