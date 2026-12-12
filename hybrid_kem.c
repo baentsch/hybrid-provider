@@ -338,11 +338,12 @@ static void hybrid_kem_layout(const HYBRID_KEY *key, HYBRID_KEM_LAYOUT *l)
  *
  * ss_PQ is the PQ (alg2) secret, ss_T and ct_T the classical (alg1) secret and
  * ciphertext (an ephemeral public key), and ek_T the recipient's classical
- * public key, read here at its own length. The secrets are read from |ss| and
- * ct_T from |ct| at their offsets in |l|; these rows have exactly two
- * components (n == 2), wherever they sit on the wire. Folding ct_T and ek_T in
- * is what makes the secret bind them, unlike the RFC 10024 concatenation; the
- * PQ component's ciphertext and key are left to its C2PRI. Nothing here is
+ * public key, read here at its wire length (any other length fails). The
+ * secrets are read from |ss| and ct_T from |ct| at their offsets in |l|; these
+ * rows have exactly two components (n == 2), wherever they sit on the wire.
+ * Folding ct_T and ek_T in is what makes the secret bind them, unlike the RFC
+ * 10024 concatenation; the PQ component's ciphertext and key are left to its
+ * C2PRI. Nothing here is
  * specific to a component: the PQ/PQ row combines the same way with a KEM as
  * alg1.
  * The output is always one SHA3-256 digest; the digest is fetched with a NULL
@@ -371,7 +372,8 @@ hybrid_cfrg_combine(const HYBRID_KEY *key, const HYBRID_KEM_LAYOUT *l,
      * always exposes its public half via OSSL_PKEY_PARAM_PUB_KEY. */
     if (EVP_PKEY_get_octet_string_param(HYBRID_KEY_COMP(key, HYBRID_COMP_ALG1),
                                         OSSL_PKEY_PARAM_PUB_KEY,
-                                        pk_cl, pklen, &pkgot) <= 0)
+                                        pk_cl, pklen, &pkgot) <= 0
+            || pkgot != pklen)          /* ek_T as on the wire, nothing else */
         goto end;
 
     sha3 = EVP_MD_fetch(key->libctx, "SHA3-256", NULL);

@@ -291,9 +291,22 @@ typedef struct {
  * OpenSSL's ML-KEM / ML-DSA seed API (OSSL_PKEY_PARAM_ML_KEM_SEED and friends)
  * is 3.5+; below that no ML-KEM imports a seed. Gates every seed-keyed
  * algorithm: the CFRG framework instances (hybrid_kem_cfrg[]) and the
- * standardized composite tiers.
+ * standardized composite tiers. Feature-tested on the parameter name itself,
+ * as HYBRID_HAVE_TLS_SIGALG is below, not on the version number.
+ *
+ * Below 3.5 the seed parameter names are undeclared; their stable value
+ * ("seed") is supplied here, and only here, so that the tables naming them
+ * compile. It must stay after the test, which it would otherwise satisfy.
  */
-#define OPENSSL_SEED_API_AVAILABLE (OPENSSL_VERSION_NUMBER >= 0x30500000L)
+#ifdef OSSL_PKEY_PARAM_ML_KEM_SEED
+# define OPENSSL_SEED_API_AVAILABLE 1
+#else
+# define OPENSSL_SEED_API_AVAILABLE 0
+# define OSSL_PKEY_PARAM_ML_KEM_SEED "seed"
+#endif
+#ifndef OSSL_PKEY_PARAM_ML_DSA_SEED
+# define OSSL_PKEY_PARAM_ML_DSA_SEED "seed"
+#endif
 
 /*
  * Hybrid signatures need OpenSSL 3.2: its TLS-SIGALG provider capability is how
@@ -874,13 +887,14 @@ static const HYBRID_CFRG hybrid_kem_cfrg[HYBRID_KEM_ALG_COUNT] = {
  * HYBRID_KEM_LIST row (plus its hybrid_kem_sizes[] row), nothing here.
  *
  * This set is a pure function of OPENSSL_VERSION_NUMBER: OpenSSL never adds
- * features to a released branch, so each version's built-in MLX family is fixed
- * and known at compile time — no runtime probe, no generated file. Native MLX
- * landed in 3.5; 4.0 grew the family by one group, curveSM2MLKEM768 (which we
- * serve via its own HYBRID_KEM_LIST row above). Edit this list ONLY when adding
- * support for a newer OpenSSL release that grew the family. This list records
- * what the DEFAULT provider ships (so the interop tests know which hybrids can
- * keygen from the default alone); hybrid_coverage_test independently scans the
+ * features to a released branch, so each version's built-in MLX family is
+ * fixed and known at compile time — no runtime probe, no generated file.
+ * Native MLX landed in 3.5; 4.0 grew the family by one group,
+ * curveSM2MLKEM768, and 4.2 by SecP256r1MLKEM512 (both served via their own
+ * HYBRID_KEM_LIST rows above). Edit this list ONLY when adding support for a
+ * newer OpenSSL release that grew the family. This list records what the
+ * DEFAULT provider ships (so the interop tests know which hybrids can keygen
+ * from the default alone); hybrid_coverage_test independently scans the
  * default provider's live advertisement and fails if it grows a group we have
  * not mirrored. NULL-terminated so the array is never zero-length on a pre-3.5
  * build.
@@ -891,6 +905,9 @@ static const char *const hybrid_default_builtin_kems[] = {
 #endif
 #if OPENSSL_VERSION_NUMBER >= 0x40000000L
     "curveSM2MLKEM768",
+#endif
+#if OPENSSL_VERSION_NUMBER >= 0x40200000L
+    "SecP256r1MLKEM512",      /* openssl 108ced2e23, master after 4.1 */
 #endif
     NULL
 };
@@ -1479,9 +1496,13 @@ int hybrid_key_load_pub_components(HYBRID_KEY *key,
                                    const unsigned char *classic, size_t clen,
                                    const unsigned char *pq, size_t plen);
 /* A KEM's private key-file blob, split by the decoder (the PQ public key
- * trails, see hybrid_encode_priv_blob). */
+ * trails, see hybrid_encode_priv_blob). The format holds one classical and one
+ * PQ part; |cl_slot| and |pq_slot| are their components' logical slots, which
+ * the decoder finds by kind. */
 int hybrid_key_load_prv_components_kem(HYBRID_KEY *key,
+                                       unsigned cl_slot,
                                        const unsigned char *cder, size_t cderlen,
+                                       unsigned pq_slot,
                                        const unsigned char *pqv, size_t pqvlen,
                                        const unsigned char *pqpub,
                                        size_t pqpublen);
@@ -1603,13 +1624,10 @@ void hybrid_log_op(unsigned int log_mask, const HYBRID_KEY *key,
 /*
  * A seeded key's private seed (HYBRID_KEY_SEEDED): import,
  * export, get_params and the keygen param (derandomized keygen). The name is the
- * one OpenSSL gives the ML-KEM and ML-DSA seeds; OSSL_PKEY_PARAM_ML_KEM_SEED is
- * 3.5+, so its stable value is supplied below that for the ML-KEM component.
+ * one OpenSSL gives the ML-KEM and ML-DSA seeds (their 3.5+ macros, with the
+ * fallback below 3.5, are at OPENSSL_SEED_API_AVAILABLE).
  */
 #define HYBRID_PKEY_PARAM_SEED "seed"
-#ifndef OSSL_PKEY_PARAM_ML_KEM_SEED
-# define OSSL_PKEY_PARAM_ML_KEM_SEED "seed"
-#endif
 
 /*
  * Set OSSL_PARAM *p to the SubjectPublicKeyInfo (spki) or PKCS#8 PrivateKeyInfo

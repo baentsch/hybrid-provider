@@ -320,6 +320,15 @@ static int composite_sig_combiner_sign_ex(COMPOSITE_SIG_INPUT input,
                        "composite sign: PQ component signing failed");
         goto end;
     }
+    /* Verify splits at the PQ key's size (no length prefix), so a PQ
+     * signature of any other length would make a signature that never
+     * verifies: refuse it here rather than assume fixed-length components. */
+    if (EVP_PKEY_get_size(pq) <= 0 || pqlen != (size_t)EVP_PKEY_get_size(pq)) {
+        ERR_raise_data(ERR_LIB_PROV, ERR_R_INTERNAL_ERROR,
+                       "composite sign: %s signature is %zu bytes, not its "
+                       "fixed %d", info->pq_alg, pqlen, EVP_PKEY_get_size(pq));
+        goto end;
+    }
     if (!trad_op(1 /* sign */, info, trad, libctx, trad_propq, mp, mplen,
                  &tradsig, &tradlen, NULL, 0)) {
         ERR_raise_data(ERR_LIB_PROV, ERR_R_EVP_LIB,

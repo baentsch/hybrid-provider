@@ -205,19 +205,20 @@ err:
 }
 
 /*
- * 1 iff the keymgmt behind |ctx| imports OSSL_PKEY_PARAM_PRIV_KEY as an
- * integer (EC and curveSM2: the scalar) rather than as octets (X25519/X448 and
- * the PQ KEMs). Read from the component's own import types, so no algorithm is
- * named here. Probes before EVP_PKEY_fromdata_init: the settable query resets
- * the context's operation.
+ * The OSSL_PARAM data type in which the keymgmt behind |ctx| imports
+ * OSSL_PKEY_PARAM_PRIV_KEY, 0 if it takes none: an integer for EC and
+ * curveSM2 (the scalar), octets for X25519/X448 and the PQ KEMs, none for RSA
+ * (its private key is several parameters). Read from the component's own
+ * import types, so no algorithm is named here. Probes before
+ * EVP_PKEY_fromdata_init: the settable query resets the context's operation.
  */
-static int priv_is_integer(EVP_PKEY_CTX *ctx, int selection)
+static unsigned int priv_param_type(EVP_PKEY_CTX *ctx, int selection)
 {
     const OSSL_PARAM *p =
         OSSL_PARAM_locate_const(EVP_PKEY_fromdata_settable(ctx, selection),
                                 OSSL_PKEY_PARAM_PRIV_KEY);
 
-    return p != NULL && p->data_type == OSSL_PARAM_UNSIGNED_INTEGER;
+    return p != NULL ? p->data_type : 0;
 }
 
 /*
@@ -247,7 +248,7 @@ static int load_component_priv(OSSL_LIB_CTX *libctx, const char *propq,
 
     if (ctx == NULL)
         goto end;
-    integer = priv_is_integer(ctx, sel);
+    integer = priv_param_type(ctx, sel) == OSSL_PARAM_UNSIGNED_INTEGER;
     if (EVP_PKEY_fromdata_init(ctx) <= 0)
         goto end;
     if (integer) {
@@ -364,32 +365,52 @@ int hybrid_key_load_pub_components(HYBRID_KEY *key,
 
 /* Load a KEM's classical (DER or raw) + PQ (raw) private components (decoder). */
 int hybrid_key_load_prv_components_kem(HYBRID_KEY *key,
+                                       unsigned cl_slot,
                                        const unsigned char *cder, size_t cderlen,
+                                       unsigned pq_slot,
                                        const unsigned char *pqv, size_t pqvlen,
                                        const unsigned char *pqpub,
                                        size_t pqpublen)
 {
     int sel = OSSL_KEYMGMT_SELECT_DOMAIN_PARAMETERS
             | OSSL_KEYMGMT_SELECT_PRIVATE_KEY;
-    const char *a1 = HYBRID_KEY_ALG1_NAME(key);
-    int ok;
+    const char *cl_name, *cl_propq;
+    EVP_PKEY_CTX *pctx;
+    int raw, ok;
 
-    /* Raw-key classical types (X25519/X448) are stored raw, not DER. The
-     * classical public key is always derivable from its private key, so we only
-     * ever load the classical private component. */
-    if (strcmp(a1, "X25519") == 0 || strcmp(a1, "X448") == 0) {
-        HYBRID_KEY_COMP(key, HYBRID_COMP_ALG1) =
-            EVP_PKEY_new_raw_private_key_ex(key->libctx, a1,
-                                            HYBRID_KEY_ALG1_PROPQ(key),
+    /* The key-file blob is oqsprovider's layout, whose one length prefix
+     * splits it into exactly HYBRID_BLOB_NCOMP parts (see there); in-memory
+     * keys and raw parameters take up to HYBRID_MAX_COMP. A key with more
+     * components than the blob's would be left half-loaded. */
+    if (HYBRID_KEY_NCOMP(key) != HYBRID_BLOB_NCOMP
+            || cl_slot >= HYBRID_BLOB_NCOMP || pq_slot >= HYBRID_BLOB_NCOMP
+            || cl_slot == pq_slot)
+        return 0;
+    cl_name = hybrid_key_comp_name(key, cl_slot);
+    cl_propq = hybrid_key_comp_propq(key, cl_slot);
+    /* The classical part is raw where the encoder wrote it raw: where the
+     * component has a raw private key (encode_component_priv probes
+     * EVP_PKEY_get_raw_private_key), i.e. imports PRIV_KEY as octets, which
+     * is what EVP_PKEY_new_raw_private_key_ex passes (X25519/X448). Otherwise
+     * DER. Its public key comes from the private key: raw X25519/X448 always
+     * derive it, and d2i_PrivateKey derives an EC point the DER omits. */
+    pctx = EVP_PKEY_CTX_new_from_name(key->libctx, cl_name, cl_propq);
+    raw = pctx != NULL
+        && priv_param_type(pctx, sel) == OSSL_PARAM_OCTET_STRING;
+    EVP_PKEY_CTX_free(pctx);
+    if (raw) {
+        HYBRID_KEY_COMP(key, cl_slot) =
+            EVP_PKEY_new_raw_private_key_ex(key->libctx, cl_name, cl_propq,
                                             cder, cderlen);
     } else {
-        HYBRID_KEY_COMP(key, HYBRID_COMP_ALG1) =
-            hybrid_component_d2i_priv(key->libctx, HYBRID_KEY_ALG1_PROPQ(key),
-                                      cder, cderlen, a1,
-                                      HYBRID_KEY_ALG1_GROUP(key),
-                                      hybrid_key_comp_modulus_bits(key, HYBRID_COMP_ALG1));
+        HYBRID_KEY_COMP(key, cl_slot) =
+            hybrid_component_d2i_priv(key->libctx, cl_propq, cder, cderlen,
+                                      cl_name,
+                                      hybrid_key_comp_group(key, cl_slot),
+                                      hybrid_key_comp_modulus_bits(key,
+                                                                   cl_slot));
     }
-    if (HYBRID_KEY_COMP(key, HYBRID_COMP_ALG1) == NULL)
+    if (HYBRID_KEY_COMP(key, cl_slot) == NULL)
         return 0;
     /* Load the PQ component. When the stored PQ public key is available, hand it
      * to the provider alongside the private key: research keytypes cannot
@@ -397,18 +418,19 @@ int hybrid_key_load_prv_components_kem(HYBRID_KEY *key,
      * not produce a certificate. Otherwise fall back to a private-only load. */
     if (pqpub != NULL && pqpublen > 0)
         ok = hybrid_component_load_privpub(key->libctx,
-                                    HYBRID_KEY_ALG2_PROPQ(key),
-                                    HYBRID_KEY_ALG2_NAME(key),
+                                    hybrid_key_comp_propq(key, pq_slot),
+                                    hybrid_key_comp_name(key, pq_slot),
                                     pqv, pqvlen, pqpub, pqpublen,
-                                    &HYBRID_KEY_COMP(key, HYBRID_COMP_ALG2));
+                                    &HYBRID_KEY_COMP(key, pq_slot));
     else
-        ok = load_component(key->libctx, HYBRID_KEY_ALG2_PROPQ(key),
-                            HYBRID_KEY_ALG2_NAME(key), HYBRID_KEY_ALG2_GROUP(key),
+        ok = load_component(key->libctx, hybrid_key_comp_propq(key, pq_slot),
+                            hybrid_key_comp_name(key, pq_slot),
+                            hybrid_key_comp_group(key, pq_slot),
                             OSSL_PKEY_PARAM_PRIV_KEY, sel, pqv, pqvlen,
-                            &HYBRID_KEY_COMP(key, HYBRID_COMP_ALG2));
+                            &HYBRID_KEY_COMP(key, pq_slot));
     if (!ok) {
-        EVP_PKEY_free(HYBRID_KEY_COMP(key, HYBRID_COMP_ALG1));
-        HYBRID_KEY_COMP(key, HYBRID_COMP_ALG1) = NULL;
+        EVP_PKEY_free(HYBRID_KEY_COMP(key, cl_slot));
+        HYBRID_KEY_COMP(key, cl_slot) = NULL;
         return 0;
     }
     key->state = HYBRID_HAVE_PRVKEY;
@@ -421,8 +443,8 @@ int hybrid_key_load_prv_components_kem(HYBRID_KEY *key,
  * component from DER (signature tables have no X25519/X448); a PQ component
  * from raw private || raw public, split by the fixed sizes (the public handed to
  * the provider so a research keytype that cannot re-derive it still loads). This
- * is the slot-symmetric analogue of hybrid_key_load_prv_components_kem, which fixes
- * classical = slot 1 for the KEM wire format.
+ * is the signature counterpart of hybrid_key_load_prv_components_kem, which
+ * takes the classical part's slot from the decoder (by kind) as well.
  */
 static int load_prv_bykind(HYBRID_KEY *key, int which,
                            const unsigned char *data, size_t len,
@@ -569,7 +591,8 @@ int hybrid_key_load_prv_blob_sig(HYBRID_KEY *key, const unsigned char *prv,
 /* Forward declaration; defined in the Key Generation section below. */
 static EVP_PKEY *
 hybrid_component_keygen(OSSL_LIB_CTX *libctx, const char *propq,
-                        const char *alg_name, const char *group_name);
+                        const char *alg_name, const char *group_name,
+                        int modulus_bits);
 
 /*
  * Determine slot offsets for concatenated key material. Walks the wire order
@@ -1385,7 +1408,8 @@ static int hybrid_set_params_fn(void *vkey, const OSSL_PARAM params[])
  */
 static EVP_PKEY *
 hybrid_component_keygen(OSSL_LIB_CTX *libctx, const char *propq,
-                        const char *alg_name, const char *group_name)
+                        const char *alg_name, const char *group_name,
+                        int modulus_bits)
 {
     EVP_PKEY_CTX *ctx = NULL;
     EVP_PKEY *pkey = NULL;
@@ -1402,9 +1426,9 @@ hybrid_component_keygen(OSSL_LIB_CTX *libctx, const char *propq,
         parr[1] = OSSL_PARAM_construct_end();
         if (EVP_PKEY_CTX_set_params(ctx, parr) <= 0)
             goto err;
-    } else if (strcmp(alg_name, "RSA") == 0) {
-        /* The only RSA classical component in the hybrid sigs is RSA-3072. */
-        size_t bits = 3072;
+    } else if (modulus_bits > 0) {
+        /* The size table's modulus (hybrid_key_comp_modulus_bits). */
+        size_t bits = (size_t)modulus_bits;
         OSSL_PARAM parr[2];
 
         parr[0] = OSSL_PARAM_construct_size_t(OSSL_PKEY_PARAM_RSA_BITS, &bits);
@@ -1475,7 +1499,8 @@ static void *hybrid_gen(void *vgctx, OSSL_CALLBACK *cb, void *cbarg)
                 hybrid_component_keygen(key->libctx,
                                         hybrid_key_comp_propq(key, i),
                                         hybrid_key_comp_name(key, i),
-                                        hybrid_key_comp_group(key, i));
+                                        hybrid_key_comp_group(key, i),
+                                        hybrid_key_comp_modulus_bits(key, i));
             /* Any component failing leaves an unusable hybrid: free the whole
              * (partially generated) key so no component leaks, and fail. */
             if (HYBRID_KEY_COMP(key, i) == NULL) {
