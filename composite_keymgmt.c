@@ -49,16 +49,13 @@ COMPOSITE_KEY *composite_key_new(void *provctx, const COMPOSITE_INFO *info)
      * Component sourcing is config-driven: the provider's alg2-propquery /
      * alg1-propquery keys (HYBRID_PROV_CTX, shared with the hybrid family)
      * select which provider supplies each half — no algorithm origin is
-     * hardcoded. Absent config, the classical half resolves from the default
-     * provider, and the PQ half from the default provider for the standardized
-     * ML-DSA / ML-KEM combos (whose seed-based private key needs it) or from
-     * whichever loaded provider offers it for the experimental research
-     * algorithms.
+     * hardcoded. Absent config, either half comes from whichever loaded
+     * provider serves it. The standardized tier keeps the ML-DSA / ML-KEM
+     * private key as its seed, so a provider that cannot import seeds fails
+     * there; pin the half to one that can (#225).
      */
-    k->alg2_propq = composite_comp_propq(pc, HYBRID_COMP_ALG2,
-                                         info->tier == COMPOSITE_TIER_EXPERIMENTAL);
-    k->trad_propq = composite_comp_propq(pc, HYBRID_COMP_ALG1,
-                                         info->tier == COMPOSITE_TIER_EXPERIMENTAL);
+    k->alg2_propq = composite_comp_propq(pc, HYBRID_COMP_ALG2);
+    k->trad_propq = composite_comp_propq(pc, HYBRID_COMP_ALG1);
     k->state = COMPOSITE_HAVE_NOKEYS;
     return k;
 }

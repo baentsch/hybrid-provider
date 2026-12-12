@@ -590,10 +590,31 @@ static void check_load(const char *mods, const char *alg)
     passed++;
 }
 
+#ifdef HYBRID_COMPOSITE
+/* The composite rows of both families whose PQ private key is (seeded = 1:
+ * the standardized tier) or is not (0: experimental) the ML-DSA / ML-KEM
+ * seed. */
+static void check_composites(OSSL_LIB_CTX *ctx, int seeded, int exhaustive)
+{
+    unsigned i;
+
+    for (i = 0; i < COMPOSITE_SIG_ALG_COUNT; i++)
+        if ((composite_sig_table[i].tier != COMPOSITE_TIER_EXPERIMENTAL)
+                == seeded)
+            check_alg(ctx, composite_sig_table[i].name, 1, 0, exhaustive);
+    for (i = 0; i < COMPOSITE_KEM_ALG_COUNT; i++)
+        if ((composite_kem_table[i].tier != COMPOSITE_TIER_EXPERIMENTAL)
+                == seeded)
+            check_alg(ctx, composite_kem_table[i].name, 0, 0, exhaustive);
+}
+#endif
+
 /*
- * The seeded rows (X-Wing), in a libctx with the default provider only: their
- * ML-KEM component must import the seed, which the oqsprovider loaded in the
- * main libctx cannot. Served from 3.5 (HYBRID_KEM_ROW_SERVABLE).
+ * The rows whose PQ private key is a seed, in a libctx with the default
+ * provider only: X-Wing (served from 3.5, HYBRID_KEM_ROW_SERVABLE) and the
+ * standardized composites. Their ML-KEM / ML-DSA component must import the
+ * seed, which the oqsprovider loaded in the main libctx cannot, and no
+ * alg2-propquery pins it here (#225).
  */
 static void check_seeded(const char *mods, int exhaustive)
 {
@@ -605,11 +626,15 @@ static void check_seeded(const char *mods, int exhaustive)
     if (mods != NULL)
         OSSL_PROVIDER_set_default_search_path(sctx, mods);
     if (hybrid_test_load_platform(sctx) != NULL
-            && hybrid_test_load(sctx, HYBRID_TEST_PROV) != NULL)
+            && hybrid_test_load(sctx, HYBRID_TEST_PROV) != NULL) {
         for (i = 0; i < HYBRID_KEM_ALG_COUNT; i++)
             if (HYBRID_KEM_ROW_SEEDED(i) && HYBRID_KEM_ROW_SERVABLE(i))
                 check_alg(sctx, hybrid_kem_table[i].hybrid_name, 0, 1,
                           exhaustive);
+#ifdef HYBRID_COMPOSITE
+        check_composites(sctx, 1, exhaustive);
+#endif
+    }
     ERR_clear_error();
     hybrid_test_libctx_free(sctx);
 }
@@ -660,10 +685,7 @@ int main(void)
             check_alg(ctx, hybrid_kem_table[i].hybrid_name, 0, 0, exhaustive);
     check_seeded(mods, exhaustive);
 #ifdef HYBRID_COMPOSITE
-    for (i = 0; i < COMPOSITE_SIG_ALG_COUNT; i++)
-        check_alg(ctx, composite_sig_table[i].name, 1, 0, exhaustive);
-    for (i = 0; i < COMPOSITE_KEM_ALG_COUNT; i++)
-        check_alg(ctx, composite_kem_table[i].name, 0, 0, exhaustive);
+    check_composites(ctx, 0, exhaustive);   /* seeded ones: check_seeded */
 #endif
 
     printf("\nResults: %d/%d passed, %d failed, %d skipped\n",
