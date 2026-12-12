@@ -110,8 +110,14 @@ static int component_pq_priv(EVP_PKEY *pq, const char *param,
 {
     size_t n = 0;
 
-    if (EVP_PKEY_get_octet_string_param(pq, param, NULL, 0, &n) <= 0 || n == 0)
+    if (EVP_PKEY_get_octet_string_param(pq, param, NULL, 0, &n) <= 0 || n == 0) {
+        /* e.g. a standardized combo whose ML-DSA / ML-KEM comes from a
+         * provider that keeps no seed: pin a seed-capable one (#225). */
+        ERR_raise_data(ERR_LIB_PROV, PROV_R_MISSING_KEY,
+                       "composite: the PQ component's provider exports no "
+                       "\"%s\"", param);
         return 0;
+    }
     if ((*buf = OPENSSL_malloc(n)) == NULL
             || EVP_PKEY_get_octet_string_param(pq, param, *buf, n, len) <= 0) {
         OPENSSL_clear_free(*buf, n);

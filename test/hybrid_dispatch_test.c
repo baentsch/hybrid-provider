@@ -609,6 +609,32 @@ out:
         gen_cleanup(gctx);
 }
 
+#ifdef HYBRID_COMPOSITE
+/* Every row of a composite table, through `check` (check_sig / check_kem).
+ * Components are fetched unpinned, as the provider fetches them absent
+ * alg<N>-propquery (#225). */
+static void check_composites(OSSL_LIB_CTX *ctx, const COMPOSITE_INFO *table,
+                             size_t n,
+                             void (*check)(OSSL_LIB_CTX *,
+                                           const ALG_UNDER_TEST *))
+{
+    size_t i;
+
+    for (i = 0; i < n; i++) {
+        const COMPOSITE_INFO *in = &table[i];
+        ALG_UNDER_TEST under_test = {
+            .name = in->name, .dup_by = DUP_BY_EXPORT_IMPORT,
+            .n_comp = COMPOSITE_NCOMP,
+            .comp = {
+                [COMPOSITE_PQ_HALF] = { in->pq_alg, NULL, NULL },
+                [COMPOSITE_TRAD_HALF] = { in->trad_alg, in->trad_group,
+                                          NULL } } };
+
+        check(ctx, &under_test);
+    }
+}
+#endif
+
 int main(void)
 {
     OSSL_LIB_CTX *ctx = OSSL_LIB_CTX_new();
@@ -691,33 +717,10 @@ int main(void)
         check_dup_selection(ctx, hyb, in->hybrid_name);
     }
 #ifdef HYBRID_COMPOSITE
-    for (i = 0; i < COMPOSITE_SIG_ALG_COUNT; i++) {
-        const COMPOSITE_INFO *in = &composite_sig_table[i];
-        ALG_UNDER_TEST under_test = {
-            .name = in->name, .dup_by = DUP_BY_EXPORT_IMPORT,
-            .n_comp = COMPOSITE_NCOMP,
-            .comp = {
-                [COMPOSITE_PQ_HALF] = { in->pq_alg, NULL,
-                    COMPOSITE_DEFAULT_PQ_PROPQ(COMPOSITE_PQ_CARRIES_PUB(in)) },
-                [COMPOSITE_TRAD_HALF] = { in->trad_alg, in->trad_group,
-                    COMPOSITE_DEFAULT_TRAD_PROPQ } } };
-
-        check_sig(ctx, &under_test);
-    }
-    for (i = 0; i < COMPOSITE_KEM_ALG_COUNT; i++) {
-        const COMPOSITE_INFO *in = &composite_kem_table[i];
-        ALG_UNDER_TEST under_test = {
-            .name = in->name, .dup_by = DUP_BY_EXPORT_IMPORT,
-            .n_comp = COMPOSITE_NCOMP,
-            .comp = {
-                [COMPOSITE_PQ_HALF] = { in->pq_alg, NULL,
-                    COMPOSITE_DEFAULT_PQ_PROPQ(
-                        in->tier == COMPOSITE_TIER_EXPERIMENTAL) },
-                [COMPOSITE_TRAD_HALF] = { in->trad_alg, in->trad_group,
-                    COMPOSITE_DEFAULT_TRAD_PROPQ } } };
-
-        check_kem(ctx, &under_test);
-    }
+    check_composites(ctx, composite_sig_table, COMPOSITE_SIG_ALG_COUNT,
+                     check_sig);
+    check_composites(ctx, composite_kem_table, COMPOSITE_KEM_ALG_COUNT,
+                     check_kem);
 #endif
 
     printf("\nResults: %d/%d passed, %d failed, %d skipped"
