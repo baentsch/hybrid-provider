@@ -698,8 +698,9 @@ static int extract_prvkey(const HYBRID_KEY *key, uint8_t *buf, size_t buflen);
  * expandDecapsKeyG (hybrid-kems §5.1.1; X-Wing's expandDecapsulationKey): fill
  * the empty key's components from its seed and keep the seed. SHAKE-256(seed)
  * gives the ML-KEM seed d||z, then the group's Nseed bytes, whose RandomScalar
- * is the identity for X25519 and X448 (the group's private key as is); the
- * components derive their public keys themselves. The ML-KEM seed is
+ * (hybrid_group_key_from_seed) gives the group's private key: the bytes as is
+ * for X25519 and X448, rejection sampling for P-256 and P-384. The components
+ * derive their public keys themselves. The ML-KEM seed is
  * imported into whichever provider the component's property query resolves to;
  * one without ML-KEM seed import fails here, by design, rather than yield a key
  * that is not its seed's (pin alg2-propquery). SHAKE-256 is
@@ -718,8 +719,7 @@ static int seed_expand(HYBRID_KEY *key, const unsigned char *seed)
     size_t tlen;
 
     if (!HYBRID_KEY_SEEDED(key)
-            || (tlen = key->cfrg->t_nseed) > HYBRID_CFRG_MAX_NSEED
-            || hybrid_key_comp_prv_bytes(key, HYBRID_COMP_ALG1) != tlen)
+            || (tlen = key->cfrg->t_nseed) > HYBRID_CFRG_MAX_NSEED)
         return 0;
     shake = EVP_MD_fetch(key->libctx, "SHAKE256", NULL);
     md = EVP_MD_CTX_new();
@@ -739,9 +739,10 @@ static int seed_expand(HYBRID_KEY *key, const unsigned char *seed)
                                  EVP_PKEY_KEYPAIR, p) <= 0)
         goto end;
     HYBRID_KEY_COMP(key, HYBRID_COMP_ALG1) =
-        EVP_PKEY_new_raw_private_key_ex(key->libctx, HYBRID_KEY_ALG1_NAME(key),
-                                        HYBRID_KEY_ALG1_PROPQ(key),
-                                        x + HYBRID_MLKEM_SEED_LEN, tlen);
+        hybrid_group_key_from_seed(key->libctx, HYBRID_KEY_ALG1_PROPQ(key),
+                                   HYBRID_KEY_ALG1_NAME(key),
+                                   HYBRID_KEY_ALG1_GROUP(key),
+                                   x + HYBRID_MLKEM_SEED_LEN, tlen);
     if (HYBRID_KEY_COMP(key, HYBRID_COMP_ALG1) == NULL)
         goto end;
     memcpy(key->seed, seed, HYBRID_CFRG_SEED_LEN);

@@ -271,11 +271,13 @@ below). **Normative** (CFRG draft).
 | Algorithm | Components | Combiner | Identifier |
 |---|---|---|---|
 | `X-Wing` | X25519 + ML-KEM-768 | SHA3-256 strongly-binding | OID `1.3.6.1.4.1.62253.25722`; no TLS code point |
+| `MLKEM768-P256` | P-256 + ML-KEM-768 | the same, label `MLKEM768-P256` | none (KEM API only) |
+| `MLKEM1024-P384` | P-384 + ML-KEM-1024 | the same, label `MLKEM1024-P384` | none (KEM API only) |
 
 The implementation reads every segment length, the label and the seed form from
 the algorithm's table row, so nothing in the code is tied to X25519 or
-ML-KEM-768. Only `X-Wing` is standards-backed; the experimental rows built on
-the same code are in §3.5.
+ML-KEM-768. `X-Wing` and the concrete draft's two other instances (below) are
+standards-backed; the experimental rows built on the same code are in §3.5.
 
 Underlying: FIPS 203 (ML-KEM), RFC 7748 (X25519), FIPS 202 (SHA-3).
 
@@ -321,6 +323,33 @@ seed gives the same `pk`, one `pk` and `eseed` the same `ct` and `ss`, each
 side decapsulates the other's random encapsulation, and both refuse an
 encapsulation key failing the §7.2 check. On a low-order `ct_X` or `pk_X` both
 refuse.
+
+**MLKEM768-P256 and MLKEM1024-P384** —
+`draft-irtf-cfrg-concrete-hybrid-kems-04` §4.1 and §4.3: the CG instances with
+P-256 and P-384 as the nominal group, under the draft's names and labels. Their
+group's `RandomScalar` is rejection sampling (§3.1.1): the first big-endian
+`Nscalar`-byte candidate in `[1, order)`, from 128 seed bytes for P-256 (four
+candidates) and 48 for P-384 (one). `ElementToSharedSecret` is the X
+coordinate, which is what ECDH derives. The private key is the 32-byte seed
+(OpenSSL 3.5+), and the derandomized encapsulation takes the ML-KEM randomness
+and then the group's `Nseed` bytes, as X-Wing's does. The drafts assign no OID
+and no TLS code point, so both are KEM-API only, without key files.
+
+*Tested* (`cfrg_kat_test`, the draft's Appendix B vectors vendored in
+`test/cfrg_kat.txt` by `test/regen_cfrg_kat.py` and kept coherent with the
+pinned tag by the weekly drift check): for each vector of all three instances,
+X-Wing included, the key from the seed has the vector's encapsulation key and
+reports the seed as its decapsulation key; the seed expands to the vector's
+`decapsulation_key_pq` and `decapsulation_key_t` (a reference in the test, with
+the group order from OpenSSL's `EC_GROUP`); encapsulation with the vector's
+randomness gives its ciphertext and shared secret byte for byte; decapsulation
+recovers the shared secret. Rejection sampling, through the ephemeral seed: a
+first candidate of zero or of the group order is skipped (P-256), and a seed
+with no valid candidate is refused (P-256, P-384). An off-curve point in the
+encapsulation key or the ciphertext is refused (`hybrid_op_neg_test` K7). *Not
+yet tested:* a seed whose expansion needs a second candidate; none of the
+vectors has one (probability below 2^-32), and the provider expands the seed
+internally, so a test cannot choose it.
 
 ### 2.6 HQC-KEM hybrid TLS groups — [`draft-preussmattsson-tls-hqckem-03`](https://datatracker.ietf.org/doc/draft-preussmattsson-tls-hqckem/)
 
@@ -571,7 +600,6 @@ cross-implementation interop target.
 |---|---|---|---|
 | `mlkem1024_x25519_cfrgxwing` | ML-KEM-1024 + X25519 | `hybrid-provider/MLKEM1024-X25519` | 32-byte seed (3.5+) |
 | `mlkem1024_x448_cfrgxwing` | ML-KEM-1024 + X448 | `hybrid-provider/MLKEM1024-X448` | 32-byte seed (3.5+) |
-| `xwing_p256_mlkem768` | P-256 + ML-KEM-768 | X-Wing's | components |
 | `hqc3_mlkem768_expxwing` | HQC-3 + ML-KEM-768 (**PQ/PQ**) | X-Wing's | components |
 
 **Instances.** A framework *instance* fixes the CG construction (§5.5: C2PRI
@@ -588,11 +616,11 @@ draft §3.2.1). X25519's `RandomScalar` is the identity with `Nseed` 32
 no draft specifies. The derandomized encapsulation takes the ML-KEM randomness
 and then the group's ephemeral scalar, as X-Wing's does.
 
-**Not instances.** `xwing_p256_mlkem768` and `hqc3_mlkem768_expxwing` use the
-C2PRI combiner but feed X-Wing's label into it and have no seed form (#211).
-MLKEM768-P256 will replace the first. The second is a **PQ/PQ** pair with a
-native KEM in *both* slots (`alg1_is_kem`, see §3.4), parked until HQC keys
-come from a seed.
+**Not an instance.** `hqc3_mlkem768_expxwing` uses the C2PRI combiner but
+feeds X-Wing's label into it and has no seed form (#211). It is a **PQ/PQ**
+pair with a native KEM in *both* slots (`alg1_is_kem`, see §3.4), parked until
+HQC keys come from a seed. (The former `xwing_p256_mlkem768` row is replaced by
+the concrete draft's MLKEM768-P256, §2.5.)
 
 **Evidence.** The two instances have no test vectors. `hybrid_cfrg_test` checks
 every seeded row, X-Wing included, against a reference written from the

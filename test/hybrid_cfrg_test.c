@@ -8,7 +8,7 @@
  * from the first standardized-PQ provider that offers it, the group from the
  * first classical one. The reference needs the ML-KEM seed import and the
  * derandomized (IKME) encapsulation of that provider. For every seeded row
- * of hybrid_kem_cfrg[]:
+ * of hybrid_kem_cfrg[] whose group takes raw keys (X25519, X448):
  *   F1. DeriveKeyPair: the key generated from a seed has the encapsulation key
  *       ek_PQ || ek_T of expandDecapsKeyG(seed) (§5.1.1): SHAKE-256 split into
  *       the ML-KEM seed d || z and the group's RandomScalar input, which is the
@@ -25,8 +25,11 @@
  *
  * X-Wing (MLKEM768-X25519) is one of the rows, and xwing_kat_test checks it
  * against the draft's vectors; that ties this reference to the specification
- * for the instances no draft gives vectors for. The seed form needs OpenSSL
- * 3.5+ (OPENSSL_SEED_API_AVAILABLE); the test SKIPs below.
+ * for the instances no draft gives vectors for. The P-256/P-384 instances
+ * (MLKEM768-P256, MLKEM1024-P384) are the concrete draft's own, checked
+ * against its vectors by cfrg_kat_test, so F1-F3 leave them out (their
+ * RandomScalar is rejection sampling, which that test covers too). The seed
+ * form needs OpenSSL 3.5+ (OPENSSL_SEED_API_AVAILABLE); the test SKIPs below.
  */
 
 #include <stdio.h>
@@ -409,6 +412,11 @@ int main(void)
         if (!HYBRID_KEM_ROW_SEEDED(i))
             continue;
         printf("  %-24s F1-F3 ... ", row->hybrid_name);
+        if (row->component[HYBRID_COMP_ALG1].group != NULL) {
+            /* not counted: a group with no raw keys, see the file header */
+            printf("not here: an EC group, vectors in cfrg_kat_test\n");
+            continue;
+        }
         if ((bad = missing_component(ctx, row, pqprop, tprop)) != NULL) {
             /* Only a version-dependent component is a reason to skip; the
              * classical provider must serve the group (avail_util.h). */

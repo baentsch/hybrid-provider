@@ -317,9 +317,10 @@ typedef struct {
 /*
  * The CFRG hybrid KEM framework (draft-irtf-cfrg-hybrid-kems-12) as served here:
  * CG instances (§5.5: C2PRI combiner, a nominal group as the traditional
- * component) of ML-KEM with X25519 or X448, with SHAKE-256 as the PRG and
- * SHA3-256 as the KDF (draft-irtf-cfrg-concrete-hybrid-kems-04 §4). X-Wing is the
- * instance MLKEM768-X25519 (concrete §4.2). Per-row parameters: hybrid_kem_cfrg[].
+ * component) of ML-KEM with X25519, X448, P-256 or P-384, with SHAKE-256 as the
+ * PRG and SHA3-256 as the KDF (draft-irtf-cfrg-concrete-hybrid-kems-04 §4). X-Wing
+ * is the instance MLKEM768-X25519 (concrete §4.2); MLKEM768-P256 and
+ * MLKEM1024-P384 are §4.1 and §4.3. Per-row parameters: hybrid_kem_cfrg[].
  */
 #define HYBRID_CFRG_SEED_LEN      32  /* KEM_H.Nseed = Ndk (concrete §4, all instances) */
 #define HYBRID_CFRG_SS_LEN        32  /* KEM_H.Nss: one SHA3-256 digest */
@@ -327,7 +328,12 @@ typedef struct {
 #define HYBRID_MLKEM_ENC_RAND_LEN 32  /* ML-KEM.Encaps randomness m (FIPS 203 §6.2) */
 #define HYBRID_X25519_NSEED       32  /* Group_T.Nseed; RandomScalar = identity (concrete §3.1.2) */
 #define HYBRID_X448_NSEED         56  /* the same for X448, by analogy (not in the drafts) */
-#define HYBRID_CFRG_MAX_NSEED     HYBRID_X448_NSEED
+/* P-256 / P-384: RandomScalar is rejection sampling over Nscalar-byte
+ * candidates (concrete §3.1.1); Nseed holds four candidates for P-256, one for
+ * P-384. hybrid_group_key_from_seed() has the orders. */
+#define HYBRID_P256_NSEED        128
+#define HYBRID_P384_NSEED         48
+#define HYBRID_CFRG_MAX_NSEED     HYBRID_P256_NSEED
 
 /*
  * Derandomized encapsulation takes an eseed: the ML-KEM randomness m, then the
@@ -613,17 +619,23 @@ static inline int hybrid_arg_check(int ok, int reason, const char *fn,
   /* --- Experimental X-Wing-style KEMs (NOT the X-Wing draft): the same C2PRI \
    * combiner over other component pairs (hybrid_kem_cfrg[]). The two ML-KEM-1024 \
    * rows are CFRG framework instances no draft defines: an unregistered label  \
-   * each and a seed form (3.5+), no vectors. The P-256 row still has X-Wing's label and   \
-   * no seed form (#211). Operation-only: private names, NO TLS code point and NO \
-   * OID (not standardized; must not be mistaken for X-Wing or shadow any        \
-   * standard identifier). The instances are named as CFRG names them, PQ first,  \
-   * with the suffix "cfrgxwing": framework instances of our own, not X-Wing. */ \
+   * each and a seed form (3.5+), no vectors. Operation-only: private names, NO  \
+   * TLS code point and NO OID (not standardized; must not be mistaken for X-Wing \
+   * or shadow any standard identifier). The instances are named as CFRG names   \
+   * them, PQ first, with the suffix "cfrgxwing": framework instances of our own, \
+   * not X-Wing. */                                                             \
   X(mlkem1024_x25519_cfrgxwing, "mlkem1024_x25519_cfrgxwing", "X25519", NULL, 0, \
       "MLKEM1024",    0, 0x0000, 256, "CFRG CG ML-KEM-1024+X25519 (experimental)", NULL)\
-  X(xwing_p256_mlkem768,       "xwing_p256_mlkem768",       "EC",   "P-256", 0,  \
-      "MLKEM768",     0, 0x0000, 192, "X-Wing-style P-256+ML-KEM-768", NULL)\
   X(mlkem1024_x448_cfrgxwing,   "mlkem1024_x448_cfrgxwing",   "X448",   NULL, 0, \
       "MLKEM1024",    0, 0x0000, 256, "CFRG CG ML-KEM-1024+X448 (experimental)", NULL)\
+  /* --- CFRG concrete hybrid KEMs (draft-irtf-cfrg-concrete-hybrid-kems-04 §4.1, \
+   * §4.3): the registered CG instances besides X-Wing, under the draft's names  \
+   * and labels, seed-keyed (3.5+), tested against the draft's vectors. No OID   \
+   * and no TLS code point: the drafts assign neither, so they are KEM-API only. */ \
+  X(cfrg_mlkem768_p256,  "MLKEM768-P256",  "EC", "P-256", 0,                    \
+      "MLKEM768",     0, 0x0000, 192, "CFRG MLKEM768-P256 (concrete-hybrid-kems)", NULL)\
+  X(cfrg_mlkem1024_p384, "MLKEM1024-P384", "EC", "P-384", 0,                    \
+      "MLKEM1024",    0, 0x0000, 256, "CFRG MLKEM1024-P384 (concrete-hybrid-kems)", NULL)\
   /* First PQ/PQ row (RFC 9794 terminology): BOTH slots are native KEMs           \
    * (alg1_is_kem = 1), so this is the forcing case for the component-agnostic     \
    * alg1-is-KEM path in hybrid_kem.c — every other row has a key-exchange alg1,   \
@@ -797,8 +809,9 @@ static const HYBRID_SIZES hybrid_kem_sizes[HYBRID_KEM_ALG_COUNT] = {
     /* Experimental X-Wing-style rows — component sizes only; the 32-byte combined
      * secret is produced by the combiner, not recorded here (see HYBRID_SIZES). */
     { { {32,32,32,32,0}, {1568,3168,32,1568,0} } },         /* mlkem1024_x25519_cfrgxwing */
-    { { {65,32,32,65,0}, {1184,2400,32,1088,0} } },         /* xwing_p256_mlkem768 */
     { { {56,56,56,56,0}, {1568,3168,32,1568,0} } },         /* mlkem1024_x448_cfrgxwing */
+    { { {65,32,32,65,0}, {1184,2400,32,1088,0} } },         /* MLKEM768-P256 */
+    { { {97,48,48,97,0}, {1568,3168,32,1568,0} } },         /* MLKEM1024-P384 */
     /* PQ/PQ: alg1 = ML-KEM-768 (pub/prv/ss/ct), alg2 = HQC-3 (pub/prv/ss/ct). */
     { { {1184,2400,32,1088,0}, {4514,4602,32,8978,0} } },   /* hqc3_mlkem768_expxwing */
     { { {65,32,32,65,0}, {9616,19888,16,9752,0} } },        /* exphyb_p256_frodo640aes
@@ -847,10 +860,12 @@ static const HYBRID_CFRG hybrid_kem_cfrg[HYBRID_KEM_ALG_COUNT] = {
         HYBRID_CFRG_LABEL("hybrid-provider/MLKEM1024-X25519"), HYBRID_X25519_NSEED },
     [HYBRID_KEM_IDX_mlkem1024_x448_cfrgxwing] = {
         HYBRID_CFRG_LABEL("hybrid-provider/MLKEM1024-X448"), HYBRID_X448_NSEED },
-    /* Not framework instances (no seed form) and, so far, X-Wing's label
-     * (#211): P-256's RandomScalar is rejection sampling, still to come; the
+    [HYBRID_KEM_IDX_cfrg_mlkem768_p256] = {
+        HYBRID_CFRG_LABEL("MLKEM768-P256"), HYBRID_P256_NSEED },
+    [HYBRID_KEM_IDX_cfrg_mlkem1024_p384] = {
+        HYBRID_CFRG_LABEL("MLKEM1024-P384"), HYBRID_P384_NSEED },
+    /* Not a framework instance (no seed form), and X-Wing's label (#211): the
      * PQ/PQ row is parked until HQC keys come from a seed. */
-    [HYBRID_KEM_IDX_xwing_p256_mlkem768] = { HYBRID_XWING_LABEL, 0 },
     [HYBRID_KEM_IDX_hqc3_mlkem768_expxwing] = { HYBRID_XWING_LABEL, 0 },
 };
 
@@ -1686,6 +1701,17 @@ EVP_PKEY *hybrid_component_d2i_priv(OSSL_LIB_CTX *libctx, const char *propq,
 EVP_PKEY *hybrid_component_d2i_rsa_pub(OSSL_LIB_CTX *libctx, const char *propq,
                                        const unsigned char *der, size_t len,
                                        int bits);
+
+/*
+ * A CFRG nominal group's private key from seed[0..nseed): RandomScalar
+ * (draft-irtf-cfrg-concrete-hybrid-kems-04 §3.1), then the key pair, fetched
+ * as |alg| under |propq| (hybrid_prov.c). X25519/X448: the seed is the raw
+ * private key. EC P-256/P-384 (|group|): rejection sampling. NULL, error
+ * raised, if |nseed| is not the group's Nseed or no candidate is a scalar.
+ */
+EVP_PKEY *hybrid_group_key_from_seed(OSSL_LIB_CTX *libctx, const char *propq,
+                                     const char *alg, const char *group,
+                                     const unsigned char *seed, size_t nseed);
 
 /*
  * TLS code-point hygiene (issue #45).

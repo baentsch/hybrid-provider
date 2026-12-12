@@ -1,7 +1,7 @@
 # Test inventory, redundancy review, and per-algorithm coverage
 
 This file inventories every test in `test/`, records a redundancy review, and
-tabulates how many tests each of the provider's 137 algorithms is actually
+tabulates how many tests each of the provider's 138 algorithms is actually
 exercised by. The root [TESTING.md](../TESTING.md) remains the how-to-run guide;
 this file is the *what-covers-what* map.
 
@@ -163,7 +163,7 @@ TLS-share `ENCODED_PUBLIC_KEY` exchange path for the OQS-legacy ML-KEM hybrids;
 — Provider robustness under adverse load/coexistence/init ordering (issue #47): activation must not break `SSL_CTX_new`; a TIMEOUT fails hangs. Phase J: with only the null provider in OpenSSL's global libctx, every hybrid signature whose components the default provider ships signs and verifies in the test's own libctx, so the provider fetches nothing in the global one (3.5+; skipped below, where the default provider ships no PQ signature).
 #### 39. hybrid_leakcheck_test
 
-— Leak-check with teeth: exercise+free every allocation path across all 137 algorithms, unload-clean before LSan (no broad libcrypto catch-all).
+— Leak-check with teeth: exercise+free every allocation path across all 138 algorithms, unload-clean before LSan (no broad libcrypto catch-all).
 #### 41. hybrid_op_neg_test
 
 — Operation misuse across every family: missing key material at init, short output buffers, malformed signatures and ciphertexts must fail cleanly (never the real secret). Signature context strings must be bound (a signature verifies only under its own context string) or refused, never ignored, whichever way they are delivered: init param, set after init, a copied context, or the streaming message-signature API. Caller digests: for every digest the library provides, a hybrid's digest-sign init takes each one with a NID and a fixed output length (at init or as the ctx-param) and refuses the rest (XOFs, digests without a NID); under the shortest and the longest it signs H(m), verifying under that digest only; its raw path refuses one; a composite accepts only its own prehash.
@@ -178,7 +178,10 @@ TLS-share `ENCODED_PUBLIC_KEY` exchange path for the OQS-legacy ML-KEM hybrids;
 — Hybrid digest-sign under a caller digest vs each peer in `HYBRID_TEST_EXP_PEERS` (default `oqsprovider`), each provider in its own library context. For every hybrid the peer serves, both directions, under the shortest and the longest digest the library provides that a hybrid takes and CMS can name (picked at run time; any such digest feeds the same code, so only its length can matter): one-shot and streamed (update/final, as CMS before 3.5 signs) digest-sign crosses under the same digest; a CMS SignedData (signed attributes, detached content, self-signed signer certificate) made by either provider verifies with the other and fails over different content, with the hybrid side's keys pinned to this provider; no digest crosses. Fails if the peer registers hybrid signatures of ours but none crossed, or none crossed through CMS (per peer); a peer that registers none (PQ-only) is skipped, saying so. Fails if a configured peer cannot load.
 #### 45. hybrid_cfrg_test
 
-— CFRG hybrid KEM framework instances (the seeded rows of `hybrid_kem_cfrg[]`: X-Wing, `mlkem1024_x25519_cfrgxwing`, `mlkem1024_x448_cfrgxwing`) against a reference written from `draft-irtf-cfrg-hybrid-kems-12` over standalone components from the role providers (the first standardized-PQ and classical providers that offer them): the key generated from a seed has the encapsulation key of `expandDecapsKeyG`, a derandomized encapsulation gives `ct_PQ || ct_T` and the C2PRI combiner's secret under the row's label, and decapsulation recovers it; the instances' labels, with the registered ones, are suffix-free and ours carry the `hybrid-provider/` prefix. X-Wing's vectors (#23) tie the reference to the specification. 3.5+, SKIP below. Added to the per-algorithm counts below for its three rows by hand, from its own output.
+— CFRG hybrid KEM framework instances (the seeded rows of `hybrid_kem_cfrg[]` whose group takes raw keys: X-Wing, `mlkem1024_x25519_cfrgxwing`, `mlkem1024_x448_cfrgxwing`; the P-256/P-384 instances have the concrete draft's vectors, #46) against a reference written from `draft-irtf-cfrg-hybrid-kems-12` over standalone components from the role providers (the first standardized-PQ and classical providers that offer them): the key generated from a seed has the encapsulation key of `expandDecapsKeyG`, a derandomized encapsulation gives `ct_PQ || ct_T` and the C2PRI combiner's secret under the row's label, and decapsulation recovers it; the instances' labels, with the registered ones, are suffix-free and ours carry the `hybrid-provider/` prefix. X-Wing's vectors (#23) tie the reference to the specification. 3.5+, SKIP below. Added to the per-algorithm counts below for its three rows by hand, from its own output.
+#### 46. cfrg_kat_test
+
+— The three instances of `draft-irtf-cfrg-concrete-hybrid-kems` (MLKEM768-P256, MLKEM768-X25519 = X-Wing, MLKEM1024-P384) against its Appendix B vectors (`test/cfrg_kat.txt`, from `test/regen_cfrg_kat.py`), 10 per instance: the key from the seed has the vector's encapsulation key and reports the seed; the seed expands to the vector's PQ seed and group scalar (a reference in the test, group order from OpenSSL's `EC_GROUP`); encapsulation with the vector's randomness gives its ciphertext and shared secret; decapsulation recovers it. Then RandomScalar's rejection sampling through the ephemeral seed: a zero or order-valued first candidate is skipped (P-256), and no valid candidate is refused (P-256, P-384). 3.5+, SKIP below. Added to the per-algorithm counts below by hand.
 
 ### Benchmarks (guard-only smoke under `ctest`)
 
@@ -274,14 +277,14 @@ skip in the tables below is one of these, all structural, none a failure):
 Three whole-inventory tests are attributed to every algorithm they cover from
 their aggregate summary lines rather than per-name output:
 `hybrid_coexist_test` (#14), `hybrid_sizes_test` (#20) and `hybrid_cede_test`
-(#37) over the 85 hybrids; `hybrid_leakcheck_test` (#39) over all 137. Single-
+(#37) over the 86 hybrids; `hybrid_leakcheck_test` (#39) over all 138. Single-
 target summary tests are likewise attributed: `hybrid_config_test` (#3) and
 `hybrid_threads_test` (#19) → X25519MLKEM768; #19 → p256_mldsa44;
 `hybrid_log_test` (#11) → p256_frodo640aes. `hybrid_adverse_test` (#38) names
 an algorithm only when it fails, and `hybrid_count_test` (#33) touches no
 specific inventory algorithm; both are omitted.
 
-### Hybrid KEMs (55)
+### Hybrid KEMs (56)
 
 | Algorithm | #tests run (ids) | #tests skipped (ids) | total |
 |---|---|---|--:|
@@ -328,10 +331,11 @@ specific inventory algorithm; both are omitted.
 | `p384_hqc3` | 14 ([5](#5-hybrid_oqs_test), [6](#6-hybrid_replace_test), [7](#7-hybrid_compctx_test), [10](#10-hybrid_capability_test), [14](#14-hybrid_coexist_test), [15](#15-hybrid_param_test), [16](#16-hybrid_text_test), [20](#20-hybrid_sizes_test), [21](#21-hybrid_matrix_test), [22](#22-hybrid_coverage_test), [34](#34-hybrid_scenarios_tls_compctx), [37](#37-hybrid_cede_test), [39](#39-hybrid_leakcheck_test), [40](#40-hybrid_bench)) | 1 ([9](#9-hybrid_extract_test)) | 15 |
 | `x448_hqc3` | 13 ([5](#5-hybrid_oqs_test), [6](#6-hybrid_replace_test), [7](#7-hybrid_compctx_test), [10](#10-hybrid_capability_test), [14](#14-hybrid_coexist_test), [15](#15-hybrid_param_test), [16](#16-hybrid_text_test), [20](#20-hybrid_sizes_test), [21](#21-hybrid_matrix_test), [22](#22-hybrid_coverage_test), [37](#37-hybrid_cede_test), [39](#39-hybrid_leakcheck_test), [40](#40-hybrid_bench)) | 1 ([9](#9-hybrid_extract_test)) | 14 |
 | `p521_hqc5` | 14 ([5](#5-hybrid_oqs_test), [6](#6-hybrid_replace_test), [7](#7-hybrid_compctx_test), [10](#10-hybrid_capability_test), [14](#14-hybrid_coexist_test), [15](#15-hybrid_param_test), [16](#16-hybrid_text_test), [20](#20-hybrid_sizes_test), [21](#21-hybrid_matrix_test), [22](#22-hybrid_coverage_test), [34](#34-hybrid_scenarios_tls_compctx), [37](#37-hybrid_cede_test), [39](#39-hybrid_leakcheck_test), [40](#40-hybrid_bench)) | 1 ([9](#9-hybrid_extract_test)) | 15 |
-| `X-Wing` | 10 ([9](#9-hybrid_extract_test), [14](#14-hybrid_coexist_test), [15](#15-hybrid_param_test), [16](#16-hybrid_text_test), [20](#20-hybrid_sizes_test), [23](#23-xwing_kat_test), [37](#37-hybrid_cede_test), [39](#39-hybrid_leakcheck_test), [40](#40-hybrid_bench), [45](#45-hybrid_cfrg_test)) | 1 ([21](#21-hybrid_matrix_test)) | 11 |
+| `X-Wing` | 11 ([9](#9-hybrid_extract_test), [14](#14-hybrid_coexist_test), [15](#15-hybrid_param_test), [16](#16-hybrid_text_test), [20](#20-hybrid_sizes_test), [23](#23-xwing_kat_test), [37](#37-hybrid_cede_test), [39](#39-hybrid_leakcheck_test), [40](#40-hybrid_bench), [45](#45-hybrid_cfrg_test), [46](#46-cfrg_kat_test)) | 1 ([21](#21-hybrid_matrix_test)) | 12 |
 | `mlkem1024_x25519_cfrgxwing` | 9 ([9](#9-hybrid_extract_test), [14](#14-hybrid_coexist_test), [15](#15-hybrid_param_test), [16](#16-hybrid_text_test), [20](#20-hybrid_sizes_test), [37](#37-hybrid_cede_test), [39](#39-hybrid_leakcheck_test), [40](#40-hybrid_bench), [45](#45-hybrid_cfrg_test)) | 1 ([21](#21-hybrid_matrix_test)) | 10 |
-| `xwing_p256_mlkem768` | 8 ([9](#9-hybrid_extract_test), [14](#14-hybrid_coexist_test), [15](#15-hybrid_param_test), [16](#16-hybrid_text_test), [20](#20-hybrid_sizes_test), [37](#37-hybrid_cede_test), [39](#39-hybrid_leakcheck_test), [40](#40-hybrid_bench)) | 1 ([21](#21-hybrid_matrix_test)) | 9 |
 | `mlkem1024_x448_cfrgxwing` | 9 ([9](#9-hybrid_extract_test), [14](#14-hybrid_coexist_test), [15](#15-hybrid_param_test), [16](#16-hybrid_text_test), [20](#20-hybrid_sizes_test), [37](#37-hybrid_cede_test), [39](#39-hybrid_leakcheck_test), [40](#40-hybrid_bench), [45](#45-hybrid_cfrg_test)) | 1 ([21](#21-hybrid_matrix_test)) | 10 |
+| `MLKEM768-P256` | 9 ([9](#9-hybrid_extract_test), [14](#14-hybrid_coexist_test), [15](#15-hybrid_param_test), [16](#16-hybrid_text_test), [20](#20-hybrid_sizes_test), [37](#37-hybrid_cede_test), [39](#39-hybrid_leakcheck_test), [40](#40-hybrid_bench), [46](#46-cfrg_kat_test)) | 1 ([21](#21-hybrid_matrix_test)) | 10 |
+| `MLKEM1024-P384` | 9 ([9](#9-hybrid_extract_test), [14](#14-hybrid_coexist_test), [15](#15-hybrid_param_test), [16](#16-hybrid_text_test), [20](#20-hybrid_sizes_test), [37](#37-hybrid_cede_test), [39](#39-hybrid_leakcheck_test), [40](#40-hybrid_bench), [46](#46-cfrg_kat_test)) | 1 ([21](#21-hybrid_matrix_test)) | 10 |
 | `hqc3_mlkem768_expxwing` | 7 ([14](#14-hybrid_coexist_test), [15](#15-hybrid_param_test), [16](#16-hybrid_text_test), [20](#20-hybrid_sizes_test), [37](#37-hybrid_cede_test), [39](#39-hybrid_leakcheck_test), [40](#40-hybrid_bench)) | 2 ([9](#9-hybrid_extract_test), [21](#21-hybrid_matrix_test)) | 9 |
 | `exphyb_p256_frodo640aes` | 10 ([6](#6-hybrid_replace_test), [13](#13-hybrid_kem_encode_test), [14](#14-hybrid_coexist_test), [15](#15-hybrid_param_test), [16](#16-hybrid_text_test), [20](#20-hybrid_sizes_test), [30](#30-hybrid_cms_kem_test), [37](#37-hybrid_cede_test), [39](#39-hybrid_leakcheck_test), [40](#40-hybrid_bench)) | 3 ([5](#5-hybrid_oqs_test), [9](#9-hybrid_extract_test), [21](#21-hybrid_matrix_test)) | 13 |
 | `HQCKEM192X25519` | 10 ([2](#2-hybrid_tls_test), [6](#6-hybrid_replace_test), [10](#10-hybrid_capability_test), [14](#14-hybrid_coexist_test), [15](#15-hybrid_param_test), [16](#16-hybrid_text_test), [20](#20-hybrid_sizes_test), [37](#37-hybrid_cede_test), [39](#39-hybrid_leakcheck_test), [40](#40-hybrid_bench)) | 3 ([5](#5-hybrid_oqs_test), [9](#9-hybrid_extract_test), [21](#21-hybrid_matrix_test)) | 13 |

@@ -911,6 +911,9 @@ static void check_kem_integer_private(OSSL_LIB_CTX *ctx, size_t row)
         ;
     if (ci == in->n_comp)
         return;                    /* no component takes an integer PRIV_KEY */
+    if (HYBRID_KEM_ROW_SEEDED(row))
+        return;                    /* its private key is the seed, no raw pair
+                                    * (cfrg_kat_test, xwing_kat_test) */
     printf("  %-24s %s private slot ... ", alg, in->component[ci].name);
     fflush(stdout);
     tests++;

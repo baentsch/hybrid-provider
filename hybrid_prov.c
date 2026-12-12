@@ -234,6 +234,103 @@ EVP_PKEY *hybrid_component_d2i_priv(OSSL_LIB_CTX *libctx, const char *propq,
     return pk;
 }
 
+/*
+ * RandomScalar for the NIST nominal groups (draft-irtf-cfrg-concrete-hybrid-
+ * kems-04 §3.1.1): Nseed, and the group order, big-endian, as the draft
+ * reproduces it from SP 800-186 §3.2.1. Nscalar is the order's length. Frozen
+ * values, listed rather than derived: two curves, fixed by the standard.
+ */
+static const unsigned char p256_order[] = {
+    0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xbc, 0xe6, 0xfa, 0xad, 0xa7, 0x17, 0x9e, 0x84,
+    0xf3, 0xb9, 0xca, 0xc2, 0xfc, 0x63, 0x25, 0x51
+};
+static const unsigned char p384_order[] = {
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xc7, 0x63, 0x4d, 0x81, 0xf4, 0x37, 0x2d, 0xdf,
+    0x58, 0x1a, 0x0d, 0xb2, 0x48, 0xb0, 0xa7, 0x7a,
+    0xec, 0xec, 0x19, 0x6a, 0xcc, 0xc5, 0x29, 0x73
+};
+static const struct {
+    const char *group;
+    const unsigned char *order;
+    size_t nscalar, nseed;
+} cfrg_ec_groups[] = {
+    { "P-256", p256_order, sizeof(p256_order), HYBRID_P256_NSEED },
+    { "P-384", p384_order, sizeof(p384_order), HYBRID_P384_NSEED },
+};
+
+/* An EC key pair of |group| whose private key is the big-endian scalar
+ * k[0..klen), fetched as |alg| under |propq|: an RFC 5915 ECPrivateKey with
+ * the curve's OID and no public key, decoded by hybrid_component_d2i_priv,
+ * whose decoder derives the public point (as for an EC private half read from
+ * a key file). The DER is short, so every length fits one byte. */
+static EVP_PKEY *ec_key_from_scalar(OSSL_LIB_CTX *libctx, const char *propq,
+                                    const char *alg, const char *group,
+                                    const unsigned char *k, size_t klen)
+{
+    const ASN1_OBJECT *obj = OBJ_nid2obj(EC_curve_nist2nid(group));
+    unsigned char der[128], *p;
+    int oidlen = obj != NULL ? i2d_ASN1_OBJECT(obj, NULL) : 0;
+    size_t body = 3 + 2 + klen + 2 + (size_t)oidlen, len = 2 + body;
+    EVP_PKEY *pk;
+
+    if (oidlen <= 0 || body >= 128 || len > sizeof(der))
+        return NULL;
+    p = der;
+    *p++ = 0x30;                                /* SEQUENCE */
+    *p++ = (unsigned char)body;
+    *p++ = 0x02; *p++ = 0x01; *p++ = 0x01;      /* version 1 */
+    *p++ = 0x04;                                /* privateKey OCTET STRING */
+    *p++ = (unsigned char)klen;
+    memcpy(p, k, klen);
+    p += klen;
+    *p++ = 0xa0;                                /* [0] parameters */
+    *p++ = (unsigned char)oidlen;
+    i2d_ASN1_OBJECT(obj, &p);                   /* namedCurve */
+    pk = hybrid_component_d2i_priv(libctx, propq, der, len, alg, group, 0);
+    OPENSSL_cleanse(der, sizeof(der));
+    return pk;
+}
+
+EVP_PKEY *hybrid_group_key_from_seed(OSSL_LIB_CTX *libctx, const char *propq,
+                                     const char *alg, const char *group,
+                                     const unsigned char *seed, size_t nseed)
+{
+    static const unsigned char zero[sizeof(p384_order)] = { 0 };
+    size_t i, off, n = sizeof(cfrg_ec_groups) / sizeof(cfrg_ec_groups[0]);
+
+    if (group == NULL)          /* X25519 / X448: the identity (§3.1.2) */
+        return EVP_PKEY_new_raw_private_key_ex(libctx, alg, propq, seed,
+                                               nseed);
+    for (i = 0; i < n && strcmp(cfrg_ec_groups[i].group, group) != 0; i++)
+        continue;
+    if (i == n || nseed != cfrg_ec_groups[i].nseed) {
+        ERR_raise_data(ERR_LIB_PROV, ERR_R_PASSED_INVALID_ARGUMENT,
+                       "no RandomScalar for group %s with a %zu-byte seed",
+                       group, nseed);
+        return NULL;
+    }
+    /* The first Nscalar-byte candidate in [1, order). Which candidate is
+     * taken depends only on the seed, and a rejection has probability below
+     * 2^-32 (P-256) or 2^-192 (P-384). */
+    for (off = 0; off + cfrg_ec_groups[i].nscalar <= nseed;
+         off += cfrg_ec_groups[i].nscalar) {
+        const unsigned char *k = seed + off;
+        size_t len = cfrg_ec_groups[i].nscalar;
+
+        if (memcmp(k, zero, len) != 0
+                && memcmp(k, cfrg_ec_groups[i].order, len) < 0)
+            return ec_key_from_scalar(libctx, propq, alg, group, k, len);
+    }
+    ERR_raise_data(ERR_LIB_PROV, ERR_R_PASSED_INVALID_ARGUMENT,
+                   "RandomScalar: no %s candidate in [1, order)", group);
+    return NULL;
+}
+
 EVP_PKEY *hybrid_component_d2i_rsa_pub(OSSL_LIB_CTX *libctx, const char *propq,
                                        const unsigned char *der, size_t len,
                                        int bits)

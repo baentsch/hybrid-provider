@@ -63,11 +63,11 @@ component, and `openssl.cnf` configuration.
 
 <!-- The three bold-prefixed lines below are parsed by hybrid_count_test:
      keep each line's numbers in order and add no other digits before them. -->
-**Algorithms served:** 55 hybrid KEMs + 30 hybrid signatures = 85 hybrid algorithms; with `-DHYBRID_COMPOSITE`, 31 composite signatures + 21 composite KEMs = 52 more, for 137 total.
+**Algorithms served:** 56 hybrid KEMs + 30 hybrid signatures = 86 hybrid algorithms; with `-DHYBRID_COMPOSITE`, 31 composite signatures + 21 composite KEMs = 52 more, for 138 total.
 
-**Usable in TLS:** 49 of the 55 hybrid KEMs have a TLS group code point; the rest, and all composite KEMs, are KEM-API only. A given installation offers fewer: a group is offered only if every component is available, and groups the default provider already serves are left to it.
+**Usable in TLS:** 49 of the 56 hybrid KEMs have a TLS group code point; the rest, and all composite KEMs, are KEM-API only. A given installation offers fewer: a group is offered only if every component is available, and groups the default provider already serves are left to it.
 
-**Below OpenSSL 3.5:** 3 seed-keyed hybrid KEMs and the standardized composites are withdrawn, leaving 82 hybrids plus the experimental composites (13 signatures + 9 KEMs), 104 in total.
+**Below OpenSSL 3.5:** 5 seed-keyed hybrid KEMs and the standardized composites are withdrawn, leaving 81 hybrids plus the experimental composites (13 signatures + 9 KEMs), 103 in total.
 
 | Family | Specification ([STANDARDS.md](STANDARDS.md)) | Checked against | OpenSSL |
 |---|---|---|---|
@@ -135,7 +135,8 @@ private key is a 32-byte seed (OpenSSL 3.5+). None of them has a TLS code point.
 | `X-Wing` | X25519 + ML-KEM-768 | draft-connolly-cfrg-xwing-kem; own OID and key files |
 | `mlkem1024_x25519_cfrgxwing` | ML-KEM-1024 + X25519 | experimental instance of the CFRG framework; no OID |
 | `mlkem1024_x448_cfrgxwing` | ML-KEM-1024 + X448 | experimental instance of the CFRG framework; no OID |
-| `xwing_p256_mlkem768` | ECDH P-256 + ML-KEM-768 | provisional, no seed form ([#211](https://github.com/baentsch/hybrid-provider/issues/211)) |
+| `MLKEM768-P256` | ML-KEM-768 + ECDH P-256 | draft-irtf-cfrg-concrete-hybrid-kems §4.1, checked against its vectors; no OID |
+| `MLKEM1024-P384` | ML-KEM-1024 + ECDH P-384 | draft-irtf-cfrg-concrete-hybrid-kems §4.3, checked against its vectors; no OID |
 | `hqc3_mlkem768_expxwing` | ML-KEM-768 + HQC-3 (PQ/PQ) | parked, no seed form ([#211](https://github.com/baentsch/hybrid-provider/issues/211)) |
 
 </details>

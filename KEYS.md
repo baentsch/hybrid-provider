@@ -18,8 +18,8 @@ differ from its logical order `alg1, alg2, …`.
 |---|---|---|---|---|---|---|
 | Hybrid KEM, concatenation | `X25519MLKEM768`, `SecP256r1MLKEM768`, `p256_frodo640aes` | classical key exchange + PQ KEM, or PQ + PQ (`mlkem768_hqc3`) | secrets and ciphertexts concatenated (RFC 10024 / MLX) | components' private keys concatenated | oqsprovider OIDs, only with `-DHYBRID_KEM_ENCODERS=ON` | groups |
 | Hybrid KEM, 3 components | `HQCKEM192MLKEM768X25519` | X25519 + ML-KEM + HQC | concatenated | concatenated | none (no OID) | groups (private-use) |
-| CFRG KEM, seeded | `X-Wing`, `mlkem1024_x25519_cfrgxwing` | ML-KEM + X25519/X448 | C2PRI: one SHA3-256 | 32-byte seed | `X-Wing` only (its draft's form) | none |
-| CFRG-style KEM, unseeded | `xwing_p256_mlkem768`, `hqc3_mlkem768_expxwing` | PQ + classical, or PQ + PQ | C2PRI | concatenated | none | none |
+| CFRG KEM, seeded | `X-Wing`, `MLKEM768-P256`, `mlkem1024_x25519_cfrgxwing` | ML-KEM + X25519/X448/P-256/P-384 | C2PRI: one SHA3-256 | 32-byte seed | `X-Wing` only (its draft's form) | none |
+| CFRG-style KEM, unseeded | `hqc3_mlkem768_expxwing` | PQ + PQ | C2PRI | concatenated | none | none |
 | Hybrid signature | `p256_mldsa44`, `rsa3072_mldsa44`, `mldsa65_falcon1024` | 2, either slot classical or PQ | both sign the message | oqsprovider blob | oqsprovider OIDs (private arc for provider-only rows) | sigalgs |
 | Composite signature | `mldsa44_ecdsa_p256` (standardized), `exp_mayo2_ecdsa_p256` (experimental) | PQ + classical | RFC 10073 | `seed ‖ tradSK` (std.), `pqPriv ‖ pqPub ‖ tradSK` (exp.) | LAMPS OIDs / private arc | sigalgs (private-use) |
 | Composite KEM | `mlkem768_p256` (standardized), `exp_frodo640aes_p256` (experimental) | PQ + classical | LAMPS: one SHA3-256 | as composite signature | LAMPS OIDs / private arc | none |
@@ -52,7 +52,7 @@ flowchart LR
 
 ### Bytes
 
-| | Concatenation (2 or 3 components) | CFRG seeded (`X-Wing`, `*_cfrgxwing`) | CFRG unseeded |
+| | Concatenation (2 or 3 components) | CFRG seeded (`X-Wing`, `MLKEM768-P256`, `MLKEM1024-P384`, `*_cfrgxwing`) | CFRG unseeded |
 |---|---|---|---|
 | Public key (`PUB_KEY`, `ENCODED_PUBLIC_KEY`, TLS key share) | `pub` of each component, wire order | `pk_ML-KEM ‖ pk_T` | as concatenation |
 | Private key (`OSSL_PARAM`) | `PRIV_KEY`: `prv` of each component, wire order | `seed` (`HYBRID_PKEY_PARAM_SEED`): 32 bytes; `PRIV_KEY` refused | as concatenation |
@@ -77,7 +77,7 @@ OpenSSL's EC does from 4.0, so below that pass `PUB_KEY` too.
 flowchart TD
   subgraph gen["keygen (hybrid_gen)"]
     G1["concatenation / unseeded:<br/>EVP_PKEY_keygen per component<br/>(group for EC), under its algN-propquery"]
-    G2["seeded: 32-byte seed (random, or given)<br/>seed_expand: SHAKE-256(seed) gives<br/>ML-KEM d‖z and the group scalar"]
+    G2["seeded: 32-byte seed (random, or given)<br/>seed_expand: SHAKE-256(seed) gives<br/>ML-KEM d‖z and the group scalar<br/>(RandomScalar: rejection sampling for P-256/P-384)"]
   end
   subgraph enc["encapsulate (hybrid_kem_encapsulate), per component in wire order"]
     E1["native KEM: EVP_PKEY_encapsulate → ct_i, ss_i"]
