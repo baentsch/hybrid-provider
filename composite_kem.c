@@ -240,21 +240,31 @@ static int trad_decaps(const COMPOSITE_INFO *info, EVP_PKEY *trad_priv,
         /* RSA-OAEP. A padding failure is returned as an error on purpose:
          * the draft requires explicit rejection (-24 §3.5, "MUST be explicitly
          * rejecting whenever one of its components is"), so no implicit-
-         * rejection fallback. OAEP's own check is constant-time in OpenSSL. */
+         * rejection fallback. OAEP's own check is constant-time in OpenSSL.
+         * Encapsulation sends a COMPOSITE_KEM_SS_BYTES tradSS (§6.1); any
+         * other length is refused too. */
         EVP_PKEY_CTX *c = rsa_oaep_ctx(libctx, propq, trad_priv, 0);
         unsigned char *out = NULL;
-        size_t outlen = 0;
+        size_t cap = 0, outlen = 0;
         int ret = 0;
 
         if (c == NULL
-                || EVP_PKEY_decrypt(c, NULL, &outlen, ct, ctlen) <= 0
-                || (out = OPENSSL_malloc(outlen)) == NULL
-                || EVP_PKEY_decrypt(c, out, &outlen, ct, ctlen) <= 0)
+                || EVP_PKEY_decrypt(c, NULL, &cap, ct, ctlen) <= 0
+                || (out = OPENSSL_malloc(cap)) == NULL)
             goto rerr;
+        outlen = cap;
+        if (EVP_PKEY_decrypt(c, out, &outlen, ct, ctlen) <= 0)
+            goto rerr;
+        if (outlen != COMPOSITE_KEM_SS_BYTES) {
+            ERR_raise_data(ERR_LIB_PROV, PROV_R_INVALID_DATA,
+                           "composite-KEM: RSA-OAEP tradSS is not %d bytes",
+                           COMPOSITE_KEM_SS_BYTES);
+            goto rerr;
+        }
         *ss = out; *sslen = outlen; out = NULL;
         ret = 1;
 rerr:
-        OPENSSL_clear_free(out, outlen);
+        OPENSSL_clear_free(out, cap);
         EVP_PKEY_CTX_free(c);
         return ret;
     }
