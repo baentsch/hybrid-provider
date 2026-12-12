@@ -13,7 +13,10 @@
  *   - for KEMs, reads ENCODED_PUBLIC_KEY and checks its length equals the sum of
  *     the component public-key lengths (raw-concat wire form);
  *   - exports the public key with EVP_PKEY_todata(), re-imports it with
- *     EVP_PKEY_fromdata(), and requires EVP_PKEY_eq() == 1;
+ *     EVP_PKEY_fromdata(), and requires EVP_PKEY_eq() == 1; for KEMs the key
+ *     pair too, and for a KEM with a component whose private key imports as an
+ *     integer (EC, curveSM2) the layout of that component's private key
+ *     (check_kem_integer_private, #162);
  *   - for signatures, additionally signs with the original key and verifies with
  *     the param-reimported public key, and signs with the param-reimported
  *     keypair and verifies with the original, proving both reimports are
@@ -31,9 +34,10 @@
 #include <openssl/core_dispatch.h>
 #include <openssl/rand.h>
 #include <openssl/err.h>
+#include <openssl/bn.h>
 #include "hybrid_prov.h"
 #include "prov_util.h"   /* hybrid_test_load, hybrid_test_libctx_free */
-#include "key_util.h"    /* hybrid_test_keygen, _reimport, _comp_raw_priv */
+#include "key_util.h"    /* hybrid_test_keygen, _reimport */
 
 /* The OSSL_DISPATCH terminator is spelled out as { 0, NULL } rather than via the
  * OSSL_DISPATCH_END convenience macro, which only exists from OpenSSL 3.2 — this
@@ -490,30 +494,20 @@ end:
 /*
  * The key pair of KEM `k` exported, imported again and exported once more
  * (#240: the import kept only the private half, so components that cannot
- * re-derive their public key could not be exported). NULL if it round-trips,
- * else why not. A KEM with a component that supplies no raw private key has no
- * key-pair export (hybrid_test_comp_raw_priv); *nopriv names that component
- * (its group, if it has one) instead.
+ * re-derive their public key could not be exported; #162: an EC component's
+ * private key, an integer, had no raw form). NULL if it round-trips, else why
+ * not.
  */
 static const char *kem_pair_roundtrip(OSSL_LIB_CTX *ctx,
                                       const HYBRID_KEM_INFO *info,
-                                      EVP_PKEY *k, const char **nopriv)
+                                      EVP_PKEY *k)
 {
     OSSL_PARAM *params = NULL, *again = NULL;
     EVP_PKEY *copy = NULL;
     const char *why = NULL;
-    unsigned i;
 
-    *nopriv = NULL;
     if (EVP_PKEY_todata(k, EVP_PKEY_KEYPAIR, &params) <= 0) {
-        for (i = 0; i < info->n_comp && *nopriv == NULL; i++)
-            if (hybrid_test_comp_raw_priv(ctx, info->component[i].name,
-                                          info->component[i].group) == 0)
-                *nopriv = info->component[i].group != NULL
-                          ? info->component[i].group
-                          : info->component[i].name;
-        if (*nopriv == NULL)
-            why = "todata(KEYPAIR) failed";
+        why = "todata(KEYPAIR) failed";
         goto end;
     }
     if ((copy = hybrid_test_reimport(ctx, info->hybrid_name, k,
@@ -533,7 +527,7 @@ end:
 
 static void check_kem(OSSL_LIB_CTX *ctx, const HYBRID_KEM_INFO *info)
 {
-    const char *why, *nopriv;
+    const char *why;
     const char *alg = info->hybrid_name;
     EVP_PKEY *k = NULL;
     unsigned char *enc = NULL;
@@ -549,7 +543,7 @@ static void check_kem(OSSL_LIB_CTX *ctx, const HYBRID_KEM_INFO *info)
     }
     if (!common_params(ctx, k, alg))
         goto end;
-    if ((why = kem_pair_roundtrip(ctx, info, k, &nopriv)) != NULL) {
+    if ((why = kem_pair_roundtrip(ctx, info, k)) != NULL) {
         FAIL("%s: %s", alg, why);
         goto end;
     }
@@ -580,10 +574,7 @@ static void check_kem(OSSL_LIB_CTX *ctx, const HYBRID_KEM_INFO *info)
     else if (a1 && a2 && enclen != want)
         FAIL("%s: ENCODED_PUBLIC_KEY %zu != component sum %zu", alg, enclen, want);
     else {
-        printf("PASS (bits/sec/size ok, enc=%zu%s%s)\n", enclen,
-               nopriv != NULL ? "; no key-pair export, no raw private key: "
-                              : "",
-               nopriv != NULL ? nopriv : "");
+        printf("PASS (bits/sec/size ok, enc=%zu)\n", enclen);
         passed++;
     }
 end:
@@ -815,6 +806,207 @@ static EVP_PKEY *fromdata_raw(OSSL_LIB_CTX *ctx, const char *alg,
     return k;
 }
 
+/* Which of a KEM's raw keys an offset is into. */
+enum { RAW_PRIVATE_KEY, RAW_PUBLIC_KEY };
+
+/* Offset of logical component `ci` in KEM row `row`'s raw key `which`
+ * (RAW_*): the components' sizes summed in wire order. */
+static size_t kem_slot_off(size_t row, unsigned ci, int which)
+{
+    const HYBRID_KEM_INFO *in = &hybrid_kem_table[row];
+    size_t off = 0;
+    unsigned w;
+
+    for (w = 0; w < in->n_comp && in->wire[w] != ci; w++)
+        off += which == RAW_PUBLIC_KEY
+            ? hybrid_kem_sizes[row].comp[in->wire[w]].pub
+            : hybrid_kem_sizes[row].comp[in->wire[w]].prv;
+    return off;
+}
+
+/* 1 iff component `name` takes its PRIV_KEY as an integer (EC, SM2), read
+ * from its own import types as the provider does, not assumed from its key
+ * type. */
+static int comp_priv_is_integer(OSSL_LIB_CTX *ctx, const char *name)
+{
+    EVP_PKEY_CTX *c = EVP_PKEY_CTX_new_from_name(ctx, name, NULL);
+    const OSSL_PARAM *settable = c == NULL ? NULL
+        : EVP_PKEY_fromdata_settable(c, EVP_PKEY_KEYPAIR);
+    const OSSL_PARAM *p = settable == NULL ? NULL
+        : OSSL_PARAM_locate_const(settable, OSSL_PKEY_PARAM_PRIV_KEY);
+    int r = p != NULL && p->data_type == OSSL_PARAM_UNSIGNED_INTEGER;
+
+    EVP_PKEY_CTX_free(c);
+    ERR_clear_error();
+    return r;
+}
+
+/* Standalone component `name` (on `group`, or NULL) from `raw`, its slot of a
+ * hybrid's raw private key, and, if `pub` is not NULL, its public key; NULL if
+ * refused. An integer private key's slot is read as big-endian. */
+static EVP_PKEY *comp_from_raw_priv(OSSL_LIB_CTX *ctx, const char *name,
+                                    const char *group,
+                                    const unsigned char *raw, size_t len,
+                                    const unsigned char *pub, size_t publen)
+{
+    int integer = comp_priv_is_integer(ctx, name);
+    OSSL_PARAM_BLD *b = OSSL_PARAM_BLD_new();
+    OSSL_PARAM *p = NULL;
+    BIGNUM *bn = integer ? BN_bin2bn(raw, (int)len, NULL) : NULL;
+    EVP_PKEY_CTX *c = EVP_PKEY_CTX_new_from_name(ctx, name, NULL);
+    EVP_PKEY *k = NULL;
+
+    if (b == NULL || c == NULL || (integer && bn == NULL)
+            || (group != NULL
+                && !OSSL_PARAM_BLD_push_utf8_string(b,
+                                                    OSSL_PKEY_PARAM_GROUP_NAME,
+                                                    group, 0))
+            || !(integer
+                 ? OSSL_PARAM_BLD_push_BN(b, OSSL_PKEY_PARAM_PRIV_KEY, bn)
+                 : OSSL_PARAM_BLD_push_octet_string(b, OSSL_PKEY_PARAM_PRIV_KEY,
+                                                    raw, len))
+            || (pub != NULL
+                && !OSSL_PARAM_BLD_push_octet_string(b, OSSL_PKEY_PARAM_PUB_KEY,
+                                                     pub, publen))
+            || (p = OSSL_PARAM_BLD_to_param(b)) == NULL
+            || EVP_PKEY_fromdata_init(c) <= 0
+            || EVP_PKEY_fromdata(c, &k, EVP_PKEY_KEYPAIR, p) <= 0)
+        k = NULL;
+    OSSL_PARAM_free(p);
+    OSSL_PARAM_BLD_free(b);
+    BN_clear_free(bn);
+    EVP_PKEY_CTX_free(c);
+    ERR_clear_error();
+    return k;
+}
+
+/* 1 iff component `name` (on `group`, or NULL) derives its public key from its
+ * private key alone, probed with `raw`, its slot of a hybrid's raw private
+ * key: OpenSSL's EC does from 4.0; research KEMs do not (#240). */
+static int comp_derives_pub(OSSL_LIB_CTX *ctx, const char *name,
+                            const char *group, const unsigned char *raw,
+                            size_t len)
+{
+    EVP_PKEY *k = comp_from_raw_priv(ctx, name, group, raw, len, NULL, 0);
+    size_t n = 0;
+    int r = k != NULL
+            && EVP_PKEY_get_octet_string_param(k, OSSL_PKEY_PARAM_PUB_KEY,
+                                               NULL, 0, &n) > 0 && n > 0;
+
+    EVP_PKEY_free(k);
+    ERR_clear_error();
+    return r;
+}
+
+/* The raw PUB_KEY and PRIV_KEY of `k` (todata KEYPAIR), copied out. */
+static int raw_pair(EVP_PKEY *k, unsigned char **pub, size_t *publen,
+                    unsigned char **prv, size_t *prvlen)
+{
+    OSSL_PARAM *params = NULL;
+    const OSSL_PARAM *p;
+    const void *d;
+    int ok = EVP_PKEY_todata(k, EVP_PKEY_KEYPAIR, &params) > 0
+        && (p = OSSL_PARAM_locate_const(params, OSSL_PKEY_PARAM_PUB_KEY)) != NULL
+        && OSSL_PARAM_get_octet_string_ptr(p, &d, publen) == 1
+        && (*pub = OPENSSL_memdup(d, *publen)) != NULL
+        && (p = OSSL_PARAM_locate_const(params, OSSL_PKEY_PARAM_PRIV_KEY)) != NULL
+        && OSSL_PARAM_get_octet_string_ptr(p, &d, prvlen) == 1
+        && (*prv = OPENSSL_memdup(d, *prvlen)) != NULL;
+
+    OSSL_PARAM_free(params);
+    return ok;
+}
+
+/*
+ * Issue #162: a hybrid KEM with a component whose private key imports as an
+ * integer (comp_priv_is_integer: EC, curveSM2) exports and imports its raw key
+ * pair. That component's PRIV_KEY slot is the integer, big-endian at the
+ * slot's fixed width: imported standalone with the slot of the raw public key,
+ * it passes the pairwise check. A key pair whose public key for that component
+ * belongs to another key is refused. A private key alone imports where
+ * every component derives its public key from its private key (probed:
+ * OpenSSL's EC does from 4.0, the research KEMs never) and is refused, not
+ * left without one, where one does not.
+ */
+static void check_kem_integer_private(OSSL_LIB_CTX *ctx, size_t row)
+{
+    const HYBRID_KEM_INFO *in = &hybrid_kem_table[row];
+    const char *alg = in->hybrid_name;
+    EVP_PKEY *k = NULL, *k2 = NULL, *comp = NULL, *got = NULL;
+    EVP_PKEY_CTX *chk = NULL;
+    unsigned char *pub = NULL, *prv = NULL, *pub2 = NULL, *prv2 = NULL;
+    size_t publen = 0, prvlen = 0, publen2 = 0, prvlen2 = 0, poff, soff;
+    size_t plen, slen;
+    const char *nopub = NULL;           /* a component that derives none */
+    unsigned ci, j;
+
+    for (ci = 0; ci < in->n_comp
+                 && !comp_priv_is_integer(ctx, in->component[ci].name); ci++)
+        ;
+    if (ci == in->n_comp)
+        return;                    /* no component takes an integer PRIV_KEY */
+    printf("  %-24s %s private slot ... ", alg, in->component[ci].name);
+    fflush(stdout);
+    tests++;
+    if ((k = hybrid_test_keygen(ctx, alg)) == NULL
+            || (k2 = hybrid_test_keygen(ctx, alg)) == NULL) {
+        printf("SKIP (components unavailable)\n");
+        skipped++; tests--; ERR_clear_error();
+        goto end;
+    }
+    if (!raw_pair(k, &pub, &publen, &prv, &prvlen)
+            || !raw_pair(k2, &pub2, &publen2, &prv2, &prvlen2)) {
+        FAIL("%s: todata(KEYPAIR)", alg);
+        goto end;
+    }
+    poff = kem_slot_off(row, ci, RAW_PUBLIC_KEY);
+    soff = kem_slot_off(row, ci, RAW_PRIVATE_KEY);
+    plen = hybrid_kem_sizes[row].comp[ci].pub;
+    slen = hybrid_kem_sizes[row].comp[ci].prv;
+    if ((comp = comp_from_raw_priv(ctx, in->component[ci].name,
+                                   in->component[ci].group, prv + soff, slen,
+                                   pub + poff, plen)) == NULL
+            || (chk = EVP_PKEY_CTX_new_from_pkey(ctx, comp, NULL)) == NULL
+            || EVP_PKEY_pairwise_check(chk) != 1) {
+        FAIL("%s: the %s slot is not the big-endian integer of its public key",
+             alg, in->component[ci].name);
+        goto end;
+    }
+    /* Another key's public key for that component beside this private key. */
+    memcpy(pub + poff, pub2 + poff, plen);
+    if ((got = fromdata_raw(ctx, alg, pub, publen, prv, prvlen)) != NULL) {
+        FAIL("%s: key pair with another key's %s public key imported", alg,
+             in->component[ci].name);
+        goto end;
+    }
+    for (j = 0; j < in->n_comp && nopub == NULL; j++)
+        if (!comp_derives_pub(ctx, in->component[j].name, in->component[j].group,
+                              prv + kem_slot_off(row, j, RAW_PRIVATE_KEY),
+                              hybrid_kem_sizes[row].comp[j].prv))
+            nopub = in->component[j].name;
+    got = fromdata_raw(ctx, alg, NULL, 0, prv, prvlen);
+    if (nopub == NULL ? got == NULL || EVP_PKEY_eq(k, got) != 1 : got != NULL) {
+        FAIL("%s: private key alone %s", alg,
+             nopub == NULL ? "does not import as the key"
+                           : "imported without a component public key");
+        goto end;
+    }
+    printf("PASS (private key alone %s%s)\n",
+           nopub == NULL ? "imports" : "refused: no public key derived by ",
+           nopub == NULL ? "" : nopub);
+    passed++;
+end:
+    EVP_PKEY_free(got);
+    EVP_PKEY_CTX_free(chk);
+    EVP_PKEY_free(comp);
+    EVP_PKEY_free(k);
+    EVP_PKEY_free(k2);
+    OPENSSL_free(pub);
+    OPENSSL_free(pub2);
+    OPENSSL_clear_free(prv, prvlen);
+    OPENSSL_clear_free(prv2, prvlen2);
+}
+
 /* 1 iff KEM `name`, fetched unpinned as the hybrid fetches its components,
  * refuses an all-0xFF public key of its own length. */
 static int component_refuses_ff(OSSL_LIB_CTX *ctx, const char *name)
@@ -848,11 +1040,11 @@ static int component_refuses_ff(OSSL_LIB_CTX *ctx, const char *name)
 
 /*
  * A KEM raw public key whose first component loads and whose second does not
- * is refused (load_keys' error path). X25519MLKEM768: X25519 (component 1)
- * takes any 32 bytes; ML-KEM (component 2) refuses an out-of-range key (FIPS
- * 203 section 7.2 modulus check), so an all-0xFF key of the right length fails at
- * component 2. A PQ provider that skips that check accepts it: SKIP then, as
- * the refusal is the component's to make.
+ * is refused (load_concat_kem_keys' error path). X25519MLKEM768: X25519
+ * (component 1) takes any 32 bytes; ML-KEM (component 2) refuses an
+ * out-of-range key (FIPS 203 section 7.2 modulus check), so an all-0xFF key of
+ * the right length fails at component 2. A PQ provider that skips that check
+ * accepts it: SKIP then, as the refusal is the component's to make.
  */
 static void check_kem_raw_neg(OSSL_LIB_CTX *ctx)
 {
@@ -1043,6 +1235,12 @@ int main(void)
         check_match(ctx, hybrid_kem_table[i].hybrid_name);
     for (i = 0; i < HYBRID_SIG_ALG_COUNT; i++)
         check_match(ctx, hybrid_sig_table[i].hybrid_name);
+
+    printf("\nKEM components with an integer private key, as raw parameters"
+           " (#162)\n");
+    printf("==============================================================\n");
+    for (i = 0; i < HYBRID_KEM_ALG_COUNT; i++)
+        check_kem_integer_private(ctx, i);
 
     printf("\nnegative import: empty/invalid selection is rejected\n");
     printf("==============================================================\n");

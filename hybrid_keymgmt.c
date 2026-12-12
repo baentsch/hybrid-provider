@@ -5,6 +5,7 @@
 
 #include "hybrid_prov.h"
 #include <openssl/x509.h>
+#include <openssl/bn.h>
 #include <assert.h>
 
 /* --- Key lifecycle --- */
@@ -201,6 +202,101 @@ load_component(OSSL_LIB_CTX *libctx, const char *propq,
 err:
     EVP_PKEY_CTX_free(ctx);
     return ret;
+}
+
+/*
+ * 1 iff the keymgmt behind |ctx| imports OSSL_PKEY_PARAM_PRIV_KEY as an
+ * integer (EC and curveSM2: the scalar) rather than as octets (X25519/X448 and
+ * the PQ KEMs). Read from the component's own import types, so no algorithm is
+ * named here. Probes before EVP_PKEY_fromdata_init: the settable query resets
+ * the context's operation.
+ */
+static int priv_is_integer(EVP_PKEY_CTX *ctx, int selection)
+{
+    const OSSL_PARAM *p =
+        OSSL_PARAM_locate_const(EVP_PKEY_fromdata_settable(ctx, selection),
+                                OSSL_PKEY_PARAM_PRIV_KEY);
+
+    return p != NULL && p->data_type == OSSL_PARAM_UNSIGNED_INTEGER;
+}
+
+/*
+ * One component of a KEM's raw private key (|raw|: its PRIV_KEY slot), with
+ * its public key when one is given (|pub|, else NULL). An integer private key
+ * travels as a big-endian scalar of the slot's fixed width (the KEM's raw
+ * private key is octets; see export_prv_cb). A public key given beside it must
+ * be the private key's (pairwise check): OpenSSL derives an EC public key from
+ * the private one only from 4.0, so below that the caller's is what the
+ * component keeps.
+ */
+static int load_component_priv(OSSL_LIB_CTX *libctx, const char *propq,
+                               const char *alg_name, const char *group_name,
+                               const uint8_t *raw, size_t rawlen,
+                               const uint8_t *pub, size_t publen,
+                               EVP_PKEY **out)
+{
+    int sel = OSSL_KEYMGMT_SELECT_DOMAIN_PARAMETERS
+              | (pub != NULL ? OSSL_KEYMGMT_SELECT_KEYPAIR
+                             : OSSL_KEYMGMT_SELECT_PRIVATE_KEY);
+    EVP_PKEY_CTX *ctx = EVP_PKEY_CTX_new_from_name(libctx, alg_name, propq);
+    EVP_PKEY_CTX *chk = NULL;
+    unsigned char *native = NULL;
+    BIGNUM *bn = NULL;
+    OSSL_PARAM parr[4];
+    int idx = 0, integer, ret = 0;
+
+    if (ctx == NULL)
+        goto end;
+    integer = priv_is_integer(ctx, sel);
+    if (EVP_PKEY_fromdata_init(ctx) <= 0)
+        goto end;
+    if (integer) {
+        if ((bn = BN_secure_new()) == NULL
+                || BN_bin2bn(raw, (int)rawlen, bn) == NULL
+                || (native = OPENSSL_secure_malloc(rawlen)) == NULL
+                || BN_bn2nativepad(bn, native, (int)rawlen) < 0)
+            goto end;
+        parr[idx++] = OSSL_PARAM_construct_BN(OSSL_PKEY_PARAM_PRIV_KEY,
+                                              native, rawlen);
+    } else {
+        parr[idx++] = OSSL_PARAM_construct_octet_string(OSSL_PKEY_PARAM_PRIV_KEY,
+                                                        (void *)raw, rawlen);
+    }
+    if (pub != NULL)
+        parr[idx++] = OSSL_PARAM_construct_octet_string(OSSL_PKEY_PARAM_PUB_KEY,
+                                                        (void *)pub, publen);
+    if (group_name != NULL)
+        parr[idx++] = OSSL_PARAM_construct_utf8_string(
+            OSSL_PKEY_PARAM_GROUP_NAME, (char *)group_name, 0);
+    parr[idx] = OSSL_PARAM_construct_end();
+    if (EVP_PKEY_fromdata(ctx, out, sel, parr) <= 0)
+        goto end;
+    if (pub != NULL
+            && ((chk = EVP_PKEY_CTX_new_from_pkey(libctx, *out, propq)) == NULL
+                || EVP_PKEY_pairwise_check(chk) != 1)) {
+        ERR_raise_data(ERR_LIB_PROV, ERR_R_PASSED_INVALID_ARGUMENT,
+                       "component %s: the public key given is not the "
+                       "private key's", alg_name);
+        EVP_PKEY_free(*out);
+        *out = NULL;
+        goto end;
+    }
+    ret = 1;
+end:
+    EVP_PKEY_CTX_free(chk);
+    EVP_PKEY_CTX_free(ctx);
+    BN_clear_free(bn);
+    OPENSSL_secure_clear_free(native, rawlen);
+    return ret;
+}
+
+/* 1 iff component |pk| yields its raw public key (hybrid_component_raw_pub). */
+static int component_has_pub(EVP_PKEY *pk)
+{
+    size_t n = 0;
+
+    return EVP_PKEY_get_octet_string_param(pk, OSSL_PKEY_PARAM_PUB_KEY,
+                                           NULL, 0, &n) > 0 && n > 0;
 }
 
 /* A PQ component on private-key decode is rebuilt from private + public via the
@@ -501,28 +597,30 @@ key_slot_offsets(const HYBRID_KEY *key, int is_pub,
 }
 
 /*
- * A concatenation KEM key from its raw keys (MLX layout, slots per
- * key_slot_offsets; callers checked the length): the private key, or the
- * public key when is_pub. With the private key, `pub` (the public key, may be
- * NULL) gives each non-classical component its public half too: research
- * keytypes cannot re-derive it from the private key, and without it the key
- * could not be exported again (#240), as hybrid_key_load_prv_blob_sig does for
- * signatures.
+ * Load a concatenation KEM key from raw bytes (MLX layout, one slot per
+ * component at key_slot_offsets; the caller has checked the length).
  *
- * Only concatenation private keys come here; hybrid_import routes the rest:
- * signature keys to their key blobs (hybrid_key_load_prv_blob_sig,
- * hybrid_key_load_pub_blob), a seeded row's private key to import_seed (a
- * PRIV_KEY is refused, raise_seed_only). Its public key is a concatenation and
- * does come here. Composite KEMs have their own keymgmt (composite_sig_import).
+ *   key     an empty KEM key (state HYBRID_HAVE_NOKEYS)
+ *   enc     the private key when is_pub == 0, else the public key
+ *   is_pub  which of the two enc holds
+ *   pub     only with the private key: the public key, or NULL. Each
+ *           component gets its public half from it and must match it
+ *           (pairwise check); research keytypes cannot derive it (#240), nor
+ *           can EC below OpenSSL 4.0 (load_component_priv).
+ *
+ * Every component must end up with a public key, or the import fails: such a
+ * key could be neither exported nor matched.
+ *
+ * Of the private-key forms, only a concatenation KEM's comes here;
+ * hybrid_import routes the rest: signature keys to their key blobs
+ * (hybrid_key_load_prv_blob_sig, hybrid_key_load_pub_blob), a seeded row's
+ * private key to import_seed (a PRIV_KEY is refused, raise_seed_only). A
+ * seeded row's public key is a concatenation and does come here. Composite
+ * KEMs have their own keymgmt (composite_keymgmt.c, key_import).
  */
-static int load_keys(HYBRID_KEY *key, const uint8_t *enc, int is_pub,
-                     const uint8_t *pub)
+static int load_concat_kem_keys(HYBRID_KEY *key, const uint8_t *enc,
+                                int is_pub, const uint8_t *pub)
 {
-    int selection = OSSL_KEYMGMT_SELECT_DOMAIN_PARAMETERS
-                  | (is_pub ? OSSL_KEYMGMT_SELECT_PUBLIC_KEY
-                            : OSSL_KEYMGMT_SELECT_PRIVATE_KEY);
-    const char *pname = is_pub ? OSSL_PKEY_PARAM_PUB_KEY
-                               : OSSL_PKEY_PARAM_PRIV_KEY;
     size_t off[HYBRID_MAX_COMP], len[HYBRID_MAX_COMP];
     size_t poff[HYBRID_MAX_COMP], plen[HYBRID_MAX_COMP];
     unsigned i;
@@ -532,21 +630,33 @@ static int load_keys(HYBRID_KEY *key, const uint8_t *enc, int is_pub,
     if (pub != NULL)
         key_slot_offsets(key, 1, poff, plen);
     for (i = 0; i < HYBRID_KEY_NCOMP(key); i++) {
-        if (!is_pub && pub != NULL
-                && !hybrid_component_is_classical(hybrid_key_comp_name(key, i),
-                                                  hybrid_key_comp_group(key, i)))
-            ok = hybrid_component_load_privpub(key->libctx,
-                                               hybrid_key_comp_propq(key, i),
-                                               hybrid_key_comp_name(key, i),
+        const char *name = hybrid_key_comp_name(key, i);
+        const char *group = hybrid_key_comp_group(key, i);
+        const char *propq = hybrid_key_comp_propq(key, i);
+        EVP_PKEY **comp = &HYBRID_KEY_COMP(key, i);
+
+        if (is_pub)
+            ok = load_component(key->libctx, propq, name, group,
+                                OSSL_PKEY_PARAM_PUB_KEY,
+                                OSSL_KEYMGMT_SELECT_DOMAIN_PARAMETERS
+                                | OSSL_KEYMGMT_SELECT_PUBLIC_KEY,
+                                enc + off[i], len[i], comp);
+        else if (pub != NULL && !hybrid_component_is_classical(name, group))
+            ok = hybrid_component_load_privpub(key->libctx, propq, name,
                                                enc + off[i], len[i],
-                                               pub + poff[i], plen[i],
-                                               &HYBRID_KEY_COMP(key, i));
+                                               pub + poff[i], plen[i], comp);
         else
-            ok = load_component(key->libctx, hybrid_key_comp_propq(key, i),
-                                hybrid_key_comp_name(key, i),
-                                hybrid_key_comp_group(key, i),
-                                pname, selection,
-                                enc + off[i], len[i], &HYBRID_KEY_COMP(key, i));
+            ok = load_component_priv(key->libctx, propq, name, group,
+                                     enc + off[i], len[i],
+                                     pub != NULL ? pub + poff[i] : NULL,
+                                     pub != NULL ? plen[i] : 0, comp);
+        if (ok && !is_pub && !component_has_pub(*comp)) {
+            ERR_raise_data(ERR_LIB_PROV, ERR_R_PASSED_INVALID_ARGUMENT,
+                           "component %s%s%s has no public key: import the "
+                           "public key with the private key", name,
+                           group != NULL ? " " : "", group != NULL ? group : "");
+            ok = 0;
+        }
         if (!ok) {
             clear_components(key);
             return 0;
@@ -670,7 +780,8 @@ int hybrid_key_load_raw_pub(HYBRID_KEY *key, const unsigned char *pub,
                             size_t len)
 {
     return key->is_kem && key->state == HYBRID_HAVE_NOKEYS
-        && len == hybrid_key_pubkey_bytes(key) && load_keys(key, pub, 1, NULL);
+        && len == hybrid_key_pubkey_bytes(key)
+        && load_concat_kem_keys(key, pub, 1, NULL);
 }
 
 /* A private key from its seed alone (seeded rows). */
@@ -777,8 +888,10 @@ static int hybrid_import(void *vkey, int selection,
 
     if (seedlen != 0)
         return import_seed(key, seedenc, pubenc, publen);
-    return prvlen != 0 ? load_keys(key, prvenc, 0, publen != 0 ? pubenc : NULL)
-                       : load_keys(key, pubenc, 1, NULL);
+    if (prvlen != 0)
+        return load_concat_kem_keys(key, prvenc, 0,
+                                    publen != 0 ? pubenc : NULL);
+    return load_concat_kem_keys(key, pubenc, 1, NULL);
 }
 
 /*
@@ -837,6 +950,22 @@ static int export_prv_cb(const OSSL_PARAM *params, void *varg)
     if (p == NULL)
         return 1;
 
+    /* An integer private key (EC, curveSM2: the scalar) goes in as a
+     * big-endian number of the slot's fixed width, as the components' size
+     * row records it (and the default provider's MLX tables size it: 32 bytes
+     * for P-256); load_component_priv reads it back. */
+    if (p->data_type == OSSL_PARAM_UNSIGNED_INTEGER) {
+        BIGNUM *bn = BN_secure_new();
+        int ok = bn != NULL && OSSL_PARAM_get_BN(p, &bn)
+                 && BN_bn2binpad(bn, arg->buf + arg->off, (int)arg->len)
+                    == (int)arg->len;
+
+        BN_clear_free(bn);
+        if (!ok)
+            return 0;
+        arg->found = 1;
+        return 1;
+    }
     if (OSSL_PARAM_get_octet_string_ptr(p, &data, &len) != 1)
         return 0;
     if (len != arg->len)
@@ -853,7 +982,9 @@ static int
 extract_prvkey(const HYBRID_KEY *key, uint8_t *buf, size_t buflen)
 {
     EXPORT_PRV_ARG sub;
-    int prv_sel = OSSL_KEYMGMT_SELECT_PRIVATE_KEY
+    /* The whole key pair: an EC component exports its private key only
+     * beside its public key; export_prv_cb takes the private part. */
+    int prv_sel = OSSL_KEYMGMT_SELECT_KEYPAIR
                 | OSSL_KEYMGMT_SELECT_DOMAIN_PARAMETERS;
     size_t off[HYBRID_MAX_COMP], len[HYBRID_MAX_COMP];
     unsigned i;
@@ -1236,7 +1367,7 @@ static int hybrid_set_params_fn(void *vkey, const OSSL_PARAM params[])
     if (publen != hybrid_key_pubkey_bytes(key))
         return 0;
 
-    return load_keys(key, pubenc, 1, NULL);
+    return load_concat_kem_keys(key, pubenc, 1, NULL);
 }
 
 /* --- Key Generation --- */

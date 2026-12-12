@@ -40,40 +40,6 @@
         }                                                                    \
     } while (0)
 
-/*
- * Whether a standalone key of component `name` (EC curve `group`, or NULL)
- * supplies its private key as raw bytes: 1 yes, 0 no, -1 if no such key
- * generates here. A hybrid KEM exports its key pair by concatenating each
- * component's exported PRIV_KEY read with OSSL_PARAM_get_octet_string_ptr
- * (hybrid_keymgmt.c export_prv_cb, as the default provider's MLX KEMs); this
- * applies that same read to the component alone, so one 0 means the hybrid
- * has no key-pair export. No component name or key type is assumed.
- */
-static inline int hybrid_test_comp_raw_priv(OSSL_LIB_CTX *ctx,
-                                            const char *name,
-                                            const char *group)
-{
-    EVP_PKEY_CTX *c = EVP_PKEY_CTX_new_from_name(ctx, name, NULL);
-    EVP_PKEY *k = NULL;
-    OSSL_PARAM *params = NULL;
-    const OSSL_PARAM *p;
-    const void *raw;
-    size_t len;
-    int r = -1;
-
-    if (c != NULL && EVP_PKEY_keygen_init(c) > 0
-            && (group == NULL || EVP_PKEY_CTX_set_group_name(c, group) > 0)
-            && EVP_PKEY_keygen(c, &k) > 0
-            && EVP_PKEY_todata(k, EVP_PKEY_KEYPAIR, &params) > 0)
-        r = (p = OSSL_PARAM_locate_const(params, OSSL_PKEY_PARAM_PRIV_KEY))
-            != NULL && OSSL_PARAM_get_octet_string_ptr(p, &raw, &len) == 1;
-    OSSL_PARAM_free(params);
-    EVP_PKEY_free(k);
-    EVP_PKEY_CTX_free(c);
-    ERR_clear_error();
-    return r;
-}
-
 /* A freshly generated `alg` keypair from the provider `propq` selects, or
  * NULL (e.g. components unavailable) with the reason on the error queue.
  * Generic keygen: EVP_PKEY_Q_keygen takes only built-in key types before
