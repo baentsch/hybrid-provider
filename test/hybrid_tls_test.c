@@ -30,6 +30,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <limits.h>
 #include <openssl/ssl.h>
 #include <openssl/provider.h>
 #include <openssl/err.h>
@@ -44,6 +45,7 @@
 #include "tmp_util.h"      /* hybrid_test_tmpfile */
 #include "prov_util.h"     /* hybrid_test_load, hybrid_test_libctx_free */
 #include "tls_util.h"      /* hybrid_test_tls_handshake, _server_cert */
+#include "kem_corrupt.h"   /* the bad-key-share catalogue */
 
 static int test_count = 0;
 static int pass_count = 0;
@@ -182,6 +184,112 @@ static int corrupt_keyshare(unsigned char *buf, long len)
     return 0;
 }
 
+/* A TLS 1.3 server and client restricted to `group`, joined by memory BIOs
+ * (the client reads s2c and writes c2s), each recording the fatal alert it
+ * sends in its *_alert (-1: none). */
+typedef struct {
+    SSL_CTX *sctx, *cctx;
+    SSL *server, *client;
+    BIO *c2s, *s2c;
+    EVP_PKEY *pkey;
+    X509 *cert;
+    int srv_alert, cli_alert;
+} TLS_PAIR;
+
+static void record_alert(const SSL *s, int where, int ret)
+{
+    int *alert = SSL_get_app_data(s);
+
+    if (alert != NULL && (where & SSL_CB_WRITE_ALERT) != 0
+            && (ret >> 8) == SSL3_AL_FATAL)
+        *alert = ret & 0xff;
+}
+
+static void tls_pair_free(TLS_PAIR *t)
+{
+    ERR_clear_error();
+    SSL_free(t->server);
+    SSL_free(t->client);
+    SSL_CTX_free(t->sctx);
+    SSL_CTX_free(t->cctx);
+    EVP_PKEY_free(t->pkey);
+    X509_free(t->cert);
+    memset(t, 0, sizeof(*t));
+}
+
+static int tls_pair_new(TLS_PAIR *t, OSSL_LIB_CTX *srv_libctx,
+                        const char *srv_propq, OSSL_LIB_CTX *cli_libctx,
+                        const char *cli_propq, const char *group)
+{
+    memset(t, 0, sizeof(*t));
+    t->srv_alert = t->cli_alert = -1;
+    if (!hybrid_test_tls_server_cert(srv_libctx, &t->pkey, &t->cert))
+        goto err;
+    t->sctx = SSL_CTX_new_ex(srv_libctx, srv_propq, TLS_server_method());
+    t->cctx = SSL_CTX_new_ex(cli_libctx, cli_propq, TLS_client_method());
+    if (t->sctx == NULL || t->cctx == NULL
+            || SSL_CTX_use_certificate(t->sctx, t->cert) <= 0
+            || SSL_CTX_use_PrivateKey(t->sctx, t->pkey) <= 0
+            || !SSL_CTX_set_min_proto_version(t->sctx, TLS1_3_VERSION)
+            || !SSL_CTX_set_max_proto_version(t->sctx, TLS1_3_VERSION)
+            || !SSL_CTX_set_min_proto_version(t->cctx, TLS1_3_VERSION)
+            || !SSL_CTX_set_max_proto_version(t->cctx, TLS1_3_VERSION)
+            || !SSL_CTX_set1_groups_list(t->sctx, group)
+            || !SSL_CTX_set1_groups_list(t->cctx, group))
+        goto err;
+    SSL_CTX_set_verify(t->cctx, SSL_VERIFY_NONE, NULL);
+    if ((t->server = SSL_new(t->sctx)) == NULL
+            || (t->client = SSL_new(t->cctx)) == NULL)
+        goto err;
+    SSL_set_accept_state(t->server);
+    SSL_set_connect_state(t->client);
+    SSL_set_app_data(t->server, &t->srv_alert);
+    SSL_set_app_data(t->client, &t->cli_alert);
+    SSL_set_info_callback(t->server, record_alert);
+    SSL_set_info_callback(t->client, record_alert);
+    if ((t->c2s = BIO_new(BIO_s_mem())) == NULL
+            || (t->s2c = BIO_new(BIO_s_mem())) == NULL) {
+        BIO_free(t->c2s);
+        BIO_free(t->s2c);
+        goto err;
+    }
+    if (!BIO_up_ref(t->c2s)) {
+        BIO_free(t->c2s);
+        BIO_free(t->s2c);
+        goto err;
+    }
+    if (!BIO_up_ref(t->s2c)) {
+        BIO_free(t->c2s);
+        BIO_free(t->c2s);
+        BIO_free(t->s2c);
+        goto err;
+    }
+    SSL_set_bio(t->client, t->s2c, t->c2s);
+    SSL_set_bio(t->server, t->c2s, t->s2c);
+    return 1;
+err:
+    tls_pair_free(t);
+    return 0;
+}
+
+/* Pump the client until it fails or finishes (bounded: no hang). Returns 1
+ * if it did not complete the handshake. */
+static int client_fails(TLS_PAIR *t)
+{
+    int i, r, e;
+
+    for (i = 0; i < 50; i++) {
+        if (SSL_is_init_finished(t->client))
+            return 0;
+        r = SSL_do_handshake(t->client);
+        e = SSL_get_error(t->client, r);
+        if (r <= 0 && e != SSL_ERROR_WANT_READ && e != SSL_ERROR_WANT_WRITE)
+            break;
+        (void)SSL_do_handshake(t->server);
+    }
+    return !SSL_is_init_finished(t->client);
+}
+
 /*
  * Negative TLS handshake (issue #46): corrupt the hybrid KEM ciphertext the
  * server puts in its ServerHello key_share, then confirm the client handshake
@@ -195,83 +303,296 @@ static int run_handshake_tampered(OSSL_LIB_CTX *srv_libctx, const char *srv_prop
                                    OSSL_LIB_CTX *cli_libctx, const char *cli_propq,
                                    const char *group)
 {
-    SSL_CTX *sctx = NULL, *cctx = NULL;
-    SSL *server = NULL, *client = NULL;
-    BIO *c2s = NULL, *s2c = NULL;
-    EVP_PKEY *pkey = NULL;
-    X509 *cert = NULL;
+    TLS_PAIR t;
     unsigned char *pending = NULL;
     long plen;
-    int i, ret = 0, tampered = 0;
+    int ret = 0;
 
-    if (!hybrid_test_tls_server_cert(srv_libctx, &pkey, &cert))
-        goto end;
-    sctx = SSL_CTX_new_ex(srv_libctx, srv_propq, TLS_server_method());
-    cctx = SSL_CTX_new_ex(cli_libctx, cli_propq, TLS_client_method());
-    if (sctx == NULL || cctx == NULL
-            || SSL_CTX_use_certificate(sctx, cert) <= 0
-            || SSL_CTX_use_PrivateKey(sctx, pkey) <= 0
-            || !SSL_CTX_set_min_proto_version(sctx, TLS1_3_VERSION)
-            || !SSL_CTX_set_max_proto_version(sctx, TLS1_3_VERSION)
-            || !SSL_CTX_set_min_proto_version(cctx, TLS1_3_VERSION)
-            || !SSL_CTX_set_max_proto_version(cctx, TLS1_3_VERSION)
-            || !SSL_CTX_set1_groups_list(sctx, group)
-            || !SSL_CTX_set1_groups_list(cctx, group))
-        goto end;
-    SSL_CTX_set_verify(cctx, SSL_VERIFY_NONE, NULL);
-
-    server = SSL_new(sctx);
-    client = SSL_new(cctx);
-    if (server == NULL || client == NULL)
-        goto end;
-    SSL_set_accept_state(server);
-    SSL_set_connect_state(client);
-
-    c2s = BIO_new(BIO_s_mem());
-    s2c = BIO_new(BIO_s_mem());
-    if (c2s == NULL || s2c == NULL || !BIO_up_ref(c2s) || !BIO_up_ref(s2c))
-        goto end;
-    SSL_set_bio(client, s2c, c2s); /* client reads s2c, writes c2s */
-    SSL_set_bio(server, c2s, s2c); /* server reads c2s, writes s2c */
-
+    if (!tls_pair_new(&t, srv_libctx, srv_propq, cli_libctx, cli_propq, group))
+        return 0;
     /* Client emits ClientHello (into c2s), server emits its flight (into s2c). */
-    (void)SSL_do_handshake(client);
-    (void)SSL_do_handshake(server);
+    (void)SSL_do_handshake(t.client);
+    (void)SSL_do_handshake(t.server);
 
     /* Tamper with the ServerHello key_share before the client reads it. */
-    plen = BIO_get_mem_data(s2c, &pending);
-    if (plen > 0 && pending != NULL)
-        tampered = corrupt_keyshare(pending, plen);
-    if (!tampered) {
+    plen = BIO_get_mem_data(t.s2c, &pending);
+    if (plen <= 0 || pending == NULL || !corrupt_keyshare(pending, plen)) {
         /* Key_share not located; nothing meaningful to assert. Treat as skip. */
-        ERR_clear_error();
         ret = 1;
         goto end;
     }
-
-    /* Continue pumping; the client must NOT complete the handshake. */
-    for (i = 0; i < 50; i++) {
-        int r, e;
-
-        if (SSL_is_init_finished(client))
-            goto end;              /* implicit success -> test fails */
-        r = SSL_do_handshake(client);
-        e = SSL_get_error(client, r);
-        if (r <= 0 && e != SSL_ERROR_WANT_READ && e != SSL_ERROR_WANT_WRITE)
-            break;                 /* clean fatal error: the expected outcome */
-        (void)SSL_do_handshake(server);
-    }
-    if (!SSL_is_init_finished(client))
-        ret = 1;                   /* failed cleanly, no crash/hang */
-
+    /* The client must NOT complete the handshake. */
+    ret = client_fails(&t);
 end:
-    ERR_clear_error();
-    SSL_free(server);
-    SSL_free(client);
-    SSL_CTX_free(sctx);
-    SSL_CTX_free(cctx);
-    EVP_PKEY_free(pkey);
-    X509_free(cert);
+    tls_pair_free(&t);
+    return ret;
+}
+
+/* --- Bad key shares in real handshakes (kem_corrupt.h) --- */
+
+#define TLS_HS_HANDSHAKE       0x16     /* record type */
+#define TLS_HS_CLIENT_HELLO    1        /* handshake types */
+#define TLS_HS_SERVER_HELLO    2
+#define TLS_EXT_KEY_SHARE      0x0033
+#define TLS_MAX_FRAGMENT       16384    /* RFC 8446 §5.1 */
+#define TLS_RECORD_HEADER      5
+#define TLS_HS_HEADER          4
+
+/* The first handshake message of a flight (a ClientHello or ServerHello,
+ * reassembled from its records) and where its key_share entry sits. */
+typedef struct {
+    unsigned char *msg;
+    size_t msglen;
+    size_t rest;            /* flight offset of the records after it */
+    unsigned char ver[2];   /* the records' legacy version */
+    size_t ke_off, ke_len;  /* the entry's key_exchange in msg */
+    size_t len_at[4];       /* 16-bit lengths enclosing it, innermost first */
+    size_t n_len;
+} HELLO;
+
+static size_t be16(const unsigned char *p)
+{
+    return ((size_t)p[0] << 8) | p[1];
+}
+
+/* Parse the flight fl[0..fllen) into h; type is the expected hello. */
+static int hello_parse(const unsigned char *fl, size_t fllen, int type,
+                       HELLO *h)
+{
+    size_t off = 0, need = 0, have = 0, l, ext_end;
+    const unsigned char *p, *end;
+
+    memset(h, 0, sizeof(*h));
+    if ((h->msg = OPENSSL_malloc(fllen)) == NULL)
+        return 0;
+    while (need == 0 || have < need) {
+        if (off + TLS_RECORD_HEADER > fllen || fl[off] != TLS_HS_HANDSHAKE)
+            return 0;
+        l = be16(fl + off + 3);
+        if (off + TLS_RECORD_HEADER + l > fllen)
+            return 0;
+        if (off == 0)
+            memcpy(h->ver, fl + 1, 2);
+        memcpy(h->msg + have, fl + off + TLS_RECORD_HEADER, l);
+        have += l;
+        off += TLS_RECORD_HEADER + l;
+        if (need == 0 && have >= TLS_HS_HEADER)
+            need = TLS_HS_HEADER + ((size_t)h->msg[1] << 16)
+                   + be16(h->msg + 2);
+    }
+    if (have != need || h->msg[0] != type)
+        return 0;                   /* the hello must end its last record */
+    h->msglen = have;
+    h->rest = off;
+
+    p = h->msg + TLS_HS_HEADER;
+    end = h->msg + have;
+#define NEED(n) do { if ((size_t)(end - p) < (size_t)(n)) return 0; } while (0)
+    NEED(2 + 32 + 1);
+    p += 2 + 32;                    /* legacy_version, random */
+    l = *p++;
+    NEED(l);
+    p += l;                         /* legacy_session_id */
+    if (type == TLS_HS_CLIENT_HELLO) {
+        NEED(2);
+        l = be16(p);
+        p += 2;
+        NEED(l + 1);
+        p += l;                     /* cipher_suites */
+        l = *p++;
+        NEED(l);
+        p += l;                     /* legacy_compression_methods */
+    } else {
+        NEED(3);
+        p += 3;                     /* cipher_suite, compression_method */
+    }
+    NEED(2);
+    h->len_at[3] = (size_t)(p - h->msg);    /* extensions */
+    l = be16(p);
+    p += 2;
+    NEED(l);
+    end = p + l;
+    while ((size_t)(end - p) >= 4) {
+        size_t elen = be16(p + 2);
+
+        if ((size_t)(end - p) - 4 < elen)
+            return 0;
+        if (be16(p) == TLS_EXT_KEY_SHARE) {
+            ext_end = (size_t)(p - h->msg) + 4 + elen;
+            h->len_at[2] = (size_t)(p - h->msg) + 2;
+            p += 4;
+            h->n_len = 4;
+            if (type == TLS_HS_CLIENT_HELLO) {
+                h->len_at[1] = (size_t)(p - h->msg);  /* client_shares */
+                p += 2;
+            } else {
+                h->len_at[1] = h->len_at[2];   /* no list: counted once */
+                h->n_len = 3;
+                h->len_at[2] = h->len_at[3];
+            }
+            h->len_at[0] = (size_t)(p - h->msg) + 2;  /* key_exchange */
+            h->ke_off = h->len_at[0] + 2;
+            if (h->ke_off > ext_end)
+                return 0;
+            h->ke_len = be16(h->msg + h->len_at[0]);
+            return h->ke_len <= ext_end - h->ke_off;
+        }
+        p += 4 + elen;
+    }
+#undef NEED
+    return 0;
+}
+
+/* The flight fl with h's key_exchange replaced by ke[0..kelen), its enclosing
+ * lengths adjusted and the hello re-framed into records; *outlen its length. */
+static unsigned char *hello_rebuild(const HELLO *h, const unsigned char *fl,
+                                    size_t fllen, const unsigned char *ke,
+                                    size_t kelen, size_t *outlen)
+{
+    size_t mlen = h->msglen - h->ke_len + kelen, i, o = 0, l, v;
+    unsigned char *m = OPENSSL_malloc(mlen), *out = NULL;
+
+    if (m == NULL)
+        return NULL;
+    memcpy(m, h->msg, h->ke_off);
+    memcpy(m + h->ke_off, ke, kelen);
+    memcpy(m + h->ke_off + kelen, h->msg + h->ke_off + h->ke_len,
+           h->msglen - h->ke_off - h->ke_len);
+    for (i = 0; i < h->n_len; i++) {
+        v = be16(m + h->len_at[i]) - h->ke_len + kelen;
+        if (v > 0xFFFF)
+            goto end;
+        m[h->len_at[i]] = (unsigned char)(v >> 8);
+        m[h->len_at[i] + 1] = (unsigned char)v;
+    }
+    v = mlen - TLS_HS_HEADER;
+    m[1] = (unsigned char)(v >> 16);
+    m[2] = (unsigned char)(v >> 8);
+    m[3] = (unsigned char)v;
+
+    *outlen = mlen + TLS_RECORD_HEADER * (mlen / TLS_MAX_FRAGMENT + 1)
+              + fllen - h->rest;
+    if ((out = OPENSSL_malloc(*outlen)) == NULL)
+        goto end;
+    for (i = 0; i < mlen; i += l) {
+        l = mlen - i < TLS_MAX_FRAGMENT ? mlen - i : TLS_MAX_FRAGMENT;
+        out[o] = TLS_HS_HANDSHAKE;
+        memcpy(out + o + 1, h->ver, 2);
+        out[o + 3] = (unsigned char)(l >> 8);
+        out[o + 4] = (unsigned char)l;
+        memcpy(out + o + TLS_RECORD_HEADER, m + i, l);
+        o += TLS_RECORD_HEADER + l;
+    }
+    memcpy(out + o, fl + h->rest, fllen - h->rest);
+    *outlen = o + fllen - h->rest;
+end:
+    OPENSSL_free(m);
+    return out;
+}
+
+/* Take the whole pending flight out of mem BIO b. */
+static unsigned char *drain(BIO *b, size_t *len)
+{
+    size_t n = BIO_ctrl_pending(b);
+    unsigned char *buf = n > 0 && n <= INT_MAX ? OPENSSL_malloc(n) : NULL;
+
+    if (buf != NULL && BIO_read(b, buf, (int)n) != (int)n) {
+        OPENSSL_free(buf);
+        buf = NULL;
+    }
+    *len = n;
+    return buf;
+}
+
+/*
+ * Case idx of row's bad-key-share catalogue (kem_corrupt.h) in a real
+ * handshake, hybrid server and client in `ctx`: the client's hello or the
+ * server's carries the corrupted share. A bad client share must make the
+ * server abort with illegal_parameter, the alert every client-share check of
+ * the drafts names; whether libssl sends it depends on where the provider
+ * refuses (at import or at encapsulation, not only at the size query). A bad
+ * server share must make the client abort the handshake. Returns 1 on that,
+ * HYBRID_TEST_CORRUPT_END past the last case, else 0 with why set.
+ */
+static int run_bad_share(OSSL_LIB_CTX *ctx, const char *propq, size_t row,
+                         unsigned idx, char *what, char *why, size_t whysz)
+{
+    const char *group = hybrid_kem_table[row].hybrid_name;
+    TLS_PAIR t;
+    HELLO h = { 0 };
+    unsigned char *fl = NULL, *bad = NULL, *re = NULL;
+    size_t fllen = 0, badlen = 0, relen = 0;
+    int share, r, ret = 0;
+
+    snprintf(why, whysz, "setup");
+    if (!tls_pair_new(&t, ctx, propq, ctx, propq, group))
+        return 0;
+    for (share = HYBRID_TEST_CLIENT_SHARE; share <= HYBRID_TEST_SERVER_SHARE;
+         share++) {
+        SSL *from = share == HYBRID_TEST_CLIENT_SHARE ? t.client : t.server;
+        BIO *wire = share == HYBRID_TEST_CLIENT_SHARE ? t.c2s : t.s2c;
+
+        (void)SSL_do_handshake(from);
+        if ((fl = drain(wire, &fllen)) == NULL
+                || !hello_parse(fl, fllen, share == HYBRID_TEST_CLIENT_SHARE
+                                ? TLS_HS_CLIENT_HELLO : TLS_HS_SERVER_HELLO,
+                                &h)
+                || (bad = OPENSSL_malloc(h.ke_len + 1)) == NULL) {
+            snprintf(why, whysz, "%s hello not found",
+                     share == HYBRID_TEST_CLIENT_SHARE ? "client" : "server");
+            goto end;
+        }
+        r = hybrid_test_kem_corrupt(row, idx, share, h.msg + h.ke_off,
+                                    h.ke_len, bad, &badlen, what);
+        if (r == HYBRID_TEST_CORRUPT_END) {
+            ret = HYBRID_TEST_CORRUPT_END;
+            goto end;
+        }
+        if (r == HYBRID_TEST_CORRUPT_NO_CHECK) {
+            snprintf(why, whysz, "%s", what);
+            goto end;
+        }
+        if (r == HYBRID_TEST_CORRUPT_OTHER_SHARE) {
+            /* Pass the genuine flight on; the other side's is corrupted. */
+            if (BIO_write(wire, fl, (int)fllen) != (int)fllen)
+                goto end;
+        } else {
+            if ((re = hello_rebuild(&h, fl, fllen, bad, badlen, &relen))
+                    == NULL
+                    || BIO_write(wire, re, (int)relen) != (int)relen)
+                goto end;
+            break;
+        }
+        OPENSSL_free(fl);
+        OPENSSL_free(bad);
+        OPENSSL_free(h.msg);
+        fl = bad = h.msg = NULL;
+    }
+    if (share > HYBRID_TEST_SERVER_SHARE) {
+        snprintf(why, whysz, "case made for neither share");
+        goto end;
+    }
+    if (share == HYBRID_TEST_CLIENT_SHARE) {
+        (void)SSL_do_handshake(t.server);
+        if (t.srv_alert == SSL_AD_ILLEGAL_PARAMETER) {
+            ret = 1;
+        } else {
+            snprintf(why, whysz, "%s: server alert %s, want illegal_parameter",
+                     what, t.srv_alert < 0 ? "none"
+                     : SSL_alert_desc_string_long(t.srv_alert));
+        }
+    } else if (client_fails(&t) && t.cli_alert >= 0) {
+        ret = 1;
+    } else {
+        snprintf(why, whysz, "%s: client %s", what, t.cli_alert < 0
+                 ? "sent no alert" : "completed the handshake");
+    }
+end:
+    OPENSSL_free(fl);
+    OPENSSL_free(bad);
+    OPENSSL_free(re);
+    OPENSSL_free(h.msg);
+    tls_pair_free(&t);
     return ret;
 }
 
@@ -399,6 +720,26 @@ int main(void)
             TEST_PASS();
         else
             TEST_FAIL("corrupted key_share did not fail cleanly");
+
+        snprintf(t, sizeof(t), "%s: bad key shares -> server "
+                 "illegal_parameter, client abort", name);
+        TEST_START(t);
+        {
+            char what[HYBRID_TEST_CORRUPT_WHAT_MAX];
+            char why[HYBRID_TEST_TLS_WHY_MAX + HYBRID_TEST_CORRUPT_WHAT_MAX];
+            unsigned idx;
+            int r = 1;
+
+            for (idx = 0; r == 1; idx++)
+                r = run_bad_share(app, "?" HYBRID_TEST_PROPQ, g, idx, what,
+                                  why, sizeof(why));
+            /* At least each share one byte short and long. */
+            if (r == HYBRID_TEST_CORRUPT_END && idx > 4)
+                TEST_PASS();
+            else
+                TEST_FAIL(r == HYBRID_TEST_CORRUPT_END
+                          ? "the catalogue made too few cases" : why);
+        }
 
         /* Peers: every provider whose own capability advertises this group
          * at our code point, preferred by name in its context. */

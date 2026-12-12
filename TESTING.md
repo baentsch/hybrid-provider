@@ -393,6 +393,15 @@ material — proving wire compatibility end to end (12/12). `MLKEM1024X448`
 added the group; before 4.2 the default provider serves it only as
 `X448MLKEM1024`, a KEM without a group, which `hybrid_test` crosses.
 
+The same test runs every bad key share of the `hybrid_op_neg_test` K7
+catalogue (`test/kem_corrupt.h`) through a real handshake between two hybrid
+peers, for every row with a TLS group. The ClientHello or ServerHello carries
+the bad share, re-framed into records when its length changes:
+- each bad client share must make the server abort with `illegal_parameter`,
+  the alert the drafts name. libssl sends it only when the provider refuses at
+  import or at encapsulation, so this tests where the provider refuses;
+- each bad server share must make the client abort with an alert.
+
 To exercise the same interop through the `openssl` command line — and to select
 component providers by **configuration alone** (no code), via the hybrid
 provider's `alg1-propquery` / `alg2-propquery` config keys — see the

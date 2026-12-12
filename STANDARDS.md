@@ -398,10 +398,11 @@ size table, which `hybrid_sizes_test` checks against live components. The §3.1
 and §3.2 checks (`hybrid_op_neg_test` K7, K3 for the ciphertext): a key share
 one byte short or long is refused on both sides, an encapsulation key failing
 the FIPS 203 §7.2 check gives no encapsulation, and an X448 point giving the
-all-zero shared secret is refused on both sides. *Not yet tested:* the TLS
-alerts the draft names (`illegal_parameter`, `internal_error`). libssl sends
-them, but which one depends on where the provider refuses; a TLS alert test
-follows separately.
+all-zero shared secret is refused on both sides. The same bad key shares in
+TLS 1.3 handshakes (`hybrid_tls_test`): every bad client share makes the
+server abort with `illegal_parameter`, and every bad server share makes the
+client abort. *Not tested:* which alert the client sends; libssl chooses it for
+any failed decapsulation.
 
 ---
 
