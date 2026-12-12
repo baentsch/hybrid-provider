@@ -55,12 +55,10 @@ COMPOSITE_KEY *composite_key_new(void *provctx, const COMPOSITE_INFO *info)
      * whichever loaded provider offers it for the experimental research
      * algorithms.
      */
-    k->alg2_propq = pc != NULL && pc->comp_propq[HYBRID_COMP_ALG2] != NULL
-                      ? pc->comp_propq[HYBRID_COMP_ALG2]
-                      : COMPOSITE_DEFAULT_PQ_PROPQ(info->tier == COMPOSITE_TIER_EXPERIMENTAL);
-    k->trad_propq = pc != NULL && pc->comp_propq[HYBRID_COMP_ALG1] != NULL
-                        ? pc->comp_propq[HYBRID_COMP_ALG1]
-                        : COMPOSITE_DEFAULT_TRAD_PROPQ;
+    k->alg2_propq = composite_comp_propq(pc, HYBRID_COMP_ALG2,
+                                         info->tier == COMPOSITE_TIER_EXPERIMENTAL);
+    k->trad_propq = composite_comp_propq(pc, HYBRID_COMP_ALG1,
+                                         info->tier == COMPOSITE_TIER_EXPERIMENTAL);
     k->state = COMPOSITE_HAVE_NOKEYS;
     return k;
 }

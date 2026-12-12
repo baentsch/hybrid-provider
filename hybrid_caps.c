@@ -149,16 +149,20 @@ static int component_operable(OSSL_LIB_CTX *libctx, const char *name,
 }
 
 int hybrid_components_operable(void *provctx, const char *const names[],
-                               unsigned n)
+                               const char *const propqs[], unsigned n)
 {
     HYBRID_PROV_CTX *ctx = provctx;
-    OSSL_LIB_CTX *libctx = HYBRID_COMPONENT_LIBCTX(ctx);
+    OSSL_LIB_CTX *libctx;
     unsigned i;
     int ok = n <= HYBRID_MAX_COMP;
 
+    if (ctx == NULL)
+        return 0;
+    libctx = HYBRID_COMPONENT_LIBCTX(ctx);
     ERR_set_mark();
     for (i = 0; i < n && ok; i++)
-        ok = component_operable(libctx, names[i], ctx->comp_propq[i]);
+        ok = component_operable(libctx, names[i],
+                                propqs != NULL ? propqs[i] : ctx->comp_propq[i]);
     ERR_pop_to_mark();
     return ok;
 }
@@ -171,7 +175,7 @@ static int hybrid_group_operable(HYBRID_PROV_CTX *ctx,
 
     for (i = 0; i < info->n_comp; i++)
         names[i] = info->component[i].name;
-    return hybrid_components_operable(ctx, names, info->n_comp);
+    return hybrid_components_operable(ctx, names, NULL, info->n_comp);
 }
 
 #ifdef HYBRID_HAVE_TLS_SIGALG
@@ -180,7 +184,7 @@ static int hybrid_sigalg_operable(HYBRID_PROV_CTX *ctx,
 {
     const char *names[HYBRID_SIG_NCOMP] = { info->alg1_name, info->alg2_name };
 
-    return hybrid_components_operable(ctx, names, HYBRID_SIG_NCOMP);
+    return hybrid_components_operable(ctx, names, NULL, HYBRID_SIG_NCOMP);
 }
 #endif
 

@@ -26,6 +26,10 @@
 #include "hybrid_prov.h"  /* HYBRID_HAVE_TLS_SIGALG: 3.2+; on 3.0/3.1 only
                              TLS-GROUP (hybrid KEM) parity is checked */
 #include "prov_util.h"   /* hybrid_test_load, hybrid_test_libctx_free */
+#ifdef HYBRID_COMPOSITE
+# include "composite_sig_prov.h"
+# include "key_util.h"    /* hybrid_test_keygen */
+#endif
 
 /*
  * Capacity of a capture set. The hybrid provider advertises at most one entry
@@ -181,6 +185,29 @@ static int table_sig_cp(const char *name, unsigned int *cp)
 }
 #endif
 
+/* 1, printing the row, iff `name`'s advertisement in `set` is not `want`. */
+static int mismatch(const ADVSET *set, const char *name, int want)
+{
+    int ad = set_find(set, name, NULL);
+
+    if (ad == want)
+        return 0;
+    printf("    MISMATCH %-24s expected=%d advertised=%d\n", name, want, ad);
+    return 1;
+}
+
+/* One PASS/FAIL line for a family's comparison with `mism` mismatches. */
+static void tally(const char *label, const char *what, int mism, int *tests,
+                  int *passed, int *failed)
+{
+    (*tests)++;
+    printf("  %s %s ... %s\n", label, what, mism == 0 ? "PASS" : "FAIL");
+    if (mism == 0)
+        (*passed)++;
+    else
+        (*failed)++;
+}
+
 /*
  * Cross-check advertisement against operability, algorithm-agnostically: for
  * every hybrid with a TLS code point, the provider must advertise it iff both
@@ -199,7 +226,7 @@ static void check_group_operability(OSSL_LIB_CTX *ctx, const ADVSET *set,
 
     for (i = 0; i < HYBRID_KEM_ALG_COUNT; i++) {
         const HYBRID_KEM_INFO *info = &hybrid_kem_table[i];
-        int op, ad;
+        int op;
         unsigned j;
 
         if (info->tls_codepoint == 0)
@@ -211,20 +238,9 @@ static void check_group_operability(OSSL_LIB_CTX *ctx, const ADVSET *set,
          * components, would correctly not advertise it). */
         for (op = 1, j = 0; op && j < info->n_comp; j++)
             op = comp_fetchable(ctx, info->component[j].name);
-        ad = set_find(set, info->hybrid_name, NULL);
-        if (op != ad) {
-            mism++;
-            printf("    MISMATCH %-24s operable=%d advertised=%d\n",
-                   info->hybrid_name, op, ad);
-        }
+        mism += mismatch(set, info->hybrid_name, op);
     }
-    (*tests)++;
-    printf("  %s groups: advertised == operable ... %s\n",
-           label, mism == 0 ? "PASS" : "FAIL");
-    if (mism == 0)
-        (*passed)++;
-    else
-        (*failed)++;
+    tally(label, "groups: advertised == operable", mism, tests, passed, failed);
 }
 
 #ifdef HYBRID_HAVE_TLS_SIGALG
@@ -244,25 +260,38 @@ static void check_sig_operability(OSSL_LIB_CTX *ctx, const ADVSET *set,
 
     for (i = 0; i < HYBRID_SIG_ALG_COUNT; i++) {
         const HYBRID_SIG_INFO *info = &hybrid_sig_table[i];
-        int op, ad;
+        if (info->tls_codepoint == 0)
+            continue;
+        mism += mismatch(set, info->hybrid_name,
+                         comp_group_fetchable_for_sig(ctx, info));
+    }
+    tally(label, "sigalgs: advertised == operable", mism, tests, passed, failed);
+}
+#endif
+
+#ifdef HYBRID_COMPOSITE
+/* Composite sigalgs: advertised iff the provider can generate the key (#239).
+ * Keygen is the ground truth: it routes each half as the provider does, which
+ * a component probe here would have to copy. Only private-use code points are
+ * ever advertised (composite_sig_caps.c). */
+static int composite_sig_mismatches(OSSL_LIB_CTX *ctx, const ADVSET *set)
+{
+    size_t i;
+    int mism = 0;
+
+    for (i = 0; i < COMPOSITE_SIG_ALG_COUNT; i++) {
+        const COMPOSITE_INFO *info = &composite_sig_table[i];
+        EVP_PKEY *k;
 
         if (info->tls_codepoint == 0)
             continue;
-        op = comp_group_fetchable_for_sig(ctx, info);
-        ad = set_find(set, info->hybrid_name, NULL);
-        if (op != ad) {
-            mism++;
-            printf("    MISMATCH %-24s operable=%d advertised=%d\n",
-                   info->hybrid_name, op, ad);
-        }
+        k = (unsigned)info->tls_codepoint >= HYBRID_TLS_PRIVATE_USE_MIN
+            ? hybrid_test_keygen(ctx, info->name) : NULL;
+        ERR_clear_error();
+        mism += mismatch(set, info->name, k != NULL);
+        EVP_PKEY_free(k);
     }
-    (*tests)++;
-    printf("  %s sigalgs: advertised == operable ... %s\n",
-           label, mism == 0 ? "PASS" : "FAIL");
-    if (mism == 0)
-        (*passed)++;
-    else
-        (*failed)++;
+    return mism;
 }
 #endif
 
@@ -529,6 +558,12 @@ int main(void)
 #ifdef HYBRID_HAVE_TLS_SIGALG
         check_sig_operability(actx, &as, "default+peers", &tests, &passed, &failed);
         check_sig_operability(dctx, &ds, "default-only", &tests, &passed, &failed);
+# ifdef HYBRID_COMPOSITE
+        tally("default+peers", "composite sigalgs: advertised == buildable",
+              composite_sig_mismatches(actx, &as), &tests, &passed, &failed);
+        tally("default-only", "composite sigalgs: advertised == buildable",
+              composite_sig_mismatches(dctx, &ds), &tests, &passed, &failed);
+# endif
 #endif
         hybrid_test_libctx_free(dctx);
         hybrid_test_libctx_free(actx);
