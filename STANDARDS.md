@@ -39,20 +39,14 @@ ceded:
 | `X25519MLKEM768` | `x25519mlkem768` | RFC 10024 ([§2.1](#21-hybrid-kem-for-tls-13--rfc-10024-pqt-hybrid-ecdhe-mlkem)) |
 | `SecP256r1MLKEM768` | `secp256r1mlkem768` | RFC 10024 |
 | `SecP384r1MLKEM1024` | `secp384r1mlkem1024` | RFC 10024 |
-| `X448MLKEM1024` | `x448mlkem1024` | default-provider extension (see note) |
+| `MLKEM1024X448` | `mlkem1024x448` | [§2.7](#27-mlkem1024x448-tls-group--draft-preussmattsson-tls-mlkem1024-x448-04); OpenSSL ≥ 4.2 |
 
-**Note on `X448MLKEM1024`.** It is **not** unstandardized crypto: it uses the
-identical construction to its RFC siblings (concatenation of the ML-KEM-1024 and
-X448 shared secrets) and conforms to NIST **SP 800-227** — OpenSSL lists both
-under "CONFORMING TO" in `EVP_PKEY-MLX-KEM(7)`. What it lacks is a **TLS
-NamedGroup code-point registration**: RFC 10024 deliberately omitted the X448
-pairing from its group list ("X448MLKEM1024 is not defined by this document"), so
-it has no IANA TLS code point (table row `0x0000`), cannot be negotiated in a
-handshake, and is reachable only as a KEM primitive. OpenSSL offering extra MLX
-*parameter pairings* beyond the TLS group list is deliberate — `curveSM2MLKEM768`
-(SM2-based, default-provider only) is another — not invented cryptography. This
-provider mirrors `X448MLKEM1024` purely for default-provider parity, so it is
-ceded like the three registered groups.
+**Note on `MLKEM1024X448`.** OpenSSL 3.5 to 4.1 serve the same algorithm as
+`X448MLKEM1024`, without a TLS code point; 4.2 renamed it after IANA registered
+it, and keeps the old name as an alias. This provider uses only the new name, so
+on 3.5 to 4.1 it is not ceded: the default provider has neither the name nor the
+group there, and the provider offers the group itself. From 4.2 it is ceded like
+the other three.
 
 If a future OpenSSL adds more (e.g. native composite ML-DSA, tracked in
 openssl#26121), those are ceded automatically by the same name/code-point/OID
@@ -87,16 +81,8 @@ RFC 10024 defines exactly three groups:
 | `SecP256r1MLKEM768` | P-256 + ML-KEM-768 | `0x11EB` |
 | `SecP384r1MLKEM1024` | P-384 + ML-KEM-1024 | `0x11ED` |
 
-`X448MLKEM1024` (X448 + ML-KEM-1024) is **not** one of them. It is **not**
-unstandardized crypto: it uses the identical construction to its three RFC
-siblings (concatenation of the ML-KEM and X448 shared secrets) and conforms to
-NIST **SP 800-227** — OpenSSL lists both under "CONFORMING TO" in
-`EVP_PKEY-MLX-KEM(7)`. What it lacks is a **TLS NamedGroup code-point
-registration**: RFC 10024 deliberately omitted the X448 pairing from its group
-list (the man page states "X448MLKEM1024 is not defined by this document"), so it
-has no IANA TLS code point (table row `0x0000`), cannot be negotiated in a
-handshake, and is reachable only as a KEM primitive. The provider mirrors it for
-default-provider parity — see [§1](#1-ceded-to-the-default-provider-by-design).
+RFC 10024 left out the X448 pairing; it is registered separately, as
+`MLKEM1024X448` ([§2.7](#27-mlkem1024x448-tls-group--draft-preussmattsson-tls-mlkem1024-x448-04)).
 
 Underlying component standards: FIPS 203 (ML-KEM), RFC 7748 (X25519/X448),
 RFC 5480/SEC1 (ECDH P-256/P-384).
@@ -270,7 +256,7 @@ key (unlike the §2.1 concatenation). The ciphertext is still `ct_M || ct_X` and
 the components come from the same providers as `X25519MLKEM768`, but X-Wing is a
 **distinct KEM, not** the `X25519MLKEM768` TLS group (code point `0x11ec`): it
 has its own OID `1.3.6.1.4.1.62253.25722` and deliberately **no TLS code point**
-here (exposed via the KEM API only, like `X448MLKEM1024`). X-Wing is the CG
+here (exposed via the KEM API only). X-Wing is the CG
 instance MLKEM768-X25519 of `draft-irtf-cfrg-hybrid-kems-12`
 (`draft-irtf-cfrg-concrete-hybrid-kems-04` §4.2); the framework is implemented
 per row (`hybrid_kem_cfrg[]`: label and seed form), not as a code path per
@@ -387,6 +373,36 @@ giving the all-zero shared secret is refused on both sides. *Not yet tested:*
 HQC-KEM encapsulation key checks, which §3.9 defers to FIPS 207 (unpublished;
 the draft's editor's note says it does not yet know of any).
 
+### 2.7 MLKEM1024X448 TLS group — [`draft-preussmattsson-tls-mlkem1024-x448-04`](https://datatracker.ietf.org/doc/draft-preussmattsson-tls-mlkem1024-x448/)
+
+The X448 pairing that RFC 10024 left out, built the same way (RFC 9954
+concatenation, ML-KEM first). IANA registered the group from `-01`.
+
+| Algorithm | Components | TLS code point |
+|---|---|---|
+| `MLKEM1024X448` | ML-KEM-1024 + X448 | `0x11EF` |
+
+OpenSSL 3.5 to 4.1 serve the same KEM as `X448MLKEM1024`, without the code
+point; 4.2 renamed it and keeps the old name as an alias (see
+[§1](#1-ceded-to-the-default-provider-by-design)). The draft's other group,
+`MLKEM768X448`, has no code point yet (TBD in `-04`) and is not served under
+that name; oqsprovider's `x448_mlkem768` ([§3.1](#31-oqs-legacy-hybrid-kems--oqsprovider-namingwire-format))
+has the same layout.
+
+**Conformance evidence.** The draft ships no test vectors. *Tested:* interop
+with the default provider, whose bytes `-04` §3.1 and §3.2 describe: cross
+encapsulation and decapsulation both ways against `X448MLKEM1024` (3.5+) and
+`MLKEM1024X448` (4.2), and TLS 1.3 handshakes against the latter (4.2); key
+share sizes 1624/1624 and the 88-byte shared secret (Table 1) through the
+size table, which `hybrid_sizes_test` checks against live components. The §3.1
+and §3.2 checks (`hybrid_op_neg_test` K7, K3 for the ciphertext): a key share
+one byte short or long is refused on both sides, an encapsulation key failing
+the FIPS 203 §7.2 check gives no encapsulation, and an X448 point giving the
+all-zero shared secret is refused on both sides. *Not yet tested:* the TLS
+alerts the draft names (`illegal_parameter`, `internal_error`). libssl sends
+them, but which one depends on where the provider refuses; a TLS alert test
+follows separately.
+
 ---
 
 ## 3. Convention-only (non-normative)
@@ -444,8 +460,8 @@ the raw PQ private key rather than a seed, they run from the oqsprovider floor
 | Composite sigs (exp.) | `exp_falconpadded512_ecdsa_p256`, `exp_falconpadded1024_ecdsa_p521`, `exp_mayo2_ecdsa_p256`, `exp_mayo3_ecdsa_p384`, `exp_mayo5_ecdsa_p521`, `exp_cross128bal_ecdsa_p256`, `exp_ovIspkc_ecdsa_p256`, `exp_snova2454_ecdsa_p256`, `exp_snova2455_ecdsa_p384`, `exp_snova2965_ecdsa_p521`, `exp_mqom2cat1_ecdsa_p256`, `exp_mqom2cat3_ecdsa_p384`, `exp_mqom2cat5_ecdsa_p521` |
 | Composite KEM (exp.) | `exp_frodo640aes_p256`, `exp_frodo976aes_p384`, `exp_frodo1344aes_p521`, `exp_bikel1_p256`, `exp_bikel3_p384`, `exp_bikel5_p521`, `exp_hqc1_p256`, `exp_hqc3_p384`, `exp_hqc5_p521` |
 
-(Default-provider extensions such as `X448MLKEM1024` — standards-conforming MLX
-pairings with no TLS code point — are not a separate provenance class; they are
+(Default-provider extensions such as `curveSM2MLKEM768` — standards-conforming MLX
+pairings outside RFC 10024 — are not a separate provenance class; they are
 default-provider algorithms, catalogued under
 [§1](#1-ceded-to-the-default-provider-by-design).)
 
@@ -679,5 +695,6 @@ it, and flags a newer revision or an RFC weekly
 - [draft-connolly-cfrg-xwing-kem-11](https://datatracker.ietf.org/doc/draft-connolly-cfrg-xwing-kem/) — X-Wing strongly-binding KEM combiner
 - [draft-preussmattsson-tls-hqckem-03](https://datatracker.ietf.org/doc/draft-preussmattsson-tls-hqckem/) — HQC-KEM hybrid TLS groups
 - [draft-rosomakho-tls-ecdhe-mlkem512-01](https://datatracker.ietf.org/doc/draft-rosomakho-tls-ecdhe-mlkem512/) — ML-KEM-512 TLS groups
+- [draft-preussmattsson-tls-mlkem1024-x448-04](https://datatracker.ietf.org/doc/draft-preussmattsson-tls-mlkem1024-x448/) — ML-KEM/X448 TLS groups (MLKEM1024X448)
 - [draft-irtf-cfrg-hybrid-kems-12](https://datatracker.ietf.org/doc/draft-irtf-cfrg-hybrid-kems/) — generic PQ/T hybrid KEM frameworks
 - [draft-irtf-cfrg-concrete-hybrid-kems-04](https://datatracker.ietf.org/doc/draft-irtf-cfrg-concrete-hybrid-kems/) — concrete instances (MLKEM768-P256, MLKEM768-X25519 = X-Wing, MLKEM1024-P384)

@@ -17,7 +17,8 @@ or others) in arbitrary pairings.
 3. Use only the public EVP API — no internal OpenSSL headers
 4. Support arbitrary algorithm pairings from any provider
 5. Interoperate with OpenSSL default provider's built-in hybrid KEMs
-   (X25519MLKEM768, SecP256r1MLKEM768, X448MLKEM1024, SecP384r1MLKEM1024)
+   (X25519MLKEM768, SecP256r1MLKEM768, MLKEM1024X448, SecP384r1MLKEM1024;
+   OpenSSL before 4.2 names MLKEM1024X448 X448MLKEM1024)
 
 ## Design principles
 
@@ -202,7 +203,7 @@ The MLX hybrids below match the OpenSSL default provider's wire format
 | Hybrid Name          | Component 1 | Component 2   | Slot Order         |
 |----------------------|-------------|---------------|--------------------|
 | X25519MLKEM768       | X25519 (KX) | ML-KEM-768    | ML-KEM first       |
-| X448MLKEM1024        | X448 (KX)   | ML-KEM-1024   | ML-KEM first       |
+| MLKEM1024X448        | X448 (KX)   | ML-KEM-1024   | ML-KEM first       |
 | SecP256r1MLKEM768    | EC P-256    | ML-KEM-768    | EC first           |
 | SecP384r1MLKEM1024   | EC P-384    | ML-KEM-1024   | EC first           |
 | curveSM2MLKEM768     | curveSM2    | ML-KEM-768    | curveSM2 first     |
@@ -585,7 +586,7 @@ exactly. From analysis of `mlx_kem.c`:
 | Algorithm          | ml_kem_slot | Ciphertext layout              | Shared secret layout        |
 |--------------------|-------------|--------------------------------|-----------------------------|
 | X25519MLKEM768     | 0           | mlkem_ct ‖ x25519_pub          | mlkem_ss ‖ x25519_ss        |
-| X448MLKEM1024      | 0           | mlkem_ct ‖ x448_pub            | mlkem_ss ‖ x448_ss          |
+| MLKEM1024X448      | 0           | mlkem_ct ‖ x448_pub            | mlkem_ss ‖ x448_ss          |
 | SecP256r1MLKEM768  | 1           | ec_pub ‖ mlkem_ct              | ec_ss ‖ mlkem_ss            |
 | SecP384r1MLKEM1024 | 1           | ec_pub ‖ mlkem_ct              | ec_ss ‖ mlkem_ss            |
 | curveSM2MLKEM768   | 1           | sm2_pub ‖ mlkem_ct             | sm2_ss ‖ mlkem_ss           |
@@ -855,9 +856,10 @@ when built, composite) signatures are usable for TLS authentication. Every hybri
 whose table row carries a non-zero `tls_codepoint` is advertised: the three MLX
 groups with standardized codepoints (RFC 10024 —
 `X25519MLKEM768` 0x11EC, `SecP256r1MLKEM768` 0x11EB, `SecP384r1MLKEM1024`
-0x11ED), the default-provider `curveSM2MLKEM768` 0x11EE (OpenSSL 4.0+), plus the
-oqsprovider-assigned code points for the OQS-legacy KEM and signature hybrids.
-`X448MLKEM1024` has no TLS codepoint and is reachable only via the KEM API. The
+0x11ED), `curveSM2MLKEM768` 0x11EE (default provider, OpenSSL 4.0+),
+`MLKEM1024X448` 0x11EF (draft-preussmattsson-tls-mlkem1024-x448; default
+provider from 4.2), plus the oqsprovider-assigned code points for the
+OQS-legacy KEM and signature hybrids. The
 code points are kept in lockstep with their origins by `hybrid_capability_test`,
 which compares them against the live default/oqsprovider capabilities.
 

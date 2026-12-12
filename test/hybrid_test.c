@@ -220,6 +220,34 @@ export_pubkey(EVP_PKEY *pkey, size_t *outlen)
 static const char *std_peer = "";
 static char std_prop[HYBRID_TEST_PROPQ_MAX];
 
+/* The name under which the peer selected by `prop` serves our `alg`: `alg`
+ * itself, else its older name (hybrid_test_renamed[], prov_util.h), else
+ * NULL. */
+static const char *peer_alg_name(OSSL_LIB_CTX *libctx, const char *alg,
+                                 const char *prop)
+{
+    const char *old = hybrid_test_old_name(alg);
+
+    if (hybrid_test_offers(libctx, alg, prop))
+        return alg;
+    if (old != NULL && hybrid_test_offers(libctx, old, prop))
+        return old;
+    return NULL;
+}
+
+/* `alg` for a test label, or "`alg` (as `peer_alg`)" if the peer names it
+ * differently. Sized for two algorithm names, so the label it goes into has
+ * room for the rest. */
+#define SHOWN_NAME_MAX (2 * HYBRID_ALG_NAME_MAX + sizeof(" (as )"))
+static const char *shown_name(char *buf, size_t n, const char *alg,
+                              const char *peer_alg)
+{
+    if (peer_alg == alg)
+        return alg;
+    snprintf(buf, n, "%s (as %s)", alg, peer_alg);
+    return buf;
+}
+
 /*
  * Test 2: Cross-provider encapsulate/decapsulate.
  *
@@ -229,9 +257,10 @@ static char std_prop[HYBRID_TEST_PROPQ_MAX];
  */
 static int test_cross_encap_default_encaps(OSSL_LIB_CTX *libctx,
                                             const char *algname,
+                                            const char *peer_alg,
                                             const char *comp_propq)
 {
-    char label[HYBRID_TEST_LABEL_MAX];
+    char label[HYBRID_TEST_LABEL_MAX], shown[SHOWN_NAME_MAX];
     EVP_PKEY_CTX *gctx = NULL, *ectx = NULL, *dctx = NULL;
     EVP_PKEY_CTX *import_ctx = NULL;
     EVP_PKEY *hybrid_key = NULL, *default_key = NULL;
@@ -242,11 +271,12 @@ static int test_cross_encap_default_encaps(OSSL_LIB_CTX *libctx,
 
     if (comp_propq != NULL)
         snprintf(label, sizeof(label),
-                 "cross-encap (%s encaps) %s (components %s)",
-                 std_peer, algname, comp_propq);
+                 "cross-encap (%s encaps) %s (components %s)", std_peer,
+                 shown_name(shown, sizeof(shown), algname, peer_alg),
+                 comp_propq);
     else
-        snprintf(label, sizeof(label),
-                 "cross-encap (%s encaps) %s", std_peer, algname);
+        snprintf(label, sizeof(label), "cross-encap (%s encaps) %s", std_peer,
+                 shown_name(shown, sizeof(shown), algname, peer_alg));
     TEST_START(label);
 
     /* Generate keypair with hybrid provider */
@@ -274,7 +304,7 @@ static int test_cross_encap_default_encaps(OSSL_LIB_CTX *libctx,
     }
 
     /* Import public key into the standardized-PQ peer */
-    default_key = hybrid_test_import_encoded_pub(libctx, algname, std_prop,
+    default_key = hybrid_test_import_encoded_pub(libctx, peer_alg, std_prop,
                                                  pubraw, publen);
     if (default_key == NULL) {
         TEST_FAIL("import into the standardized-PQ peer failed");
@@ -343,9 +373,10 @@ err:
  * default decapsulates.
  */
 static int test_cross_encap_hybrid_encaps(OSSL_LIB_CTX *libctx,
-                                           const char *algname)
+                                           const char *algname,
+                                           const char *peer_alg)
 {
-    char label[HYBRID_TEST_LABEL_MAX];
+    char label[HYBRID_TEST_LABEL_MAX], shown[SHOWN_NAME_MAX];
     EVP_PKEY_CTX *gctx = NULL, *ectx = NULL, *dctx = NULL;
     EVP_PKEY_CTX *import_ctx = NULL;
     EVP_PKEY *default_key = NULL, *hybrid_pub = NULL;
@@ -355,11 +386,11 @@ static int test_cross_encap_hybrid_encaps(OSSL_LIB_CTX *libctx,
     int ret = 0;
 
     snprintf(label, sizeof(label), "cross-encap (hybrid encaps, %s decaps) %s",
-             std_peer, algname);
+             std_peer, shown_name(shown, sizeof(shown), algname, peer_alg));
     TEST_START(label);
 
     /* Generate keypair with the standardized-PQ peer */
-    gctx = EVP_PKEY_CTX_new_from_name(libctx, algname, std_prop);
+    gctx = EVP_PKEY_CTX_new_from_name(libctx, peer_alg, std_prop);
     if (gctx == NULL || EVP_PKEY_keygen_init(gctx) <= 0
         || EVP_PKEY_keygen(gctx, &default_key) <= 0) {
         TEST_FAIL("std-PQ peer keygen failed");
@@ -1157,7 +1188,8 @@ err:
 #endif /* HYBRID_HAVE_CTX_STR */
 
 /*
- * Cross `alg` against every standardized-PQ peer that serves it by name: the
+ * Cross `alg` against every standardized-PQ peer that serves it by name (or by
+ * its older name, hybrid_test_renamed[]): the
  * peer encapsulates to the hybrid provider's key (components resolved with
  * comp_propq, NULL: unpinned) and, if `both`, the hybrid provider
  * encapsulates to the peer's. Sets std_peer / std_prop per peer. Returns how
@@ -1169,13 +1201,16 @@ static int cross_std_peers(OSSL_LIB_CTX *libctx, const HYBRID_TEST_LIST *peers,
     int n = 0;
 
     for (size_t k = 0; k < peers->n; k++) {
+        const char *peer_alg;
+
         std_peer = peers->name[k];
-        if (!hybrid_test_offers(libctx, alg,
-                                hybrid_test_propq(std_prop, std_peer, 0)))
+        peer_alg = peer_alg_name(libctx, alg,
+                                 hybrid_test_propq(std_prop, std_peer, 0));
+        if (peer_alg == NULL)
             continue;
-        test_cross_encap_default_encaps(libctx, alg, comp_propq);
+        test_cross_encap_default_encaps(libctx, alg, peer_alg, comp_propq);
         if (both)
-            test_cross_encap_hybrid_encaps(libctx, alg);
+            test_cross_encap_hybrid_encaps(libctx, alg, peer_alg);
         n++;
     }
     return n;
@@ -1244,8 +1279,9 @@ int main(int argc, char **argv)
         for (size_t k = 0; k < std_peers.n; k++) {
             char prop[HYBRID_TEST_PROPQ_MAX];
 
-            if (hybrid_test_offers(libctx, nm,
-                                   hybrid_test_propq(prop, std_peers.name[k], 0))) {
+            if (peer_alg_name(libctx, nm,
+                              hybrid_test_propq(prop, std_peers.name[k], 0))
+                    != NULL) {
                 algorithms[nalgs++] = nm;
                 break;
             }

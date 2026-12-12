@@ -452,6 +452,43 @@ static inline int hybrid_test_offers(OSSL_LIB_CTX *ctx, const char *alg,
 }
 
 /*
+ * Our hybrid KEMs that a peer may serve under an older name. OpenSSL 4.2
+ * renamed X448MLKEM1024 to MLKEM1024X448, its IANA name, and keeps the old
+ * name as an alias; 3.5 to 4.1 have only the old one. Remove an entry once
+ * the oldest OpenSSL release this project supports serves the new name (for
+ * this one: 4.2), and the table with its last entry.
+ */
+static const struct {
+    const char *name, *old_name;
+} hybrid_test_renamed[] = {
+    { "MLKEM1024X448", "X448MLKEM1024" },
+};
+#define HYBRID_TEST_NRENAMED \
+    (sizeof(hybrid_test_renamed) / sizeof(hybrid_test_renamed[0]))
+
+/* The older name of our `name`, or NULL if it was never renamed. */
+static inline const char *hybrid_test_old_name(const char *name)
+{
+    size_t i;
+
+    for (i = 0; i < HYBRID_TEST_NRENAMED; i++)
+        if (strcmp(name, hybrid_test_renamed[i].name) == 0)
+            return hybrid_test_renamed[i].old_name;
+    return NULL;
+}
+
+/* Our name for a peer's older `old_name`, or `old_name` itself. */
+static inline const char *hybrid_test_current_name(const char *old_name)
+{
+    size_t i;
+
+    for (i = 0; i < HYBRID_TEST_NRENAMED; i++)
+        if (strcmp(old_name, hybrid_test_renamed[i].old_name) == 0)
+            return hybrid_test_renamed[i].name;
+    return old_name;
+}
+
+/*
  * Whether provider `prov` itself encodes `alg` keys to SubjectPublicKeyInfo
  * (DER). For KEMs that is a build option: HYBRID_KEM_ENCODERS here,
  * OQS_KEM_ENCODERS in oqsprovider. A provider-strict OSSL_ENCODER_fetch, not an

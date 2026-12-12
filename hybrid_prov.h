@@ -491,8 +491,8 @@ static inline int hybrid_arg_check(int ok, int reason, const char *fn,
  * origins and must stay in sync with them:
  *   - MLX names (X25519MLKEM768, …): code points are IETF RFC 10024
  *     (ex draft-ietf-tls-ecdhe-mlkem), implemented by OpenSSL's default provider.
- *     X448MLKEM1024 is a default-provider extension (not in RFC 10024, no code
- *     point). These groups have no key-file encoders anywhere, hence oid = NULL.
+ *     MLKEM1024X448 is IANA's 0x11EF (draft-preussmattsson-tls-mlkem1024-x448).
+ *     These groups have no key-file encoders anywhere, hence oid = NULL.
  *   - OQS-legacy names: code points and OIDs are oqsprovider's, defined in its
  *     `oqs-template/generate.yml` (see ALGORITHMS.md). Most hybrid KEMs have
  *     oid = NULL there too (not key-file encodable); only a few carry one.
@@ -500,14 +500,14 @@ static inline int hybrid_arg_check(int ok, int reason, const char *fn,
  * code point against the default/oqsprovider live TLS-GROUP capabilities, and
  * the encode round-trip tests fail on any OID mismatch. `secbits` is the
  * oqsprovider/IETF default; a 0 code point means "no TLS group" (KEM API only,
- * e.g. X448MLKEM1024).
+ * e.g. X-Wing).
  */
 #define HYBRID_KEM_LIST(X, X3)                                                \
   /* --- default-provider MLX names (raw concat) --- */                       \
   X(x25519mlkem768,    "X25519MLKEM768",     "X25519", NULL,            0,    \
       "MLKEM768",  0, 0x11ec, 192, "X25519+ML-KEM-768", NULL)\
-  X(x448mlkem1024,     "X448MLKEM1024",      "X448",   NULL,            0,    \
-      "MLKEM1024", 0, 0x0000, 256, "X448+ML-KEM-1024", NULL)\
+  X(mlkem1024x448,     "MLKEM1024X448",      "X448",   NULL,            0,    \
+      "MLKEM1024", 0, 0x11ef, 256, "ML-KEM-1024+X448", NULL)\
   X(secp256r1mlkem768, "SecP256r1MLKEM768",  "EC",     "P-256",         0,    \
       "MLKEM768",  1, 0x11eb, 192, "P-256+ML-KEM-768", NULL)\
   X(secp384r1mlkem1024,"SecP384r1MLKEM1024", "EC",     "P-384",         0,    \
@@ -521,7 +521,7 @@ static inline int hybrid_arg_check(int ok, int reason, const char *fn,
    * declines to advertise it (and keygen fails) wherever "curveSM2" is not      \
    * fetchable — exactly like the oqsprovider-only research KEMs below. slot=1    \
    * (classical first) matches OpenSSL's ECDH_VINFO ml_kem_slot. No key-file     \
-   * encoder (like X448MLKEM1024), hence oid = NULL. */                         \
+   * encoder (like MLKEM1024X448), hence oid = NULL. */                         \
   X(curvesm2mlkem768,  "curveSM2MLKEM768",   "curveSM2", "SM2",         0,    \
       "MLKEM768",  1, 0x11ee, 192, "curveSM2+ML-KEM-768", NULL)\
   /* --- oqsprovider OQS-legacy ML-KEM hybrids --- */                         \
@@ -614,7 +614,7 @@ static inline int hybrid_arg_check(int ok, int reason, const char *fn,
    * (0x11ec): same two primitives, but X-Wing folds the ML-KEM public key and   \
    * ciphertext into the KDF, so it is a distinct KEM. It carries its own OID     \
    * 1.3.6.1.4.1.62253.25722 and deliberately has NO TLS group code point here   \
-   * (a general-purpose KEM, exposed via the KEM API only, like X448MLKEM1024).  \
+   * (a general-purpose KEM, exposed via the KEM API only).                     \
    * It is the CFRG framework instance MLKEM768-X25519 (hybrid_kem_cfrg[] below \
    * gives its label and seed form); the row itself is shaped like any MLX one.  \
    * Its key files are the draft's own (§5.8: raw public key, the 32-byte seed as \
@@ -760,7 +760,7 @@ enum { HYBRID_KEM_LIST(HYBRID_KEM_IDX_ROW, HYBRID_KEM_IDX_ROW)
  */
 static const HYBRID_SIZES hybrid_kem_sizes[HYBRID_KEM_ALG_COUNT] = {
     { { {32,32,32,32,0}, {1184,2400,32,1088,0} } },         /* X25519MLKEM768 */
-    { { {56,56,56,56,0}, {1568,3168,32,1568,0} } },         /* X448MLKEM1024 */
+    { { {56,56,56,56,0}, {1568,3168,32,1568,0} } },         /* MLKEM1024X448 */
     { { {65,32,32,65,0}, {1184,2400,32,1088,0} } },         /* SecP256r1MLKEM768 */
     { { {97,48,48,97,0}, {1568,3168,32,1568,0} } },         /* SecP384r1MLKEM1024 */
     { { {65,32,32,65,0}, {1184,2400,32,1088,0} } },         /* curveSM2MLKEM768 */
@@ -901,7 +901,7 @@ static const HYBRID_CFRG hybrid_kem_cfrg[HYBRID_KEM_ALG_COUNT] = {
  */
 static const char *const hybrid_default_builtin_kems[] = {
 #if OPENSSL_VERSION_NUMBER >= 0x30500000L
-    "X25519MLKEM768", "SecP256r1MLKEM768", "X448MLKEM1024", "SecP384r1MLKEM1024",
+    "X25519MLKEM768", "SecP256r1MLKEM768", "MLKEM1024X448", "SecP384r1MLKEM1024",
 #endif
 #if OPENSSL_VERSION_NUMBER >= 0x40000000L
     "curveSM2MLKEM768",
@@ -1698,9 +1698,10 @@ EVP_PKEY *hybrid_component_d2i_rsa_pub(OSSL_LIB_CTX *libctx, const char *propq,
  *     contiguous span 0x11E9..0x11EE. 0x11EB..0x11ED are RFC 10024
  *     (ex draft-ietf-tls-ecdhe-mlkem; ML-KEM 768/1024); 0x11E9..0x11EA are the ML-KEM-512 tier added by
  *     draft-rosomakho-tls-ecdhe-mlkem512-01 (adopted by oqsprovider #802); 0x11EE
- *     is curveSM2MLKEM768, the RFC 8998 SM2 group OpenSSL 4.0 added at the top of
- *     the span. The only standards-track values we use; taken verbatim from the
- *     assignments (OpenSSL's internal/tlsgroups.h).
+ *     is curveSM2MLKEM768, the RFC 8998 SM2 group OpenSSL 4.0 added; 0x11EF is
+ *     MLKEM1024X448 (draft-preussmattsson-tls-mlkem1024-x448, OpenSSL 4.2), at
+ *     the top of the span. The only standards-track values we use; taken
+ *     verbatim from the assignments (OpenSSL's internal/tlsgroups.h).
  *   - Provisional: everything else, inherited from oqsprovider for on-the-wire
  *     interop — either oqsprovider's experimental ML-KEM-hybrid block
  *     (0x2F00..0x2FFF) or the TLS private-use range (0xFE00..0xFFFF, which
@@ -1713,7 +1714,7 @@ EVP_PKEY *hybrid_component_d2i_rsa_pub(OSSL_LIB_CTX *libctx, const char *propq,
 #define HYBRID_TLS_OQS_EXPERIMENTAL_MIN 0x2F00u
 #define HYBRID_TLS_OQS_EXPERIMENTAL_MAX 0x2FFFu
 #define HYBRID_TLS_IANA_ASSIGNED_MIN    0x11E9u   /* 0x11E9..0x11EA: draft-rosomakho */
-#define HYBRID_TLS_IANA_ASSIGNED_MAX    0x11EEu   /* 0x11EB..0x11ED: RFC 10024 (ex draft-ietf-tls-ecdhe-mlkem); 0x11EE: curveSM2MLKEM768 (OpenSSL 4.0) */
+#define HYBRID_TLS_IANA_ASSIGNED_MAX    0x11EFu   /* 0x11EB..0x11ED: RFC 10024 (ex draft-ietf-tls-ecdhe-mlkem); 0x11EE: curveSM2MLKEM768 (OpenSSL 4.0); 0x11EF: MLKEM1024X448 (OpenSSL 4.2) */
 
 static inline int hybrid_codepoint_is_provisional(unsigned int cp)
 {

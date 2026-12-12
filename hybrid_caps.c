@@ -190,9 +190,8 @@ static int hybrid_sigalg_operable(HYBRID_PROV_CTX *ctx,
  * Both the constants table and the per-group OSSL_PARAM arrays are generated
  * from the single master list in hybrid_prov.h, so a hybrid KEM automatically
  * becomes a TLS group with its listed code point and security level. Groups
- * whose code point is 0 (e.g. X448MLKEM1024, which has no registered code
- * point) are skipped at advertisement time and remain usable only via the KEM
- * API.
+ * whose code point is 0 (e.g. X-Wing, which has no registered code point) are
+ * skipped at advertisement time and remain usable only via the KEM API.
  *
  * The group name and the fetched ALG name are identical to the algorithm names
  * registered in hybrid_prov.c — the canonical MLX names for the standardized
