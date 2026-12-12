@@ -55,7 +55,7 @@ and skipped nothing fails. See CONTRIBUTING.md
 
 `hybrid_test` checks a fixed interop set — the four MLX hybrid KEMs mandated as
 the default-provider interop baseline (`X25519MLKEM768`, `SecP256r1MLKEM768`,
-`X448MLKEM1024`, `SecP384r1MLKEM1024`; see "Testing Requirements" in `CLAUDE.md`)
+`MLKEM1024X448`, `SecP384r1MLKEM1024`; see "Testing Requirements" in `CLAUDE.md`)
 plus a hybrid-signature sampler spanning each ML-DSA level and classical family
 (`p256_mldsa44`, `rsa3072_mldsa44`, `p384_mldsa65`, `p521_mldsa87`). It is the
 focused cross-provider set, not the whole inventory; the in-provider round-trip
@@ -388,8 +388,10 @@ and the other from the default provider. For each of the three groups with a
 standardized TLS codepoint (`X25519MLKEM768`, `SecP256r1MLKEM768`,
 `SecP384r1MLKEM1024`), in both directions, it asserts the handshake completes,
 the negotiated group matches, and both peers derive identical exported keying
-material — proving wire compatibility end to end (12/12). `X448MLKEM1024` has no
-TLS codepoint and is covered only via the KEM API in `hybrid_test`.
+material — proving wire compatibility end to end (12/12). `MLKEM1024X448`
+(`0x11EF`) is handshaken against the default provider from OpenSSL 4.2, which
+added the group; before 4.2 the default provider serves it only as
+`X448MLKEM1024`, a KEM without a group, which `hybrid_test` crosses.
 
 To exercise the same interop through the `openssl` command line — and to select
 component providers by **configuration alone** (no code), via the hybrid

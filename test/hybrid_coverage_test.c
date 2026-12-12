@@ -96,7 +96,7 @@ static int is_bare_mlkem(const char *name)
 
 /* A standardized MLX hybrid: embeds "MLKEM" but is not the bare primitive. This
  * matches every default-provider MLX group (X25519MLKEM768, SecP256r1MLKEM768,
- * X448MLKEM1024, SecP384r1MLKEM1024 and, on OpenSSL 4.0+, curveSM2MLKEM768)
+ * MLKEM1024X448, SecP384r1MLKEM1024 and, on OpenSSL 4.0+, curveSM2MLKEM768)
  * without a hand-maintained name list. */
 static int is_mlx_hybrid_name(const char *name)
 {
@@ -114,10 +114,12 @@ static int is_hybrid_name(const char *name)
     return is_mlx_hybrid_name(name);
 }
 
+/* A peer's older name for one of our rows (hybrid_test_renamed[]) counts too. */
 static int in_kem_table(const char *name)
 {
     size_t i;
 
+    name = hybrid_test_current_name(name);
     for (i = 0; i < HYBRID_KEM_ALG_COUNT; i++)
         if (strcmp(name, hybrid_kem_table[i].hybrid_name) == 0)
             return 1;

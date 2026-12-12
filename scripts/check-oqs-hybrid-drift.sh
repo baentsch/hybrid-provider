@@ -80,7 +80,7 @@ extra_sig="$(comm -13 "$tmp/up_sig" "$tmp/our_sig")"
 # oqsprovider serves but we lack would still be flagged.
 if [ -n "$extra_kem" ]; then
     extra_kem="$(printf '%s\n' "$extra_kem" | grep -vE \
-        '^(X25519MLKEM768|X448MLKEM1024|SecP256r1MLKEM768|SecP384r1MLKEM1024)$' \
+        '^(X25519MLKEM768|MLKEM1024X448|SecP256r1MLKEM768|SecP384r1MLKEM1024)$' \
         || true)"
 fi
 

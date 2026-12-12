@@ -65,13 +65,13 @@ component, and `openssl.cnf` configuration.
      keep each line's numbers in order and add no other digits before them. -->
 **Algorithms served:** 55 hybrid KEMs + 30 hybrid signatures = 85 hybrid algorithms; with `-DHYBRID_COMPOSITE`, 31 composite signatures + 21 composite KEMs = 52 more, for 137 total.
 
-**Usable in TLS:** 48 of the 55 hybrid KEMs have a TLS group code point; the rest, and all composite KEMs, are KEM-API only. A given installation offers fewer: a group is offered only if every component is available, and groups the default provider already serves are left to it.
+**Usable in TLS:** 49 of the 55 hybrid KEMs have a TLS group code point; the rest, and all composite KEMs, are KEM-API only. A given installation offers fewer: a group is offered only if every component is available, and groups the default provider already serves are left to it.
 
 **Below OpenSSL 3.5:** 3 seed-keyed hybrid KEMs and the standardized composites are withdrawn, leaving 82 hybrids plus the experimental composites (13 signatures + 9 KEMs), 104 in total.
 
 | Family | Specification ([STANDARDS.md](STANDARDS.md)) | Checked against | OpenSSL |
 |---|---|---|---|
-| [MLX hybrid KEMs](#mlx-hybrid-kems) | RFC 10024 (`X25519MLKEM768`, …) | default provider (cross encaps/decaps, key bytes) | 3.0+ |
+| [MLX hybrid KEMs](#mlx-hybrid-kems) | RFC 10024 (`X25519MLKEM768`, …); draft-preussmattsson-tls-mlkem1024-x448 (`MLKEM1024X448`) | default provider (cross encaps/decaps, key bytes) | 3.0+ |
 | [OQS-legacy hybrid KEMs](#oqs-legacy-hybrid-kems) | oqsprovider convention; mlkem512 groups: draft-rosomakho-tls-ecdhe-mlkem512 | oqsprovider | 3.0+ |
 | [X-Wing and CFRG hybrid KEMs](#x-wing-and-cfrg-hybrid-kems) | draft-connolly-cfrg-xwing-kem, draft-irtf-cfrg-hybrid-kems | draft vectors; BoringSSL (X-Wing) | 3.5+ |
 | [HQC-KEM groups](#hqc-kem-groups) | draft-preussmattsson-tls-hqckem | this provider only | 3.0+ |
@@ -90,10 +90,11 @@ TLS code point (`HYBRID_KEM_LIST` / `HYBRID_SIG_LIST` in `hybrid_prov.h`,
 ### MLX hybrid KEMs
 
 Byte-compatible with OpenSSL's built-in MLX KEMs. RFC 10024 defines the first
-three. `X448MLKEM1024` is an OpenSSL extension without a TLS code point, and
-`curveSM2MLKEM768` (OpenSSL 4.0+, non-FIPS) is served only where the default
-provider supplies the `curveSM2` component. On OpenSSL 3.5+ the default provider
-serves these KEMs itself, and this provider defers to it (switchable, see
+three; `MLKEM1024X448` is registered separately, and OpenSSL before 4.2 serves
+it as `X448MLKEM1024`, without a TLS code point. `curveSM2MLKEM768` (OpenSSL
+4.0+, non-FIPS) is served only where the default provider supplies the
+`curveSM2` component. Where the default provider serves one of these KEMs itself
+(3.5+; `MLKEM1024X448` from 4.2), this provider defers to it (switchable, see
 [USAGE.md](USAGE.md#ceding-to-the-default-provider-cede-to-default)).
 
 | Algorithm | Components |
@@ -101,7 +102,7 @@ serves these KEMs itself, and this provider defers to it (switchable, see
 | `X25519MLKEM768` | X25519 + ML-KEM-768 |
 | `SecP256r1MLKEM768` | ECDH P-256 + ML-KEM-768 |
 | `SecP384r1MLKEM1024` | ECDH P-384 + ML-KEM-1024 |
-| `X448MLKEM1024` | X448 + ML-KEM-1024 |
+| `MLKEM1024X448` | ML-KEM-1024 + X448 |
 | `curveSM2MLKEM768` | SM2 curve + ML-KEM-768 |
 
 ### OQS-legacy hybrid KEMs
