@@ -63,9 +63,13 @@ flowchart LR
 
 The classical private part in a key file is DER (`i2d_PrivateKey`: ECPrivateKey
 for EC), or raw for X25519/X448. In an `OSSL_PARAM` it is the component's own raw
-`PRIV_KEY`. EC components have none (their private key is an integer), so a KEM
-with an EC half has no private-key `OSSL_PARAM` export or import, as with the
-default provider's MLX KEMs. Its key files, where it has them, carry the DER.
+`PRIV_KEY`; an EC-family component (EC, curveSM2), whose private key is an
+integer, puts its scalar there big-endian at the curve order's width (32 bytes
+for P-256): the width the default provider's MLX KEMs reserve for it, though
+they cannot export or import such a key themselves (#162). A public key
+imported beside the private key must be its pair (pairwise check). The private
+key alone imports only where every component derives its public key from it:
+OpenSSL's EC does from 4.0, so below that pass `PUB_KEY` too.
 
 ### Generation and use
 
@@ -154,12 +158,12 @@ flowchart TD
     SP["set_params ENCODED_PUBLIC_KEY<br/>(TLS peer share)"]
     DS["SPKI decoder"]
     DP["PKCS#8 decoder"]
-    CI["composite_sig_import /<br/>composite_kem_import"]
+    CI["composite_keymgmt.c<br/>key_import"]
   end
   FD -->|"signature, PRIV_KEY (+PUB_KEY)"| BS["hybrid_key_load_prv_blob_sig"]
   FD -->|"signature, PUB_KEY only"| BP["hybrid_key_load_pub_blob"]
   FD -->|"seeded KEM, seed (PRIV_KEY refused)"| IS["import_seed → seed_expand"]
-  FD -->|"KEM, PRIV_KEY (+PUB_KEY)"| LK["load_keys<br/>slices at key_slot_offsets"]
+  FD -->|"KEM, PRIV_KEY (+PUB_KEY)"| LK["load_concat_kem_keys<br/>slices at key_slot_offsets"]
   FD -->|"KEM, PUB_KEY only"| LK
   SP -->|"signature"| BP
   SP -->|"KEM"| LK
@@ -171,6 +175,7 @@ flowchart TD
   CI --> CB2["import_prv_blob / import_pub_blob<br/>split at the OID's fixed sizes, each half<br/>loaded through EVP under its slot's propquery<br/>(experimental PQ: hybrid_component_load_privpub)"]
   subgraph comp["per component, under its algN-propquery"]
     LC["load_component<br/>EVP_PKEY_fromdata (PUB_KEY or PRIV_KEY, + group)"]
+    LP["load_component_priv<br/>PRIV_KEY as octets, or as an integer<br/>where the component imports one (EC)"]
     PP["hybrid_component_load_privpub<br/>PQ private + public"]
     DD["hybrid_component_d2i_priv<br/>classical private-key DER<br/>(keymgmt fetch checked first)"]
     RAW["EVP_PKEY_new_raw_private_key_ex<br/>X25519 / X448"]
@@ -181,7 +186,8 @@ flowchart TD
   BS -->|"PQ, private only"| LC
   BP --> LC
   LK -->|"PQ, with its public key"| PP
-  LK -->|"otherwise"| LC
+  LK -->|"public key"| LC
+  LK -->|"private key (+ public key, pairwise-checked)"| LP
   PK -->|"classical"| DD
   PK -->|"classical X25519 / X448"| RAW
   PK -->|"PQ, with its public key"| PP
@@ -202,7 +208,7 @@ slot's property query can't fetch.
 | Route | Signature | Concatenation / unseeded KEM | Seeded KEM | Composite |
 |---|---|---|---|---|
 | `EVP_PKEY_todata` public | `hybrid_encode_pub_blob` | `extract_pubkey` (each component's raw public key) | as concatenation | `composite_encode_pub_blob` |
-| `EVP_PKEY_todata` private | `hybrid_encode_priv_raw_sig` | `extract_prvkey` (each component's raw `PRIV_KEY`; fails for EC) | `seed` only | `composite_encode_priv_blob` |
+| `EVP_PKEY_todata` private | `hybrid_encode_priv_raw_sig` | `extract_prvkey` (each component's raw `PRIV_KEY`; EC: the scalar, big-endian at fixed width) | `seed` only | `composite_encode_priv_blob` |
 | SPKI encoder | `hybrid_encode_pub_blob` | `hybrid_encode_pub_blob` | `hybrid_key_raw_pub` (`X-Wing`) | `composite_encode_pub_blob` |
 | PKCS#8 encoder | `hybrid_encode_priv_blob` | `hybrid_encode_priv_blob` (1 classical + 1 PQ) | `xwing_to_p8info`: the seed | `composite_encode_priv_blob` |
 

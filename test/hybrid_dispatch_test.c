@@ -63,20 +63,27 @@
 
 static int tests, passed, failed, skipped;
 
-/* One algorithm under test: its name, its components (name, EC group, and
- * the property query the provider fetches it with absent config), whether its
- * private key travels as the hybrid "prv1 || prv2" raw concat (hybrid KEMs;
- * hybrid signatures use the key-file blob), and whether its keymgmt dups by
- * dup'ing each component (both hybrid families).
+/*
+ * How a family's keymgmt copies a key (EVP_PKEY_dup). Both hybrid families
+ * dup each component, so a copy is only as good as the components' own dups.
  * Composite has its own blob format and no OSSL_FUNC_KEYMGMT_DUP, so libcrypto
- * copies its keys by export + import, which must always be faithful. */
+ * copies its keys by export + import, which must always be faithful.
+ */
+enum { DUP_BY_COMPONENT, DUP_BY_EXPORT_IMPORT };
+
+/* A composite's components, in this test's slot order (the order does not
+ * matter here; routing numbers them the other way: alg1 is traditional). */
+enum { COMPOSITE_PQ_HALF, COMPOSITE_TRAD_HALF, COMPOSITE_NCOMP };
+
+/* One algorithm under test: its name, how its keymgmt copies a key, and its
+ * components (name, EC group, and the property query the provider fetches it
+ * with absent config). */
 typedef struct {
-    const char *alg;
-    int raw_priv_concat;
-    int component_dup;
+    const char *name;
+    int dup_by;                         /* DUP_BY_* */
     size_t n_comp;
     struct { const char *name, *group, *propq; } comp[HYBRID_MAX_COMP];
-} ROW;
+} ALG_UNDER_TEST;
 
 /*
  * Outcome of EVP_PKEY_dup, ordered worst to best. A hybrid dups each component
@@ -96,20 +103,19 @@ static int dup_outcome(EVP_PKEY *k, EVP_PKEY **out)
 }
 
 /* What a component key does standalone, fetched exactly as the provider
- * fetches it: a DUP_* outcome per selection, octet_priv 1 yes / 0 no; -1
- * unknown (it could not be generated outside the hybrid, e.g. a composite-only
- * alias). Probed once per (name, group, propq) and cached. */
+ * fetches it: a DUP_* outcome per selection; DUP_UNKNOWN when it could not be
+ * generated outside the hybrid (e.g. a composite-only alias). Probed once per
+ * (name, group, propq) and cached. */
 typedef struct {
     const char *name, *group, *propq;
     int dup;            /* EVP_PKEY_dup of a full keypair */
     int dup_pub;        /* ... and of a public-only key */
-    int octet_priv;     /* exports PRIV_KEY as an octet string */
 } PROBE;
 
 /* Room for every component slot of every table row, so the cache cannot fill. */
 #ifdef HYBRID_COMPOSITE
 # define COMPOSITE_COMP_SLOTS \
-    (2 * (COMPOSITE_SIG_ALG_COUNT + COMPOSITE_KEM_ALG_COUNT))
+    (COMPOSITE_NCOMP * (COMPOSITE_SIG_ALG_COUNT + COMPOSITE_KEM_ALG_COUNT))
 #else
 # define COMPOSITE_COMP_SLOTS 0
 #endif
@@ -122,15 +128,6 @@ static size_t nprobes;
 static int same(const char *a, const char *b)
 {
     return (a == NULL || b == NULL) ? a == b : strcmp(a, b) == 0;
-}
-
-static int octet_priv_cb(const OSSL_PARAM params[], void *arg)
-{
-    const OSSL_PARAM *p = OSSL_PARAM_locate_const(params,
-                                                  OSSL_PKEY_PARAM_PRIV_KEY);
-
-    *(int *)arg = p != NULL && p->data_type == OSSL_PARAM_OCTET_STRING;
-    return 1;
 }
 
 static const PROBE *probe_component(OSSL_LIB_CTX *ctx, const char *name,
@@ -149,7 +146,7 @@ static const PROBE *probe_component(OSSL_LIB_CTX *ctx, const char *name,
     pr->name = name;
     pr->group = group;
     pr->propq = propq;
-    pr->dup = pr->dup_pub = pr->octet_priv = -1;
+    pr->dup = pr->dup_pub = DUP_UNKNOWN;
     g = EVP_PKEY_CTX_new_from_name(ctx, name, propq);
     if (g != NULL && EVP_PKEY_keygen_init(g) > 0
             && (group == NULL || EVP_PKEY_CTX_set_group_name(g, group) > 0))
@@ -172,10 +169,6 @@ static const PROBE *probe_component(OSSL_LIB_CTX *ctx, const char *name,
         EVP_PKEY_CTX_free(g);
         EVP_PKEY_free(pub);
         OSSL_PARAM_free(pp);
-        pr->octet_priv = 0;
-        if (EVP_PKEY_export(k, EVP_PKEY_KEYPAIR, octet_priv_cb,
-                            &pr->octet_priv) <= 0)
-            pr->octet_priv = -1;
         EVP_PKEY_free(k);
     }
     ERR_clear_error();
@@ -183,30 +176,30 @@ static const PROBE *probe_component(OSSL_LIB_CTX *ctx, const char *name,
 }
 
 /*
- * Fold a capability over the row's components: the worst value, where an
- * unknown component (-1) makes the result unknown unless another is already at
- * the absorbing worst (0: DUP_NONE, or no octet private key).
+ * Fold a capability over the components: the worst value, where an unknown
+ * component (DUP_UNKNOWN) makes the result unknown unless another is already
+ * at the absorbing worst (DUP_NONE).
  */
 #define CAP_DUP 0
 #define CAP_DUP_PUB 1
-#define CAP_OCTET_PRIV 2
-static int row_cap(OSSL_LIB_CTX *ctx, const ROW *r, int cap)
+static int components_cap(OSSL_LIB_CTX *ctx, const ALG_UNDER_TEST *under_test,
+                          int cap)
 {
     int worst = DUP_EQUAL, unknown = 0;
     size_t i;
 
-    for (i = 0; i < r->n_comp; i++) {
-        const PROBE *p = probe_component(ctx, r->comp[i].name,
-                                         r->comp[i].group, r->comp[i].propq);
-        int v = cap == CAP_DUP ? p->dup
-              : cap == CAP_DUP_PUB ? p->dup_pub : p->octet_priv;
+    for (i = 0; i < under_test->n_comp; i++) {
+        const PROBE *p = probe_component(ctx, under_test->comp[i].name,
+                                         under_test->comp[i].group,
+                                         under_test->comp[i].propq);
+        int v = cap == CAP_DUP ? p->dup : p->dup_pub;
 
-        if (v < 0)
+        if (v == DUP_UNKNOWN)
             unknown = 1;
         else if (v < worst)
             worst = v;
     }
-    return worst == 0 ? 0 : unknown ? -1 : worst;
+    return worst == DUP_NONE ? DUP_NONE : unknown ? DUP_UNKNOWN : worst;
 }
 static const unsigned char msg[] = "hybrid-provider dispatch-surface message";
 
@@ -228,10 +221,13 @@ static int lists(const OSSL_PARAM *p, const char *key)
     return p != NULL && OSSL_PARAM_locate_const(p, key) != NULL;
 }
 
-/* The EVP_PKEY_dup outcome `row` must show for `cap` (CAP_DUP or CAP_DUP_PUB). */
-static int expected_dup(OSSL_LIB_CTX *ctx, const ROW *row, int cap)
+/* The EVP_PKEY_dup outcome `under_test` must show for `cap` (CAP_DUP or
+ * CAP_DUP_PUB). */
+static int expected_dup(OSSL_LIB_CTX *ctx, const ALG_UNDER_TEST *under_test,
+                        int cap)
 {
-    return row->component_dup ? row_cap(ctx, row, cap) : DUP_EQUAL;
+    return under_test->dup_by == DUP_BY_COMPONENT
+        ? components_cap(ctx, under_test, cap) : DUP_EQUAL;
 }
 
 /* Dup checks whose expected outcome is not a faithful copy, because a
@@ -240,10 +236,10 @@ static int limited;
 
 /*
  * EVP_PKEY_dup of `k` must have exactly the `expect`ed outcome (the worst of
- * the components' own dups, see row_cap): a faithful copy only where every
- * component makes one, and a missing or unequal copy only where a component's
- * own dup gives the same. Where a component's outcome is unknown, a copy, if
- * made, must still be equal.
+ * the components' own dups, see components_cap): a faithful copy only where
+ * every component makes one, and a missing or unequal copy only where a
+ * component's own dup gives the same. Where a component's outcome is unknown,
+ * a copy, if made, must still be equal.
  */
 static int dup_as_expected(EVP_PKEY *k, int expect, EVP_PKEY **out)
 {
@@ -259,10 +255,11 @@ static int dup_as_expected(EVP_PKEY *k, int expect, EVP_PKEY **out)
 }
 
 /* D1 + D4 (keymgmt side) + D3 (keymgmt lists), common to every family. */
-static int check_keymgmt(OSSL_LIB_CTX *ctx, const ROW *row, EVP_PKEY *k)
+static int check_keymgmt(OSSL_LIB_CTX *ctx, const ALG_UNDER_TEST *under_test,
+                         EVP_PKEY *k)
 {
-    const char *alg = row->alg;
-    int dupcap = expected_dup(ctx, row, CAP_DUP);
+    const char *alg = under_test->name;
+    int dupcap = expected_dup(ctx, under_test, CAP_DUP);
     EVP_PKEY *k2 = NULL, *dup = NULL, *pub = NULL, *pubdup = NULL, *rt = NULL;
     EVP_PKEY *empty = NULL;
     EVP_PKEY_CTX *c = NULL;
@@ -279,20 +276,12 @@ static int check_keymgmt(OSSL_LIB_CTX *ctx, const ROW *row, EVP_PKEY *k)
     EXPECT((pub = hybrid_test_reimport(ctx, alg, k,
                                        EVP_PKEY_PUBLIC_KEY)) != NULL,
            "public-only re-import");
-    EXPECT(dup_as_expected(pub, expected_dup(ctx, row, CAP_DUP_PUB), &pubdup),
+    EXPECT(dup_as_expected(pub, expected_dup(ctx, under_test, CAP_DUP_PUB),
+                           &pubdup),
            "EVP_PKEY_dup(public-only) disagrees with the components' own dup");
     rt = hybrid_test_reimport(ctx, alg, k, EVP_PKEY_KEYPAIR);
-    if (row->raw_priv_concat && row_cap(ctx, row, CAP_OCTET_PRIV) == 0) {
-        /* Known gap, issue #162: the KEMs' "prv1 || prv2" raw private form
-         * has no encoding for EC/RSA private keys (BIGNUMs, not octets); the
-         * default provider's hybrid KEMs fail the same way. Assert the
-         * failure so a fix shows up here as a reminder to drop this branch. */
-        EXPECT(rt == NULL,
-               "keypair round-trip now works: drop the #162 branch");
-    } else {
-        EXPECT(rt != NULL && EVP_PKEY_eq(k, rt) == 1,
-               "keypair todata/fromdata round-trip");
-    }
+    EXPECT(rt != NULL && EVP_PKEY_eq(k, rt) == 1,
+           "keypair todata/fromdata round-trip");
     EXPECT((k2 = hybrid_test_keygen(ctx, alg)) != NULL, "second keygen");
     EXPECT(EVP_PKEY_eq(k, k2) != 1, "independent keys compare unequal");
     EXPECT(EVP_PKEY_parameters_eq(k, k2) == 1,
@@ -362,9 +351,9 @@ end:
     return ok;
 }
 
-static void check_sig(OSSL_LIB_CTX *ctx, const ROW *row)
+static void check_sig(OSSL_LIB_CTX *ctx, const ALG_UNDER_TEST *under_test)
 {
-    const char *alg = row->alg;
+    const char *alg = under_test->name;
     EVP_PKEY *k = NULL;
     EVP_MD_CTX *m = NULL, *m2 = NULL;
     EVP_SIGNATURE *s = NULL;
@@ -386,7 +375,7 @@ static void check_sig(OSSL_LIB_CTX *ctx, const ROW *row)
         failed++;
         return;
     }
-    EXPECT(check_keymgmt(ctx, row, k), "keymgmt surface");
+    EXPECT(check_keymgmt(ctx, under_test, k), "keymgmt surface");
 
     /* D3: signature ctx-param lists. */
     EXPECT((s = EVP_SIGNATURE_fetch(ctx, alg, PROPQ)) != NULL, "sig fetch");
@@ -450,9 +439,9 @@ end:
     EVP_PKEY_free(k);
 }
 
-static void check_kem(OSSL_LIB_CTX *ctx, const ROW *row)
+static void check_kem(OSSL_LIB_CTX *ctx, const ALG_UNDER_TEST *under_test)
 {
-    const char *alg = row->alg;
+    const char *alg = under_test->name;
     EVP_PKEY *k = NULL;
     EVP_KEM *kem = NULL;
     EVP_PKEY_CTX *c = NULL, *c2 = NULL, *d = NULL;
@@ -475,7 +464,7 @@ static void check_kem(OSSL_LIB_CTX *ctx, const ROW *row)
         failed++;
         return;
     }
-    EXPECT(check_keymgmt(ctx, row, k), "keymgmt surface");
+    EXPECT(check_keymgmt(ctx, under_test, k), "keymgmt surface");
 
     /* D3: KEM ctx-param lists, and an (empty) set_ctx_params. */
     EXPECT((kem = EVP_KEM_fetch(ctx, alg, PROPQ)) != NULL, "KEM fetch");
@@ -675,46 +664,58 @@ int main(void)
     }
     for (i = 0; i < HYBRID_SIG_ALG_COUNT; i++) {
         const HYBRID_SIG_INFO *in = &hybrid_sig_table[i];
-        ROW r = { in->hybrid_name, 0, 1, 2,   /* raw private: the blob */
-                  { { in->alg1_name, in->alg1_group, NULL },
-                    { in->alg2_name, in->alg2_group, NULL } } };
+        ALG_UNDER_TEST under_test = {
+            .name = in->hybrid_name, .dup_by = DUP_BY_COMPONENT,
+            .n_comp = HYBRID_SIG_NCOMP,
+            .comp = {
+                [HYBRID_COMP_ALG1] = { in->alg1_name, in->alg1_group, NULL },
+                [HYBRID_COMP_ALG2] = { in->alg2_name, in->alg2_group,
+                                       NULL } } };
 
-        check_sig(ctx, &r);
+        check_sig(ctx, &under_test);
         check_dup_selection(ctx, hyb, in->hybrid_name);
     }
     for (i = 0; i < HYBRID_KEM_ALG_COUNT; i++) {
         const HYBRID_KEM_INFO *in = &hybrid_kem_table[i];
-        ROW r = { in->hybrid_name, 1, 1, in->n_comp, { { NULL, NULL, NULL } } };
+        ALG_UNDER_TEST under_test = {
+            .name = in->hybrid_name, .dup_by = DUP_BY_COMPONENT,
+            .n_comp = in->n_comp };
         size_t j;
 
         for (j = 0; j < in->n_comp; j++) {
-            r.comp[j].name = in->component[j].name;
-            r.comp[j].group = in->component[j].group;
+            under_test.comp[j].name = in->component[j].name;
+            under_test.comp[j].group = in->component[j].group;
         }
-        check_kem(ctx, &r);
+        check_kem(ctx, &under_test);
         check_dup_selection(ctx, hyb, in->hybrid_name);
     }
 #ifdef HYBRID_COMPOSITE
     for (i = 0; i < COMPOSITE_SIG_ALG_COUNT; i++) {
         const COMPOSITE_INFO *in = &composite_sig_table[i];
-        ROW r = { in->name, 0, 0, 2,
-                  { { in->pq_alg, NULL,
-                      COMPOSITE_DEFAULT_PQ_PROPQ(COMPOSITE_PQ_CARRIES_PUB(in)) },
-                    { in->trad_alg, in->trad_group,
-                      COMPOSITE_DEFAULT_TRAD_PROPQ } } };
+        ALG_UNDER_TEST under_test = {
+            .name = in->name, .dup_by = DUP_BY_EXPORT_IMPORT,
+            .n_comp = COMPOSITE_NCOMP,
+            .comp = {
+                [COMPOSITE_PQ_HALF] = { in->pq_alg, NULL,
+                    COMPOSITE_DEFAULT_PQ_PROPQ(COMPOSITE_PQ_CARRIES_PUB(in)) },
+                [COMPOSITE_TRAD_HALF] = { in->trad_alg, in->trad_group,
+                    COMPOSITE_DEFAULT_TRAD_PROPQ } } };
 
-        check_sig(ctx, &r);
+        check_sig(ctx, &under_test);
     }
     for (i = 0; i < COMPOSITE_KEM_ALG_COUNT; i++) {
         const COMPOSITE_INFO *in = &composite_kem_table[i];
-        ROW r = { in->name, 0, 0, 2,
-                  { { in->pq_alg, NULL,
-                      COMPOSITE_DEFAULT_PQ_PROPQ(
-                          in->tier == COMPOSITE_TIER_EXPERIMENTAL) },
-                    { in->trad_alg, in->trad_group,
-                      COMPOSITE_DEFAULT_TRAD_PROPQ } } };
+        ALG_UNDER_TEST under_test = {
+            .name = in->name, .dup_by = DUP_BY_EXPORT_IMPORT,
+            .n_comp = COMPOSITE_NCOMP,
+            .comp = {
+                [COMPOSITE_PQ_HALF] = { in->pq_alg, NULL,
+                    COMPOSITE_DEFAULT_PQ_PROPQ(
+                        in->tier == COMPOSITE_TIER_EXPERIMENTAL) },
+                [COMPOSITE_TRAD_HALF] = { in->trad_alg, in->trad_group,
+                    COMPOSITE_DEFAULT_TRAD_PROPQ } } };
 
-        check_kem(ctx, &r);
+        check_kem(ctx, &under_test);
     }
 #endif
 

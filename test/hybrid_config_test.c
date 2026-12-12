@@ -28,14 +28,11 @@
  * printed per row; with HYBRID_TEST_VERBOSE set (not "0"), every check is
  * printed, one line per row, pin and use.
  *
- * Two documented limits (USAGE.md, "Selecting component providers") are
- * reported as NOTEs, not checked:
- *   - a hybrid KEM with a component that supplies no raw private key (the EC
- *     family, curveSM2 included; probed) has no key-pair export, as the
- *     default provider's MLX KEMs, so only its public key is imported;
- *   - where libcrypto picks decoders regardless of the property query (below
- *     OpenSSL 3.5; probed, not assumed), an RSA component's public key, which
- *     the provider decodes from DER, imports whatever its routing.
+ * One documented limit (USAGE.md, "Selecting component providers") is
+ * reported as a NOTE, not checked: where libcrypto picks decoders regardless
+ * of the property query (below OpenSSL 3.5; probed, not assumed), an RSA
+ * component's public key, which the provider decodes from DER, imports
+ * whatever its routing.
  * A row
  * is untestable only for a probe-detected reason (avail_util.h): the hybrid
  * provider does not serve it here, or no loaded provider offers one of its
@@ -183,7 +180,6 @@ typedef struct {
     int baseline;               /* keygens with no routing keys */
     EVP_PKEY *key;              /* that key */
     OSSL_PARAM *pub, *pair;     /* its export (EVP_PKEY_todata) */
-    const HYBRID_KEM_INFO *kem; /* its hybrid KEM table row, or NULL */
     int tls;                    /* advertised as a TLS group / sigalg */
 } ROUTED_ALG;
 
@@ -225,7 +221,6 @@ static int collect_rows(void)
                      k->n_comp > 2 ? k->component[2].name : NULL,
                      k->n_comp > 3 ? k->component[3].name : NULL))
             return 0;
-        rows[n_rows - 1].kem = k;
     }
     for (i = 0; i < HYBRID_SIG_ALG_COUNT; i++) {
         const HYBRID_SIG_INFO *g = &hybrid_sig_table[i];
@@ -421,26 +416,8 @@ static int tls_has(const TLS_NAMES *t, const char *name)
     return 0;
 }
 
-/* The component (its group, if it has one) of hybrid KEM row `r` that
- * supplies no raw private key, so the row has no key-pair export
- * (key_util.h, hybrid_test_comp_raw_priv), or NULL. */
-static const char *no_raw_priv_comp(OSSL_LIB_CTX *libctx, const ROUTED_ALG *r)
-{
-    unsigned c;
-
-    if (r->kem == NULL)
-        return NULL;
-    for (c = 0; c < r->kem->n_comp; c++)
-        if (hybrid_test_comp_raw_priv(libctx, r->kem->component[c].name,
-                                      r->kem->component[c].group) == 0)
-            return r->kem->component[c].group != NULL
-                   ? r->kem->component[c].group : r->kem->component[c].name;
-    return NULL;
-}
-
 /* Row `r` with no routing keys: keygen, and export the key (public key and
- * key pair) for the pins to import. A servable row must do both, unless it is
- * a hybrid KEM whose key pair has no export (no_raw_priv_comp): 0 (reported)
+ * key pair) for the pins to import. A servable row must do both: 0 (reported)
  * if it does not. */
 static int baseline_row(OSSL_LIB_CTX *libctx, ROUTED_ALG *r)
 {
@@ -453,8 +430,7 @@ static int baseline_row(OSSL_LIB_CTX *libctx, ROUTED_ALG *r)
     }
     r->baseline = 1;
     if (EVP_PKEY_todata(pkey, EVP_PKEY_PUBLIC_KEY, &r->pub) <= 0
-            || (EVP_PKEY_todata(pkey, EVP_PKEY_KEYPAIR, &r->pair) <= 0
-                && no_raw_priv_comp(libctx, r) == NULL)) {
+            || EVP_PKEY_todata(pkey, EVP_PKEY_KEYPAIR, &r->pair) <= 0) {
         printf("  %s: servable but does not export its %s\n", r->name,
                r->pub == NULL ? "public key" : "key pair");
         r->baseline = 0;
@@ -555,8 +531,6 @@ static int check_pin(unsigned slot, const char *prov, PIN_RESULT *res)
                                  ? r->pub : r->pair;
             char use[HYBRID_TEST_LABEL_MAX];
 
-            if (params == NULL)         /* no pair export: NOTE in main */
-                continue;
             /* RSA (and RSA-PSS) is the component type whose public key the
              * provider decodes from DER (hybrid_component_d2i_rsa_pub). */
             if (rsa_pub_unrouted && forms[f].sel == EVP_PKEY_PUBLIC_KEY
@@ -678,11 +652,6 @@ int main(void)
                 n_export_bad++;
                 continue;
             }
-            if (rows[i].baseline && rows[i].pair == NULL)
-                printf("  NOTE %s: no key-pair export (no raw private key: "
-                       "%s, as in the default provider's MLX KEMs); public "
-                       "key only\n", rows[i].name,
-                       no_raw_priv_comp(probe, &rows[i]));
             if (rows[i].baseline && rows[i].n_comp > max_slot)
                 max_slot = rows[i].n_comp;
             n_ok += rows[i].baseline;

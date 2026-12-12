@@ -433,9 +433,10 @@ behind those layouts:
 - **Hybrid KEMs** take the components' raw keys concatenated in wire order, as
   the default provider's hybrid KEMs (MLX) do, so keys move between the two.
   Their public key is the TLS key share of RFC 10024 (ex
-  draft-ietf-tls-ecdhe-mlkem). An EC component has no raw private key (it
-  exports an integer), so neither MLX nor this provider exports or imports the
-  private key of an EC-based hybrid KEM as an `OSSL_PARAM` (#162).
+  draft-ietf-tls-ecdhe-mlkem). An EC component's private key is an integer;
+  its slot holds the scalar big-endian at the width MLX's tables give it
+  (#162). Whether a component takes its private key as octets or as an
+  integer is read from its own import types, so no key type is named.
 - **Hybrid signatures** take oqsprovider's blobs, `UINT32(len1)` followed by the
   components, so a key can move between the two providers (as libcrypto does
   when one provider's key meets the other's operation). The one length prefix
