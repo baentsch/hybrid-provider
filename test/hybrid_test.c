@@ -1255,7 +1255,7 @@ int main(int argc, char **argv)
     if (modulepath != NULL)
         OSSL_PROVIDER_set_default_search_path(libctx, modulepath);
 
-    hybrid_prov = OSSL_PROVIDER_load(libctx, "hybrid");
+    hybrid_prov = OSSL_PROVIDER_load(libctx, HYBRID_TEST_PROV);
     if (hybrid_prov == NULL) {
         fprintf(stderr, "Failed to load hybrid provider from %s\n",
                 modulepath ? modulepath : "(default path)");

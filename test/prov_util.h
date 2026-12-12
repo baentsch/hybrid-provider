@@ -22,8 +22,11 @@
 #include <openssl/encoder.h>
 #include "tmp_util.h"     /* hybrid_test_tmpfile, HYBRID_TEST_PATH_MAX */
 
+/* The name the tests load this provider under: its module's file name
+ * (OUTPUT_NAME in CMakeLists.txt). */
+#define HYBRID_TEST_PROV "hybrid"
 /* The property query that pins a fetch to this provider. */
-#define HYBRID_TEST_PROPQ "provider=hybrid"
+#define HYBRID_TEST_PROPQ "provider=" HYBRID_TEST_PROV
 
 /*
  * Explicitly loaded providers, recorded per libctx so they are unloaded before

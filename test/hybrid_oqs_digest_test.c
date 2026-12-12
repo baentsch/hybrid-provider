@@ -61,8 +61,6 @@ static int cms_crossed, cms_skipped;
 /* The peer provider of the current run (one run per configured peer). */
 static const char *peer = "";
 
-/* The name the hybrid provider is loaded under (new_side_ctx). */
-#define HNAME "hybrid"
 #define HPROP HYBRID_TEST_PROPQ
 
 static const unsigned char msg[] = "hybrid signature under a caller digest";
@@ -93,7 +91,7 @@ static OSSL_LIB_CTX *new_side_ctx(const char *mods, int with_hybrid)
             || hybrid_test_require_peer(c, peer, "hybrid_oqs_digest_test")
                == NULL)
         goto err;
-    if (with_hybrid && hybrid_test_load(c, HNAME) == NULL)
+    if (with_hybrid && hybrid_test_load(c, HYBRID_TEST_PROV) == NULL)
         goto err;
     ERR_clear_error();
     return c;
@@ -419,8 +417,10 @@ static void check_cross(const char *alg, const SIDE *o, const SIDE *h,
     tests++;
     printf("  %-26s hybrid<->%s ... ", alg, peer);
     fflush(stdout);
-    EXPECT(leg_init(&legs[0], alg, o, h, NULL, HNAME, "peer -> hybrid")
-           && leg_init(&legs[1], alg, h, o, HNAME, NULL, "hybrid -> peer"),
+    EXPECT(leg_init(&legs[0], alg, o, h, NULL, HYBRID_TEST_PROV,
+                    "peer -> hybrid")
+           && leg_init(&legs[1], alg, h, o, HYBRID_TEST_PROV, NULL,
+                       "hybrid -> peer"),
            "keys and certificates");
 
     for (j = 0; j < 2; j++) {

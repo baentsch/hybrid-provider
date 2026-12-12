@@ -342,7 +342,8 @@ int main(void)
                                        &peer[i].adv);
     }
     app = hybrid_test_app_ctx("cede-to-default = no\n");
-    if (app == NULL || (hyb = hybrid_test_load(app, "hybrid")) == NULL) {
+    if (app == NULL
+            || (hyb = hybrid_test_load(app, HYBRID_TEST_PROV)) == NULL) {
         fprintf(stderr, "cannot set up the hybrid context (OPENSSL_MODULES "
                         "must name the build dir)\n");
         ERR_print_errors_fp(stderr);
@@ -383,7 +384,8 @@ int main(void)
 
         snprintf(t, sizeof(t), "%s: '?provider=hybrid' routes to hybrid", name);
         TEST_START(t);
-        if (kem_handled_by_provider(app, "?" HYBRID_TEST_PROPQ, name, "hybrid"))
+        if (kem_handled_by_provider(app, "?" HYBRID_TEST_PROPQ, name,
+                                    HYBRID_TEST_PROV))
             TEST_PASS();
         else
             TEST_FAIL("group did not resolve to hybrid provider");

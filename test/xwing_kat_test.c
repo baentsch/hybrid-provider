@@ -940,7 +940,7 @@ int main(int argc, char **argv)
     if (mods != NULL)
         OSSL_PROVIDER_set_default_search_path(ctx, mods);
     if (hybrid_test_load_platform(ctx) == NULL
-            || hybrid_test_load(ctx, "hybrid") == NULL
+            || hybrid_test_load(ctx, HYBRID_TEST_PROV) == NULL
             || hybrid_test_roles_require(ctx, HYBRID_TEST_STD | HYBRID_TEST_TRAD,
                                          "xwing_kat_test", NULL) == 0) {
         fprintf(stderr, "failed to load default/hybrid/role providers\n");

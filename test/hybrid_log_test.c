@@ -64,7 +64,7 @@ static long enumerate_capturing_stderr(const char *mods, char *out, size_t outsz
     if (mods != NULL)
         OSSL_PROVIDER_set_default_search_path(ctx, mods);
     if ((dflt = OSSL_PROVIDER_load(ctx, HYBRID_TEST_PLATFORM)) == NULL
-            || (hyb = OSSL_PROVIDER_load(ctx, "hybrid")) == NULL)
+            || (hyb = OSSL_PROVIDER_load(ctx, HYBRID_TEST_PROV)) == NULL)
         goto done;
 
     /* Redirect the underlying stderr fd to a temp file, leaving the stderr
@@ -259,14 +259,14 @@ static int set_log(const char *mods, const char *v, const char *conf,
     if (conf != NULL) {
         snprintf(line, sizeof(line), "%s = %s\n", HYBRID_CONF_LOG, conf);
         return (*ctx = hybrid_test_cnf_ctx(line)) != NULL
-               && OSSL_PROVIDER_available(*ctx, "hybrid");
+               && OSSL_PROVIDER_available(*ctx, HYBRID_TEST_PROV);
     }
     if ((*ctx = OSSL_LIB_CTX_new()) == NULL)
         return 0;
     if (mods != NULL)
         OSSL_PROVIDER_set_default_search_path(*ctx, mods);
     return (*dflt = OSSL_PROVIDER_load(*ctx, HYBRID_TEST_PLATFORM)) != NULL
-           && (*hyb = OSSL_PROVIDER_load(*ctx, "hybrid")) != NULL;
+           && (*hyb = OSSL_PROVIDER_load(*ctx, HYBRID_TEST_PROV)) != NULL;
 }
 
 /* The per-operation ("ops") category, in a default + hybrid context. */

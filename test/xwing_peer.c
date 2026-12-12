@@ -133,7 +133,7 @@ static int be_init(void)
     if (mods != NULL)
         OSSL_PROVIDER_set_default_search_path(ctx, mods);
     return hybrid_test_load_platform(ctx) != NULL
-        && hybrid_test_load(ctx, "hybrid") != NULL;
+        && hybrid_test_load(ctx, HYBRID_TEST_PROV) != NULL;
 }
 
 static void be_done(void)

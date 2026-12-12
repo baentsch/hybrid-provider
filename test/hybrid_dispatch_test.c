@@ -619,7 +619,7 @@ int main(void)
     if (mods != NULL)
         OSSL_PROVIDER_set_default_search_path(ctx, mods);
     if (hybrid_test_load_platform(ctx) == NULL
-            || (hyb = hybrid_test_load(ctx, "hybrid")) == NULL) {
+            || (hyb = hybrid_test_load(ctx, HYBRID_TEST_PROV)) == NULL) {
         fprintf(stderr, "failed to load default/hybrid providers\n");
         hybrid_test_libctx_free(ctx);
         return 1;
@@ -630,7 +630,7 @@ int main(void)
 
     printf("dispatch surface: dup, ctx-dup, introspection, set_params\n");
     printf("========================================================\n");
-    printf("  %-34s provider gettable list ... ", "hybrid");
+    printf("  %-34s provider gettable list ... ", HYBRID_TEST_PROV);
     tests++;
     if (list_ok(OSSL_PROVIDER_gettable_params(hyb))
             && OSSL_PROVIDER_gettable_params(hyb) != NULL) {
@@ -649,7 +649,8 @@ int main(void)
         req[1] = OSSL_PARAM_construct_utf8_ptr(OSSL_PROV_PARAM_VERSION,
                                                (char **)&version, 0);
         req[2] = OSSL_PARAM_construct_end();
-        printf("  %-34s name and version (%s) ... ", "hybrid", HYBRID_PROV_VERSION);
+        printf("  %-34s name and version (%s) ... ", HYBRID_TEST_PROV,
+               HYBRID_PROV_VERSION);
         tests++;
         if (OSSL_PROVIDER_get_params(hyb, req)
                 && name != NULL && strcmp(name, HYBRID_PROV_NAME) == 0

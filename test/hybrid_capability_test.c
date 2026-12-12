@@ -273,7 +273,7 @@ static void enum_hybrid(OSSL_LIB_CTX *ctx, ADVSET *groups, ADVSET *sigs)
 
     groups->n = 0;
     sigs->n = 0;
-    if ((h = hybrid_test_load(ctx, "hybrid")) == NULL)
+    if ((h = hybrid_test_load(ctx, HYBRID_TEST_PROV)) == NULL)
         return;
     OSSL_PROVIDER_get_capabilities(h, "TLS-GROUP", collect_set, groups);
 #ifdef HYBRID_HAVE_TLS_SIGALG

@@ -91,7 +91,7 @@ int main(void)
     if (mods != NULL)
         OSSL_PROVIDER_set_default_search_path(ctx, mods);
     if (hybrid_test_load_platform(ctx) == NULL
-            || hybrid_test_load(ctx, "hybrid") == NULL) {
+            || hybrid_test_load(ctx, HYBRID_TEST_PROV) == NULL) {
         fprintf(stderr, "failed to load default/hybrid providers\n");
         hybrid_test_libctx_free(ctx);
         return 1;
@@ -130,7 +130,8 @@ int main(void)
             OK(h == NULL, "KEM %s: seed-only, must not be served below 3.5", nm);
             continue;
         }
-        OK(name_is(h, "hybrid"), "KEM %s: ?provider=hybrid -> %s (want hybrid)",
+        OK(name_is(h, HYBRID_TEST_PROV),
+           "KEM %s: ?provider=hybrid -> %s (want hybrid)",
            nm, h ? h : "(none)");
         if (d != NULL) {
             OK(name_is(d, HYBRID_TEST_PLATFORM),
@@ -162,7 +163,8 @@ int main(void)
         const char *h = sig_prov(ctx, nm, HYBRID_TEST_PROPQ);
         const char *d = sig_prov(ctx, nm, HYBRID_TEST_PLATFORM_PROPQ);
 
-        OK(name_is(h, "hybrid"), "SIG %s: ?provider=hybrid -> %s (want hybrid)",
+        OK(name_is(h, HYBRID_TEST_PROV),
+           "SIG %s: ?provider=hybrid -> %s (want hybrid)",
            nm, h ? h : "(none)");
         OK(d == NULL, "SIG %s: ?provider=default -> %s (want none; default has "
            "no hybrid sigs)", nm, d ? d : "(none)");

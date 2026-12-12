@@ -121,7 +121,7 @@ static void phase_ssl_ctx_new(int cede)
     if (ctx == NULL
             || (provs[0] = OSSL_PROVIDER_load(ctx, HYBRID_TEST_PLATFORM))
                    == NULL
-            || (provs[1] = OSSL_PROVIDER_load(ctx, "hybrid")) == NULL) {
+            || (provs[1] = OSSL_PROVIDER_load(ctx, HYBRID_TEST_PROV)) == NULL) {
         OK(0, "phase A (%s): load default+hybrid", tag);
         drop(ctx, provs, 2);
         return;
@@ -161,7 +161,7 @@ static void phase_load_before_default(void)
     /* Load hybrid FIRST. Its init probes for a "default" provider to cede to;
      * none is present yet, so the probe must find nothing (no NULL deref) and
      * withdraw nothing. */
-    provs[0] = OSSL_PROVIDER_load(ctx, "hybrid");
+    provs[0] = OSSL_PROVIDER_load(ctx, HYBRID_TEST_PROV);
     OK(provs[0] != NULL, "phase B: hybrid loads before default (no crash/hang)");
 
     /* With no default present at init, nothing standardized was ceded, so the
@@ -203,8 +203,8 @@ static void phase_double_activation(void)
     }
     /* Activate the provider twice (mimics an explicit load layered on top of a
      * config activation). Both handles must be valid and the provider usable. */
-    h1 = OSSL_PROVIDER_load(ctx, "hybrid");
-    h2 = OSSL_PROVIDER_load(ctx, "hybrid");
+    h1 = OSSL_PROVIDER_load(ctx, HYBRID_TEST_PROV);
+    h2 = OSSL_PROVIDER_load(ctx, HYBRID_TEST_PROV);
     OK(h1 != NULL && h2 != NULL, "phase C: hybrid activates twice");
     OK(kem_resolves(ctx, hybrid_kem_table[0].hybrid_name, HYBRID_TEST_PROPQ),
        "phase C: provider functional after double activation");
@@ -226,7 +226,8 @@ static void phase_query_not_empty(void)
     OSSL_LIB_CTX *ctx = fresh_ctx(0);
     OSSL_PROVIDER *provs[1] = { NULL };
 
-    if (ctx == NULL || (provs[0] = OSSL_PROVIDER_load(ctx, "hybrid")) == NULL) {
+    if (ctx == NULL
+            || (provs[0] = OSSL_PROVIDER_load(ctx, HYBRID_TEST_PROV)) == NULL) {
         OK(0, "phase D: load hybrid");
         drop(ctx, provs, 1);
         return;
@@ -260,7 +261,8 @@ static void phase_colliding_oid(void)
     ERR_clear_error();
 
     ctx = fresh_ctx(0);
-    if (ctx == NULL || (provs[0] = OSSL_PROVIDER_load(ctx, "hybrid")) == NULL) {
+    if (ctx == NULL
+            || (provs[0] = OSSL_PROVIDER_load(ctx, HYBRID_TEST_PROV)) == NULL) {
         OK(0, "phase E: hybrid loads despite a pre-registered colliding OID");
         drop(ctx, provs, 1);
         return;
@@ -334,7 +336,8 @@ static void phase_no_overlap_and_cede_soundness(void)
     if (on == NULL
             || (on_provs[0] = OSSL_PROVIDER_load(on, HYBRID_TEST_PLATFORM))
                    == NULL
-            || (on_provs[1] = OSSL_PROVIDER_load(on, "hybrid")) == NULL) {
+            || (on_provs[1] = OSSL_PROVIDER_load(on, HYBRID_TEST_PROV))
+                   == NULL) {
         OK(0, "phase F/G: load default+hybrid (cede on)");
         drop(on, on_provs, 2);
         return;
@@ -356,7 +359,8 @@ static void phase_no_overlap_and_cede_soundness(void)
     if (off == NULL
             || (off_provs[0] = OSSL_PROVIDER_load(off, HYBRID_TEST_PLATFORM))
                    == NULL
-            || (off_provs[1] = OSSL_PROVIDER_load(off, "hybrid")) == NULL) {
+            || (off_provs[1] = OSSL_PROVIDER_load(off, HYBRID_TEST_PROV))
+                   == NULL) {
         OK(0, "phase F/G: load default+hybrid (cede off)");
         drop(on, on_provs, 2);
         drop(off, off_provs, 2);
@@ -542,7 +546,7 @@ static void phase_foreign_key_io(void)
     if (ctx == NULL
             || (provs[0] = OSSL_PROVIDER_load(ctx, HYBRID_TEST_PLATFORM))
                    == NULL
-            || (provs[1] = OSSL_PROVIDER_load(ctx, "hybrid")) == NULL) {
+            || (provs[1] = OSSL_PROVIDER_load(ctx, HYBRID_TEST_PROV)) == NULL) {
         OK(0, "phase H: load default+hybrid");
         drop(ctx, provs, np);
         return;

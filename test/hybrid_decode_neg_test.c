@@ -83,8 +83,6 @@
 #endif
 #include "avail_util.h"  /* hybrid_test_skip_unavailable */
 
-/* The provider under test. */
-#define OUR_PROVIDER "hybrid"
 
 static int tests, passed, failed, skipped;
 
@@ -119,7 +117,7 @@ static OSSL_LIB_CTX *make_dec_ctx(int with_peers)
     OSSL_LIB_CTX *libctx = with_peers ? hybrid_test_app_ctx(NULL)
                                       : hybrid_test_cnf_ctx(NULL);
 
-    if (libctx != NULL && !OSSL_PROVIDER_available(libctx, OUR_PROVIDER)) {
+    if (libctx != NULL && !OSSL_PROVIDER_available(libctx, HYBRID_TEST_PROV)) {
         OSSL_LIB_CTX_free(libctx);
         libctx = NULL;
     }
@@ -143,7 +141,7 @@ static EVP_PKEY *decode_der(OSSL_LIB_CTX *dctx, int pub,
 
     if (d == NULL || OSSL_DECODER_from_data(d, &p, &l) <= 0
             || strcmp(OSSL_PROVIDER_get0_name(EVP_PKEY_get0_provider(pk)),
-                      OUR_PROVIDER) != 0) {
+                      HYBRID_TEST_PROV) != 0) {
         EVP_PKEY_free(pk);
         pk = NULL;
     }
@@ -1547,7 +1545,7 @@ int main(void)
     if (mods != NULL)
         OSSL_PROVIDER_set_default_search_path(ctx, mods);
     if (hybrid_test_load_platform(ctx) == NULL
-            || (hyb = hybrid_test_load(ctx, OUR_PROVIDER)) == NULL) {
+            || (hyb = hybrid_test_load(ctx, HYBRID_TEST_PROV)) == NULL) {
         fprintf(stderr, "failed to load default/hybrid providers\n");
         hybrid_test_libctx_free(ctx);
         return 1;

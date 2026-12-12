@@ -485,7 +485,7 @@ int main(int argc, char **argv)
         n_loaded += (peer_prov[k] = OSSL_PROVIDER_load(libctx, peers.name[k]))
                     != NULL;
     ERR_clear_error();
-    hybrid_prov = OSSL_PROVIDER_load(libctx, "hybrid");
+    hybrid_prov = OSSL_PROVIDER_load(libctx, HYBRID_TEST_PROV);
     if (hybrid_prov == NULL) {
         fprintf(stderr, "cannot load hybrid provider\n");
         ERR_print_errors_fp(stderr);

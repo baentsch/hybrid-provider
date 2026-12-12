@@ -140,7 +140,7 @@ static int load_fails_naming(const char *hybrid_extra, const char *needle)
     if (!make_cnf(cnf, sizeof(cnf), hybrid_extra, 0))
         return 0;
     if ((libctx = load_cnf(cnf)) != NULL) {
-        prov = OSSL_PROVIDER_load(libctx, "hybrid");
+        prov = OSSL_PROVIDER_load(libctx, HYBRID_TEST_PROV);
         while (ERR_get_error_all(NULL, NULL, NULL, &data, &flags) != 0)
             if ((flags & ERR_TXT_STRING) != 0 && strstr(data, needle) != NULL)
                 named = 1;
@@ -163,7 +163,7 @@ static int hybrid_active(const char *hybrid_extra)
     if (!make_cnf(cnf, sizeof(cnf), hybrid_extra, 1))
         return -1;
     if ((libctx = load_cnf(cnf)) != NULL)
-        ok = OSSL_PROVIDER_available(libctx, "hybrid");
+        ok = OSSL_PROVIDER_available(libctx, HYBRID_TEST_PROV);
     OSSL_LIB_CTX_free(libctx);
     ERR_clear_error();
     remove(cnf);
@@ -285,7 +285,7 @@ static OSSL_LIB_CTX *new_libctx(const char *extra)
     if (n < 0 || (size_t)n >= sizeof(lines)
             || (libctx = hybrid_test_cnf_ctx(lines)) == NULL)
         return NULL;
-    if (!OSSL_PROVIDER_available(libctx, "hybrid")) {
+    if (!OSSL_PROVIDER_available(libctx, HYBRID_TEST_PROV)) {
         hybrid_test_libctx_free(libctx);
         ERR_clear_error();
         return NULL;
@@ -392,7 +392,7 @@ static void tls_names_free(TLS_NAMES *t)
 /* Collect the hybrid provider's TLS names in `libctx` into *t. 0 on failure. */
 static int tls_names(OSSL_LIB_CTX *libctx, TLS_NAMES *t)
 {
-    struct hybrid_test_find_prov f = { "hybrid", NULL };
+    struct hybrid_test_find_prov f = { HYBRID_TEST_PROV, NULL };
 
     memset(t, 0, sizeof(*t));
     OSSL_PROVIDER_do_all(libctx, hybrid_test_find_prov_cb, &f);

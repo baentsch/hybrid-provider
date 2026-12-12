@@ -317,7 +317,8 @@ static void check(OSSL_LIB_CTX *ctx, const char *name, const char *pq_alg,
      * optional in the default build, required in the encoders build. Composite
      * ones always ship with HYBRID_COMPOSITE. A required encoder that is
      * missing fails at make_kem_cert below. */
-    if (encoder_optional && !hybrid_test_spki_encoder(ctx, name, "hybrid")) {
+    if (encoder_optional
+            && !hybrid_test_spki_encoder(ctx, name, HYBRID_TEST_PROV)) {
         printf("SKIP (no SPKI encoder: built without HYBRID_KEM_ENCODERS)\n");
         skipped++; tests--;
         return;
@@ -392,7 +393,7 @@ int main(void)
     if (mods != NULL)
         OSSL_PROVIDER_set_default_search_path(ctx, mods);
     if (hybrid_test_load_platform(ctx) == NULL
-            || hybrid_test_load(ctx, "hybrid") == NULL
+            || hybrid_test_load(ctx, HYBRID_TEST_PROV) == NULL
             || hybrid_test_roles_require(ctx, HYBRID_TEST_STD | HYBRID_TEST_TRAD,
                                          "hybrid_cms_kem_test", NULL) == 0) {
         fprintf(stderr, "failed to load default/hybrid/role providers\n");

@@ -273,7 +273,7 @@ int main(void)
     if (mods != NULL)
         OSSL_PROVIDER_set_default_search_path(ctx, mods);
     if (hybrid_test_load_platform(ctx) == NULL
-        || hybrid_test_load(ctx, "hybrid") == NULL) {
+        || hybrid_test_load(ctx, HYBRID_TEST_PROV) == NULL) {
         fprintf(stderr, "failed to load default/hybrid\n");
         hybrid_test_libctx_free(ctx);
         return 1;
@@ -292,7 +292,7 @@ int main(void)
      * a FAIL when this test was built for them.
      */
     have_encoders = sample != NULL
-                    && hybrid_test_spki_encoder(ctx, sample, "hybrid");
+                    && hybrid_test_spki_encoder(ctx, sample, HYBRID_TEST_PROV);
 #ifdef HYBRID_KEM_ENCODERS
     if (!have_encoders) {
         printf("FAIL: built with HYBRID_KEM_ENCODERS, but the hybrid provider "

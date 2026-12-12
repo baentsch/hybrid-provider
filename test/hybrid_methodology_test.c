@@ -141,8 +141,9 @@ static void check_conf_params_load(const char *mods)
                     "cede-to-default", (char *)"no", 0);
     params[1] = OSSL_PARAM_construct_end();
     if (hybrid_test_load_platform(ctx_no) == NULL
-            || hybrid_test_track(ctx_no, OSSL_PROVIDER_load_ex(ctx_no, "hybrid",
-                                                               params)) == NULL) {
+            || hybrid_test_track(ctx_no,
+                                 OSSL_PROVIDER_load_ex(ctx_no, HYBRID_TEST_PROV,
+                                                       params)) == NULL) {
         printf("FAIL (load_ex)\n");
         ERR_print_errors_fp(stdout);
         failed++;
@@ -155,7 +156,7 @@ static void check_conf_params_load(const char *mods)
     if (mods != NULL)
         OSSL_PROVIDER_set_default_search_path(ctx_def, mods);
     if (hybrid_test_load_platform(ctx_def) == NULL
-            || hybrid_test_load(ctx_def, "hybrid") == NULL) {
+            || hybrid_test_load(ctx_def, HYBRID_TEST_PROV) == NULL) {
         printf("FAIL (control load)\n");
         ERR_print_errors_fp(stdout);
         failed++;
@@ -191,7 +192,7 @@ int main(void)
     if (mods != NULL)
         OSSL_PROVIDER_set_default_search_path(ctx, mods);
     if (hybrid_test_load_platform(ctx) == NULL
-            || hybrid_test_load(ctx, "hybrid") == NULL) {
+            || hybrid_test_load(ctx, HYBRID_TEST_PROV) == NULL) {
         fprintf(stderr, "failed to load default/hybrid providers\n");
         hybrid_test_libctx_free(ctx);
         return 1;

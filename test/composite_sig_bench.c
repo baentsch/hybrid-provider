@@ -165,7 +165,7 @@ int main(int argc, char **argv)
     bench_set_budget_ms(g_budget_ms);       /* shared with the guard timers */
     if (ctx == NULL
             || hybrid_test_load_platform(ctx) == NULL
-            || hybrid_test_load(ctx, "hybrid") == NULL) {
+            || hybrid_test_load(ctx, HYBRID_TEST_PROV) == NULL) {
         fprintf(stderr, "provider load failed\n");
         hybrid_test_libctx_free(ctx);
         return 1;

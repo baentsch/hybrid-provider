@@ -565,7 +565,7 @@ static void interop_hybrid_kem(OSSL_LIB_CTX *libctx)
         EVP_PKEY *hkey;
         int printed = 0;
 
-        if (!serves(libctx, name, "hybrid"))
+        if (!serves(libctx, name, HYBRID_TEST_PROV))
             continue;
         hkey = bench_gen_key(libctx, name, HYBRID_TEST_PROPQ);
         if (hkey == NULL) {
@@ -755,9 +755,10 @@ static void perf_native_peers(OSSL_LIB_CTX *libctx)
     for (i = 0; i < HYBRID_KEM_ALG_COUNT; i++) {
         const char *name = hybrid_kem_table[i].hybrid_name;
 
-        if (!serves(libctx, name, "hybrid") || !has_native_peer(libctx, name))
+        if (!serves(libctx, name, HYBRID_TEST_PROV)
+                || !has_native_peer(libctx, name))
             continue;
-        perf_kem_row(libctx, name, "hybrid", "hybrid-provider");
+        perf_kem_row(libctx, name, HYBRID_TEST_PROV, "hybrid-provider");
         for (p = 0; p < NPROV; p++)
             if (provs[p].loaded)
                 perf_kem_row(libctx, name, provs[p].query, provs[p].disp);
@@ -767,9 +768,10 @@ static void perf_native_peers(OSSL_LIB_CTX *libctx)
     for (i = 0; i < HYBRID_SIG_ALG_COUNT; i++) {
         const char *name = hybrid_sig_table[i].hybrid_name;
 
-        if (!serves(libctx, name, "hybrid") || !has_native_peer(libctx, name))
+        if (!serves(libctx, name, HYBRID_TEST_PROV)
+                || !has_native_peer(libctx, name))
             continue;
-        perf_sig_row(libctx, name, "hybrid", "hybrid-provider");
+        perf_sig_row(libctx, name, HYBRID_TEST_PROV, "hybrid-provider");
         for (p = 0; p < NPROV; p++)
             if (provs[p].loaded)
                 perf_sig_row(libctx, name, provs[p].query, provs[p].disp);
@@ -783,7 +785,7 @@ static void perf_one_composed_kem(OSSL_LIB_CTX *libctx, const char *name,
     EVP_PKEY *key;
     double kg, en, de;
 
-    if (!serves(libctx, name, "hybrid"))
+    if (!serves(libctx, name, HYBRID_TEST_PROV))
         return;
     kg = time_keygen(libctx, name, HYBRID_TEST_PROPQ);
     key = bench_gen_key(libctx, name, HYBRID_TEST_PROPQ);
@@ -806,7 +808,7 @@ static void perf_one_composed_sig(OSSL_LIB_CTX *libctx, const char *name,
     size_t siglen = 0;
     double kg, sg = -1.0, vf = -1.0;
 
-    if (!serves(libctx, name, "hybrid"))
+    if (!serves(libctx, name, HYBRID_TEST_PROV))
         return;
     kg = time_keygen(libctx, name, HYBRID_TEST_PROPQ);
     key = bench_gen_key(libctx, name, HYBRID_TEST_PROPQ);
@@ -960,7 +962,8 @@ int main(int argc, char **argv)
                    ? "no standalone ML-KEM/ML-DSA; composed-only (see C3)" : "");
     }
     printf("  %-26s %s\n", "hybrid-provider",
-           OSSL_PROVIDER_available(base, "hybrid") ? "loaded" : "NOT LOADED");
+           OSSL_PROVIDER_available(base, HYBRID_TEST_PROV) ? "loaded"
+                                                           : "NOT LOADED");
 
     /* B. interop */
     interop_mldsa(base);

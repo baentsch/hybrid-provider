@@ -158,7 +158,7 @@ static OSSL_LIB_CTX *load(const char *mods, int cede)
     if (mods != NULL)
         OSSL_PROVIDER_set_default_search_path(ctx, mods);
     if (hybrid_test_load_platform(ctx) == NULL
-            || hybrid_test_load(ctx, "hybrid") == NULL) {
+            || hybrid_test_load(ctx, HYBRID_TEST_PROV) == NULL) {
         hybrid_test_libctx_free(ctx);
         return NULL;
     }
