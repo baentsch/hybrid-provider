@@ -37,6 +37,7 @@
 #include <openssl/err.h>
 #include "hybrid_prov.h"
 #include "prov_util.h"   /* hybrid_test_load, hybrid_test_libctx_free */
+#include "key_util.h"    /* hybrid_test_keygen_from, _sign_from, _verify_from */
 
 static int tests, passed, failed, skipped;
 
@@ -129,9 +130,7 @@ static void check_kem(OSSL_LIB_CTX *ctx, const char *alg)
 static int sig_cross(OSSL_LIB_CTX *ctx, const char *alg,
                      const char *sprop, const char *vprop)
 {
-    EVP_PKEY_CTX *g = NULL;
-    EVP_PKEY *sk = NULL, *vk = NULL;
-    EVP_MD_CTX *m = NULL;
+    EVP_PKEY *sk = hybrid_test_keygen_from(ctx, alg, sprop), *vk = NULL;
     OSSL_ENCODER_CTX *ec = NULL;
     OSSL_DECODER_CTX *dc = NULL;
     unsigned char *sig = NULL, *spki = NULL;
@@ -140,15 +139,9 @@ static int sig_cross(OSSL_LIB_CTX *ctx, const char *alg,
     const unsigned char *p;
     int ok = 0;
 
-    g = EVP_PKEY_CTX_new_from_name(ctx, alg, sprop);
-    if (g == NULL || EVP_PKEY_keygen_init(g) <= 0 || EVP_PKEY_keygen(g, &sk) <= 0)
-        goto end;
-    m = EVP_MD_CTX_new();
-    if (m == NULL
-            || EVP_DigestSignInit_ex(m, NULL, NULL, ctx, sprop, sk, NULL) <= 0
-            || EVP_DigestSign(m, NULL, &siglen, msg, sizeof(msg)) <= 0
-            || (sig = OPENSSL_malloc(siglen)) == NULL
-            || EVP_DigestSign(m, sig, &siglen, msg, sizeof(msg)) <= 0)
+    if (sk == NULL
+            || (sig = hybrid_test_sign_from(ctx, sk, sprop, NULL, NULL, msg,
+                                            sizeof(msg), &siglen)) == NULL)
         goto end;
     ec = OSSL_ENCODER_CTX_new_for_pkey(sk, EVP_PKEY_PUBLIC_KEY, "DER",
                                        "SubjectPublicKeyInfo", sprop);
@@ -159,16 +152,12 @@ static int sig_cross(OSSL_LIB_CTX *ctx, const char *alg,
     p = spki;
     if (dc == NULL || OSSL_DECODER_from_data(dc, &p, &spkilen) <= 0 || vk == NULL)
         goto end;
-    EVP_MD_CTX_free(m);
-    m = EVP_MD_CTX_new();
-    ok = m != NULL
-        && EVP_DigestVerifyInit_ex(m, NULL, NULL, ctx, vprop, vk, NULL) > 0
-        && EVP_DigestVerify(m, sig, siglen, msg, sizeof(msg)) == 1;
+    ok = hybrid_test_verify_from(ctx, vk, vprop, NULL, NULL, sig, siglen, msg,
+                                 sizeof(msg));
 end:
     OPENSSL_free(sig); OPENSSL_free(spki);
     OSSL_ENCODER_CTX_free(ec); OSSL_DECODER_CTX_free(dc);
-    EVP_MD_CTX_free(m); EVP_PKEY_free(sk); EVP_PKEY_free(vk);
-    EVP_PKEY_CTX_free(g);
+    EVP_PKEY_free(sk); EVP_PKEY_free(vk);
     return ok;
 }
 

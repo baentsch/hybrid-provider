@@ -38,7 +38,6 @@ static void check(OSSL_LIB_CTX *ctx, const char *alg)
 {
     EVP_PKEY_CTX *g = NULL;
     EVP_PKEY *hkey = NULL, *pkey = NULL;
-    EVP_MD_CTX *md = NULL;
     OSSL_ENCODER_CTX *ectx = NULL;
     OSSL_DECODER_CTX *dctx = NULL;
     unsigned char *sig = NULL, *spki = NULL;
@@ -57,14 +56,7 @@ static void check(OSSL_LIB_CTX *ctx, const char *alg)
         || EVP_PKEY_keygen(g, &hkey) <= 0)
         goto fail;
     stage = "sign";
-    md = EVP_MD_CTX_new();
-    if (md == NULL
-        || EVP_DigestSignInit_ex(md, NULL, NULL, ctx, HYBRID_TEST_PROPQ,
-                                 hkey, NULL) <= 0
-        || EVP_DigestSign(md, NULL, &siglen, msg, sizeof(msg)) <= 0)
-        goto fail;
-    sig = OPENSSL_malloc(siglen);
-    if (sig == NULL || EVP_DigestSign(md, sig, &siglen, msg, sizeof(msg)) <= 0)
+    if ((sig = hybrid_test_sign(ctx, hkey, msg, sizeof(msg), &siglen)) == NULL)
         goto fail;
 
     /* encode the public key as SPKI DER via the hybrid provider */
@@ -90,12 +82,8 @@ static void check(OSSL_LIB_CTX *ctx, const char *alg)
 
     /* verify the hybrid provider's signature with the peer's key */
     stage = "verify";
-    EVP_MD_CTX_free(md);
-    md = EVP_MD_CTX_new();
-    if (md == NULL
-        || EVP_DigestVerifyInit_ex(md, NULL, NULL, ctx, peerprop,
-                                   pkey, NULL) <= 0
-        || EVP_DigestVerify(md, sig, siglen, msg, sizeof(msg)) != 1)
+    if (!hybrid_test_verify_from(ctx, pkey, peerprop, NULL, NULL, sig, siglen,
+                                 msg, sizeof(msg)))
         goto fail;
 
     printf("PASS\n");
@@ -110,7 +98,6 @@ done:
     OPENSSL_free(spki);
     OSSL_ENCODER_CTX_free(ectx);
     OSSL_DECODER_CTX_free(dctx);
-    EVP_MD_CTX_free(md);
     EVP_PKEY_free(hkey);
     EVP_PKEY_free(pkey);
     EVP_PKEY_CTX_free(g);
@@ -121,7 +108,6 @@ static void check_decode(OSSL_LIB_CTX *ctx, const char *alg)
 {
     EVP_PKEY_CTX *g = NULL;
     EVP_PKEY *pkey = NULL, *hkey = NULL;
-    EVP_MD_CTX *md = NULL;
     OSSL_ENCODER_CTX *ectx = NULL;
     OSSL_DECODER_CTX *dctx = NULL;
     unsigned char *sig = NULL, *spki = NULL;
@@ -139,14 +125,8 @@ static void check_decode(OSSL_LIB_CTX *ctx, const char *alg)
         || EVP_PKEY_keygen(g, &pkey) <= 0)
         goto fail;
     stage = "sign";
-    md = EVP_MD_CTX_new();
-    if (md == NULL
-        || EVP_DigestSignInit_ex(md, NULL, NULL, ctx, peerprop,
-                                 pkey, NULL) <= 0
-        || EVP_DigestSign(md, NULL, &siglen, msg, sizeof(msg)) <= 0)
-        goto fail;
-    sig = OPENSSL_malloc(siglen);
-    if (sig == NULL || EVP_DigestSign(md, sig, &siglen, msg, sizeof(msg)) <= 0)
+    if ((sig = hybrid_test_sign_from(ctx, pkey, peerprop, NULL, NULL, msg,
+                                     sizeof(msg), &siglen)) == NULL)
         goto fail;
 
     stage = "encode(peer)";
@@ -166,12 +146,8 @@ static void check_decode(OSSL_LIB_CTX *ctx, const char *alg)
         goto fail;
 
     stage = "verify(hybrid)";
-    EVP_MD_CTX_free(md);
-    md = EVP_MD_CTX_new();
-    if (md == NULL
-        || EVP_DigestVerifyInit_ex(md, NULL, NULL, ctx, HYBRID_TEST_PROPQ,
-                                   hkey, NULL) <= 0
-        || EVP_DigestVerify(md, sig, siglen, msg, sizeof(msg)) != 1)
+    if (!hybrid_test_verify_from(ctx, hkey, HYBRID_TEST_PROPQ, NULL, NULL, sig,
+                                 siglen, msg, sizeof(msg)))
         goto fail;
 
     printf("PASS\n");
@@ -186,7 +162,6 @@ done:
     OPENSSL_free(spki);
     OSSL_ENCODER_CTX_free(ectx);
     OSSL_DECODER_CTX_free(dctx);
-    EVP_MD_CTX_free(md);
     EVP_PKEY_free(pkey);
     EVP_PKEY_free(hkey);
     EVP_PKEY_CTX_free(g);
@@ -219,33 +194,8 @@ static EVP_PKEY *dec_p8(OSSL_LIB_CTX *ctx, const char *alg, const char *prop,
     return pk;
 }
 
-/* Sign msg with signer (provider sprop), verify with verifier (vprop). */
-static int sign_verify(OSSL_LIB_CTX *ctx, EVP_PKEY *signer, const char *sprop,
-                       EVP_PKEY *verifier, const char *vprop)
-{
-    const unsigned char msg[] = "private-key round-trip";
-    EVP_MD_CTX *md = EVP_MD_CTX_new();
-    unsigned char *sig = NULL;
-    size_t siglen = 0;
-    int ok = 0;
-
-    if (md == NULL
-        || EVP_DigestSignInit_ex(md, NULL, NULL, ctx, sprop, signer, NULL) <= 0
-        || EVP_DigestSign(md, NULL, &siglen, msg, sizeof(msg)) <= 0
-        || (sig = OPENSSL_malloc(siglen)) == NULL
-        || EVP_DigestSign(md, sig, &siglen, msg, sizeof(msg)) <= 0)
-        goto end;
-    EVP_MD_CTX_free(md);
-    md = EVP_MD_CTX_new();
-    ok = md != NULL
-        && EVP_DigestVerifyInit_ex(md, NULL, NULL, ctx, vprop, verifier,
-                                   NULL) > 0
-        && EVP_DigestVerify(md, sig, siglen, msg, sizeof(msg)) == 1;
-end:
-    OPENSSL_free(sig);
-    EVP_MD_CTX_free(md);
-    return ok;
-}
+/* The message the private-key round-trips sign. */
+static const unsigned char rt_msg[] = "private-key round-trip";
 
 /* Private-key PKCS8 round-trip, both directions. */
 static void check_priv(OSSL_LIB_CTX *ctx, const char *alg)
@@ -263,7 +213,8 @@ static void check_priv(OSSL_LIB_CTX *ctx, const char *alg)
     if (g != NULL && EVP_PKEY_keygen_init(g) > 0 && EVP_PKEY_keygen(g, &a) > 0
         && enc_p8(ctx, a, HYBRID_TEST_PROPQ, &der, &derlen)
         && (b = dec_p8(ctx, alg, peerprop, der, derlen)) != NULL
-        && sign_verify(ctx, b, peerprop, a, HYBRID_TEST_PROPQ)) {
+        && hybrid_test_sign_verify(ctx, b, peerprop, a, HYBRID_TEST_PROPQ,
+                                   rt_msg, sizeof(rt_msg))) {
         printf("PASS\n"); passed++;
     } else {
         printf("FAIL\n"); ERR_print_errors_fp(stdout); failed++;
@@ -281,7 +232,8 @@ static void check_priv(OSSL_LIB_CTX *ctx, const char *alg)
     if (g != NULL && EVP_PKEY_keygen_init(g) > 0 && EVP_PKEY_keygen(g, &a) > 0
         && enc_p8(ctx, a, peerprop, &der, &derlen)
         && (b = dec_p8(ctx, alg, HYBRID_TEST_PROPQ, der, derlen)) != NULL
-        && sign_verify(ctx, b, HYBRID_TEST_PROPQ, a, peerprop)) {
+        && hybrid_test_sign_verify(ctx, b, HYBRID_TEST_PROPQ, a, peerprop,
+                                   rt_msg, sizeof(rt_msg))) {
         printf("PASS\n"); passed++;
     } else {
         printf("FAIL\n"); ERR_print_errors_fp(stdout); failed++;
@@ -372,12 +324,14 @@ static void check_raw(OSSL_LIB_CTX *ctx, const char *alg)
                 (b = raw_transfer(ctx, a, alg, to)) != NULL)
             /* the receiving provider signs with the transferred key */
             && (stage = "sign there, verify here",
-                sign_verify(ctx, b, to, a, from))
+                hybrid_test_sign_verify(ctx, b, to, a, from, rt_msg,
+                                        sizeof(rt_msg)))
             && (stage = "PUB_KEY bytes", same_part(a, b, OSSL_PKEY_PARAM_PUB_KEY))
             && (stage = "PRIV_KEY bytes", same_part(a, b, OSSL_PKEY_PARAM_PRIV_KEY))
             /* libcrypto moves the key: other provider's operation, this key */
             && (stage = "key used by the other provider's operation",
-                sign_verify(ctx, a, to, a, from));
+                hybrid_test_sign_verify(ctx, a, to, a, from, rt_msg,
+                                        sizeof(rt_msg)));
         if (ok) {
             printf("PASS\n");
             passed++;

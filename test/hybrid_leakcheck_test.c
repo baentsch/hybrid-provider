@@ -114,10 +114,7 @@ static void exercise_sig(OSSL_LIB_CTX *ctx, const char *name, int serializable)
 {
     EVP_PKEY *k = row_key(ctx, name);
     EVP_PKEY *k2 = NULL, *spki = NULL, *p8 = NULL;
-    EVP_MD_CTX *md = NULL, *mv = NULL;
-    unsigned char *sig = NULL;
     const unsigned char msg[] = "hybrid leak-check message";
-    size_t siglen = 0;
     int ok = 1;
 
     if (k == NULL)
@@ -138,25 +135,10 @@ static void exercise_sig(OSSL_LIB_CTX *ctx, const char *name, int serializable)
                && p8 != NULL && EVP_PKEY_eq(k, p8) == 1);
 
     /* sign then verify (pure/one-shot) */
-    md = EVP_MD_CTX_new();
-    if (md != NULL
-            && EVP_DigestSignInit_ex(md, NULL, NULL, ctx, PROP, k, NULL) > 0
-            && EVP_DigestSign(md, NULL, &siglen, msg, sizeof(msg)) > 0
-            && (sig = OPENSSL_malloc(siglen)) != NULL
-            && EVP_DigestSign(md, sig, &siglen, msg, sizeof(msg)) > 0) {
-        mv = EVP_MD_CTX_new();
-        ok &= (mv != NULL
-               && EVP_DigestVerifyInit_ex(mv, NULL, NULL, ctx, PROP, k, NULL) > 0
-               && EVP_DigestVerify(mv, sig, siglen, msg, sizeof(msg)) == 1);
-    } else {
-        ok = 0;
-    }
+    ok &= hybrid_test_sign_verify(ctx, k, PROP, k, PROP, msg, sizeof(msg));
 
     OK(ok, "sig %s: keygen/export/encode/sign round-trip", name);
 
-    OPENSSL_free(sig);
-    EVP_MD_CTX_free(md);
-    EVP_MD_CTX_free(mv);
     EVP_PKEY_free(spki);
     EVP_PKEY_free(p8);
     EVP_PKEY_free(k2);

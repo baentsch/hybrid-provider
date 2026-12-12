@@ -341,22 +341,9 @@ static unsigned char *op_keygen_sign(OSSL_LIB_CTX *ctx, const char *alg,
                                      size_t *len)
 {
     EVP_PKEY *pk = hybrid_test_keygen(ctx, alg);
-    EVP_MD_CTX *m = EVP_MD_CTX_new();
-    unsigned char *sig = NULL;
-    size_t n = 0;
+    unsigned char *sig = pk != NULL ? hybrid_test_sign(ctx, pk, msg, msglen, len)
+                                    : NULL;
 
-    if (pk == NULL || m == NULL
-            || EVP_DigestSignInit_ex(m, NULL, NULL, ctx, HYBRID_TEST_PROPQ,
-                                     pk, NULL) <= 0
-            || EVP_DigestSign(m, NULL, &n, msg, msglen) <= 0
-            || (sig = OPENSSL_malloc(n)) == NULL
-            || EVP_DigestSign(m, sig, &n, msg, msglen) <= 0) {
-        OPENSSL_free(sig);
-        sig = NULL;
-    } else {
-        *len = n;
-    }
-    EVP_MD_CTX_free(m);
     EVP_PKEY_free(pk);
     return sig;
 }
@@ -582,33 +569,8 @@ end:
     EVP_PKEY_free(k);
 }
 
-/* Sign with signer, verify with verifier (both hybrid provider). */
-static int sig_ok(OSSL_LIB_CTX *ctx, EVP_PKEY *signer, EVP_PKEY *verifier)
-{
-    const unsigned char msg[] = "param-reimport functional check";
-    EVP_MD_CTX *m = EVP_MD_CTX_new();
-    unsigned char *sig = NULL;
-    size_t siglen = 0;
-    int ok = 0;
-
-    if (m == NULL
-            || EVP_DigestSignInit_ex(m, NULL, NULL, ctx, HYBRID_TEST_PROPQ,
-                                     signer, NULL) <= 0
-            || EVP_DigestSign(m, NULL, &siglen, msg, sizeof(msg)) <= 0
-            || (sig = OPENSSL_malloc(siglen)) == NULL
-            || EVP_DigestSign(m, sig, &siglen, msg, sizeof(msg)) <= 0)
-        goto end;
-    EVP_MD_CTX_free(m);
-    m = EVP_MD_CTX_new();
-    ok = m != NULL
-        && EVP_DigestVerifyInit_ex(m, NULL, NULL, ctx, HYBRID_TEST_PROPQ,
-                                   verifier, NULL) > 0
-        && EVP_DigestVerify(m, sig, siglen, msg, sizeof(msg)) == 1;
-end:
-    OPENSSL_free(sig);
-    EVP_MD_CTX_free(m);
-    return ok;
-}
+/* The message the param re-import checks sign. */
+static const unsigned char reimport_msg[] = "param-reimport functional check";
 
 static void check_sig(OSSL_LIB_CTX *ctx, const HYBRID_SIG_INFO *info)
 {
@@ -637,7 +599,9 @@ static void check_sig(OSSL_LIB_CTX *ctx, const HYBRID_SIG_INFO *info)
         FAIL("%s: public reimport failed", alg);
         goto end;
     }
-    if (!sig_ok(ctx, k, copy)) {
+    if (!hybrid_test_sign_verify(ctx, k, HYBRID_TEST_PROPQ, copy,
+                                 HYBRID_TEST_PROPQ, reimport_msg,
+                                 sizeof(reimport_msg))) {
         FAIL("%s: sign(orig)/verify(param-reimported pub) failed", alg);
         goto end;
     }
@@ -654,7 +618,9 @@ static void check_sig(OSSL_LIB_CTX *ctx, const HYBRID_SIG_INFO *info)
         FAIL("%s: keypair reimport failed", alg);
         goto end;
     }
-    if (!sig_ok(ctx, copy, k)) {
+    if (!hybrid_test_sign_verify(ctx, copy, HYBRID_TEST_PROPQ, k,
+                                 HYBRID_TEST_PROPQ, reimport_msg,
+                                 sizeof(reimport_msg))) {
         FAIL("%s: sign(param-reimported keypair)/verify(orig) failed", alg);
         goto end;
     }

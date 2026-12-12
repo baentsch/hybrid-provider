@@ -36,6 +36,7 @@
 #include <openssl/provider.h>
 #include <openssl/err.h>
 #include "prov_util.h"   /* hybrid_test_load, hybrid_test_libctx_free */
+#include "key_util.h"    /* hybrid_test_keygen_from, hybrid_test_sign_verify */
 
 static int tests, passed, failed, skipped;
 
@@ -43,40 +44,17 @@ static int tests, passed, failed, skipped;
  * (NULL = unpinned). Returns 1 on success, 0 on failure, -1 if unavailable. */
 static int sig_roundtrip(OSSL_LIB_CTX *ctx, const char *alg, const char *propq)
 {
-    EVP_PKEY_CTX *g = EVP_PKEY_CTX_new_from_name(ctx, alg, propq);
-    EVP_PKEY *k = NULL;
-    EVP_MD_CTX *md = NULL;
-    unsigned char *sig = NULL;
-    size_t siglen = 0;
-    const unsigned char msg[] = "unpinned vs pinned round-trip";
-    size_t msglen = sizeof(msg) - 1;
-    int ret = -1;
+    static const unsigned char msg[] = "unpinned vs pinned round-trip";
+    EVP_PKEY *k = hybrid_test_keygen_from(ctx, alg, propq);
+    int ret;
 
-    if (g == NULL || EVP_PKEY_keygen_init(g) <= 0
-            || EVP_PKEY_keygen(g, &k) <= 0) {
+    if (k == NULL) {
         ERR_clear_error();
-        goto end;                            /* unavailable */
+        return -1;                           /* unavailable */
     }
-    ret = 0;
-    md = EVP_MD_CTX_new();
-    if (md == NULL
-            || EVP_DigestSignInit_ex(md, NULL, NULL, ctx, propq, k, NULL) <= 0
-            || EVP_DigestSign(md, NULL, &siglen, msg, msglen) <= 0
-            || (sig = OPENSSL_malloc(siglen)) == NULL
-            || EVP_DigestSign(md, sig, &siglen, msg, msglen) <= 0)
-        goto end;
-    EVP_MD_CTX_free(md);
-    md = EVP_MD_CTX_new();
-    if (md == NULL
-            || EVP_DigestVerifyInit_ex(md, NULL, NULL, ctx, propq, k, NULL) <= 0
-            || EVP_DigestVerify(md, sig, siglen, msg, msglen) != 1)
-        goto end;
-    ret = 1;
-end:
-    OPENSSL_free(sig);
-    EVP_MD_CTX_free(md);
+    ret = hybrid_test_sign_verify(ctx, k, propq, k, propq, msg,
+                                  sizeof(msg) - 1);
     EVP_PKEY_free(k);
-    EVP_PKEY_CTX_free(g);
     return ret;
 }
 

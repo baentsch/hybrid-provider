@@ -134,29 +134,18 @@ static int md_sign(const SIDE *s, EVP_PKEY *k, const char *md,
                    const unsigned char *m, size_t mlen,
                    unsigned char **sig, size_t *siglen)
 {
-    EVP_MD_CTX *c = EVP_MD_CTX_new();
-    int r = c != NULL
-            && EVP_DigestSignInit_ex(c, NULL, md, s->ctx, s->prop, k, NULL) > 0
-            && EVP_DigestSign(c, NULL, siglen, m, mlen) > 0
-            && (*sig = OPENSSL_malloc(*siglen)) != NULL
-            && EVP_DigestSign(c, *sig, siglen, m, mlen) > 0;
-
-    EVP_MD_CTX_free(c);
+    *sig = hybrid_test_sign_from(s->ctx, k, s->prop, md, NULL, m, mlen, siglen);
     ERR_clear_error();
-    return r;
+    return *sig != NULL;
 }
 
 static int md_verify(const SIDE *s, EVP_PKEY *k, const char *md,
                      const unsigned char *m, size_t mlen,
                      const unsigned char *sig, size_t siglen)
 {
-    EVP_MD_CTX *c = EVP_MD_CTX_new();
-    int r = c != NULL
-            && EVP_DigestVerifyInit_ex(c, NULL, md, s->ctx, s->prop, k,
-                                       NULL) > 0
-            && EVP_DigestVerify(c, sig, siglen, m, mlen) == 1;
+    int r = hybrid_test_verify_from(s->ctx, k, s->prop, md, NULL, sig, siglen,
+                                    m, mlen);
 
-    EVP_MD_CTX_free(c);
     ERR_clear_error();
     return r;
 }

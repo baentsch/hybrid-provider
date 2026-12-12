@@ -35,6 +35,7 @@
 #include <openssl/evp.h>
 #include "../hybrid_prov.h"
 #include "prov_util.h"    /* HYBRID_TEST_PLATFORM, hybrid_test_cnf_ctx */
+#include "key_util.h"     /* hybrid_test_keygen, hybrid_test_sign_verify */
 
 #define CAP_FILE "hybrid_log_test.captured"
 #define DROP_MARKER "not advertising TLS group"
@@ -174,27 +175,10 @@ static int kem_default(OSSL_LIB_CTX *c, const char *a)
 static int sig_hybrid(OSSL_LIB_CTX *ctx, const char *alg)
 {
     static const unsigned char msg[] = "hybrid_log_test";
-    EVP_PKEY_CTX *kc = EVP_PKEY_CTX_new_from_name(ctx, alg, HYBRID_TEST_PROPQ);
-    EVP_PKEY *pk = NULL;
-    EVP_MD_CTX *mc = EVP_MD_CTX_new();
-    unsigned char sig[65536];
-    size_t sl = sizeof(sig);
-    int ok = 0;
+    EVP_PKEY *pk = hybrid_test_keygen(ctx, alg);
+    int ok = pk != NULL
+        && hybrid_test_sign_verify(ctx, pk, NULL, pk, NULL, msg, sizeof(msg));
 
-    if (kc == NULL || mc == NULL || EVP_PKEY_keygen_init(kc) <= 0
-            || EVP_PKEY_keygen(kc, &pk) <= 0
-            || EVP_DigestSignInit_ex(mc, NULL, NULL, ctx, NULL, pk, NULL) <= 0
-            || EVP_DigestSign(mc, sig, &sl, msg, sizeof(msg)) <= 0)
-        goto end;
-    EVP_MD_CTX_free(mc);
-    if ((mc = EVP_MD_CTX_new()) == NULL
-            || EVP_DigestVerifyInit_ex(mc, NULL, NULL, ctx, NULL, pk, NULL) <= 0
-            || EVP_DigestVerify(mc, sig, sl, msg, sizeof(msg)) <= 0)
-        goto end;
-    ok = 1;
-end:
-    EVP_MD_CTX_free(mc);
-    EVP_PKEY_CTX_free(kc);
     EVP_PKEY_free(pk);
     return ok;
 }
