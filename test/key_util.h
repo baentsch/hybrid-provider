@@ -133,18 +133,31 @@ static inline EVP_PKEY *hybrid_test_empty_key(OSSL_LIB_CTX *ctx,
     return k;
 }
 
-/* A signature by `k` over msg[0..msglen) from this provider, into a buffer
- * the caller frees with OPENSSL_free (length in *siglen), or NULL. */
-static inline unsigned char *hybrid_test_sign(OSSL_LIB_CTX *ctx, EVP_PKEY *k,
-                                              const unsigned char *msg,
-                                              size_t msglen, size_t *siglen)
+/*
+ * Signing and verifying for every test: a one-shot EVP_DigestSign/Verify by
+ * key `k`, its operation fetched under `propq` (NULL: unpinned), with digest
+ * `md` (NULL: the algorithm's own, or none) and init `params` (NULL: none; e.g.
+ * a context string). The _from forms take all three; the short forms pin this
+ * provider and pass no digest.
+ */
+
+/* A signature over msg[0..msglen), in a buffer the caller frees with
+ * OPENSSL_free (length in *siglen), or NULL with the reason on the error
+ * queue. */
+static inline unsigned char *hybrid_test_sign_from(OSSL_LIB_CTX *ctx,
+                                                   EVP_PKEY *k,
+                                                   const char *propq,
+                                                   const char *md,
+                                                   const OSSL_PARAM *params,
+                                                   const unsigned char *msg,
+                                                   size_t msglen,
+                                                   size_t *siglen)
 {
     EVP_MD_CTX *m = EVP_MD_CTX_new();
     unsigned char *sig = NULL;
 
     if (m == NULL
-            || EVP_DigestSignInit_ex(m, NULL, NULL, ctx, HYBRID_TEST_PROPQ, k,
-                                     NULL) <= 0
+            || EVP_DigestSignInit_ex(m, NULL, md, ctx, propq, k, params) <= 0
             || EVP_DigestSign(m, NULL, siglen, msg, msglen) <= 0
             || (sig = OPENSSL_malloc(*siglen)) == NULL
             || EVP_DigestSign(m, sig, siglen, msg, msglen) <= 0) {
@@ -155,21 +168,100 @@ static inline unsigned char *hybrid_test_sign(OSSL_LIB_CTX *ctx, EVP_PKEY *k,
     return sig;
 }
 
-/* 1 iff `sig` is a valid signature by `k` over msg[0..msglen), verified with
- * the init `params` (NULL for none; e.g. a context string). */
+/* 1 if `sig` is a valid signature over msg[0..msglen), 0 if the verify
+ * refuses it, -1 if the verify cannot even be initialized. The reason stays on
+ * the error queue. */
+static inline int hybrid_test_verify_status(OSSL_LIB_CTX *ctx, EVP_PKEY *k,
+                                            const char *propq, const char *md,
+                                            const OSSL_PARAM *params,
+                                            const unsigned char *sig,
+                                            size_t siglen,
+                                            const unsigned char *msg,
+                                            size_t msglen)
+{
+    EVP_MD_CTX *m = EVP_MD_CTX_new();
+    int r = -1;
+
+    if (m != NULL
+            && EVP_DigestVerifyInit_ex(m, NULL, md, ctx, propq, k, params) > 0)
+        r = EVP_DigestVerify(m, sig, siglen, msg, msglen) == 1;
+    EVP_MD_CTX_free(m);
+    return r;
+}
+
+/* 1 iff `sig` is a valid signature over msg[0..msglen). A refusal leaves its
+ * reason on the error queue. */
+static inline int hybrid_test_verify_from(OSSL_LIB_CTX *ctx, EVP_PKEY *k,
+                                          const char *propq, const char *md,
+                                          const OSSL_PARAM *params,
+                                          const unsigned char *sig,
+                                          size_t siglen,
+                                          const unsigned char *msg,
+                                          size_t msglen)
+{
+    return hybrid_test_verify_status(ctx, k, propq, md, params, sig, siglen,
+                                     msg, msglen) == 1;
+}
+
+/* The negative check: 1 iff the verify initializes and then refuses `sig`, so
+ * a verify that cannot start is not mistaken for a rejection. Clears the error
+ * queue (the refusal is the expected outcome). */
+static inline int hybrid_test_verify_rejects(OSSL_LIB_CTX *ctx, EVP_PKEY *k,
+                                             const char *propq,
+                                             const OSSL_PARAM *params,
+                                             const unsigned char *sig,
+                                             size_t siglen,
+                                             const unsigned char *msg,
+                                             size_t msglen)
+{
+    int r = hybrid_test_verify_status(ctx, k, propq, NULL, params, sig, siglen,
+                                      msg, msglen) == 0;
+
+    ERR_clear_error();
+    return r;
+}
+
+/* hybrid_test_sign_from this provider, no digest, no params. */
+static inline unsigned char *hybrid_test_sign(OSSL_LIB_CTX *ctx, EVP_PKEY *k,
+                                              const unsigned char *msg,
+                                              size_t msglen, size_t *siglen)
+{
+    return hybrid_test_sign_from(ctx, k, HYBRID_TEST_PROPQ, NULL, NULL, msg,
+                                 msglen, siglen);
+}
+
+/* hybrid_test_verify_from this provider, no digest, with init `params`.
+ * Clears the error queue: its callers check refusals as expected outcomes. */
 static inline int hybrid_test_verify(OSSL_LIB_CTX *ctx, EVP_PKEY *k,
                                      const unsigned char *sig, size_t siglen,
                                      const unsigned char *msg, size_t msglen,
                                      const OSSL_PARAM *params)
 {
-    EVP_MD_CTX *m = EVP_MD_CTX_new();
-    int r = m != NULL
-        && EVP_DigestVerifyInit_ex(m, NULL, NULL, ctx, HYBRID_TEST_PROPQ, k,
-                                   params) > 0
-        && EVP_DigestVerify(m, sig, siglen, msg, msglen) == 1;
+    int r = hybrid_test_verify_from(ctx, k, HYBRID_TEST_PROPQ, NULL, params,
+                                    sig, siglen, msg, msglen);
 
-    EVP_MD_CTX_free(m);
     ERR_clear_error();
+    return r;
+}
+
+/* The round trip: `signer` signs msg[0..msglen) under `sprop`, `verifier`
+ * (the same key, or its public half re-imported or decoded) verifies it under
+ * `vprop`. 1 iff it verifies. */
+static inline int hybrid_test_sign_verify(OSSL_LIB_CTX *ctx, EVP_PKEY *signer,
+                                          const char *sprop,
+                                          EVP_PKEY *verifier,
+                                          const char *vprop,
+                                          const unsigned char *msg,
+                                          size_t msglen)
+{
+    size_t siglen = 0;
+    unsigned char *sig = hybrid_test_sign_from(ctx, signer, sprop, NULL, NULL,
+                                               msg, msglen, &siglen);
+    int r = sig != NULL
+        && hybrid_test_verify_from(ctx, verifier, vprop, NULL, NULL, sig,
+                                   siglen, msg, msglen);
+
+    OPENSSL_free(sig);
     return r;
 }
 

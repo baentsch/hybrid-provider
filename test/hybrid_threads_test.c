@@ -39,6 +39,7 @@
 #include <openssl/err.h>
 #include "prov_util.h"     /* hybrid_test_peers (parsing only; no tracked loads here) */
 #include "avail_util.h"    /* hybrid_test_unavailable */
+#include "key_util.h"      /* hybrid_test_sign_verify */
 
 /* Algorithms exercised. The PQ halves come from the default provider where it
  * has native ML-KEM/ML-DSA (OpenSSL >= 3.5) and from the peer providers
@@ -143,8 +144,6 @@ static int load_providers(OSSL_LIB_CTX *libctx, PROVS *pv)
         && (pv->hybrid = OSSL_PROVIDER_load(libctx, HYBRID_TEST_PROV)) != NULL;
 }
 
-static int sig_sign_verify(OSSL_LIB_CTX *libctx, EVP_PKEY *key,
-                           const unsigned char *msg, size_t msglen);
 static int kem_encap_decap(OSSL_LIB_CTX *libctx, EVP_PKEY *key);
 
 /* keygen -> encaps -> decaps on `alg`; shared secrets must match. */
@@ -244,42 +243,12 @@ static int do_sig(OSSL_LIB_CTX *libctx, const char *alg)
             || EVP_PKEY_keygen_init(gctx) <= 0
             || EVP_PKEY_keygen(gctx, &key) <= 0)
         goto err;
-    ret = sig_sign_verify(libctx, key, msg, sizeof(msg) - 1);
+    ret = hybrid_test_sign_verify(libctx, key, NULL, key, NULL, msg,
+                                  sizeof(msg) - 1);
 
 err:
     EVP_PKEY_free(key);
     EVP_PKEY_CTX_free(gctx);
-    return ret;
-}
-
-/* Sign then verify `msg` with an existing key. */
-static int sig_sign_verify(OSSL_LIB_CTX *libctx, EVP_PKEY *key,
-                           const unsigned char *msg, size_t msglen)
-{
-    EVP_MD_CTX *sctx = NULL, *vctx = NULL;
-    unsigned char *sig = NULL;
-    size_t siglen = 0;
-    int ret = 0;
-
-    if ((sctx = EVP_MD_CTX_new()) == NULL
-            || EVP_DigestSignInit_ex(sctx, NULL, NULL, libctx, NULL, key,
-                                     NULL) <= 0
-            || EVP_DigestSign(sctx, NULL, &siglen, msg, msglen) <= 0
-            || (sig = OPENSSL_malloc(siglen)) == NULL
-            || EVP_DigestSign(sctx, sig, &siglen, msg, msglen) <= 0)
-        goto err;
-
-    if ((vctx = EVP_MD_CTX_new()) == NULL
-            || EVP_DigestVerifyInit_ex(vctx, NULL, NULL, libctx, NULL, key,
-                                       NULL) <= 0
-            || EVP_DigestVerify(vctx, sig, siglen, msg, msglen) <= 0)
-        goto err;
-    ret = 1;
-
-err:
-    OPENSSL_free(sig);
-    EVP_MD_CTX_free(sctx);
-    EVP_MD_CTX_free(vctx);
     return ret;
 }
 
@@ -339,8 +308,9 @@ static void *sharedkey_worker(void *v)
     for (i = 0; i < N_ITERS; i++) {
         if (!kem_encap_decap(a->libctx, a->kem_key)
                 || (a->sig_key != NULL
-                    && !sig_sign_verify(a->libctx, a->sig_key, a->msg,
-                                        a->msglen))) {
+                    && !hybrid_test_sign_verify(a->libctx, a->sig_key, NULL,
+                                                a->sig_key, NULL, a->msg,
+                                                a->msglen))) {
             atomic_fetch_add(&a->failures, 1);
             return NULL;
         }

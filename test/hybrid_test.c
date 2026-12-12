@@ -17,6 +17,7 @@
 #include <openssl/params.h>
 #include <openssl/param_build.h>
 #include "prov_util.h"     /* hybrid_test_peers */
+#include "key_util.h"      /* hybrid_test_sign, _verify_from, _verify_rejects */
 #include "hybrid_prov.h"   /* HYBRID_KEM/SIG tables + origin side-tables (#78) */
 #ifdef HYBRID_COMPOSITE
 # include "composite_kem_prov.h"   /* composite KEM master table (names + pq_alg),
@@ -751,7 +752,6 @@ static int test_sig_self_consistency(OSSL_LIB_CTX *libctx, const char *algname,
     char label[160];
     EVP_PKEY_CTX *gctx = NULL;
     EVP_PKEY *key = NULL;
-    EVP_MD_CTX *sctx = NULL, *vctx = NULL;
     unsigned char *sig = NULL;
     size_t siglen = 0;
     const unsigned char msg[] = "hybrid signature test message";
@@ -780,45 +780,13 @@ static int test_sig_self_consistency(OSSL_LIB_CTX *libctx, const char *algname,
         goto err;
     }
 
-    /* Sign */
-    sctx = EVP_MD_CTX_new();
-    if (sctx == NULL) {
-        TEST_FAIL("EVP_MD_CTX_new failed");
+    if ((sig = hybrid_test_sign(libctx, key, msg, msglen, &siglen)) == NULL) {
+        TEST_FAIL("sign failed");
         goto err;
     }
-    if (EVP_DigestSignInit_ex(sctx, NULL, NULL, libctx,
-                               HYBRID_TEST_PROPQ, key, NULL) <= 0) {
-        TEST_FAIL("DigestSignInit failed");
-        goto err;
-    }
-    /* Query size */
-    if (EVP_DigestSign(sctx, NULL, &siglen, msg, msglen) <= 0) {
-        TEST_FAIL("DigestSign size query failed");
-        goto err;
-    }
-    sig = OPENSSL_malloc(siglen);
-    if (sig == NULL) {
-        TEST_FAIL("malloc failed");
-        goto err;
-    }
-    if (EVP_DigestSign(sctx, sig, &siglen, msg, msglen) <= 0) {
-        TEST_FAIL("DigestSign failed");
-        goto err;
-    }
-
-    /* Verify */
-    vctx = EVP_MD_CTX_new();
-    if (vctx == NULL) {
-        TEST_FAIL("EVP_MD_CTX_new failed");
-        goto err;
-    }
-    if (EVP_DigestVerifyInit_ex(vctx, NULL, NULL, libctx,
-                                 HYBRID_TEST_PROPQ, key, NULL) <= 0) {
-        TEST_FAIL("DigestVerifyInit failed");
-        goto err;
-    }
-    if (EVP_DigestVerify(vctx, sig, siglen, msg, msglen) <= 0) {
-        TEST_FAIL("DigestVerify failed");
+    if (!hybrid_test_verify_from(libctx, key, HYBRID_TEST_PROPQ, NULL, NULL,
+                                 sig, siglen, msg, msglen)) {
+        TEST_FAIL("verify failed");
         goto err;
     }
 
@@ -827,8 +795,6 @@ static int test_sig_self_consistency(OSSL_LIB_CTX *libctx, const char *algname,
 
 err:
     OPENSSL_free(sig);
-    EVP_MD_CTX_free(sctx);
-    EVP_MD_CTX_free(vctx);
     EVP_PKEY_CTX_free(gctx);
     EVP_PKEY_free(key);
     return ret;
@@ -925,7 +891,6 @@ static int test_sig_wrong_message(OSSL_LIB_CTX *libctx, const char *algname)
     char label[128];
     EVP_PKEY_CTX *gctx = NULL;
     EVP_PKEY *key = NULL;
-    EVP_MD_CTX *sctx = NULL, *vctx = NULL;
     unsigned char *sig = NULL;
     size_t siglen = 0;
     const unsigned char msg[] = "hybrid signature test message";
@@ -945,57 +910,22 @@ static int test_sig_wrong_message(OSSL_LIB_CTX *libctx, const char *algname)
         goto err;
     }
 
-    /* Sign */
-    sctx = EVP_MD_CTX_new();
-    if (sctx == NULL) {
-        TEST_FAIL("EVP_MD_CTX_new failed");
+    if ((sig = hybrid_test_sign(libctx, key, msg, msglen, &siglen)) == NULL) {
+        TEST_FAIL("sign failed");
         goto err;
     }
-    if (EVP_DigestSignInit_ex(sctx, NULL, NULL, libctx,
-                               HYBRID_TEST_PROPQ, key, NULL) <= 0) {
-        TEST_FAIL("DigestSignInit failed");
+    /* Verify with wrong message: must be refused. */
+    if (!hybrid_test_verify_rejects(libctx, key, HYBRID_TEST_PROPQ, NULL, sig,
+                                    siglen, bad, badlen)) {
+        TEST_FAIL("verify did not refuse the wrong message");
         goto err;
     }
-    if (EVP_DigestSign(sctx, NULL, &siglen, msg, msglen) <= 0) {
-        TEST_FAIL("DigestSign size query failed");
-        goto err;
-    }
-    sig = OPENSSL_malloc(siglen);
-    if (sig == NULL) {
-        TEST_FAIL("malloc failed");
-        goto err;
-    }
-    if (EVP_DigestSign(sctx, sig, &siglen, msg, msglen) <= 0) {
-        TEST_FAIL("DigestSign failed");
-        goto err;
-    }
-
-    /* Verify with wrong message — must fail */
-    vctx = EVP_MD_CTX_new();
-    if (vctx == NULL) {
-        TEST_FAIL("EVP_MD_CTX_new failed");
-        goto err;
-    }
-    if (EVP_DigestVerifyInit_ex(vctx, NULL, NULL, libctx,
-                                 HYBRID_TEST_PROPQ, key, NULL) <= 0) {
-        TEST_FAIL("DigestVerifyInit failed");
-        goto err;
-    }
-    if (EVP_DigestVerify(vctx, sig, siglen, bad, badlen) > 0) {
-        TEST_FAIL("DigestVerify should have failed with wrong message");
-        goto err;
-    }
-
-    /* Clear expected errors */
-    ERR_clear_error();
 
     TEST_PASS();
     ret = 1;
 
 err:
     OPENSSL_free(sig);
-    EVP_MD_CTX_free(sctx);
-    EVP_MD_CTX_free(vctx);
     EVP_PKEY_CTX_free(gctx);
     EVP_PKEY_free(key);
     return ret;
@@ -1014,7 +944,6 @@ static int test_sig_empty_message(OSSL_LIB_CTX *libctx, const char *algname)
     char label[128];
     EVP_PKEY_CTX *gctx = NULL;
     EVP_PKEY *key = NULL;
-    EVP_MD_CTX *sctx = NULL, *vctx = NULL;
     unsigned char *sig = NULL;
     size_t siglen = 0;
     const unsigned char empty[1] = { 0 };   /* valid pointer, zero length */
@@ -1031,60 +960,27 @@ static int test_sig_empty_message(OSSL_LIB_CTX *libctx, const char *algname)
         goto err;
     }
 
-    sctx = EVP_MD_CTX_new();
-    if (sctx == NULL
-        || EVP_DigestSignInit_ex(sctx, NULL, NULL, libctx,
-                                 HYBRID_TEST_PROPQ, key, NULL) <= 0) {
-        TEST_FAIL("DigestSignInit failed");
+    if ((sig = hybrid_test_sign(libctx, key, empty, 0, &siglen)) == NULL) {
+        TEST_FAIL("sign over empty message failed");
         goto err;
     }
-    if (EVP_DigestSign(sctx, NULL, &siglen, empty, 0) <= 0) {
-        TEST_FAIL("DigestSign size query failed");
+    if (!hybrid_test_verify_from(libctx, key, HYBRID_TEST_PROPQ, NULL, NULL,
+                                 sig, siglen, empty, 0)) {
+        TEST_FAIL("verify over empty message failed");
         goto err;
     }
-    if ((sig = OPENSSL_malloc(siglen)) == NULL) {
-        TEST_FAIL("malloc failed");
-        goto err;
-    }
-    if (EVP_DigestSign(sctx, sig, &siglen, empty, 0) <= 0) {
-        TEST_FAIL("DigestSign over empty message failed");
-        goto err;
-    }
-
-    vctx = EVP_MD_CTX_new();
-    if (vctx == NULL
-        || EVP_DigestVerifyInit_ex(vctx, NULL, NULL, libctx,
-                                   HYBRID_TEST_PROPQ, key, NULL) <= 0) {
-        TEST_FAIL("DigestVerifyInit failed");
-        goto err;
-    }
-    if (EVP_DigestVerify(vctx, sig, siglen, empty, 0) <= 0) {
-        TEST_FAIL("DigestVerify over empty message failed");
-        goto err;
-    }
-
     /* The empty-message signature must not verify a non-empty message. */
-    EVP_MD_CTX_free(vctx);
-    vctx = EVP_MD_CTX_new();
-    if (vctx == NULL
-        || EVP_DigestVerifyInit_ex(vctx, NULL, NULL, libctx,
-                                   HYBRID_TEST_PROPQ, key, NULL) <= 0) {
-        TEST_FAIL("DigestVerifyInit (2) failed");
+    if (!hybrid_test_verify_rejects(libctx, key, HYBRID_TEST_PROPQ, NULL, sig,
+                                    siglen, nonempty, sizeof(nonempty) - 1)) {
+        TEST_FAIL("empty-message signature not refused for a non-empty message");
         goto err;
     }
-    if (EVP_DigestVerify(vctx, sig, siglen, nonempty, sizeof(nonempty) - 1) > 0) {
-        TEST_FAIL("empty-message signature verified a non-empty message");
-        goto err;
-    }
-    ERR_clear_error();
 
     TEST_PASS();
     ret = 1;
 
 err:
     OPENSSL_free(sig);
-    EVP_MD_CTX_free(sctx);
-    EVP_MD_CTX_free(vctx);
     EVP_PKEY_CTX_free(gctx);
     EVP_PKEY_free(key);
     return ret;
@@ -1107,7 +1003,6 @@ static int test_sig_context_string(OSSL_LIB_CTX *libctx, const char *algname)
     char label[128];
     EVP_PKEY_CTX *gctx = NULL;
     EVP_PKEY *key = NULL;
-    EVP_MD_CTX *sctx = NULL, *vctx = NULL;
     unsigned char *sig = NULL;
     size_t siglen = 0;
     const unsigned char msg[] = "hybrid context-string test message";
@@ -1132,55 +1027,29 @@ static int test_sig_context_string(OSSL_LIB_CTX *libctx, const char *algname)
         goto err;
     }
 
-    sctx = EVP_MD_CTX_new();
-    if (sctx == NULL
-        || EVP_DigestSignInit_ex(sctx, NULL, NULL, libctx,
-                                 HYBRID_TEST_PROPQ, key, sp) <= 0) {
-        TEST_FAIL("DigestSignInit with context string failed");
+    if ((sig = hybrid_test_sign_from(libctx, key, HYBRID_TEST_PROPQ, NULL, sp,
+                                     msg, msglen, &siglen)) == NULL) {
+        TEST_FAIL("sign with context string failed");
         goto err;
     }
-    if (EVP_DigestSign(sctx, NULL, &siglen, msg, msglen) <= 0
-        || (sig = OPENSSL_malloc(siglen)) == NULL
-        || EVP_DigestSign(sctx, sig, &siglen, msg, msglen) <= 0) {
-        TEST_FAIL("DigestSign with context string failed");
-        goto err;
-    }
-
     /* Same context string -> verify succeeds. */
-    vctx = EVP_MD_CTX_new();
-    if (vctx == NULL
-        || EVP_DigestVerifyInit_ex(vctx, NULL, NULL, libctx,
-                                   HYBRID_TEST_PROPQ, key, sp) <= 0) {
-        TEST_FAIL("DigestVerifyInit with matching context failed");
-        goto err;
-    }
-    if (EVP_DigestVerify(vctx, sig, siglen, msg, msglen) <= 0) {
+    if (!hybrid_test_verify_from(libctx, key, HYBRID_TEST_PROPQ, NULL, sp, sig,
+                                 siglen, msg, msglen)) {
         TEST_FAIL("verify with matching context string failed");
         goto err;
     }
-
-    /* Different context string -> verify must fail (string reached the PQ half). */
-    EVP_MD_CTX_free(vctx);
-    vctx = EVP_MD_CTX_new();
-    if (vctx == NULL
-        || EVP_DigestVerifyInit_ex(vctx, NULL, NULL, libctx,
-                                   HYBRID_TEST_PROPQ, key, vp) <= 0) {
-        TEST_FAIL("DigestVerifyInit with mismatched context failed");
+    /* Different context string -> refused (string reached the PQ half). */
+    if (!hybrid_test_verify_rejects(libctx, key, HYBRID_TEST_PROPQ, vp, sig,
+                                    siglen, msg, msglen)) {
+        TEST_FAIL("verify did not refuse a mismatched context string");
         goto err;
     }
-    if (EVP_DigestVerify(vctx, sig, siglen, msg, msglen) > 0) {
-        TEST_FAIL("verify accepted a mismatched context string");
-        goto err;
-    }
-    ERR_clear_error();
 
     TEST_PASS();
     ret = 1;
 
 err:
     OPENSSL_free(sig);
-    EVP_MD_CTX_free(sctx);
-    EVP_MD_CTX_free(vctx);
     EVP_PKEY_CTX_free(gctx);
     EVP_PKEY_free(key);
     return ret;

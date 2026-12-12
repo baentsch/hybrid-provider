@@ -24,6 +24,7 @@
 #include "hybrid_prov.h"   /* HYBRID_KEM_* table + origin side-table (issue #78) */
 #include "prov_util.h"   /* hybrid_test_load, hybrid_test_libctx_free */
 #include "avail_util.h"  /* hybrid_test_skip_unavailable */
+#include "key_util.h"    /* hybrid_test_keygen, _sign, _verify */
 
 static int tests = 0, passed = 0, failed = 0, skipped = 0;
 
@@ -114,9 +115,7 @@ done:
  */
 static void sig_selfcheck(OSSL_LIB_CTX *ctx, const char *alg)
 {
-    EVP_PKEY_CTX *g = EVP_PKEY_CTX_new_from_name(ctx, alg, HYBRID_TEST_PROPQ);
     EVP_PKEY *pkey = NULL;
-    EVP_MD_CTX *md = NULL;
     unsigned char *sig = NULL;
     size_t siglen = 0;
     const unsigned char msg[] = "hybrid signature interop message";
@@ -133,37 +132,18 @@ static void sig_selfcheck(OSSL_LIB_CTX *ctx, const char *alg)
         goto done;
     }
 
-    if (g == NULL || EVP_PKEY_keygen_init(g) <= 0
-        || EVP_PKEY_keygen(g, &pkey) <= 0)
-        goto fail;
-
-    md = EVP_MD_CTX_new();
-    if (md == NULL
-        || EVP_DigestSignInit_ex(md, NULL, NULL, ctx, HYBRID_TEST_PROPQ,
-                                 pkey, NULL) <= 0
-        || EVP_DigestSign(md, NULL, &siglen, msg, sizeof(msg)) <= 0)
-        goto fail;
-    sig = OPENSSL_malloc(siglen);
-    if (sig == NULL || EVP_DigestSign(md, sig, &siglen, msg, sizeof(msg)) <= 0)
-        goto fail;
-
-    EVP_MD_CTX_free(md);
-    md = EVP_MD_CTX_new();
-    if (md == NULL
-        || EVP_DigestVerifyInit_ex(md, NULL, NULL, ctx, HYBRID_TEST_PROPQ,
-                                   pkey, NULL) <= 0
-        || EVP_DigestVerify(md, sig, siglen, msg, sizeof(msg)) != 1)
+    if ((pkey = hybrid_test_keygen(ctx, alg)) == NULL
+            || (sig = hybrid_test_sign(ctx, pkey, msg, sizeof(msg),
+                                       &siglen)) == NULL
+            || !hybrid_test_verify_from(ctx, pkey, HYBRID_TEST_PROPQ, NULL,
+                                        NULL, sig, siglen, msg, sizeof(msg)))
         goto fail;
 
     /* tampered message must NOT verify */
     memcpy(bad, msg, sizeof(msg));
     bad[0] ^= 0x01;
-    EVP_MD_CTX_free(md);
-    md = EVP_MD_CTX_new();
-    if (md == NULL
-        || EVP_DigestVerifyInit_ex(md, NULL, NULL, ctx, HYBRID_TEST_PROPQ,
-                                   pkey, NULL) <= 0
-        || EVP_DigestVerify(md, sig, siglen, bad, sizeof(bad)) == 1)
+    if (!hybrid_test_verify_rejects(ctx, pkey, HYBRID_TEST_PROPQ, NULL, sig,
+                                    siglen, bad, sizeof(bad)))
         goto fail;
 
 #ifdef OSSL_SIGNATURE_PARAM_CONTEXT_STRING
@@ -180,31 +160,19 @@ static void sig_selfcheck(OSSL_LIB_CTX *ctx, const char *alg)
                                     cs, sizeof(cs) - 1),
             OSSL_PARAM_END
         };
-        unsigned char *csig = NULL;
         size_t cslen = 0;
-        int cok, signed_ok;
-
-        EVP_MD_CTX_free(md);
-        md = EVP_MD_CTX_new();
-        cok = md != NULL
-            && EVP_DigestSignInit_ex(md, NULL, NULL, ctx, HYBRID_TEST_PROPQ,
-                                     pkey, cp) > 0
-            && EVP_DigestSign(md, NULL, &cslen, msg, sizeof(msg)) > 0
-            && (csig = OPENSSL_malloc(cslen)) != NULL
-            && EVP_DigestSign(md, csig, &cslen, msg, sizeof(msg)) > 0;
-        signed_ok = cok;
-        if (cok) {
-            EVP_MD_CTX_free(md);
-            md = EVP_MD_CTX_new();
-            cok = md != NULL
-                && EVP_DigestVerifyInit_ex(md, NULL, NULL, ctx,
-                                           HYBRID_TEST_PROPQ, pkey, cp) > 0
-                && EVP_DigestVerify(md, csig, cslen, msg, sizeof(msg)) == 1;
-        }
-        OPENSSL_free(csig);
+        unsigned char *csig = hybrid_test_sign_from(ctx, pkey,
+                                                    HYBRID_TEST_PROPQ, NULL,
+                                                    cp, msg, sizeof(msg),
+                                                    &cslen);
         /* A refusal to sign is fail-closed, as required; only a signature
          * that then fails to verify under its own context is an error. */
-        if (signed_ok && !cok)
+        int bad_ctx = csig != NULL
+            && !hybrid_test_verify_from(ctx, pkey, HYBRID_TEST_PROPQ, NULL, cp,
+                                        csig, cslen, msg, sizeof(msg));
+
+        OPENSSL_free(csig);
+        if (bad_ctx)
             goto fail;
         ERR_clear_error();
     }
@@ -219,9 +187,7 @@ fail:
     failed++;
 done:
     OPENSSL_free(sig);
-    EVP_MD_CTX_free(md);
     EVP_PKEY_free(pkey);
-    EVP_PKEY_CTX_free(g);
 }
 
 int main(void)

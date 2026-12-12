@@ -28,6 +28,7 @@
 #include "cert_util.h"   /* hybrid_test_cert_set_cn */
 #include "prov_util.h"   /* hybrid_test_load, hybrid_test_libctx_free */
 #include "avail_util.h"  /* hybrid_test_skip_unavailable */
+#include "key_util.h"    /* hybrid_test_keygen, _sign, _verify */
 
 static int tests, passed, failed, skipped;
 
@@ -40,19 +41,14 @@ static int spki_roundtrip_ok(OSSL_LIB_CTX *ctx, const COMPOSITE_INFO *info,
     const unsigned char msg[] = "composite SPKI encode/decode round-trip";
     unsigned char *sig = NULL, *der = NULL;
     size_t siglen = 0, derlen = 0;
-    EVP_MD_CTX *m = EVP_MD_CTX_new();
     EVP_PKEY *dec = NULL;
     OSSL_ENCODER_CTX *ec = NULL;
     OSSL_DECODER_CTX *dc = NULL;
     const unsigned char *p;
     int ok = 0;
 
-    if (m == NULL
-            || EVP_DigestSignInit_ex(m, NULL, NULL, ctx, HYBRID_TEST_PROPQ,
-                                     key, NULL) <= 0
-            || EVP_DigestSign(m, NULL, &siglen, msg, sizeof(msg) - 1) <= 0
-            || (sig = OPENSSL_malloc(siglen)) == NULL
-            || EVP_DigestSign(m, sig, &siglen, msg, sizeof(msg) - 1) <= 0)
+    if ((sig = hybrid_test_sign(ctx, key, msg, sizeof(msg) - 1,
+                                &siglen)) == NULL)
         goto end;
 
     ec = OSSL_ENCODER_CTX_new_for_pkey(key, EVP_PKEY_PUBLIC_KEY, "DER",
@@ -68,16 +64,11 @@ static int spki_roundtrip_ok(OSSL_LIB_CTX *ctx, const COMPOSITE_INFO *info,
     if (dc == NULL || OSSL_DECODER_from_data(dc, &p, &derlen) <= 0 || dec == NULL)
         goto end;
 
-    EVP_MD_CTX_free(m);
-    m = EVP_MD_CTX_new();
-    ok = m != NULL
-        && EVP_DigestVerifyInit_ex(m, NULL, NULL, ctx, HYBRID_TEST_PROPQ,
-                                   dec, NULL) > 0
-        && EVP_DigestVerify(m, sig, siglen, msg, sizeof(msg) - 1) == 1;
+    ok = hybrid_test_verify_from(ctx, dec, HYBRID_TEST_PROPQ, NULL, NULL, sig,
+                                 siglen, msg, sizeof(msg) - 1);
 end:
     OPENSSL_free(sig);
     OPENSSL_free(der);
-    EVP_MD_CTX_free(m);
     EVP_PKEY_free(dec);
     OSSL_ENCODER_CTX_free(ec);
     OSSL_DECODER_CTX_free(dc);
@@ -113,12 +104,11 @@ static int pkcs8_roundtrip_ok(OSSL_LIB_CTX *ctx, const COMPOSITE_INFO *info,
                               EVP_PKEY *key)
 {
     const unsigned char msg[] = "composite PKCS8 encode/decode round-trip";
-    unsigned char *der = NULL, *sig = NULL;
-    size_t derlen = 0, siglen = 0;
+    unsigned char *der = NULL;
+    size_t derlen = 0;
     EVP_PKEY *dec = NULL;
     OSSL_ENCODER_CTX *ec = NULL;
     OSSL_DECODER_CTX *dc = NULL;
-    EVP_MD_CTX *m = NULL;
     const unsigned char *p;
     int ok = 0;
 
@@ -134,24 +124,10 @@ static int pkcs8_roundtrip_ok(OSSL_LIB_CTX *ctx, const COMPOSITE_INFO *info,
         goto end;
 
     /* Sign with the decoded private key, verify with the original. */
-    m = EVP_MD_CTX_new();
-    if (m == NULL
-            || EVP_DigestSignInit_ex(m, NULL, NULL, ctx, HYBRID_TEST_PROPQ,
-                                     dec, NULL) <= 0
-            || EVP_DigestSign(m, NULL, &siglen, msg, sizeof(msg) - 1) <= 0
-            || (sig = OPENSSL_malloc(siglen)) == NULL
-            || EVP_DigestSign(m, sig, &siglen, msg, sizeof(msg) - 1) <= 0)
-        goto end;
-    EVP_MD_CTX_free(m);
-    m = EVP_MD_CTX_new();
-    ok = m != NULL
-        && EVP_DigestVerifyInit_ex(m, NULL, NULL, ctx, HYBRID_TEST_PROPQ,
-                                   key, NULL) > 0
-        && EVP_DigestVerify(m, sig, siglen, msg, sizeof(msg) - 1) == 1;
+    ok = hybrid_test_sign_verify(ctx, dec, HYBRID_TEST_PROPQ, key,
+                                 HYBRID_TEST_PROPQ, msg, sizeof(msg) - 1);
 end:
     OPENSSL_free(der);
-    OPENSSL_free(sig);
-    EVP_MD_CTX_free(m);
     EVP_PKEY_free(dec);
     OSSL_ENCODER_CTX_free(ec);
     OSSL_DECODER_CTX_free(dc);
@@ -186,9 +162,7 @@ end:
 static void check(OSSL_LIB_CTX *ctx, const COMPOSITE_INFO *info)
 {
     const unsigned char msg[] = "composite provider EVP round-trip";
-    EVP_PKEY_CTX *gctx = NULL;
     EVP_PKEY *key = NULL;
-    EVP_MD_CTX *m = NULL;
     unsigned char *sig = NULL;
     size_t siglen = 0, pos;
 
@@ -202,33 +176,22 @@ static void check(OSSL_LIB_CTX *ctx, const COMPOSITE_INFO *info)
         goto done;
     }
     /* Prerequisites probed above: a keygen failure is a FAIL. */
-    gctx = EVP_PKEY_CTX_new_from_name(ctx, info->name, HYBRID_TEST_PROPQ);
-    if (gctx == NULL || EVP_PKEY_keygen_init(gctx) <= 0
-            || EVP_PKEY_keygen(gctx, &key) <= 0) {
+    if ((key = hybrid_test_keygen(ctx, info->name)) == NULL) {
         printf("FAIL (keygen)\n");
         ERR_print_errors_fp(stdout);
         failed++;
         goto done;
     }
 
-    m = EVP_MD_CTX_new();
-    if (m == NULL
-            || EVP_DigestSignInit_ex(m, NULL, NULL, ctx, HYBRID_TEST_PROPQ,
-                                     key, NULL) <= 0
-            || EVP_DigestSign(m, NULL, &siglen, msg, sizeof(msg) - 1) <= 0
-            || (sig = OPENSSL_malloc(siglen)) == NULL
-            || EVP_DigestSign(m, sig, &siglen, msg, sizeof(msg) - 1) <= 0) {
+    if ((sig = hybrid_test_sign(ctx, key, msg, sizeof(msg) - 1,
+                                &siglen)) == NULL) {
         printf("FAIL (sign)\n");
         ERR_print_errors_fp(stdout);
         failed++;
         goto done;
     }
-    EVP_MD_CTX_free(m);
-    m = EVP_MD_CTX_new();
-    if (m == NULL
-            || EVP_DigestVerifyInit_ex(m, NULL, NULL, ctx, HYBRID_TEST_PROPQ,
-                                       key, NULL) <= 0
-            || EVP_DigestVerify(m, sig, siglen, msg, sizeof(msg) - 1) != 1) {
+    if (!hybrid_test_verify_from(ctx, key, HYBRID_TEST_PROPQ, NULL, NULL, sig,
+                                 siglen, msg, sizeof(msg) - 1)) {
         printf("FAIL (verify)\n");
         ERR_print_errors_fp(stdout);
         failed++;
@@ -242,13 +205,9 @@ static void check(OSSL_LIB_CTX *ctx, const COMPOSITE_INFO *info)
         size_t at = pos == 0 ? 0 : siglen - 1;
 
         sig[at] ^= 0x01;
-        EVP_MD_CTX_free(m);
-        m = EVP_MD_CTX_new();
-        if (m != NULL
-                && EVP_DigestVerifyInit_ex(m, NULL, NULL, ctx,
-                                           HYBRID_TEST_PROPQ, key, NULL) > 0
-                && EVP_DigestVerify(m, sig, siglen, msg, sizeof(msg) - 1) == 1) {
-            printf("FAIL (signature tampered in the %s half verified)\n",
+        if (!hybrid_test_verify_rejects(ctx, key, HYBRID_TEST_PROPQ, NULL, sig,
+                                        siglen, msg, sizeof(msg) - 1)) {
+            printf("FAIL (signature tampered in the %s half not refused)\n",
                    pos == 0 ? "first" : "last");
             failed++;
             goto done;
@@ -292,9 +251,7 @@ static void check(OSSL_LIB_CTX *ctx, const COMPOSITE_INFO *info)
     passed++;
 done:
     OPENSSL_free(sig);
-    EVP_MD_CTX_free(m);
     EVP_PKEY_free(key);
-    EVP_PKEY_CTX_free(gctx);
 }
 
 int main(void)

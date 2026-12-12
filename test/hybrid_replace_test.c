@@ -43,6 +43,7 @@
 #include "hybrid_prov.h"      /* HYBRID_KEM/SIG tables + origin side-tables (#78) */
 #include "composite_sig_prov.h"   /* COMPOSITE_SIG_LIST master table (always compiled) */
 #include "prov_util.h"   /* hybrid_test_load, hybrid_test_libctx_free */
+#include "key_util.h"    /* hybrid_test_keygen, hybrid_test_sign, _verify */
 
 /* The provider replaced, by name, not from a role list: the test is the
  * drop-in replacement of oqsprovider's own hybrids, through its
@@ -111,55 +112,24 @@ done:
     return ok;
 }
 
-/* Sign/verify self-consistency via provider=hybrid, incl. tamper rejection. */
+/* Sign/verify self-consistency via this provider, incl. tamper rejection. */
 static int sig_roundtrip(OSSL_LIB_CTX *ctx, const char *alg)
 {
-    EVP_PKEY_CTX *g = EVP_PKEY_CTX_new_from_name(ctx, alg, HYBRID_TEST_PROPQ);
-    EVP_PKEY *key = NULL;
-    EVP_MD_CTX *md = NULL;
+    static const unsigned char msg[] = "hybrid drop-in replacement message";
+    unsigned char bad[sizeof(msg)];
+    EVP_PKEY *key = hybrid_test_keygen(ctx, alg);
     unsigned char *sig = NULL;
     size_t siglen = 0;
-    const unsigned char msg[] = "hybrid drop-in replacement message";
-    unsigned char bad[sizeof(msg)];
-    int ok = 0;
-
-    if (g == NULL || EVP_PKEY_keygen_init(g) <= 0 || EVP_PKEY_keygen(g, &key) <= 0)
-        goto done;
-
-    md = EVP_MD_CTX_new();
-    if (md == NULL
-        || EVP_DigestSignInit_ex(md, NULL, NULL, ctx, HYBRID_TEST_PROPQ, key,
-                                 NULL) <= 0
-        || EVP_DigestSign(md, NULL, &siglen, msg, sizeof(msg)) <= 0)
-        goto done;
-    sig = OPENSSL_malloc(siglen);
-    if (sig == NULL || EVP_DigestSign(md, sig, &siglen, msg, sizeof(msg)) <= 0)
-        goto done;
-
-    EVP_MD_CTX_free(md);
-    md = EVP_MD_CTX_new();
-    if (md == NULL
-        || EVP_DigestVerifyInit_ex(md, NULL, NULL, ctx, HYBRID_TEST_PROPQ, key,
-                                   NULL) <= 0
-        || EVP_DigestVerify(md, sig, siglen, msg, sizeof(msg)) != 1)
-        goto done;
+    int ok = key != NULL
+        && (sig = hybrid_test_sign(ctx, key, msg, sizeof(msg), &siglen)) != NULL
+        && hybrid_test_verify(ctx, key, sig, siglen, msg, sizeof(msg), NULL);
 
     memcpy(bad, msg, sizeof(msg));
     bad[0] ^= 0x01;
-    EVP_MD_CTX_free(md);
-    md = EVP_MD_CTX_new();
-    if (md == NULL
-        || EVP_DigestVerifyInit_ex(md, NULL, NULL, ctx, HYBRID_TEST_PROPQ, key,
-                                   NULL) <= 0
-        || EVP_DigestVerify(md, sig, siglen, bad, sizeof(bad)) == 1)
-        goto done;
-
-    ok = 1;
-done:
+    ok = ok && hybrid_test_verify_rejects(ctx, key, HYBRID_TEST_PROPQ, NULL,
+                                          sig, siglen, bad, sizeof(bad));
     OPENSSL_free(sig);
-    EVP_MD_CTX_free(md);
     EVP_PKEY_free(key);
-    EVP_PKEY_CTX_free(g);
     return ok;
 }
 
