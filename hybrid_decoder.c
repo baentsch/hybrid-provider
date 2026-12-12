@@ -332,7 +332,7 @@ static int hybrid_decode_p8(void *vctx, OSSL_CORE_BIO *cin, int selection,
     char oidbuf[HYBRID_OID_TXT_MAX];
     HYBRID_KEY *key = NULL;
     uint32_t clen;
-    unsigned n, w, i, pqc = 0;
+    unsigned n, w, i, clc = 0, pqc = 0;
     int have_classical = 0, have_pq = 0;
 
     if (!HYBRID_ARG(ctx) || !HYBRID_ARG(cin) || !HYBRID_ARG(data_cb))
@@ -433,6 +433,7 @@ static int hybrid_decode_p8(void *vctx, OSSL_CORE_BIO *cin, int selection,
                                           hybrid_key_comp_group(key, i))) {
             if (have_classical)
                 goto end;              /* a second classical: unrepresentable */
+            clc = i;
             have_classical = 1;
         } else {
             if (have_pq)
@@ -472,8 +473,8 @@ static int hybrid_decode_p8(void *vctx, OSSL_CORE_BIO *cin, int selection,
         pqpub = octdata + off;
     else
         pqpublen = 0;
-    if (!hybrid_key_load_prv_components_kem(key, cder, clen, pqv, pqvlen,
-                                            pqpub, pqpublen)) {
+    if (!hybrid_key_load_prv_components_kem(key, clc, cder, clen, pqc, pqv,
+                                            pqvlen, pqpub, pqpublen)) {
         ret = 0;
         goto end;
     }
