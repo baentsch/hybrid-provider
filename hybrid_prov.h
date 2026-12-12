@@ -150,18 +150,6 @@ int hybrid_is_ceded(void *provctx, const char *name);
 #define HYBRID_COMPONENT_LIBCTX(pctx) \
     ((pctx)->comp_libctx != NULL ? (pctx)->comp_libctx : (pctx)->libctx)
 
-/*
- * Composite component sourcing absent alg1-/alg2-propquery config: the
- * classical half, and the PQ half of a standardized combo (seed private key),
- * come from the default provider; an experimental combo's research PQ half from
- * whichever loaded provider offers it (NULL query). The hybrid family has no
- * such default: its components follow the key's generic propq (NULL unless
- * set).
- */
-#define COMPOSITE_DEFAULT_TRAD_PROPQ "provider=default"
-#define COMPOSITE_DEFAULT_PQ_PROPQ(experimental) \
-    ((experimental) ? NULL : COMPOSITE_DEFAULT_TRAD_PROPQ)
-
 /* Key state */
 #define HYBRID_HAVE_NOKEYS  0
 #define HYBRID_HAVE_PUBKEY  1
@@ -1250,17 +1238,15 @@ enum { HYBRID_COMP_ALG1 = 0, HYBRID_COMP_ALG2 = 1 };
 /*
  * The property query routing composite component `slot` (HYBRID_COMP_ALG1, the
  * classical half, or HYBRID_COMP_ALG2, the PQ half): the configured
- * alg<N>-propquery, else the composite default (COMPOSITE_DEFAULT_*). Key
- * creation and the TLS-SIGALG operability probe both route through here, so a
- * sigalg is advertised only if keygen can build it (#239).
+ * alg<N>-propquery, else NULL, so any loaded provider may serve it, as for the
+ * hybrid family (#225). Key creation and the TLS-SIGALG operability probe both
+ * route through here, so a sigalg is advertised only if keygen can build it
+ * (#239).
  */
 static inline const char *composite_comp_propq(const HYBRID_PROV_CTX *pc,
-                                               unsigned slot, int experimental)
+                                               unsigned slot)
 {
-    if (pc != NULL && pc->comp_propq[slot] != NULL)
-        return pc->comp_propq[slot];
-    return slot == HYBRID_COMP_ALG1 ? COMPOSITE_DEFAULT_TRAD_PROPQ
-                                    : COMPOSITE_DEFAULT_PQ_PROPQ(experimental);
+    return pc != NULL ? pc->comp_propq[slot] : NULL;
 }
 
 /*

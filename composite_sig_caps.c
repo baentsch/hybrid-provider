@@ -110,11 +110,10 @@ int composite_sig_get_capabilities(void *provctx, const char *capability,
          * order: alg1 is the traditional half, alg2 the PQ half. */
         {
             const COMPOSITE_INFO *info = &composite_sig_table[i];
-            const int exp = info->tier == COMPOSITE_TIER_EXPERIMENTAL;
             const char *names[] = { info->trad_alg, info->pq_alg };
             const char *propqs[] = {
-                composite_comp_propq(provctx, HYBRID_COMP_ALG1, exp),
-                composite_comp_propq(provctx, HYBRID_COMP_ALG2, exp) };
+                composite_comp_propq(provctx, HYBRID_COMP_ALG1),
+                composite_comp_propq(provctx, HYBRID_COMP_ALG2) };
 
             if (!hybrid_components_operable(provctx, names, propqs,
                                             sizeof(names) / sizeof(names[0])))

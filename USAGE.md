@@ -221,10 +221,13 @@ strict form when the choice of provider matters (FIPS boundaries, a specific
 hardware or library backend, demos that claim provenance).
 
 **Unset keys: which provider wins?** With no `alg<N>-propquery`, a hybrid looks
-up its component with the hybrid key's own property query, normally empty. (The
-composite family differs: its default is `provider=default`.) When several loaded
-providers serve that component (e.g. ML-KEM-768 from both default and
-wolfProvider), OpenSSL documents the choice as unspecified: see the "Note on
+up its component with the hybrid key's own property query, normally empty. A
+composite looks up both halves with an empty query. Its standardized tier keeps
+the ML-DSA/ML-KEM private key as a seed, so that half needs a provider that
+imports seeds. If a loaded provider cannot, pin the half (`alg2-propquery =
+provider=default`, which also pins the second component of every hybrid, as for
+X-Wing above). When several loaded providers serve that component (e.g.
+ML-KEM-768 from both default and wolfProvider), OpenSSL documents the choice as unspecified: see the "Note on
 naming clashes" in [provider(7)](https://docs.openssl.org/master/man7/provider/).
 Current OpenSSL keeps providers sorted by name and returns the first match, so in
 practice the provider whose name (as given in the cnf's providers section) sorts
