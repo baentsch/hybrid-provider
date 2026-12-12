@@ -543,7 +543,7 @@ static int load_providers(const char *mods, const char *alg)
     if (mods != NULL)
         OSSL_PROVIDER_set_default_search_path(ctx, mods);
     if (hybrid_test_load_platform(ctx) == NULL
-            || hybrid_test_load(ctx, "hybrid") == NULL)
+            || hybrid_test_load(ctx, HYBRID_TEST_PROV) == NULL)
         goto end;
     /* Best effort: the role providers as component sources. */
     hybrid_test_roles_load(ctx, HYBRID_TEST_ALL);
@@ -605,7 +605,7 @@ static void check_seeded(const char *mods, int exhaustive)
     if (mods != NULL)
         OSSL_PROVIDER_set_default_search_path(sctx, mods);
     if (hybrid_test_load_platform(sctx) != NULL
-            && hybrid_test_load(sctx, "hybrid") != NULL)
+            && hybrid_test_load(sctx, HYBRID_TEST_PROV) != NULL)
         for (i = 0; i < HYBRID_KEM_ALG_COUNT; i++)
             if (HYBRID_KEM_ROW_SEEDED(i) && HYBRID_KEM_ROW_SERVABLE(i))
                 check_alg(sctx, hybrid_kem_table[i].hybrid_name, 0, 1,
@@ -632,7 +632,7 @@ int main(void)
     if (mods != NULL)
         OSSL_PROVIDER_set_default_search_path(ctx, mods);
     if (hybrid_test_load_platform(ctx) == NULL
-            || hybrid_test_load(ctx, "hybrid") == NULL) {
+            || hybrid_test_load(ctx, HYBRID_TEST_PROV) == NULL) {
         fprintf(stderr, "failed to load default/hybrid providers\n");
         hybrid_test_libctx_free(ctx);
         return 1;

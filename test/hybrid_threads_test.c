@@ -139,7 +139,8 @@ static int load_providers(OSSL_LIB_CTX *libctx, PROVS *pv)
 #endif
     COMP_UNLOCK();
     ERR_clear_error();
-    return ok && (pv->hybrid = OSSL_PROVIDER_load(libctx, "hybrid")) != NULL;
+    return ok
+        && (pv->hybrid = OSSL_PROVIDER_load(libctx, HYBRID_TEST_PROV)) != NULL;
 }
 
 static int sig_sign_verify(OSSL_LIB_CTX *libctx, EVP_PKEY *key,

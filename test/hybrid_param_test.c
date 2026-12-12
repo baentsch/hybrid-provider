@@ -245,7 +245,7 @@ static DRBG_ENV drbg_env(int det)
             == NULL)
         goto err;
     e.n++;
-    if ((e.provs[e.n] = OSSL_PROVIDER_load(e.ctx, "hybrid")) == NULL)
+    if ((e.provs[e.n] = OSSL_PROVIDER_load(e.ctx, HYBRID_TEST_PROV)) == NULL)
         goto err;
     e.n++;
     return e;
@@ -1212,7 +1212,7 @@ int main(void)
     if (mods != NULL)
         OSSL_PROVIDER_set_default_search_path(ctx, mods);
     if (hybrid_test_load_platform(ctx) == NULL
-            || hybrid_test_load(ctx, "hybrid") == NULL) {
+            || hybrid_test_load(ctx, HYBRID_TEST_PROV) == NULL) {
         fprintf(stderr, "failed to load default/hybrid providers\n");
         hybrid_test_libctx_free(ctx);
         return 1;

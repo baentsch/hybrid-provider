@@ -88,7 +88,8 @@ static int resolves_to_hybrid(OSSL_LIB_CTX *ctx, const char *name)
 {
     EVP_KEM *k = EVP_KEM_fetch(ctx, name, NULL);
     int yes = k != NULL
-        && strcmp(OSSL_PROVIDER_get0_name(EVP_KEM_get0_provider(k)), "hybrid") == 0;
+        && strcmp(OSSL_PROVIDER_get0_name(EVP_KEM_get0_provider(k)),
+                  HYBRID_TEST_PROV) == 0;
 
     EVP_KEM_free(k);
     ERR_clear_error();
@@ -189,7 +190,7 @@ int main(void)
     defonly = OSSL_LIB_CTX_new();
     if (defonly == NULL
             || hybrid_test_load_platform(defonly) == NULL
-            || hybrid_test_load(defonly, "hybrid") == NULL) {
+            || hybrid_test_load(defonly, HYBRID_TEST_PROV) == NULL) {
         fprintf(stderr, "default-only probe context setup failed\n");
         ERR_print_errors_fp(stderr);
         goto end;
@@ -255,7 +256,7 @@ int main(void)
      * peer loaded: a missing peer has already failed above.
      */
     if (owned == 0 && failed == 0) {
-        struct hybrid_test_find_prov f = { "hybrid", NULL };
+        struct hybrid_test_find_prov f = { HYBRID_TEST_PROV, NULL };
 
         OSSL_PROVIDER_do_all(app, hybrid_test_find_prov_cb, &f);
         n = f.prov != NULL ? derive_groups(f.prov, app, defonly, groups, &owned)
