@@ -221,20 +221,28 @@ strict form when the choice of provider matters (FIPS boundaries, a specific
 hardware or library backend, demos that claim provenance).
 
 **Unset keys: which provider wins?** With no `alg<N>-propquery`, a hybrid looks
-up its component with the hybrid key's own property query, normally empty. A
-composite looks up both halves with an empty query. Its standardized tier keeps
-the ML-DSA/ML-KEM private key as a seed, so that half needs a provider that
-imports seeds. If a loaded provider cannot, pin the half (`alg2-propquery =
-provider=default`, which also pins the second component of every hybrid, as for
-X-Wing above). When several loaded providers serve that component (e.g.
-ML-KEM-768 from both default and wolfProvider), OpenSSL documents the choice as unspecified: see the "Note on
-naming clashes" in [provider(7)](https://docs.openssl.org/master/man7/provider/).
-Current OpenSSL keeps providers sorted by name and returns the first match, so in
-practice the provider whose name (as given in the cnf's providers section) sorts
-first alphabetically wins, whatever order the cnf lists them in. A global
-`default_properties` setting in the cnf is merged into every lookup and can
-change the result. Do not rely on either behaviour: if it matters which provider
-serves a component, pin it with a strict `alg<N>-propquery = provider=<name>`.
+up its component with the hybrid key's own property query, normally empty, and
+a composite looks up both halves with an empty query. When several loaded
+providers serve the component (e.g. ML-KEM-768 from both default and
+wolfProvider), OpenSSL leaves the choice unspecified: see the "Note on naming
+clashes" in [provider(7)](https://docs.openssl.org/master/man7/provider/). It is
+repeatable for one setup, but can change with the providers loaded or the
+OpenSSL version. Do not rely on it.
+
+Two ways to decide it:
+
+- **For every lookup at once:** OpenSSL merges a global `default_properties`
+  from the cnf into every lookup's query, these included. With
+  `default_properties = fips=yes`, every unset component comes from the FIPS
+  provider, with no key set here. A row with a component the FIPS provider does
+  not serve then fails at key generation and is not offered in TLS.
+- **Per component:** a strict `alg<N>-propquery = provider=<name>` (or any other
+  property query, e.g. `fips=yes`).
+
+The standardized composites and X-Wing keep the ML-DSA/ML-KEM private key as a
+seed, so that component needs a provider that imports seeds. If the provider
+that wins cannot, pin one that can (`alg2-propquery = provider=default`, which
+also pins the second component of every hybrid, as for X-Wing above).
 
 **Composite rows** number their halves the other way round from their names
 and key bytes, which put the PQ half first: `alg1-propquery` steers the
