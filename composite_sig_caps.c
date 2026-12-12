@@ -99,20 +99,24 @@ int composite_sig_get_capabilities(void *provctx, const char *capability,
          * silently shadowed by a later native sigalg (SLH-DSA took 0x0911-0x091C
          * in OpenSSL 4.1, overrunning draft-reddy's 0x0912; issue #38), so any
          * code point outside the private-use range is refused here. */
-        if (composite_sig_sigalg_list[i].code_point < 0xFE00)
+        if (composite_sig_sigalg_list[i].code_point < HYBRID_TLS_PRIVATE_USE_MIN)
             continue;
         /* Withdrawn because the default provider serves it (cede-to-default,
          * e.g. once OpenSSL ships native composite signatures). */
         if (hybrid_is_ceded(provctx, composite_sig_table[i].name))
             continue;
-        /* Advertise only what the routing (algN-propquery) can build, as for
-         * the hybrid families (#239). Composite slot order: alg1 is the
-         * traditional half, alg2 the PQ half (composite_keymgmt.c). */
+        /* Advertise only what keygen can build (#239): probe each half under
+         * the query that routes it (composite_comp_propq). Composite slot
+         * order: alg1 is the traditional half, alg2 the PQ half. */
         {
-            const char *names[] = { composite_sig_table[i].trad_alg,
-                                    composite_sig_table[i].pq_alg };
+            const COMPOSITE_INFO *info = &composite_sig_table[i];
+            const int exp = info->tier == COMPOSITE_TIER_EXPERIMENTAL;
+            const char *names[] = { info->trad_alg, info->pq_alg };
+            const char *propqs[] = {
+                composite_comp_propq(provctx, HYBRID_COMP_ALG1, exp),
+                composite_comp_propq(provctx, HYBRID_COMP_ALG2, exp) };
 
-            if (!hybrid_components_operable(provctx, names,
+            if (!hybrid_components_operable(provctx, names, propqs,
                                             sizeof(names) / sizeof(names[0])))
                 continue;
         }

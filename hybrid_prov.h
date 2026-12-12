@@ -1248,6 +1248,22 @@ static inline size_t hybrid_kem_shsec_bytes(const HYBRID_KEY *key)
 enum { HYBRID_COMP_ALG1 = 0, HYBRID_COMP_ALG2 = 1 };
 
 /*
+ * The property query routing composite component `slot` (HYBRID_COMP_ALG1, the
+ * classical half, or HYBRID_COMP_ALG2, the PQ half): the configured
+ * alg<N>-propquery, else the composite default (COMPOSITE_DEFAULT_*). Key
+ * creation and the TLS-SIGALG operability probe both route through here, so a
+ * sigalg is advertised only if keygen can build it (#239).
+ */
+static inline const char *composite_comp_propq(const HYBRID_PROV_CTX *pc,
+                                               unsigned slot, int experimental)
+{
+    if (pc != NULL && pc->comp_propq[slot] != NULL)
+        return pc->comp_propq[slot];
+    return slot == HYBRID_COMP_ALG1 ? COMPOSITE_DEFAULT_TRAD_PROPQ
+                                    : COMPOSITE_DEFAULT_PQ_PROPQ(experimental);
+}
+
+/*
  * The i-th component key handle, as an LVALUE: call sites both read it and
  * assign/free it (HYBRID_KEY_COMP(k, i) = ...; EVP_PKEY_free(...)), so this must
  * be assignable, not just a value — an array element is.
@@ -1533,11 +1549,12 @@ int hybrid_key_comp_modulus_bits(const HYBRID_KEY *key, unsigned i);
 int hybrid_get_capabilities(void *provctx, const char *capability,
                             OSSL_CALLBACK *cb, void *arg);
 
-/* Whether every component `names[i]` (n of them, logical slot i, so routed by
- * alg<i+1>-propquery) resolves in the provider's component libctx: the check a
- * TLS group or sigalg passes before it is advertised (hybrid_caps.c). */
+/* Whether every component `names[i]` (n of them, logical slot i) resolves in
+ * the provider's component libctx under propqs[i], or, with propqs NULL, under
+ * alg<i+1>-propquery: the check a TLS group or sigalg passes before it is
+ * advertised (hybrid_caps.c). 0 for a NULL provctx. */
 int hybrid_components_operable(void *provctx, const char *const names[],
-                               unsigned n);
+                               const char *const propqs[], unsigned n);
 
 /*
  * Diagnostic log (hybrid_caps.c), to stderr, one line per event. Silent unless
