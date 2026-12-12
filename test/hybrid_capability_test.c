@@ -28,6 +28,7 @@
 #include "prov_util.h"   /* hybrid_test_load, hybrid_test_libctx_free */
 #ifdef HYBRID_COMPOSITE
 # include "composite_sig_prov.h"
+# include "key_util.h"    /* hybrid_test_keygen */
 #endif
 
 /*
@@ -269,23 +270,6 @@ static void check_sig_operability(OSSL_LIB_CTX *ctx, const ADVSET *set,
 #endif
 
 #ifdef HYBRID_COMPOSITE
-/* Whether the hybrid provider in `ctx` generates a key of `name`. */
-static int hybrid_keygen_ok(OSSL_LIB_CTX *ctx, const char *name)
-{
-    char prop[HYBRID_TEST_PROPQ_MAX];
-    EVP_PKEY_CTX *c = EVP_PKEY_CTX_new_from_name(ctx, name,
-                                                 hybrid_test_propq(prop, "hybrid",
-                                                                   0));
-    EVP_PKEY *k = NULL;
-    int ok = c != NULL && EVP_PKEY_keygen_init(c) > 0
-        && EVP_PKEY_keygen(c, &k) > 0;
-
-    EVP_PKEY_free(k);
-    EVP_PKEY_CTX_free(c);
-    ERR_clear_error();
-    return ok;
-}
-
 /* Composite sigalgs: advertised iff the provider can generate the key (#239).
  * Keygen is the ground truth: it routes each half as the provider does, which
  * a component probe here would have to copy. Only private-use code points are
@@ -297,12 +281,15 @@ static int composite_sig_mismatches(OSSL_LIB_CTX *ctx, const ADVSET *set)
 
     for (i = 0; i < COMPOSITE_SIG_ALG_COUNT; i++) {
         const COMPOSITE_INFO *info = &composite_sig_table[i];
+        EVP_PKEY *k;
 
-        if (info->tls_codepoint != 0)
-            mism += mismatch(set, info->name,
-                             (unsigned)info->tls_codepoint
-                                 >= HYBRID_TLS_PRIVATE_USE_MIN
-                             && hybrid_keygen_ok(ctx, info->name));
+        if (info->tls_codepoint == 0)
+            continue;
+        k = (unsigned)info->tls_codepoint >= HYBRID_TLS_PRIVATE_USE_MIN
+            ? hybrid_test_keygen(ctx, info->name) : NULL;
+        ERR_clear_error();
+        mism += mismatch(set, info->name, k != NULL);
+        EVP_PKEY_free(k);
     }
     return mism;
 }
