@@ -65,7 +65,7 @@ component, and `openssl.cnf` configuration.
      keep each line's numbers in order and add no other digits before them. -->
 **Algorithms served:** 55 hybrid KEMs + 30 hybrid signatures = 85 hybrid algorithms; with `-DHYBRID_COMPOSITE`, 31 composite signatures + 21 composite KEMs = 52 more, for 137 total.
 
-**Usable in TLS:** 49 of the 55 hybrid KEMs have a TLS group code point; the rest, and all composite KEMs, are KEM-API only. A given installation offers fewer: a group is offered only if every component is available, and groups the default provider already serves are left to it.
+**Usable in TLS:** 49 of the 55 hybrid KEMs have a TLS group code point; the rest, and all composite KEMs, are KEM-API only. A given installation offers fewer: a group is offered only if every component is available, and groups the default provider already serves are left to it, as, when configured, are those of other named providers (`cede-to-providers`).
 
 **Below OpenSSL 3.5:** 3 seed-keyed hybrid KEMs and the standardized composites are withdrawn, leaving 82 hybrids plus the experimental composites (13 signatures + 9 KEMs), 104 in total.
 
@@ -109,6 +109,11 @@ it as `X448MLKEM1024`, without a TLS code point. `curveSM2MLKEM768` (OpenSSL
 
 [oqsprovider][oqs] names and wire format. ML-KEM comes from the default provider
 (3.5+) or oqsprovider; FrodoKEM, eFrodoKEM, BIKE and HQC come from oqsprovider.
+
+oqsprovider serves these hybrids too. If both are loaded in the same
+application, set `cede-to-providers = oqsprovider`: each shared name then has one
+implementation, oqsprovider's, and this provider adds only what it lacks (see
+[USAGE.md](USAGE.md#ceding-to-other-providers-cede-to-providers)).
 
 <details><summary>Algorithms</summary>
 

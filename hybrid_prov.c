@@ -762,24 +762,50 @@ int hybrid_is_ceded(void *provctx, const char *name)
     return 0;
 }
 
-/* OSSL_PROVIDER_do_all callback: capture the loaded "default" provider, if any.
- * Returns 0 to stop the walk once found. */
-static int hybrid_find_default_cb(OSSL_PROVIDER *prov, void *arg)
+/* hybrid_find_prov_cb argument: the name to look for, and what was found. */
+typedef struct {
+    const char *name;
+    OSSL_PROVIDER *prov;
+} HYBRID_PROV_FIND;
+
+/* OSSL_PROVIDER_do_all callback: capture the provider loaded under f->name, if
+ * any. Returns 0 to stop the walk once found. */
+static int hybrid_find_prov_cb(OSSL_PROVIDER *prov, void *arg)
 {
+    HYBRID_PROV_FIND *f = arg;
     const char *nm = OSSL_PROVIDER_get0_name(prov);
 
-    if (nm != NULL && strcmp(nm, "default") == 0) {
-        *(OSSL_PROVIDER **)arg = prov;
+    if (nm != NULL && strcmp(nm, f->name) == 0) {
+        f->prov = prov;
         return 0;
     }
     return 1;
 }
 
-/* Cede any KEM the default provider advertises as a TLS group under the same
- * name or code point (OSSL_PROVIDER_get_capabilities callback; arg is the set). */
+/* The provider loaded in `libctx` under `name`, or NULL. */
+static OSSL_PROVIDER *hybrid_find_prov(OSSL_LIB_CTX *libctx, const char *name)
+{
+    HYBRID_PROV_FIND f = { name, NULL };
+
+    OSSL_PROVIDER_do_all(libctx, hybrid_find_prov_cb, &f);
+    return f.prov;
+}
+
+/* Capability-callback argument: the set to add to, and whether a shared TLS code
+ * point alone counts as "serves the same algorithm". True for the default
+ * provider (IANA-assigned points); false for any other provider, whose
+ * private-use points may coincide with ours for an unrelated algorithm. */
+typedef struct {
+    HYBRID_CEDE_SET *set;
+    int match_cp;
+} HYBRID_CEDE_PROBE;
+
+/* Cede any KEM a provider advertises as a TLS group under the same name or (when
+ * match_cp) code point (OSSL_PROVIDER_get_capabilities callback). */
 static int hybrid_cede_group_cb(const OSSL_PARAM params[], void *arg)
 {
-    HYBRID_CEDE_SET *set = arg;
+    const HYBRID_CEDE_PROBE *pr = arg;
+    HYBRID_CEDE_SET *set = pr->set;
     const OSSL_PARAM *p;
     unsigned int id = 0;
     const char *nm = NULL;
@@ -791,6 +817,8 @@ static int hybrid_cede_group_cb(const OSSL_PARAM params[], void *arg)
             && p->data_type == OSSL_PARAM_UTF8_STRING)
         nm = p->data;
 
+    if (!pr->match_cp)
+        id = 0;
     for (i = 0; i < HYBRID_KEM_ALG_COUNT; i++)
         if ((id != 0 && (unsigned int)hybrid_kem_table[i].tls_codepoint == id)
                 || (nm != NULL
@@ -799,8 +827,8 @@ static int hybrid_cede_group_cb(const OSSL_PARAM params[], void *arg)
     return 1;
 }
 
-/* Cede any hybrid/composite signature the default provider advertises as a TLS
- * sigalg under the same name, code point or OID (arg is the set).
+/* Cede any hybrid/composite signature a provider advertises as a TLS sigalg
+ * under the same name, OID or (when match_cp) code point.
  *
  * The TLS-SIGALG capability params are 3.2+ (HYBRID_HAVE_TLS_SIGALG); the whole
  * callback — and its registration below — is compiled out on 3.0/3.1, where the
@@ -808,7 +836,8 @@ static int hybrid_cede_group_cb(const OSSL_PARAM params[], void *arg)
 #ifdef HYBRID_HAVE_TLS_SIGALG
 static int hybrid_cede_sigalg_cb(const OSSL_PARAM params[], void *arg)
 {
-    HYBRID_CEDE_SET *set = arg;
+    const HYBRID_CEDE_PROBE *pr = arg;
+    HYBRID_CEDE_SET *set = pr->set;
     const OSSL_PARAM *p;
     unsigned int cp = 0;
     const char *nm = NULL, *oid = NULL;
@@ -825,6 +854,8 @@ static int hybrid_cede_sigalg_cb(const OSSL_PARAM params[], void *arg)
             OSSL_CAPABILITY_TLS_SIGALG_OID)) != NULL
             && p->data_type == OSSL_PARAM_UTF8_STRING)
         oid = p->data;
+    if (!pr->match_cp)
+        cp = 0;
 
     for (i = 0; i < HYBRID_SIG_ALG_COUNT; i++) {
         const HYBRID_SIG_INFO *r = &hybrid_sig_table[i];
@@ -848,16 +879,18 @@ static int hybrid_cede_sigalg_cb(const OSSL_PARAM params[], void *arg)
 }
 #endif /* HYBRID_HAVE_TLS_SIGALG */
 
-/* Cede every algorithm the default provider resolves by a direct fetch (KEM by
- * name; signature by name, else by OID) — catching those it serves without a
- * TLS capability (e.g. a KEM with no group, or a certificate-only signature). */
-static void hybrid_cede_by_fetch(OSSL_LIB_CTX *libctx, HYBRID_CEDE_SET *set)
+/* Cede every algorithm the provider selected by `propq` resolves by a direct
+ * fetch (KEM by name; signature by name, else by OID) -- catching those it serves
+ * without a TLS capability (e.g. a KEM with no group, or a certificate-only
+ * signature). */
+static void hybrid_cede_by_fetch(OSSL_LIB_CTX *libctx, const char *propq,
+                                 HYBRID_CEDE_SET *set)
 {
     size_t i;
 
     for (i = 0; i < HYBRID_KEM_ALG_COUNT; i++) {
         EVP_KEM *k = EVP_KEM_fetch(libctx, hybrid_kem_table[i].hybrid_name,
-                                   "provider=default");
+                                   propq);
 
         if (k != NULL)
             cede_set_add(set, hybrid_kem_table[i].hybrid_name);
@@ -865,11 +898,10 @@ static void hybrid_cede_by_fetch(OSSL_LIB_CTX *libctx, HYBRID_CEDE_SET *set)
     }
     for (i = 0; i < HYBRID_SIG_ALG_COUNT; i++) {
         const HYBRID_SIG_INFO *r = &hybrid_sig_table[i];
-        EVP_SIGNATURE *s = EVP_SIGNATURE_fetch(libctx, r->hybrid_name,
-                                               "provider=default");
+        EVP_SIGNATURE *s = EVP_SIGNATURE_fetch(libctx, r->hybrid_name, propq);
 
         if (s == NULL && r->oid != NULL)
-            s = EVP_SIGNATURE_fetch(libctx, r->oid, "provider=default");
+            s = EVP_SIGNATURE_fetch(libctx, r->oid, propq);
         if (s != NULL)
             cede_set_add(set, r->hybrid_name);
         EVP_SIGNATURE_free(s);
@@ -877,26 +909,154 @@ static void hybrid_cede_by_fetch(OSSL_LIB_CTX *libctx, HYBRID_CEDE_SET *set)
 #ifdef HYBRID_COMPOSITE
     for (i = 0; i < COMPOSITE_SIG_ALG_COUNT; i++) {
         const COMPOSITE_INFO *r = &composite_sig_table[i];
-        EVP_SIGNATURE *s = EVP_SIGNATURE_fetch(libctx, r->name,
-                                               "provider=default");
+        EVP_SIGNATURE *s = EVP_SIGNATURE_fetch(libctx, r->name, propq);
 
         if (s == NULL && r->oid != NULL)
-            s = EVP_SIGNATURE_fetch(libctx, r->oid, "provider=default");
+            s = EVP_SIGNATURE_fetch(libctx, r->oid, propq);
         if (s != NULL)
             cede_set_add(set, r->name);
         EVP_SIGNATURE_free(s);
     }
     for (i = 0; i < COMPOSITE_KEM_ALG_COUNT; i++) {
         const COMPOSITE_INFO *r = &composite_kem_table[i];
-        EVP_KEM *k = EVP_KEM_fetch(libctx, r->name, "provider=default");
+        EVP_KEM *k = EVP_KEM_fetch(libctx, r->name, propq);
 
         if (k == NULL && r->oid != NULL)
-            k = EVP_KEM_fetch(libctx, r->oid, "provider=default");
+            k = EVP_KEM_fetch(libctx, r->oid, propq);
         if (k != NULL)
             cede_set_add(set, r->name);
         EVP_KEM_free(k);
     }
 #endif
+}
+
+/* Withdraw everything provider `prov` serves under one of our identifiers: by
+ * direct fetch (pinned to it by name) and by its TLS capabilities. `match_cp`
+ * as in HYBRID_CEDE_PROBE. Returns 0 only on allocation failure. */
+static int hybrid_cede_to_provider(OSSL_LIB_CTX *libctx, OSSL_PROVIDER *prov,
+                                   int match_cp, HYBRID_CEDE_SET *set)
+{
+    static const char pin[] = "provider=";
+    HYBRID_CEDE_PROBE pr = { set, match_cp };
+    const char *name = OSSL_PROVIDER_get0_name(prov);
+    size_t len = sizeof(pin) + strlen(name);
+    char *propq = OPENSSL_malloc(len);
+
+    if (propq == NULL)
+        return 0;
+    OPENSSL_strlcpy(propq, pin, len);
+    OPENSSL_strlcat(propq, name, len);
+    hybrid_cede_by_fetch(libctx, propq, set);
+    OPENSSL_free(propq);
+    (void)OSSL_PROVIDER_get_capabilities(prov, "TLS-GROUP",
+                                         hybrid_cede_group_cb, &pr);
+#ifdef HYBRID_HAVE_TLS_SIGALG
+    (void)OSSL_PROVIDER_get_capabilities(prov, "TLS-SIGALG",
+                                         hybrid_cede_sigalg_cb, &pr);
+#endif
+    return 1;
+}
+
+/* Whether `prov` is an instance of this provider (whatever name it was loaded
+ * under), by its self-reported name. */
+static int hybrid_prov_is_self(OSSL_PROVIDER *prov)
+{
+    const char *nm = NULL;
+    OSSL_PARAM q[2];
+
+    q[0] = OSSL_PARAM_construct_utf8_ptr(OSSL_PROV_PARAM_NAME, (char **)&nm, 0);
+    q[1] = OSSL_PARAM_construct_end();
+    return OSSL_PROVIDER_get_params(prov, q) && nm != NULL
+        && strcmp(nm, HYBRID_PROV_NAME) == 0;
+}
+
+static void hybrid_cede_log_self(const HYBRID_PROV_CTX *ctx, const char *name)
+{
+    hybrid_log(ctx, "hybrid: %s: \"%s\" is this provider; ignored\n",
+               HYBRID_CONF_CEDE_TO_PROVIDERS, name);
+}
+
+/* The component-context provider loaded under `name`, or NULL. */
+static OSSL_PROVIDER *hybrid_comp_prov(const HYBRID_PROV_CTX *ctx,
+                                       const char *name)
+{
+    int i;
+
+    for (i = 0; i < ctx->n_comp_provs; i++)
+        if (strcmp(OSSL_PROVIDER_get0_name(ctx->comp_provs[i]), name) == 0)
+            return ctx->comp_provs[i];
+    return NULL;
+}
+
+/*
+ * Cede-to-providers (HYBRID_CONF_CEDE_TO_PROVIDERS): for each provider named in
+ * `list`, withdraw what it serves. Probe, in this order: the instance already
+ * loaded under that name in the application context (so its own configuration
+ * counts), the one in the component context, else a fresh one loaded into a
+ * private probe context (created on first need, search path `path`) and
+ * unloaded again. Not loadable: nothing withdrawn for it (fail open, logged).
+ * Instances of this provider, under any name, are skipped. Returns 0 only on
+ * allocation failure.
+ */
+static int hybrid_cede_to_named(const HYBRID_PROV_CTX *ctx, const char *list,
+                                const char *path, const char *self,
+                                HYBRID_CEDE_SET *set)
+{
+    char *dup, *tok, *save = NULL;
+    OSSL_LIB_CTX *pc = NULL;
+    int ok = 0;
+
+    if ((dup = OPENSSL_strdup(list)) == NULL)
+        return 0;
+    for (tok = strtok_r(dup, " \t,", &save); tok != NULL;
+         tok = strtok_r(NULL, " \t,", &save)) {
+        OSSL_PROVIDER *p;
+
+        /* Never cede to ourselves, which would withdraw everything: our own
+         * name is skipped before the lookup (we are not active yet, so the
+         * lookup would load a second instance of us to probe), and an
+         * instance of this provider under another name after it. */
+        if (self != NULL && strcmp(tok, self) == 0) {
+            hybrid_cede_log_self(ctx, tok);
+            continue;
+        }
+        if ((p = hybrid_find_prov(ctx->libctx, tok)) != NULL) {
+            if (hybrid_prov_is_self(p))
+                hybrid_cede_log_self(ctx, tok);
+            else if (!hybrid_cede_to_provider(ctx->libctx, p, 0, set))
+                goto end;
+            continue;
+        }
+        if ((p = hybrid_comp_prov(ctx, tok)) != NULL) {
+            if (!hybrid_cede_to_provider(ctx->comp_libctx, p, 0, set))
+                goto end;
+            continue;
+        }
+        if (pc == NULL) {
+            if ((pc = OSSL_LIB_CTX_new()) == NULL)
+                goto end;
+            if (path != NULL)
+                OSSL_PROVIDER_set_default_search_path(pc, path);
+        }
+        if ((p = OSSL_PROVIDER_load(pc, tok)) == NULL) {
+            hybrid_log(ctx,
+                       "hybrid: %s: \"%s\" cannot be loaded; nothing ceded to it\n",
+                       HYBRID_CONF_CEDE_TO_PROVIDERS, tok);
+            continue;
+        }
+        if (hybrid_prov_is_self(p)) {
+            hybrid_cede_log_self(ctx, tok);
+        } else if (!hybrid_cede_to_provider(pc, p, 0, set)) {
+            OSSL_PROVIDER_unload(p);
+            goto end;
+        }
+        OSSL_PROVIDER_unload(p);
+    }
+    ok = 1;
+end:
+    OSSL_LIB_CTX_free(pc);
+    OPENSSL_free(dup);
+    return ok;
 }
 
 /* Heap copy of `src` minus every entry in the withdrawal set (names are single,
@@ -977,23 +1137,38 @@ static void hybrid_withdraw_presigalg_sigs(HYBRID_CEDE_SET *set)
 #endif
 
 /*
- * Compute the withdrawal set for this init into `set`, on the stack. Two
+ * Compute the withdrawal set for this init into `set`, on the stack. Three
  * independent sources:
  *   1. algorithms this OpenSSL cannot serve — always withdrawn: the seed-keyed
  *      ones below 3.5 (X-Wing, the CFRG instances, the standardized
  *      composites) and every hybrid signature below 3.2;
- *   2. cede-to-default — when `cede`, withdraw everything the default provider
- *      already serves in `libctx`, matched by any shared identifier (name, TLS
- *      code point or OID), tracking whatever it offers now (the hybrid KEM
- *      groups) or later (e.g. native composite signatures).
+ *   2. cede-to-default — when `to_default`, withdraw everything the default
+ *      provider already serves in `libctx`, matched by any shared identifier
+ *      (name, TLS code point or OID), tracking whatever it offers now (the hybrid
+ *      KEM groups) or later (e.g. native composite signatures);
+ *   3. cede-to-providers — the same for each provider named in `to_list`, by
+ *      name or OID only, whatever the load order (see
+ *      HYBRID_CONF_CEDE_TO_PROVIDERS).
  * Touches NO shared state and holds NO lock: the fetches and capability queries
  * here are calls out of the provider (and could re-enter it), so they must run
  * lock-free. Runs at init, before this provider is active in the store, so they
- * cannot recurse into hybrid_query.
+ * cannot recurse into hybrid_query; `self` (and any instance of this provider)
+ * is skipped.
+ * Returns 0 only on allocation failure.
  */
-static void hybrid_probe_cede(OSSL_LIB_CTX *libctx, int cede,
-                              HYBRID_CEDE_SET *set)
+typedef struct {
+    int to_default;         /* cede-to-default */
+    const char *to_list;    /* cede-to-providers, or NULL */
+    const char *path;       /* module search path for its probe context, or NULL */
+    const char *self;       /* this provider's own name in the app context */
+} HYBRID_CEDE_OPTS;
+
+static int hybrid_probe_cede(const HYBRID_PROV_CTX *ctx,
+                             const HYBRID_CEDE_OPTS *o, HYBRID_CEDE_SET *set)
 {
+    OSSL_PROVIDER *def;
+    int ok = 1;
+
     set->n = 0;
 
     hybrid_withdraw_seedless_kems(set);
@@ -1004,24 +1179,19 @@ static void hybrid_probe_cede(OSSL_LIB_CTX *libctx, int cede,
     hybrid_withdraw_presigalg_sigs(set);
 #endif
 
-    if (cede) {
-        OSSL_PROVIDER *def = NULL;
-
-        OSSL_PROVIDER_do_all(libctx, hybrid_find_default_cb, &def);
-        if (def != NULL) {
-            /* Probing pushes "unable to fetch" errors for absent identifiers; a
-             * miss is the expected case, so keep them off the error stack. */
-            ERR_set_mark();
-            hybrid_cede_by_fetch(libctx, set);
-            (void)OSSL_PROVIDER_get_capabilities(def, "TLS-GROUP",
-                                                 hybrid_cede_group_cb, set);
-#ifdef HYBRID_HAVE_TLS_SIGALG
-            (void)OSSL_PROVIDER_get_capabilities(def, "TLS-SIGALG",
-                                                 hybrid_cede_sigalg_cb, set);
-#endif
-            ERR_pop_to_mark();
-        }
-    }
+    if (!o->to_default && (o->to_list == NULL || *o->to_list == '\0'))
+        return 1;
+    /* Probing pushes "unable to fetch" (and, for an unloadable named provider,
+     * "cannot load") errors; a miss is the expected case, so keep them off the
+     * error stack. */
+    ERR_set_mark();
+    if (o->to_default
+            && (def = hybrid_find_prov(ctx->libctx, "default")) != NULL)
+        ok = hybrid_cede_to_provider(ctx->libctx, def, 1, set);
+    if (ok && o->to_list != NULL && *o->to_list != '\0')
+        ok = hybrid_cede_to_named(ctx, o->to_list, o->path, o->self, set);
+    ERR_pop_to_mark();
+    return ok;
 }
 
 /*
@@ -1032,12 +1202,13 @@ static void hybrid_probe_cede(OSSL_LIB_CTX *libctx, int cede,
  * decision is re-evaluated per libctx + lever. Returns 0 only on allocation
  * failure; the caller's error path (hybrid_teardown) frees any partial state.
  */
-static int hybrid_apply_cede(HYBRID_PROV_CTX *ctx, int cede)
+static int hybrid_apply_cede(HYBRID_PROV_CTX *ctx, const HYBRID_CEDE_OPTS *o)
 {
     HYBRID_CEDE_SET set;
     size_t i;
 
-    hybrid_probe_cede(ctx->libctx, cede, &set);
+    if (!hybrid_probe_cede(ctx, o, &set))
+        return 0;
     if (set.n == 0)
         return 1;               /* nothing withdrawn: serve the static tables */
 
@@ -1125,6 +1296,9 @@ int OSSL_provider_init(const OSSL_CORE_HANDLE *handle,
     OSSL_FUNC_BIO_read_ex_fn *bio_read_ex = NULL;
     int cede_to_default;
     char *log_conf = NULL;      /* "log" config key; core-owned, valid here */
+    char *self_name = NULL;
+    char *cede_list = NULL, *cede_path = NULL;   /* owned copies, freed below */
+    HYBRID_CEDE_OPTS cede_opts;
 
     if (!HYBRID_ARG(in) || !HYBRID_ARG(out) || !HYBRID_ARG(provctx))
         return 0;
@@ -1182,8 +1356,8 @@ int OSSL_provider_init(const OSSL_CORE_HANDLE *handle,
         static const char *const propq_keys[HYBRID_MAX_COMP] =
             HYBRID_CONF_ALGN_PROPQUERY;
         char *propq_vals[HYBRID_MAX_COMP] = { NULL };
-        char *comp = NULL, *comp_path = NULL, *cede = NULL;
-        OSSL_PARAM core_params[HYBRID_MAX_COMP + 5];
+        char *comp = NULL, *comp_path = NULL, *cede = NULL, *cede_provs = NULL;
+        OSSL_PARAM core_params[HYBRID_MAX_COMP + 7];
         unsigned ci;
         int np = 0;
 
@@ -1198,6 +1372,11 @@ int OSSL_provider_init(const OSSL_CORE_HANDLE *handle,
             HYBRID_CONF_CEDE_TO_DEFAULT, &cede, 0);
         core_params[np++] = OSSL_PARAM_construct_utf8_ptr(
             HYBRID_CONF_LOG, &log_conf, 0);
+        core_params[np++] = OSSL_PARAM_construct_utf8_ptr(
+            HYBRID_CONF_CEDE_TO_PROVIDERS, &cede_provs, 0);
+        /* Our own provider name, so cede-to-providers skips ourselves. */
+        core_params[np++] = OSSL_PARAM_construct_utf8_ptr(
+            OSSL_PROV_PARAM_CORE_PROV_NAME, &self_name, 0);
         core_params[np] = OSSL_PARAM_construct_end();
 
         if (c_get_params(handle, core_params)) {
@@ -1208,6 +1387,11 @@ int OSSL_provider_init(const OSSL_CORE_HANDLE *handle,
                     goto err;
             if (cede != NULL)
                 cede_to_default = hybrid_parse_bool(cede, cede_to_default);
+            if ((cede_provs != NULL
+                    && (cede_list = OPENSSL_strdup(cede_provs)) == NULL)
+                    || (comp_path != NULL
+                        && (cede_path = OPENSSL_strdup(comp_path)) == NULL))
+                goto err;
             if (!hybrid_setup_component_ctx(ctx, comp, comp_path))
                 goto err;
         }
@@ -1218,12 +1402,20 @@ int OSSL_provider_init(const OSSL_CORE_HANDLE *handle,
 
     /* Environment variable overrides the config key when set. Then apply
      * withdrawals: the seed-less composites (always, below 3.5) and — when
-     * enabled — everything the default provider already serves in this context. */
+     * enabled — everything the default provider (cede-to-default) or a named
+     * provider (cede-to-providers) serves. */
     cede_to_default = hybrid_parse_bool(hybrid_getenv(HYBRID_ENV_CEDE_TO_DEFAULT),
                                         cede_to_default);
     /* Compute this instance's cede tables before returning *provctx. */
-    if (!hybrid_apply_cede(ctx, cede_to_default))
+    cede_opts.to_default = cede_to_default;
+    cede_opts.to_list = cede_list;
+    cede_opts.path = cede_path != NULL ? cede_path : hybrid_getenv("OPENSSL_MODULES");
+    cede_opts.self = self_name;
+    if (!hybrid_apply_cede(ctx, &cede_opts))
         goto err;
+    OPENSSL_free(cede_list);
+    OPENSSL_free(cede_path);
+    cede_list = cede_path = NULL;
 
     /*
      * Register the hybrid signature OIDs so the X.509 / TLS layers can map a
@@ -1306,6 +1498,8 @@ int OSSL_provider_init(const OSSL_CORE_HANDLE *handle,
     return 1;
 
 err:
+    OPENSSL_free(cede_list);
+    OPENSSL_free(cede_path);
     hybrid_teardown(ctx);
     return 0;
 }

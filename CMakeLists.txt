@@ -929,6 +929,22 @@ set_tests_properties(hybrid_cede_test PROPERTIES
     ENVIRONMENT "OPENSSL_MODULES=${CMAKE_BINARY_DIR}"
 )
 
+# Cede-to-providers test: a user adds this provider next to another provider
+# that carries the same hybrids (oqsprovider with its hybrids). Unconfigured both
+# stay; with "cede-to-providers = oqsprovider" exactly one implementation serves
+# each name, the other provider's, whatever the load order; this provider keeps
+# only what it adds. Needs both module paths to load them under other section
+# names. Fails without oqsprovider (symlinked into the build dir by
+# test/setup_oqs_interop.sh).
+add_executable(hybrid_cede_providers_test test/hybrid_cede_providers_test.c)
+target_include_directories(hybrid_cede_providers_test PRIVATE ${OPENSSL_INCLUDE_DIR} ${CMAKE_SOURCE_DIR})
+target_link_libraries(hybrid_cede_providers_test PRIVATE OpenSSL::Crypto)
+add_dependencies(hybrid_cede_providers_test hybrid-provider)
+add_test(NAME hybrid_cede_providers_test COMMAND hybrid_cede_providers_test)
+set_tests_properties(hybrid_cede_providers_test PROPERTIES
+    ENVIRONMENT "OPENSSL_MODULES=${CMAKE_BINARY_DIR};HYBRID_TEST_MODULE=$<TARGET_FILE:hybrid-provider>;HYBRID_TEST_OQS_MODULE=${CMAKE_BINARY_DIR}/oqsprovider${CMAKE_SHARED_MODULE_SUFFIX}"
+)
+
 # Provider robustness under adverse load, coexistence, and query/init ordering
 # (issue #47): merely activating the provider must not break SSL_CTX_new; init
 # tolerates being loaded before default, activated twice, and a pre-registered

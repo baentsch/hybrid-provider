@@ -26,7 +26,10 @@
  * KEMs the raw keypair too) and key-file round-trip where encodable. A recording run lists the phase's provider allocations by
  * call site; each selected one is then failed in its own run (see
  * select_indices). Provider load itself (hybrid_prov.c init + first keygen) is
- * injected the same way in a fresh libctx, every allocation.
+ * injected the same way in a fresh libctx, every allocation: once loaded
+ * directly, and once from a config naming cede-to-providers (and
+ * component-path), which reaches the config copies, the probe loop and the
+ * per-instance filtered tables.
  *
  * Only the provider's allocations are failed, so an unwind reached solely by a
  * libcrypto failure (e.g. an EVP call after the provider allocated) stays
@@ -530,9 +533,10 @@ static void check_alg(OSSL_LIB_CTX *ctx, const char *alg, int is_sig,
 /*
  * Load the providers into a fresh libctx and generate one `alg` key. Only the
  * load is required to succeed (the key also needs its components); the keygen
- * drives the provider's lazily-built per-libctx state.
+ * drives the provider's lazily-built per-libctx state. With `cnf`, the platform
+ * provider and this one come from that config instead of direct loads.
  */
-static int load_providers(const char *mods, const char *alg)
+static int load_providers(const char *mods, const char *alg, const char *cnf)
 {
     OSSL_LIB_CTX *ctx = OSSL_LIB_CTX_new();
     EVP_PKEY *k = NULL;
@@ -542,9 +546,13 @@ static int load_providers(const char *mods, const char *alg)
         goto end;
     if (mods != NULL)
         OSSL_PROVIDER_set_default_search_path(ctx, mods);
-    if (hybrid_test_load_platform(ctx) == NULL
-            || hybrid_test_load(ctx, "hybrid") == NULL)
+    if (cnf != NULL) {
+        if (!OSSL_LIB_CTX_load_config(ctx, cnf))
+            goto end;
+    } else if (hybrid_test_load_platform(ctx) == NULL
+            || hybrid_test_load(ctx, "hybrid") == NULL) {
         goto end;
+    }
     /* Best effort: the role providers as component sources. */
     hybrid_test_roles_load(ctx, HYBRID_TEST_ALL);
     k = hybrid_test_keygen(ctx, alg);
@@ -556,16 +564,17 @@ end:
     return r;
 }
 
-static void check_load(const char *mods, const char *alg)
+static void check_load(const char *mods, const char *alg, const char *cnf,
+                       const char *label)
 {
     long n, i, live;
 
-    printf("  %-34s ", "provider load + first fetch");
+    printf("  %-34s ", label);
     fflush(stdout);
     tests++;
     live = prov_live;
     prov_allocs = 0;
-    if (load_providers(mods, alg) != RUN_OK || prov_live != live) {
+    if (load_providers(mods, alg, cnf) != RUN_OK || prov_live != live) {
         printf("FAIL: baseline load\n");
         failed++;
         return;
@@ -576,7 +585,7 @@ static void check_load(const char *mods, const char *alg)
         prov_allocs = 0;
         injected = 0;
         fail_at = i;
-        load_providers(mods, alg);
+        load_providers(mods, alg, cnf);
         fail_at = -1;
         if (prov_live != live || !injected) {
             printf("FAIL: allocation %ld/%ld: %s\n", i, n,
@@ -588,6 +597,44 @@ static void check_load(const char *mods, const char *alg)
     }
     printf("ok (%ld allocs)\n", n);
     passed++;
+}
+
+/*
+ * Provider load from a config with cede-to-providers: the experimental peers
+ * (probed in a private context, as this provider loads before them) plus one
+ * name that cannot be loaded, and component-path for the probe's search path.
+ */
+static void check_load_cede(const char *mods, const char *alg)
+{
+    static const char label[] = "load with cede-to-providers";
+    char cnf[HYBRID_TEST_PATH_MAX];
+    HYBRID_TEST_LIST peers;
+    const char *why = NULL;
+    FILE *f = NULL;
+    size_t i;
+
+    if (hybrid_test_roles_list(HYBRID_TEST_EXP, &peers) == 0)
+        why = "no experimental peer list";
+    else if ((f = hybrid_test_tmpfile(cnf, sizeof(cnf),
+                                      "hybrid_alloc_fail")) == NULL)
+        why = "cannot write config";
+    if (why != NULL) {
+        printf("  %-34s FAIL: %s\n", label, why);
+        tests++;
+        failed++;
+        return;
+    }
+    fprintf(f, "openssl_conf = c\n[c]\nproviders = p\n"
+            "[p]\ndefault = d\nhybrid = h\n[d]\nactivate = 1\n"
+            "[h]\nactivate = 1\n" HYBRID_CONF_CEDE_TO_PROVIDERS " =");
+    for (i = 0; i < peers.n; i++)
+        fprintf(f, " %s", peers.name[i]);
+    fprintf(f, " hybrid-no-such-provider\n");
+    if (mods != NULL)
+        fprintf(f, HYBRID_CONF_COMPONENT_PATH " = %s\n", mods);
+    fclose(f);
+    check_load(mods, alg, cnf, label);
+    remove(cnf);
 }
 
 /*
@@ -652,7 +699,9 @@ int main(void)
     printf("=========================================================\n");
     if (exhaustive)
         printf("  (exhaustive: every provider allocation is failed)\n");
-    check_load(mods, hybrid_kem_table[0].hybrid_name);
+    check_load(mods, hybrid_kem_table[0].hybrid_name, NULL,
+               "provider load + first fetch");
+    check_load_cede(mods, hybrid_kem_table[0].hybrid_name);
     for (i = 0; i < HYBRID_SIG_ALG_COUNT; i++)
         check_alg(ctx, hybrid_sig_table[i].hybrid_name, 1, 0, exhaustive);
     for (i = 0; i < HYBRID_KEM_ALG_COUNT; i++)
