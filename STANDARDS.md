@@ -233,7 +233,9 @@ P-384) byte for byte, each label checked against our table
 (`composite_kem_test`). The vendoring script refuses any vector field, test id
 or combiner input it does not vendor. The RSA modulus size: a key of another
 size is refused at import (`hybrid_decode_neg_test`), and a traditional
-ciphertext of another length at decapsulation (`hybrid_op_neg_test` K3). A
+ciphertext of another length at decapsulation (`hybrid_op_neg_test` K3); one
+that decrypts to a shared secret other than 32 bytes is refused too
+(`composite_kem_test`). A
 traditional ciphertext that is not an uncompressed point is refused at
 decapsulation, compressed or in hybrid form (`hybrid_op_neg_test` K6). Corpus
 decapsulation and CMS KEMRI interop as above. An ECDH public key that is not

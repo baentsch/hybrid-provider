@@ -29,6 +29,7 @@
 #include <openssl/rand.h>
 #include <openssl/provider.h>
 #include <openssl/err.h>
+#include <openssl/rsa.h>
 #include "composite_kem_prov.h"
 #include "prov_util.h"   /* hybrid_test_load, hybrid_test_libctx_free */
 
@@ -213,6 +214,55 @@ static EVP_PKEY *gen_trad(OSSL_LIB_CTX *ctx, const COMPOSITE_INFO *info)
     return EVP_PKEY_Q_keygen(ctx, propq, "RSA", (size_t)info->trad_rsa_bits);
 }
 
+/* RSA-OAEP rows: a tradCT that OAEP-decrypts to a tradSS of the wrong length
+ * (one byte short or long) must be refused, not hashed into the combiner.
+ * ct is a genuine ciphertext; its tradCT is replaced. Returns 1 iff both are
+ * refused. */
+static int oaep_wrong_len_refused(OSSL_LIB_CTX *ctx, const COMPOSITE_INFO *info,
+                                  EVP_PKEY *pq, EVP_PKEY *trad,
+                                  const char *pqprop, const unsigned char *ct,
+                                  size_t ctlen)
+{
+    static const size_t lens[] = { COMPOSITE_KEM_SS_BYTES - 1,
+                                   COMPOSITE_KEM_SS_BYTES + 1 };
+    const size_t pqlen = info->sizes->pq_ct;
+    unsigned char pt[COMPOSITE_KEM_SS_BYTES + 1] = { 0 };
+    unsigned char *bad = NULL, *ss = NULL;
+    size_t i, tlen, sslen = 0;
+    int ok = 0;
+
+    if (ctlen <= pqlen || (bad = OPENSSL_malloc(ctlen)) == NULL)
+        return 0;
+    for (i = 0; i < sizeof(lens) / sizeof(lens[0]); i++) {
+        EVP_PKEY_CTX *c = EVP_PKEY_CTX_new_from_pkey(ctx, trad, tradprop);
+        int made;
+
+        tlen = ctlen - pqlen;
+        memcpy(bad, ct, pqlen);
+        made = c != NULL && EVP_PKEY_encrypt_init(c) > 0
+            && EVP_PKEY_CTX_set_rsa_padding(c, RSA_PKCS1_OAEP_PADDING) > 0
+            && EVP_PKEY_CTX_set_rsa_oaep_md_name(c, COMPOSITE_KEM_RSA_OAEP_MD,
+                                                 NULL) > 0
+            && EVP_PKEY_CTX_set_rsa_mgf1_md_name(c, COMPOSITE_KEM_RSA_OAEP_MD,
+                                                 NULL) > 0
+            && EVP_PKEY_encrypt(c, bad + pqlen, &tlen, pt, lens[i]) > 0
+            && tlen == ctlen - pqlen;
+        EVP_PKEY_CTX_free(c);
+        if (!made)
+            goto end;
+        if (composite_kem_decaps(info, pq, trad, ctx, pqprop, tradprop, bad,
+                                 ctlen, &ss, &sslen)) {
+            OPENSSL_clear_free(ss, sslen);
+            goto end;
+        }
+        ERR_clear_error();
+    }
+    ok = 1;
+end:
+    OPENSSL_free(bad);
+    return ok;
+}
+
 /* Check 2 — encaps/decaps self-consistency for one combo, its PQ half from
  * the provider `src` (pqprop selects it). Run for every source that serves the
  * PQ algorithm, standardized (ML-KEM) or experimental (Frodo/BIKE/HQC), so the
@@ -256,6 +306,17 @@ static void roundtrip(OSSL_LIB_CTX *ctx, const COMPOSITE_INFO *info,
         printf("PASS\n"); passed++;
     } else {
         printf("FAIL (shared secrets differ)\n"); failed++;
+        goto done;
+    }
+    if (strcmp(info->trad_alg, "RSA-OAEP") == 0) {
+        tests++;
+        printf("  %-22s RSA-OAEP tradSS of %d +/- 1 bytes refused ... ",
+               info->name, COMPOSITE_KEM_SS_BYTES);
+        if (oaep_wrong_len_refused(ctx, info, pq, trad, pqprop, ct, ctlen)) {
+            printf("PASS\n"); passed++;
+        } else {
+            printf("FAIL\n"); failed++;
+        }
     }
 done:
     OPENSSL_free(ct);
