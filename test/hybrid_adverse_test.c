@@ -40,6 +40,11 @@
  *   H. Coexistence: a foreign provider's generic key I/O still works with hybrid
  *      loaded (we do not shadow foreign encoders/decoders).
  *   I. Repeated load failure never hangs or loops unboundedly — it returns.
+ *   J. The provider fetches only in the libctx it was loaded into: with
+ *      OpenSSL's global default libctx holding just the null provider (nothing
+ *      fetchable there), every hybrid signature whose components the default
+ *      provider ships signs and verifies in a fresh libctx. Catches a static
+ *      EVP_sha256()-style digest, which OpenSSL fetches in the global libctx.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -55,6 +60,7 @@
 #include <openssl/encoder.h>
 #include "hybrid_prov.h"
 #include "prov_util.h"     /* hybrid_test_peers */
+#include "key_util.h"      /* hybrid_test_keygen, _sign, _verify */
 
 static int tests, passed, failed;
 #define OK(cond, ...) do { tests++; if (cond) { passed++; } \
@@ -621,6 +627,66 @@ static void phase_repeated_load_failure(void)
     OSSL_LIB_CTX_free(ctx);
 }
 
+/* The default provider phase J loads into the global libctx on leaving it,
+ * unloaded at exit. */
+static OSSL_PROVIDER *g_global_default;
+
+static void phase_global_libctx_unused(void)
+{
+    static const unsigned char msg[] = "phase J";
+    OSSL_PROVIDER *null_prov = OSSL_PROVIDER_load(NULL, "null");
+    OSSL_LIB_CTX *ctx = fresh_ctx(0);
+    size_t i, rows = 0;
+
+    EVP_MD *global_md = EVP_MD_fetch(NULL, "SHA2-256", NULL);
+
+    /* Precondition: the null provider is all the global libctx has. It must
+     * run before anything fetches there, or OpenSSL has already loaded the
+     * default provider into it as the fallback. */
+    OK(global_md == NULL, "phase J: SHA2-256 is not fetchable in the global "
+       "libctx");
+    EVP_MD_free(global_md);
+    ERR_clear_error();
+    if (null_prov == NULL || ctx == NULL
+            || hybrid_test_load_platform(ctx) == NULL
+            || hybrid_test_load(ctx, HYBRID_TEST_PROV) == NULL) {
+        OK(0, "phase J: setup");
+        goto end;
+    }
+    for (i = 0; i < HYBRID_SIG_ALG_COUNT; i++) {
+        const HYBRID_SIG_INFO *in = &hybrid_sig_table[i];
+        EVP_PKEY *k;
+        unsigned char *sig;
+        size_t siglen = 0;
+
+        if (!hybrid_test_offers(ctx, in->alg1_name, HYBRID_TEST_PLATFORM_PROPQ)
+                || !hybrid_test_offers(ctx, in->alg2_name,
+                                       HYBRID_TEST_PLATFORM_PROPQ))
+            continue;           /* a component the default provider lacks */
+        rows++;
+        k = hybrid_test_keygen(ctx, in->hybrid_name);
+        sig = k != NULL ? hybrid_test_sign(ctx, k, msg, sizeof(msg), &siglen)
+                        : NULL;
+        OK(sig != NULL
+               && hybrid_test_verify(ctx, k, sig, siglen, msg, sizeof(msg),
+                                     NULL),
+           "phase J: %s signs and verifies with nothing fetchable in the "
+           "global libctx", in->hybrid_name);
+        OPENSSL_free(sig);
+        EVP_PKEY_free(k);
+    }
+    if (rows == 0)
+        printf("  phase J: skipped: the default provider here serves no PQ "
+               "half of a hybrid signature (it does from 3.5)\n");
+end:
+    hybrid_test_libctx_free(ctx);
+    /* Leave the global libctx as OpenSSL's fallback would have: with the
+     * default provider. The later phases' component providers draw on it
+     * (liboqs takes its randomness there). */
+    g_global_default = OSSL_PROVIDER_load(NULL, HYBRID_TEST_PLATFORM);
+    OSSL_PROVIDER_unload(null_prov);
+}
+
 int main(void)
 {
     g_mods = getenv("OPENSSL_MODULES");
@@ -628,6 +694,7 @@ int main(void)
     printf("Provider robustness under adverse load & coexistence (issue #47)\n");
     printf("================================================================\n");
 
+    phase_global_libctx_unused();   /* first: see its precondition */
     phase_ssl_ctx_new(1);
     phase_ssl_ctx_new(0);
     phase_load_before_default();
@@ -637,6 +704,8 @@ int main(void)
     phase_no_overlap_and_cede_soundness();
     phase_foreign_key_io();
     phase_repeated_load_failure();
+
+    OSSL_PROVIDER_unload(g_global_default);
 
     printf("\nResults: %d/%d passed", passed, tests);
     if (failed)

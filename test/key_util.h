@@ -133,6 +133,28 @@ static inline EVP_PKEY *hybrid_test_empty_key(OSSL_LIB_CTX *ctx,
     return k;
 }
 
+/* A signature by `k` over msg[0..msglen) from this provider, into a buffer
+ * the caller frees with OPENSSL_free (length in *siglen), or NULL. */
+static inline unsigned char *hybrid_test_sign(OSSL_LIB_CTX *ctx, EVP_PKEY *k,
+                                              const unsigned char *msg,
+                                              size_t msglen, size_t *siglen)
+{
+    EVP_MD_CTX *m = EVP_MD_CTX_new();
+    unsigned char *sig = NULL;
+
+    if (m == NULL
+            || EVP_DigestSignInit_ex(m, NULL, NULL, ctx, HYBRID_TEST_PROPQ, k,
+                                     NULL) <= 0
+            || EVP_DigestSign(m, NULL, siglen, msg, msglen) <= 0
+            || (sig = OPENSSL_malloc(*siglen)) == NULL
+            || EVP_DigestSign(m, sig, siglen, msg, msglen) <= 0) {
+        OPENSSL_free(sig);
+        sig = NULL;
+    }
+    EVP_MD_CTX_free(m);
+    return sig;
+}
+
 /* 1 iff `sig` is a valid signature by `k` over msg[0..msglen), verified with
  * the init `params` (NULL for none; e.g. a context string). */
 static inline int hybrid_test_verify(OSSL_LIB_CTX *ctx, EVP_PKEY *k,
