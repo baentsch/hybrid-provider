@@ -91,12 +91,13 @@ hybrid_kem_decapsulate_init(void *vctx, void *vkey, const OSSL_PARAM params[])
 /*
  * Encapsulate for a key-exchange component (X25519/ECDH):
  * Generate ephemeral keypair, put public key into ctext, derive shared secret.
- * With rnd (a derandomized encapsulation) the ephemeral key is instead
- * the raw private key rnd of type alg, which only the raw-key curves (X25519,
- * X448) take.
+ * With rnd (a derandomized encapsulation) the ephemeral key is instead the
+ * nominal group's RandomScalar(rnd) (hybrid_group_key_from_seed; |group| is
+ * the EC curve, NULL for X25519/X448).
  */
 static int
 encap_keyexchange(OSSL_LIB_CTX *libctx, const char *propq, const char *alg,
+                  const char *group,
                   EVP_PKEY *peer_pub, const uint8_t *rnd, size_t rndlen,
                   uint8_t *ctext, size_t *ctlen,
                   uint8_t *shsec, size_t *sslen,
@@ -109,8 +110,8 @@ encap_keyexchange(OSSL_LIB_CTX *libctx, const char *propq, const char *alg,
     int ret = 0;
 
     if (rnd != NULL) {
-        ephemeral = EVP_PKEY_new_raw_private_key_ex(libctx, alg, propq,
-                                                    rnd, rndlen);
+        ephemeral = hybrid_group_key_from_seed(libctx, propq, alg, group,
+                                               rnd, rndlen);
         if (ephemeral == NULL)
             goto end;
     } else {
@@ -452,8 +453,8 @@ static int hybrid_kem_encapsulate(void *vctx,
     }
 
     /* The eseed (set only on a seeded key, hybrid_kem_set_ctx_params): the
-     * ML-KEM randomness first, then the group's ephemeral RandomScalar seed,
-     * which is the scalar itself for X25519 and X448. */
+     * ML-KEM randomness first, then the seed of the group's ephemeral
+     * RandomScalar (Group_T.Nseed bytes). */
     if (ctx->have_ikme) {
         rnd[HYBRID_COMP_ALG2] = ctx->ikme;
         rndl[HYBRID_COMP_ALG2] = HYBRID_MLKEM_ENC_RAND_LEN;
@@ -471,6 +472,7 @@ static int hybrid_kem_encapsulate(void *vctx,
         } else {
             if (!encap_keyexchange(key->libctx, hybrid_key_comp_propq(key, i),
                                    hybrid_key_comp_name(key, i),
+                                   hybrid_key_comp_group(key, i),
                                    HYBRID_KEY_COMP(key, i), rnd[i], rndl[i],
                                    ctp[i], &l.ctl[i], ssp[i], &l.ssl[i],
                                    &prov[i]))

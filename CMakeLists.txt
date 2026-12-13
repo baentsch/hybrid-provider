@@ -688,6 +688,21 @@ set_tests_properties(xwing_kat_test PROPERTIES
     ENVIRONMENT "OPENSSL_MODULES=${CMAKE_BINARY_DIR}"
 )
 
+# CFRG concrete hybrid KEM KAT (#211): MLKEM768-P256, MLKEM768-X25519 (X-Wing)
+# and MLKEM1024-P384 against draft-irtf-cfrg-concrete-hybrid-kems Appendix B
+# (cfrg_kat.txt, test/regen_cfrg_kat.py): key from seed, seed expansion,
+# derandomized encapsulation and decapsulation, and P-256/P-384 RandomScalar
+# rejection sampling. 3.5+ (seed-keyed), SKIP below.
+add_executable(cfrg_kat_test test/cfrg_kat_test.c)
+target_include_directories(cfrg_kat_test PRIVATE ${OPENSSL_INCLUDE_DIR} ${CMAKE_SOURCE_DIR})
+target_link_libraries(cfrg_kat_test PRIVATE OpenSSL::Crypto)
+add_dependencies(cfrg_kat_test hybrid-provider)
+add_test(NAME cfrg_kat_test
+    COMMAND cfrg_kat_test ${CMAKE_SOURCE_DIR}/test/cfrg_kat.txt)
+set_tests_properties(cfrg_kat_test PROPERTIES
+    ENVIRONMENT "OPENSSL_MODULES=${CMAKE_BINARY_DIR}"
+)
+
 # X-Wing behind a raw-bytes command line, our side of test/xwing_interop.sh
 # (cross-implementation interop; the peer's build is
 # test/setup_boringssl_interop.sh). A tool, not a ctest: the peer is not built

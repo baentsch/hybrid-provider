@@ -345,8 +345,8 @@ standardized identifier for it. Two levels, cheapest first:
   composite rows; KEMs the NamedGroup private-use space). **Never shadow a
   standardized identifier**; `hybrid_capability_test` enforces that every code
   point sits in a known IANA-assigned span or a provisional/private-use range.
-  The X-Wing-style KEM rows (`*_cfrgxwing`, `*_expxwing`,
-  `xwing_p256_mlkem768`; operation-only) and the §3.4 signature rows
+  The X-Wing-style KEM rows (`*_cfrgxwing`, `*_expxwing`; operation-only)
+  and the §3.4 signature rows
   `mldsa65_falcon1024` / `mldsa44_mayo1` / `falcon512_mayo1` / `mldsa65_p256`
   (private-use, issue #126) are the worked examples.
 
