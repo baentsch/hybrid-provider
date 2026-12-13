@@ -91,29 +91,32 @@ def hexof(b64):
     return base64.b64decode(b64).hex()
 
 
-def vector_lines(data):
+def vector_lines(data, names=NAMES, not_ours=NOT_OURS, fields=FIELDS):
+    """The cacert line and one line per test of a testvectors.json in the
+    layout of the draft's test-vector appendix; also used, with its own names
+    and fields, by regen_composite_frodokem_kat.py."""
     unknown = set(data) - set(TOP_LEVEL)
     if unknown:
         sys.exit("unvendored top-level fields: %s" % ", ".join(sorted(unknown)))
     lines = ["cacert %s" % hexof(data["cacert"])]
     seen = set()
     for t in data["tests"]:
-        if t["tcId"] in NOT_OURS:
+        if t["tcId"] in not_ours:
             continue
-        name = NAMES.get(t["tcId"])
+        name = names.get(t["tcId"])
         if name is None:
             sys.exit("unknown tcId (add it to NAMES or NOT_OURS): %s" % t["tcId"])
-        unknown = set(t) - set(FIELDS) - {"tcId"}
+        unknown = set(t) - set(fields) - {"tcId"}
         if unknown:
             sys.exit("%s: unvendored fields: %s"
                      % (t["tcId"], ", ".join(sorted(unknown))))
-        absent = set(FIELDS) - set(t)
+        absent = set(fields) - set(t)
         if absent:
             sys.exit("%s: fields missing from the source: %s"
                      % (t["tcId"], ", ".join(sorted(absent))))
-        lines.append(" ".join([name] + [hexof(t[k]) for k in FIELDS]))
+        lines.append(" ".join([name] + [hexof(t[k]) for k in fields]))
         seen.add(t["tcId"])
-    missing = set(NAMES) - seen
+    missing = set(names) - seen
     if missing:
         sys.exit("missing tcIds in source: %s" % ", ".join(sorted(missing)))
     return lines

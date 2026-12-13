@@ -29,9 +29,12 @@
  *     privkey    = mlkemSK || tradSK
  *     ciphertext = mlkemCT || tradCT
  *
- * Standardized only (no experimental tier): every combo pairs ML-KEM with a
- * classical KEM on the IANA/LAMPS OID arc 1.3.6.1.5.5.7.6.55 .. .66. Ceded to the
- * default provider if OpenSSL ships native composite ML-KEM, exactly like MLX.
+ * Three tiers (see the master list): standardized composite ML-KEM on the
+ * LAMPS arc 1.3.6.1.5.5.7.6.55 .. .66, ceded to the default provider if
+ * OpenSSL ships native composite ML-KEM, exactly like MLX; experimental
+ * Frodo/BIKE/HQC combos on our private arc; and composite FrodoKEM
+ * (draft-song-lamps-pq-composite-frodokem-02) under its prototype OIDs. The
+ * FrodoKEM draft uses the same combiner, with frodoSS in place of mlkemSS.
  */
 #ifndef HYBRID_COMPOSITE_KEM_PROV_H
 #define HYBRID_COMPOSITE_KEM_PROV_H
@@ -75,8 +78,17 @@
  *     private OID arc (1.3.9999.99.<n>); PQ private = raw key
  *     (OSSL_PKEY_PARAM_PRIV_KEY), so no seed API — runs on 3.2+. Not registered
  *     as standards-track and never mistaken for one.
+ *   - prototype: the eight composite FrodoKEM combos of
+ *     draft-song-lamps-pq-composite-frodokem-02 §5.1 (an individual draft),
+ *     labels verbatim. The draft's OIDs are still TBD1 .. TBD8; the rows carry
+ *     the prototype OIDs 1.3.6.1.4.1.22554.5.12.1 .. .8 that the IETF Hackathon
+ *     pqc-certificates OID mapping lists for them, and they change when final
+ *     OIDs are assigned. PQ private = FrodoKEM's full private key, which holds
+ *     the public key (COMPOSITE_PQ_PUB_IN_PRIV); the PQ half needs a provider
+ *     serving FrodoKEM (oqsprovider), so no seed API — runs on 3.2+.
  */
 #define COMPOSITE_KEM_OID(n)  "1.3.6.1.5.5.7.6." #n
+#define COMPOSITE_KEM_PROTO_FRODO_OID(n)  "1.3.6.1.4.1.22554.5.12." #n
 
 #define COMPOSITE_KEM_LIST(X)                                                  \
   X(mlkem768_rsa2048, "mlkem768_rsa2048", "ML-KEM-768", "RSA-OAEP", NULL,      \
@@ -154,7 +166,40 @@
       OSSL_PKEY_PARAM_PRIV_KEY, COMPOSITE_TIER_EXPERIMENTAL)                   \
   X(exp_hqc5_p521, "exp_hqc5_p521", "hqc5", "EC", "P-521",                     \
       0, "1.3.9999.99.58", "COMPKEM-EXP-HQC5-P521", 256,                       \
-      OSSL_PKEY_PARAM_PRIV_KEY, COMPOSITE_TIER_EXPERIMENTAL)
+      OSSL_PKEY_PARAM_PRIV_KEY, COMPOSITE_TIER_EXPERIMENTAL)                   \
+  /* prototype: draft-song-lamps-pq-composite-frodokem-02 §5.1 */              \
+  X(frodo976shake_rsa3072, "frodo976shake_rsa3072", "frodo976shake",           \
+      "RSA-OAEP", NULL, 3072, COMPOSITE_KEM_PROTO_FRODO_OID(1),                \
+      "FrodoKEM976-SHAKE-RSAOAEP3072", 192,                                    \
+      OSSL_PKEY_PARAM_PRIV_KEY, COMPOSITE_TIER_PROTOTYPE)                      \
+  X(frodo976shake_x25519, "frodo976shake_x25519", "frodo976shake",             \
+      "X25519", NULL, 0, COMPOSITE_KEM_PROTO_FRODO_OID(2),                     \
+      "FrodoKEM976-SHAKE-X25519", 192,                                         \
+      OSSL_PKEY_PARAM_PRIV_KEY, COMPOSITE_TIER_PROTOTYPE)                      \
+  X(frodo1344shake_rsa4096, "frodo1344shake_rsa4096", "frodo1344shake",        \
+      "RSA-OAEP", NULL, 4096, COMPOSITE_KEM_PROTO_FRODO_OID(3),                \
+      "FrodoKEM1344-SHAKE-RSAOAEP4096", 256,                                   \
+      OSSL_PKEY_PARAM_PRIV_KEY, COMPOSITE_TIER_PROTOTYPE)                      \
+  X(frodo1344shake_x448, "frodo1344shake_x448", "frodo1344shake",              \
+      "X448", NULL, 0, COMPOSITE_KEM_PROTO_FRODO_OID(4),                       \
+      "FrodoKEM1344-SHAKE-X448", 256,                                          \
+      OSSL_PKEY_PARAM_PRIV_KEY, COMPOSITE_TIER_PROTOTYPE)                      \
+  X(frodo976aes_rsa3072, "frodo976aes_rsa3072", "frodo976aes",                 \
+      "RSA-OAEP", NULL, 3072, COMPOSITE_KEM_PROTO_FRODO_OID(5),                \
+      "FrodoKEM976-AES-RSAOAEP3072", 192,                                      \
+      OSSL_PKEY_PARAM_PRIV_KEY, COMPOSITE_TIER_PROTOTYPE)                      \
+  X(frodo976aes_x25519, "frodo976aes_x25519", "frodo976aes",                   \
+      "X25519", NULL, 0, COMPOSITE_KEM_PROTO_FRODO_OID(6),                     \
+      "FrodoKEM976-AES-X25519", 192,                                           \
+      OSSL_PKEY_PARAM_PRIV_KEY, COMPOSITE_TIER_PROTOTYPE)                      \
+  X(frodo1344aes_rsa4096, "frodo1344aes_rsa4096", "frodo1344aes",              \
+      "RSA-OAEP", NULL, 4096, COMPOSITE_KEM_PROTO_FRODO_OID(7),                \
+      "FrodoKEM1344-AES-RSAOAEP4096", 256,                                     \
+      OSSL_PKEY_PARAM_PRIV_KEY, COMPOSITE_TIER_PROTOTYPE)                      \
+  X(frodo1344aes_x448, "frodo1344aes_x448", "frodo1344aes",                    \
+      "X448", NULL, 0, COMPOSITE_KEM_PROTO_FRODO_OID(8),                       \
+      "FrodoKEM1344-AES-X448", 256,                                            \
+      OSSL_PKEY_PARAM_PRIV_KEY, COMPOSITE_TIER_PROTOTYPE)
 
 /* Per-algorithm table index, in list order (used to bind keymgmt thunks). */
 #define COMPOSITE_KEM_IDX_ROW(cf, ...) COMPOSITE_KEM_IDX_##cf,
@@ -166,7 +211,8 @@ enum { COMPOSITE_KEM_LIST(COMPOSITE_KEM_IDX_ROW) COMPOSITE_KEM_ALG_COUNT_ENUM };
  * MACHINE-GENERATED: do not hand-edit. Regenerate with `hybrid_sizes_test emit`
  * and paste. hybrid_sizes_test re-derives every row from live component keygens
  * and fails on drift; it also fails on a missing (all-zero) row. Fields:
- * { pq_pub, pq_priv, pq_ct, trad_ct }.
+ * { pq_pub, pq_priv, pq_ct, trad_ct[, pq_pub_at] } (pq_pub_at only for the
+ * prototype tier, COMPOSITE_PQ_PUB_IN_PRIV).
  */
 static const COMPOSITE_SIZES composite_kem_sizes[COMPOSITE_KEM_ALG_COUNT_ENUM] = {
     [COMPOSITE_KEM_IDX_mlkem768_rsa2048] = { 1184, 64, 1088, 256 },
@@ -190,6 +236,14 @@ static const COMPOSITE_SIZES composite_kem_sizes[COMPOSITE_KEM_ALG_COUNT_ENUM] =
     [COMPOSITE_KEM_IDX_exp_hqc1_p256] = { 2241, 2321, 4433, 65 },
     [COMPOSITE_KEM_IDX_exp_hqc3_p384] = { 4514, 4602, 8978, 97 },
     [COMPOSITE_KEM_IDX_exp_hqc5_p521] = { 7237, 7333, 14421, 133 },
+    [COMPOSITE_KEM_IDX_frodo976shake_rsa3072] = { 15632, 31296, 15792, 384, 24 },
+    [COMPOSITE_KEM_IDX_frodo976shake_x25519] = { 15632, 31296, 15792, 32, 24 },
+    [COMPOSITE_KEM_IDX_frodo1344shake_rsa4096] = { 21520, 43088, 21696, 512, 32 },
+    [COMPOSITE_KEM_IDX_frodo1344shake_x448] = { 21520, 43088, 21696, 56, 32 },
+    [COMPOSITE_KEM_IDX_frodo976aes_rsa3072] = { 15632, 31296, 15792, 384, 24 },
+    [COMPOSITE_KEM_IDX_frodo976aes_x25519] = { 15632, 31296, 15792, 32, 24 },
+    [COMPOSITE_KEM_IDX_frodo1344aes_rsa4096] = { 21520, 43088, 21696, 512, 32 },
+    [COMPOSITE_KEM_IDX_frodo1344aes_x448] = { 21520, 43088, 21696, 56, 32 },
 };
 
 /* Generate the info table from the master list. */

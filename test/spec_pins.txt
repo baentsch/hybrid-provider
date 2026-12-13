@@ -8,7 +8,9 @@
 #     listed draft at another revision, cites an unlisted draft with a
 #     revision, or on a pin that nothing cites;
 #   - scripts/check-spec-drift.py upstream (weekly, spec-drift.yml) flags a
-#     newer revision on the IETF datatracker, or a draft published as an RFC.
+#     newer revision on the IETF datatracker, or a draft published as an RFC,
+#     and a newer commit changing vectors that a regen script pins to a
+#     commit rather than a revision tag.
 #
 # Cite a pinned draft in full (draft-ietf-lamps-pq-composite-kem-24 §4.2, not
 # "draft-24 §4.2"), so the check sees it: section numbers belong to a
@@ -34,3 +36,5 @@ draft-irtf-cfrg-hybrid-kems              12
 draft-preussmattsson-tls-hqckem          03
 draft-preussmattsson-tls-mlkem1024-x448  04
 draft-rosomakho-tls-ecdhe-mlkem512       01
+draft-song-lamps-cms-composite-frodokem  02
+draft-song-lamps-pq-composite-frodokem   02

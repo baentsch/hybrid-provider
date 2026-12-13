@@ -55,7 +55,13 @@ One walk covers all three overlaps the corpus and this provider share:
 | `cms` | `…_kemri_*.der` — all RFC 9629 recipient variants (plain HKDF-SHA256, authenticated `_kemri_auth`, user-keying-material `_kemri_ukm`) | `cms -decrypt` → match `expected_plaintext.txt` | 3.6+ |
 
 Composite components (ML-DSA/ML-KEM + RSA/ECDSA/EdDSA/ECDH/X25519/X448) come from
-the default provider (OpenSSL 3.5+; the composite OIDs from hybrid-provider). CMS
+the default provider (OpenSSL 3.5+; the composite OIDs from hybrid-provider).
+Composite FrodoKEM's FrodoKEM half comes from oqsprovider, loaded inside the
+hybrid provider only (`--component-providers "default oqsprovider"`, which sets
+the hybrid provider's `component-providers`; oqsprovider must sit in
+`--module-dir`). The application never sees oqsprovider, so nothing but the
+hybrid provider can serve a composite artifact. Without it the composite
+FrodoKEM OIDs are not served, and their artifacts are skipped. CMS
 KEMRI recipient auto-selection landed in OpenSSL **3.6.0**; below that the `cms`
 kind self-skips per-kind — `sig` and `kem` still run.
 
@@ -76,7 +82,9 @@ python3 ./test/pqc_corpus_interop.py --openssl <ossl> --libpath <libdir> \
   composite OID we cannot read — from SKIP into FAIL.
 - **`generate`** (*we generate, others read*): emit this provider's composite
   `sig` + `kem` + `cms` artifacts in the corpus flat layout (`id-<alg>-<OID>_…`)
-  and self-verify. This is the set to zip under `providers/hybrid-provider/` for a
+  and self-verify: those on the LAMPS composite arc and, with oqsprovider
+  loaded, composite FrodoKEM's prototype OIDs (`OUR_ARCS` in
+  `test/pqc_corpus_common.py`). This is the set to zip under `providers/hybrid-provider/` for a
   submission, after which the corpus CI verifies *us*.
 - **`all`** — both.
 
@@ -114,6 +122,13 @@ Representative run — every default peer, 0 failures:
 - **`cms` — composite ML-KEM KEMRI** (RFC 9629, 3.6+, all recipient variants incl.
   authenticated and UKM): **12/12** OIDs decrypted from
   each of two independent draft-18 impls (`composite-crypto`, `bc`).
+- **`kem` + `cms` — composite FrodoKEM** (`draft-song-lamps-pq-composite-frodokem`,
+  prototype OIDs `1.3.6.1.4.1.22554.5.12.1`–`.8`, with oqsprovider loaded):
+  **8/8** decapsulated and all 32 KEMRI messages (8 OIDs × 4 recipient
+  variants) decrypted from `composite-frodokem-ref-impl`, the drafts' Python
+  reference implementation and so far the corpus's only producer of these
+  OIDs (local run, 2026-12-13: OpenSSL 4.2.0-dev 84f4b459b4, oqsprovider main;
+  weekly in CI with the pinned oqsprovider).
 
 ### Peer non-conformance
 
@@ -142,7 +157,8 @@ Pure ML-DSA/ML-KEM/SLH-DSA artifacts from the same corpus come out as
 **qualified** (served by the default provider), demonstrating the plain-PQ
 components this provider composes with; loading another component provider
 qualifies its algorithms the same way. Write direction: `generate` produces and
-self-verifies **18 sig + 12 kem + 12 cms** conformant artifacts. No artifacts
+self-verifies **18 sig + 20 kem + 20 cms** conformant artifacts (the 8
+composite FrodoKEM ones with oqsprovider loaded). No artifacts
 have been submitted to the corpus yet — the capability is in place, participation
 would be opt-in.
 

@@ -2,16 +2,21 @@
  * Copyright 2026 hybrid-provider contributors
  * SPDX-License-Identifier: Apache-2.0
  *
- * Composite (LAMPS) ML-KEM KAT interop test — the cross-implementation check
- * against the reference test vectors of draft-ietf-lamps-pq-composite-kem
- * (lamps-wg/draft-composite-kem, src/testvectors.json, distilled into
- * test/composite_kem_kat.txt; the "# draft:" header names the revision). EVERY
- * field the draft ships is exercised, per vector:
+ * Composite KEM KAT interop test — the cross-implementation check against
+ * reference test vectors in the layout of the test-vector appendix of
+ * draft-ietf-lamps-pq-composite-kem: its own (lamps-wg/draft-composite-kem,
+ * src/testvectors.json, distilled into test/composite_kem_kat.txt) and those
+ * of composite FrodoKEM (test/composite_frodokem_kat.txt, see
+ * regen_composite_frodokem_kat.py). The file is argv[1]; its "# draft:"
+ * header names the revision. EVERY field the vectors ship is exercised, per
+ * vector:
  *
  *   K1. `ek` imports as the raw public key.
  *   K2. `dk` imports as the raw private key, and its public key equals `ek`.
  *   K3. `dk_pkcs8` decodes to the same key: public equals `ek`, and the raw
- *       private export equals `dk` byte for byte.
+ *       private export equals `dk` byte for byte. So does `dk_pkcs8_v2` (a
+ *       version 2 OneAsymmetricKey that also carries `ek`), where the file has
+ *       that column.
  *   K4. Decapsulating `c` recovers `k`, with the `dk` key and with the
  *       `dk_pkcs8` key.
  *   K5. Encapsulating to `ek` gives a ciphertext that `dk` decapsulates to the
@@ -28,8 +33,10 @@
  * byte-compatible with the reference across bytes this provider did not
  * produce — which self-consistent encaps/decaps cannot establish.
  *
- * Needs ML-KEM from a standardized-PQ provider (3.5+ default); each combo
- * self-skips otherwise.
+ * The PQ half of a standardized row comes from a standardized-PQ provider
+ * (ML-KEM, 3.5+ default), that of any other row from an experimental-PQ one
+ * (FrodoKEM, oqsprovider): the first such row requires those, failing closed.
+ * A row self-skips only when its role providers lack its PQ algorithm.
  */
 #define _POSIX_C_SOURCE 200809L
 #include <stdio.h>
@@ -82,9 +89,13 @@ static const COMPOSITE_INFO *find_info(const char *name)
  * FIELDS of regen_composite_kem_kat.py in order. The file's "#! columns:"
  * header names them, and main() refuses a file whose header differs.
  */
-enum { KAT_NAME, KAT_EK, KAT_DK, KAT_DK_PKCS8, KAT_X5C, KAT_C, KAT_K, KAT_COLS };
-static const char *const kat_col_name[KAT_COLS] = {
-    "name", "ek", "dk", "dk_pkcs8", "x5c", "c", "k"
+enum {
+    KAT_NAME, KAT_EK, KAT_DK, KAT_DK_PKCS8, KAT_X5C, KAT_C, KAT_K, KAT_COLS,
+    KAT_DK_PKCS8_V2 = KAT_COLS,  /* optional, last: only some vectors have it */
+    KAT_MAX_COLS
+};
+static const char *const kat_col_name[KAT_MAX_COLS] = {
+    "name", "ek", "dk", "dk_pkcs8", "x5c", "c", "k", "dk_pkcs8_v2"
 };
 #define KAT_HEADER "#! columns:"
 #define KAT_CACERT "cacert"
@@ -94,9 +105,16 @@ static const char *const kat_col_name[KAT_COLS] = {
 #define KAT_FIELD(k, c) (k)->v[c], (k)->len[c]     /* buffer, length */
 typedef struct {
     const char *name;
-    unsigned char *v[KAT_COLS];
-    size_t len[KAT_COLS];
+    unsigned char *v[KAT_MAX_COLS];   /* v[KAT_DK_PKCS8_V2] NULL if absent */
+    size_t len[KAT_MAX_COLS];
 } KAT;
+
+/* The role providers a row's PQ half comes from. */
+static unsigned pq_roles(const COMPOSITE_INFO *info)
+{
+    return info->tier == COMPOSITE_TIER_STANDARD ? HYBRID_TEST_STD
+                                                 : HYBRID_TEST_EXP;
+}
 
 #define PROPQ HYBRID_TEST_PROPQ
 #define EXPECT(cond, what)                                                 \
@@ -199,7 +217,7 @@ static int encaps_roundtrip(OSSL_LIB_CTX *ctx, EVP_PKEY *pub, EVP_PKEY *prv)
 static void check(OSSL_LIB_CTX *ctx, const KAT *k, X509 *cacert)
 {
     const COMPOSITE_INFO *info = find_info(k->name);
-    EVP_PKEY *pub = NULL, *prv = NULL, *p8 = NULL, *capub;
+    EVP_PKEY *pub = NULL, *prv = NULL, *p8 = NULL, *p8v2 = NULL, *capub;
     X509 *x = NULL;
     int ok = 1;
 
@@ -212,7 +230,7 @@ static void check(OSSL_LIB_CTX *ctx, const KAT *k, X509 *cacert)
         failed++;
         return;
     }
-    if (!hybrid_test_roles_offer(ctx, HYBRID_TEST_STD, info->pq_alg)) {
+    if (!hybrid_test_roles_offer(ctx, pq_roles(info), info->pq_alg)) {
         printf("SKIP (%s unavailable)\n", info->pq_alg);
         skipped++; tests--;
         return;
@@ -229,6 +247,14 @@ static void check(OSSL_LIB_CTX *ctx, const KAT *k, X509 *cacert)
            "K3: dk_pkcs8 decode");
     EXPECT(EVP_PKEY_eq(p8, pub) == 1, "K3: dk_pkcs8 public key != ek");
     EXPECT(priv_equals(p8, KAT_FIELD(k, KAT_DK)), "K3: dk_pkcs8 private != dk");
+    if (k->v[KAT_DK_PKCS8_V2] != NULL) {
+        EXPECT((p8v2 = decode_p8(ctx, k->name,
+                                 KAT_FIELD(k, KAT_DK_PKCS8_V2))) != NULL,
+               "K3: dk_pkcs8_v2 decode");
+        EXPECT(EVP_PKEY_eq(p8v2, pub) == 1, "K3: dk_pkcs8_v2 public key != ek");
+        EXPECT(priv_equals(p8v2, KAT_FIELD(k, KAT_DK)),
+               "K3: dk_pkcs8_v2 private != dk");
+    }
     /* K4 */
     EXPECT(decaps_equals(ctx, prv, KAT_FIELD(k, KAT_C), KAT_FIELD(k, KAT_K)),
            "K4: decapsulating c with dk does not give k");
@@ -258,6 +284,7 @@ end:
     EVP_PKEY_free(pub);
     EVP_PKEY_free(prv);
     EVP_PKEY_free(p8);
+    EVP_PKEY_free(p8v2);
 }
 
 /* K7: the global CA certificate is self-signed. Run before the first row. */
@@ -292,7 +319,8 @@ int main(int argc, char **argv)
     FILE *f;
     char *line = NULL;
     size_t cap = 0;
-    int have_header = 0, rows = 0, cacert_checked = 0;
+    int have_header = 0, rows = 0, cacert_checked = 0, exp_loaded = 0;
+    size_t ncols = 0;            /* columns the file's header names */
     ssize_t n;
 
     if (mods != NULL)
@@ -313,12 +341,12 @@ int main(int argc, char **argv)
         return 1;
     }
 
-    printf("composite (LAMPS) ML-KEM KAT interop vs reference vectors\n");
+    printf("composite KEM KAT interop vs reference vectors\n");
     printf("(K1-K7: ek, dk, dk_pkcs8, c -> k, encaps, x5c under cacert, "
            "cacert)\n");
     printf("=========================================================\n");
     while ((n = getline(&line, &cap, f)) > 0) {
-        char *save, *t, *tok[KAT_COLS + 1] = { NULL };
+        char *save, *t, *tok[KAT_MAX_COLS + 1] = { NULL };
         size_t c, nt = 0;
         int hex_ok;
         KAT k = { 0 };
@@ -328,16 +356,22 @@ int main(int argc, char **argv)
         if (strncmp(line, "# draft:", 8) == 0)
             printf(" vectors:%s", line + 8);
         if (strncmp(line, KAT_HEADER, strlen(KAT_HEADER)) == 0) {
-            /* The column layout must be exactly the one this test indexes. */
+            /* The column layout must be exactly the one this test indexes,
+             * with or without the optional last column. */
+            int same = 1;
+
             for (t = strtok_r(line + strlen(KAT_HEADER), " \t\r\n", &save);
-                 t != NULL && nt < KAT_COLS;
+                 t != NULL && nt < KAT_MAX_COLS;
                  t = strtok_r(NULL, " \t\r\n", &save))
-                if (strcmp(t, kat_col_name[nt++]) != 0)
+                if (strcmp(t, kat_col_name[nt++]) != 0) {
+                    same = 0;
                     break;
-            if (nt != KAT_COLS || t != NULL) {
+                }
+            if (!same || nt < KAT_COLS || t != NULL) {
                 bad = "column header differs from this test's layout";
                 break;
             }
+            ncols = nt;
             have_header = 1;
             continue;
         }
@@ -345,7 +379,7 @@ int main(int argc, char **argv)
             continue;
         /* Collect one token more than a row has, to tell a long row apart. */
         for (t = strtok_r(line, " \t\r\n", &save);
-             t != NULL && nt <= KAT_COLS;
+             t != NULL && nt <= KAT_MAX_COLS;
              t = strtok_r(NULL, " \t\r\n", &save))
             tok[nt++] = t;
         if (nt == 0 || strcmp(tok[0], KAT_COMBINER) == 0)
@@ -367,22 +401,39 @@ int main(int argc, char **argv)
             }
             continue;
         }
-        if (!have_header || nt != KAT_COLS || cacert == NULL) {
+        if (!have_header || nt != ncols || cacert == NULL) {
             bad = "malformed vector row, or header/cacert missing before it";
             break;
         }
         k.name = tok[KAT_NAME];
-        for (c = KAT_NAME + 1; c < KAT_COLS; c++)
+        for (c = KAT_NAME + 1; c < ncols; c++)
             if ((k.v[c] = hexdec(tok[c], &k.len[c])) == NULL)
                 break;
-        hex_ok = c == KAT_COLS;
+        hex_ok = c == ncols;
         if (hex_ok) {
-            /* cacert's key is ML-DSA: check it only where the row's ML-KEM
-             * (3.5+, like ML-DSA) is there, i.e. where the row is not skipped. */
             const COMPOSITE_INFO *info = find_info(k.name);
 
+            /* A row whose PQ half is experimental (composite FrodoKEM:
+             * FrodoKEM from oqsprovider) needs the HYBRID_TEST_EXP_PEERS
+             * providers. Load them at the first such row. If one does not
+             * load (not built, not in OPENSSL_MODULES, or the variable names
+             * none), the whole run fails: fail closed, no per-row skip. */
+            if (info != NULL && pq_roles(info) == HYBRID_TEST_EXP
+                    && !exp_loaded) {
+                if (hybrid_test_roles_require(ctx, HYBRID_TEST_EXP,
+                                              "composite_kem_kat_test",
+                                              NULL) == 0) {
+                    bad = "experimental-PQ role providers unavailable";
+                    for (c = KAT_NAME + 1; c < ncols; c++)
+                        OPENSSL_free(k.v[c]);
+                    break;
+                }
+                exp_loaded = 1;
+            }
+            /* cacert's key is ML-DSA (3.5+): check it where the vectors run,
+             * i.e. at the first row that is not skipped. */
             if (!cacert_checked && info != NULL
-                    && hybrid_test_roles_offer(ctx, HYBRID_TEST_STD,
+                    && hybrid_test_roles_offer(ctx, pq_roles(info),
                                                info->pq_alg)) {
                 cacert_checked = 1;
                 check_cacert(cacert);
@@ -390,7 +441,7 @@ int main(int argc, char **argv)
             check(ctx, &k, cacert);
             rows++;
         }
-        for (c = KAT_NAME + 1; c < KAT_COLS; c++)
+        for (c = KAT_NAME + 1; c < ncols; c++)
             OPENSSL_free(k.v[c]);
         if (!hex_ok) {
             bad = "bad hex in a vector row";

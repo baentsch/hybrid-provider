@@ -122,8 +122,12 @@ is reviewed at code freeze, early enough to fix what has to be fixed.
 
       ```sh
       python3 test/pqc_corpus_interop.py --openssl <ossl> --libpath <libdir> \
-          --module-dir <build> --strict all
+          --module-dir <build> --component-providers "default oqsprovider" \
+          --strict all
       ```
+
+      with `oqsprovider.so` in `<build>` (composite FrodoKEM's PQ half, loaded
+      inside the hybrid provider only).
 
       Full peer conformance cannot be achieved before a release, but every peer
       failure has to be explained. Each NONCONF line names the spec rule the

@@ -208,9 +208,9 @@ asserts the version contract per running OpenSSL:
   draft mandates a *seed* private key, which needs the 3.5 seed API); experimental
   (Falcon/MAYO/CROSS/UOV/SNOVA/MQOM2) tier **3.2+** (raw private key, no seed API),
 - **composite KEMs** — standardized (ML-KEM) tier OpenSSL **3.5+** (seed private
-  key); experimental (FrodoKEM/BIKE/HQC) tier **3.2+** (raw private key, no seed
-  API). Below 3.5 the standardized ML-KEM combos self-deactivate and only the
-  experimental composite KEMs are served; the composite rows in `hybrid_test`
+  key); experimental (FrodoKEM/BIKE/HQC) and prototype (composite FrodoKEM) tiers
+  **3.2+** (raw private key, no seed API). Below 3.5 the standardized ML-KEM
+  combos self-deactivate and only the other composite KEMs are served; the composite rows in `hybrid_test`
   (iterated under `-DHYBRID_COMPOSITE`) self-skip the rows it cannot serve on a
   given version.
 
@@ -376,7 +376,9 @@ listed as ours in the script's `NOT_VENDORED` (`inventory`, offline), so a copy
 added by hand fails. A push or PR touching the pins, a `test/regen_*.py` or a
 vendored file also checks that each vendored file equals its regeneration
 script's output at the pin (`vendored`). The weekly run adds `upstream`: the
-IETF datatracker lists no newer revision of a pinned draft and no RFC. On drift
+IETF datatracker lists no newer revision of a pinned draft and no RFC, and no
+newer upstream commit changes the vectors of a source pinned to a commit (the
+composite FrodoKEM vectors: they can change while the draft revision stays). On drift
 it opens a `spec-drift` tracking issue. Run all four locally with
 `python3 scripts/check-spec-drift.py`; it exits 0 in sync, 1 on drift, and 2
 on a tooling error.

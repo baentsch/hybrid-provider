@@ -31,6 +31,16 @@ import subprocess
 # docstring).  NOT used to decide which corpus artifacts to read.
 ARC = r'1\.3\.6\.1\.5\.5\.7\.6\.[0-9]+'
 
+# The prototype OIDs the corpus's docs/oid_mapping.md lists for composite
+# FrodoKEM (draft-song-lamps-pq-composite-frodokem-02, prototype tier of
+# COMPOSITE_KEM_LIST; its FrodoKEM half needs oqsprovider loaded).
+FRODO_ARC = r'1\.3\.6\.1\.4\.1\.22554\.5\.12\.[0-9]+'
+
+# Every arc whose OIDs this provider emits for the corpus: what `generate`
+# writes and the drift check diffs against oid_mapping.md. A POSIX ERE group, so
+# grep -E and awk can use it as well as Python.
+OUR_ARCS = '(' + ARC + '|' + FRODO_ARC + ')'
+
 # Size of the standardized LAMPS composite arc: 18 signature OIDs (.37..54) and
 # 12 KEM OIDs (.55..66).  These are the denominators of the "distinct composite
 # OIDs verified: N/M" coverage lines, so they must be a fixed, named figure.

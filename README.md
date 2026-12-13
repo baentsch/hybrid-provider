@@ -63,11 +63,11 @@ component, and `openssl.cnf` configuration.
 
 <!-- The three bold-prefixed lines below are parsed by hybrid_count_test:
      keep each line's numbers in order and add no other digits before them. -->
-**Algorithms served:** 56 hybrid KEMs + 30 hybrid signatures = 86 hybrid algorithms; with `-DHYBRID_COMPOSITE`, 31 composite signatures + 21 composite KEMs = 52 more, for 138 total.
+**Algorithms served:** 56 hybrid KEMs + 30 hybrid signatures = 86 hybrid algorithms; with `-DHYBRID_COMPOSITE`, 31 composite signatures + 29 composite KEMs = 60 more, for 146 total.
 
 **Usable in TLS:** 49 of the 56 hybrid KEMs have a TLS group code point; the rest, and all composite KEMs, are KEM-API only. A given installation offers fewer: a group is offered only if every component is available, and groups the default provider already serves are left to it, as, when configured, are those of other named providers (`cede-to-providers`).
 
-**Below OpenSSL 3.5:** 5 seed-keyed hybrid KEMs and the standardized composites are withdrawn, leaving 81 hybrids plus the experimental composites (13 signatures + 9 KEMs), 103 in total.
+**Below OpenSSL 3.5:** 5 seed-keyed hybrid KEMs and the standardized composites are withdrawn, leaving 81 hybrids plus the experimental and prototype composites (13 signatures + 17 KEMs), 111 in total.
 
 | Family | Specification ([STANDARDS.md](STANDARDS.md)) | Checked against | OpenSSL |
 |---|---|---|---|
@@ -79,6 +79,7 @@ component, and `openssl.cnf` configuration.
 | [PQ/PQ and PQ-first signatures](#pqpq-and-pq-first-signatures) | none (private-use identifiers) | this provider only | 3.2+ |
 | [Composite ML-DSA](#composite-signatures-lamps) | RFC 10073 | test vectors; IETF Hackathon corpus | 3.5+ |
 | [Composite ML-KEM](#composite-ml-kem-lamps) | draft-ietf-lamps-pq-composite-kem | draft test vectors; LAMPS reference implementation; corpus | 3.5+ |
+| [Composite FrodoKEM](#composite-frodokem) | draft-song-lamps-pq-composite-frodokem (prototype OIDs) | draft test vectors; its reference implementation (corpus) | 3.2+ |
 | Experimental composites (sig + KEM) | none (private-use identifiers) | this provider only | 3.2+ |
 
 The tables in the source are the single source of truth for every name, OID and
@@ -248,12 +249,32 @@ implementation ([docs/pqc-corpus-interop.md](docs/pqc-corpus-interop.md)).
 The experimental tier is the KEM counterpart of the experimental composite
 signatures: private-use OIDs, works only with this provider, OpenSSL 3.2+.
 
+### Composite FrodoKEM
+
+draft-song-lamps-pq-composite-frodokem (an individual draft) and its CMS
+companion: FrodoKEM-976/1344 paired with RSA-OAEP, X25519 or X448, with the
+composite ML-KEM combiner. The draft's OIDs are not assigned yet, so these use
+the prototype OIDs `1.3.6.1.4.1.22554.5.12.1`–`.8` of the IETF Hackathon OID
+mapping, which change when final ones are. Checked against the draft's test
+vectors (`composite_frodokem_kat_test`) and against its reference
+implementation's corpus artifacts ([docs/pqc-corpus-interop.md](docs/pqc-corpus-interop.md)).
+FrodoKEM comes from oqsprovider; OpenSSL 3.2+.
+
+<details><summary>Algorithms</summary>
+
+| FrodoKEM | Algorithms |
+|---|---|
+| FrodoKEM-976 | `frodo976shake_rsa3072`, `frodo976shake_x25519`, `frodo976aes_rsa3072`, `frodo976aes_x25519` |
+| FrodoKEM-1344 | `frodo1344shake_rsa4096`, `frodo1344shake_x448`, `frodo1344aes_rsa4096`, `frodo1344aes_x448` |
+
+</details>
+
 ## OpenSSL versions
 
 | Algorithms | Minimum OpenSSL | Why |
 |---|---|---|
 | Hybrid KEMs (except below) | 3.0 | EVP KEM API |
-| Hybrid signatures; experimental composites | 3.2 | TLS can use a provider's signatures from 3.2 (TLS-SIGALG); oqsprovider's floor |
+| Hybrid signatures; experimental composites; composite FrodoKEM | 3.2 | TLS can use a provider's signatures from 3.2 (TLS-SIGALG); oqsprovider's floor |
 | Standardized composites, X-Wing, CFRG KEMs | 3.5 | ML-KEM / ML-DSA seed import |
 | `curveSM2MLKEM768` | 4.0 | `curveSM2` in the default provider |
 
@@ -278,7 +299,7 @@ This builds the provider module `hybrid` (`hybrid.so` on Linux). Requires CMake
 
 | Option | Default | Effect |
 |---|---|---|
-| `HYBRID_COMPOSITE` | `ON` | Composite signatures and KEMs. Off below OpenSSL 3.2; below 3.5 only the experimental tiers are served. |
+| `HYBRID_COMPOSITE` | `ON` | Composite signatures and KEMs. Off below OpenSSL 3.2; below 3.5 only the experimental tiers and composite FrodoKEM are served. |
 | `HYBRID_KEM_ENCODERS` | `OFF` | Key files (SPKI / PKCS#8) for hybrid KEMs that have an oqsprovider OID, like oqsprovider's `OQS_KEM_ENCODERS`. Key files for signatures and X-Wing are always built. See [KEYS.md](KEYS.md). |
 
 ## Documentation

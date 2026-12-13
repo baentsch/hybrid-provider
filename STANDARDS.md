@@ -435,6 +435,56 @@ all-zero shared secret is refused on both sides. *Not tested:* the TLS
 alerts the draft names (`illegal_parameter`, `internal_error`). The provider's
 part is to refuse the key share; the TLS stack (libssl) picks the alert.
 
+
+### 2.8 Composite FrodoKEM — [`draft-song-lamps-pq-composite-frodokem-02`](https://datatracker.ietf.org/doc/draft-song-lamps-pq-composite-frodokem/)
+
+An individual draft (not adopted by LAMPS) pairing standard FrodoKEM (the ISO
+version; eFrodoKEM excluded, §3.2) with RSA-OAEP, X25519 or X448, and its CMS
+companion [`draft-song-lamps-cms-composite-frodokem-02`](https://datatracker.ietf.org/doc/draft-song-lamps-cms-composite-frodokem/)
+(KEMRecipientInfo, RFC 9629). All eight combinations of §5.1, in the
+**prototype tier** of `COMPOSITE_KEM_LIST`. The combiner is composite ML-KEM's
+(§2.4) with FrodoKEM's secret in place of ML-KEM's:
+`ss = SHA3-256(frodo_ss || trad_ss || trad_ct || trad_pk || Label)` (§3.4).
+The private key carries FrodoKEM's full expanded key, which holds its public
+key (§3.1, §4.2); FrodoKEM comes from oqsprovider, so these run on OpenSSL 3.2+
+with oqsprovider loaded. PKI/CMS only, no TLS code point.
+
+The draft's OIDs are still TBD1 to TBD8. These rows use the **prototype OIDs**
+`1.3.6.1.4.1.22554.5.12.1` … `.8` that the IETF Hackathon `pqc-certificates`
+[OID mapping](https://github.com/IETF-Hackathon/pqc-certificates/blob/master/docs/oid_mapping.md)
+lists for them, and that the draft's reference vectors and the corpus use. They
+change when final OIDs are assigned.
+
+| FrodoKEM | Algorithms |
+|---|---|
+| FrodoKEM-976 | `frodo976shake_rsa3072`, `frodo976shake_x25519`, `frodo976aes_rsa3072`, `frodo976aes_x25519` |
+| FrodoKEM-1344 | `frodo1344shake_rsa4096`, `frodo1344shake_x448`, `frodo1344aes_rsa4096`, `frodo1344aes_x448` |
+
+Underlying: draft-longa-cfrg-frodokem (FrodoKEM, ISO/IEC 18033-2:2006/Amd 2),
+RFC 8017 (RSA-OAEP), RFC 7748 (X25519/X448).
+
+**Conformance evidence.** *Tested:* for all 8 combos, every field of the
+reference vectors the draft cites ([TestVectors](https://github.com/ligefeiBouncycastle/composite-frodokem-drafts),
+vendored by [`regen_composite_frodokem_kat.py`](test/regen_composite_frodokem_kat.py)), with
+the checks of §2.4 (`composite_frodokem_kat_test`): `ek` and raw `dk` import,
+and `dk`'s public key is `ek`; `dk_pkcs8` and `dk_pkcs8_v2` (a version 2
+OneAsymmetricKey carrying `ek`, §4.2: `publicKey` OPTIONAL) decode to the same
+key, each raw private export equal to `dk`, so our encoding of a key is the
+draft's (the FrodoKEM key in full, the RSA key in two-prime form); decapsulating
+`c` with either key recovers `k`, the RSA-OAEP halves under the §2.2 parameters;
+a fresh encapsulation to `ek` and to `x5c`'s key decapsulates under `dk`; `x5c`
+carries `ek` and verifies under `cacert`. The combiner inputs of all 8 vectors
+byte for byte, each `Label` checked against our table (`composite_kem_test`).
+The §3.3 decapsulation checks: a ciphertext whose components have other lengths
+is refused (`hybrid_op_neg_test` K3); an RSA key of another modulus size is
+refused at import (`hybrid_decode_neg_test`); a traditional ciphertext that
+decrypts to a secret other than 32 bytes is refused (`composite_kem_test`), so
+the composite rejects explicitly whenever RSA-OAEP does. Corpus decapsulation
+and CMS KEMRI (all recipient variants) against the draft's reference
+implementation ([docs/pqc-corpus-interop.md](docs/pqc-corpus-interop.md)). As
+§4.3 allows, the decoder checks the components no further than their sizes and
+the RSA modulus. The key usage of §5.3 is the certificate issuer's.
+
 ---
 
 ## 3. Convention-only (non-normative)
@@ -727,5 +777,7 @@ it, and flags a newer revision or an RFC weekly
 - [draft-preussmattsson-tls-hqckem-03](https://datatracker.ietf.org/doc/draft-preussmattsson-tls-hqckem/) — HQC-KEM hybrid TLS groups
 - [draft-rosomakho-tls-ecdhe-mlkem512-01](https://datatracker.ietf.org/doc/draft-rosomakho-tls-ecdhe-mlkem512/) — ML-KEM-512 TLS groups
 - [draft-preussmattsson-tls-mlkem1024-x448-04](https://datatracker.ietf.org/doc/draft-preussmattsson-tls-mlkem1024-x448/) — ML-KEM/X448 TLS groups (MLKEM1024X448)
+- [draft-song-lamps-pq-composite-frodokem-02](https://datatracker.ietf.org/doc/draft-song-lamps-pq-composite-frodokem/) — Composite FrodoKEM for X.509 (prototype OIDs)
+- [draft-song-lamps-cms-composite-frodokem-02](https://datatracker.ietf.org/doc/draft-song-lamps-cms-composite-frodokem/) — Composite FrodoKEM in CMS (KEMRecipientInfo)
 - [draft-irtf-cfrg-hybrid-kems-12](https://datatracker.ietf.org/doc/draft-irtf-cfrg-hybrid-kems/) — generic PQ/T hybrid KEM frameworks
 - [draft-irtf-cfrg-concrete-hybrid-kems-04](https://datatracker.ietf.org/doc/draft-irtf-cfrg-concrete-hybrid-kems/) — concrete instances (MLKEM768-P256, MLKEM768-X25519 = X-Wing, MLKEM1024-P384)
