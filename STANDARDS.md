@@ -364,18 +364,20 @@ oqsprovider; the ML-KEM half from the default provider (3.5+) or oqsprovider.
 
 | Algorithm | Components | Type | TLS code point (private-use) |
 |---|---|---|---|
-| `HQCKEM192X25519` | HQC-192 + X25519 | PQ/T | `0xfe40` |
-| `HQCKEM256X448` | HQC-256 + X448 | PQ/T | `0xfe41` |
-| `HQCKEM192MLKEM768` | HQC-192 + ML-KEM-768 | PQ/PQ | `0xfe42` |
-| `HQCKEM256MLKEM1024` | HQC-256 + ML-KEM-1024 | PQ/PQ | `0xfe43` |
-| `HQCKEM192MLKEM768X25519` | HQC-192 + ML-KEM-768 + X25519 | PQ/PQ/T | `0xfe44` |
-| `HQCKEM256MLKEM1024X448` | HQC-256 + ML-KEM-1024 + X448 | PQ/PQ/T | `0xfe45` |
+| `HQCKEM192X25519` | HQC-192 + X25519 | PQ/T | `0xfefa` |
+| `HQCKEM256X448` | HQC-256 + X448 | PQ/T | `0xfefb` |
+| `HQCKEM192MLKEM768` | HQC-192 + ML-KEM-768 | PQ/PQ | `0xfefc` |
+| `HQCKEM256MLKEM1024` | HQC-256 + ML-KEM-1024 | PQ/PQ | `0xfefd` |
+| `HQCKEM192MLKEM768X25519` | HQC-192 + ML-KEM-768 + X25519 | PQ/PQ/T | `0xfefe` |
+| `HQCKEM256MLKEM1024X448` | HQC-256 + ML-KEM-1024 + X448 | PQ/PQ/T | `0xfeff` |
 
 The draft's own TLS code points are still **TBD** (un-assigned by IANA). So that the
 groups can be exercised in real TLS 1.3 handshakes, this provider assigns them
-**private-use** code points (`0xfe40…0xfe45`) from the TLS Supported Groups registry's
-`0xFE00…0xFEFF` private-use range (RFC 8446 §11), in a free sub-block just past
-oqsprovider's HQC hybrids. These are **provisional and local-only**: they do not
+**private-use** code points (`0xfefa…0xfeff`) from the top of the TLS Supported Groups
+registry's `0xFE00…0xFEFF` private-use range (RFC 8446 §11). oqsprovider assigns its
+private-use points from the bottom up, so the two can meet only once the range is full;
+`hybrid_capability_test` fails if a peer advertises one of these points under another
+name. These are **provisional and local-only**: they do not
 interoperate with any other implementation's reading of the draft and must be
 replaced with the IANA-assigned values once the draft advances. The groups carry
 **no OID** (HQC does not serialize to a key file standalone; standalone HQC is out of

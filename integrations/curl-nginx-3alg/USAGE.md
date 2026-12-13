@@ -337,7 +337,7 @@ can't be proven and every group fails.
 
 ## Caveats
 
-- The HQC groups' TLS code points (e.g. `0xfe44` for `HQCKEM192MLKEM768X25519`)
+- The HQC groups' TLS code points (e.g. `0xfefe` for `HQCKEM192MLKEM768X25519`)
   are **provisional / private-use** (draft-preussmattsson), not IANA
   assignments: fine for this closed setup, not for interop with other stacks.
 - The server certificate is a throwaway classical ECDSA P-256 cert; the KEM

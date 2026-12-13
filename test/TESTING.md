@@ -94,7 +94,7 @@ TLS-share `ENCODED_PUBLIC_KEY` exchange path for the OQS-legacy ML-KEM hybrids;
 — Component extraction/recompose: pull each public+private component out of a hybrid/composite key, assert its inner encoding == the standalone component. Self-skips a row only when a *standalone* component genuinely cannot be serialized — the research KEMs (Frodo/BIKE/HQC) and `curveSM2`, whose encoder is registered but **has no assigned X.509 OID**, so `i2d_PUBKEY`/`EVP_PKEY2PKCS8` errors (not a missing encoder, not an `OQS_KEM_ENCODERS` build gap — the flag is on here; upstream OID gap). An otherwise-serializable component that fails to extract is a hard FAIL, never a skip.
 #### 10. hybrid_capability_test
 
-— TLS-GROUP/TLS-SIGALG code-point parity: our code points vs the live advertisement of the platform and every standardized-PQ and experimental peer (drift guard).
+— TLS-GROUP/TLS-SIGALG code-point parity: our code points vs the live advertisement of the platform and every standardized-PQ and experimental peer (drift guard). A code point we assign ourselves (no peer advertises the name) must be free: no peer may advertise it under another name, so a peer's new assignment in the shared private-use range fails here rather than in a handshake.
 #### 11. hybrid_log_test
 
 — `hybrid_log()` diagnostics: `HYBRID_LOG=1` reports the drop of an inoperable hybrid (a Frodo group in a default-only ctx); silent when unset. `ops` lines name each component's provider. The value is read when the provider loads into a library context, so a later change has no effect. The `log` config key does the same from a cnf, and `HYBRID_LOG`, when set, overrides it.

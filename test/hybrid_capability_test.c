@@ -12,7 +12,8 @@
  * (HYBRID_TEST_EXP_PEERS, prov_util.h; their live, authoritative code points) and asserts our table matches, for every group an
  * origin provider advertises. Groups nobody else advertises are skipped (nothing
  * to compare against). The hybrid provider is deliberately NOT consulted -- that
- * would just echo our own table.
+ * would just echo our own table. Those self-assigned points are checked instead
+ * to be free: no origin advertises them under another name.
  *
  * OIDs need no equivalent check: a wrong OID already breaks the cross-provider
  * key-file round-trips in hybrid_encode_test / hybrid_kem_encode_test.
@@ -64,7 +65,11 @@ static int comp_fetchable(OSSL_LIB_CTX *ctx, const char *name)
     return ok;
 }
 
-static struct { char name[HYBRID_ALG_NAME_MAX]; unsigned int id; } adv[MAX_ADV];
+static struct {
+    char name[HYBRID_ALG_NAME_MAX];
+    unsigned int id;
+    int sigalg;       /* 1: TLS-SIGALG; 0: TLS-GROUP (separate registries) */
+} adv[MAX_ADV];
 static int nadv;
 
 /* Capability callback: record each advertised (name -> code point), for both
@@ -77,12 +82,14 @@ static int collect(const OSSL_PARAM params[], void *arg)
         OSSL_PARAM_locate_const(params, OSSL_CAPABILITY_TLS_GROUP_ID);
     const char *name = NULL;
     unsigned int id = 0;
+    int sigalg = 0;
 
     (void)arg;
 #ifdef HYBRID_HAVE_TLS_SIGALG
     if (pn == NULL || pi == NULL) {          /* not a group -> try a sigalg */
         pn = OSSL_PARAM_locate_const(params, OSSL_CAPABILITY_TLS_SIGALG_IANA_NAME);
         pi = OSSL_PARAM_locate_const(params, OSSL_CAPABILITY_TLS_SIGALG_CODE_POINT);
+        sigalg = 1;
     }
 #endif
     if (pn != NULL && pi != NULL && nadv < MAX_ADV
@@ -90,6 +97,7 @@ static int collect(const OSSL_PARAM params[], void *arg)
         && OSSL_PARAM_get_uint(pi, &id)) {
         copy_name(adv[nadv].name, name);
         adv[nadv].id = id;
+        adv[nadv].sigalg = sigalg;
         nadv++;
     }
     return 1;
@@ -104,6 +112,26 @@ static int origin_id(const char *name, unsigned int *id)
             *id = adv[i].id;
             return 1;
         }
+    return 0;
+}
+
+/*
+ * Clash check for a code point we assign ourselves (no origin advertises the
+ * name): no origin may advertise the same point, in the same registry, under
+ * another name. Two providers on one point split a handshake: libssl keeps
+ * both and negotiates whichever registered first. PASS/FAIL line, 1 = clash.
+ */
+static int self_assigned_clash(const char *name, unsigned int cp, int sigalg)
+{
+    int i;
+
+    for (i = 0; i < nadv; i++)
+        if (adv[i].id == cp && adv[i].sigalg == sigalg
+            && strcmp(adv[i].name, name) != 0) {
+            printf("  %-24s 0x%04x  also %s's  FAIL\n", name, cp, adv[i].name);
+            return 1;
+        }
+    printf("  %-24s 0x%04x  free  PASS\n", name, cp);
     return 0;
 }
 
@@ -403,6 +431,57 @@ int main(void)
         }
     }
 #endif /* HYBRID_HAVE_TLS_SIGALG */
+
+    /*
+     * Self-assigned code points: a point no origin advertises under our name
+     * (the SKIP rows above, the composite sigalgs) is one we chose, in a
+     * private-use range the peers draw from too. It must still be free there,
+     * so a peer's newly assigned point fails here instead of in a handshake.
+     */
+    printf("\nSelf-assigned code points are free in default + peers\n");
+    printf("=====================================================\n");
+    {
+        int clash;
+        unsigned int unused;
+
+        for (i = 0; i < HYBRID_KEM_ALG_COUNT; i++) {
+            const HYBRID_KEM_INFO *info = &hybrid_kem_table[i];
+
+            if (info->tls_codepoint == 0 || origin_id(info->hybrid_name, &unused))
+                continue;
+            clash = self_assigned_clash(info->hybrid_name,
+                                        (unsigned int)info->tls_codepoint, 0);
+            tests++;
+            passed += !clash;
+            failed += clash;
+        }
+#ifdef HYBRID_HAVE_TLS_SIGALG
+        for (i = 0; i < HYBRID_SIG_ALG_COUNT; i++) {
+            const HYBRID_SIG_INFO *info = &hybrid_sig_table[i];
+
+            if (info->tls_codepoint == 0 || origin_id(info->hybrid_name, &unused))
+                continue;
+            clash = self_assigned_clash(info->hybrid_name,
+                                        (unsigned int)info->tls_codepoint, 1);
+            tests++;
+            passed += !clash;
+            failed += clash;
+        }
+# ifdef HYBRID_COMPOSITE
+        for (i = 0; i < COMPOSITE_SIG_ALG_COUNT; i++) {
+            const COMPOSITE_INFO *info = &composite_sig_table[i];
+
+            if (info->tls_codepoint == 0 || origin_id(info->name, &unused))
+                continue;
+            clash = self_assigned_clash(info->name,
+                                        (unsigned int)info->tls_codepoint, 1);
+            tests++;
+            passed += !clash;
+            failed += clash;
+        }
+# endif
+#endif
+    }
 
     /*
      * Code-point provenance (issue #45): every non-zero code point must be

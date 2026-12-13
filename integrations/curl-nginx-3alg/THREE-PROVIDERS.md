@@ -3,7 +3,7 @@
 Besides replacing oqsprovider's hybrids (see [README.md](README.md)), the image
 shows that one hybrid KEM group can be composed from **three different crypto
 providers at once**, purely through `openssl.cnf`. The headline group is the
-draft-preussmattsson **`HQCKEM192MLKEM768X25519`** (TLS code point `0xfe44`,
+draft-preussmattsson **`HQCKEM192MLKEM768X25519`** (TLS code point `0xfefe`,
 provisional), whose components each come from a different provider:
 
 | component  | logical slot | provider            |
