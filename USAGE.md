@@ -234,8 +234,8 @@ Two ways to decide it:
 - **For every lookup at once:** OpenSSL merges a global `default_properties`
   from the cnf into every lookup's query, these included. With
   `default_properties = fips=yes`, every unset component comes from the FIPS
-  provider, with no key set here. A row with a component the FIPS provider does
-  not serve then fails at key generation and is not offered in TLS.
+  provider, but the setting also hides this provider's own algorithms: see
+  [Using the FIPS provider](#using-the-fips-provider).
 - **Per component:** a strict `alg<N>-propquery = provider=<name>` (or any other
   property query, e.g. `fips=yes`).
 
@@ -293,6 +293,72 @@ and the composed key interoperates byte-for-byte with wolfProvider's *native*
 is `wolfprov`, not the module name `libwolfprov.so`: a `provider=` query matches
 the name a provider registers under, which for wolfProvider differs from its
 module file.
+
+### Using the FIPS provider
+
+To take every component from OpenSSL's FIPS provider, load it with the **base**
+provider instead of default, as [fips_module(7)](https://docs.openssl.org/master/man7/fips_module/)
+describes. Base is built into libcrypto like default, but holds no cryptography:
+only the encoders and decoders that read and write key files, and the OS entropy
+source. Without it, keys cannot be written to or read from files at all (the FIPS
+provider has no encoders or decoders). With default loaded instead, OpenSSL keeps
+a key it reads from a file in the default provider, whose decoder made it;
+operations on it still run in the FIPS provider.
+
+```ini
+openssl_conf = openssl_init
+
+[openssl_init]
+providers   = provider_sect
+alg_section = algorithm_sect
+
+[provider_sect]
+fips   = fips_sect
+base   = base_sect
+hybrid = hybrid_sect
+
+[base_sect]
+activate = 1
+
+[hybrid_sect]
+module   = /path/to/hybrid.so
+activate = 1
+# Either steer each component here ...
+alg1-propquery = fips=yes
+alg2-propquery = fips=yes
+
+[algorithm_sect]
+# ... or everything at once, see below:
+# default_properties = fips=yes
+
+.include /path/to/fipsmodule.cnf    # written by `openssl fipsinstall`
+```
+
+The two ways of steering differ in one point:
+
+- **`alg<N>-propquery = fips=yes`** (one per component) applies to the
+  components only. The application fetches this provider's algorithms as usual.
+- **`default_properties = fips=yes`** applies to every lookup, including the
+  application's lookup of this provider's own algorithms. These carry no
+  `fips=yes` (this provider is not FIPS-validated), so the lookup finds nothing
+  unless the application drops the property for it, for example
+  `EVP_PKEY_CTX_new_from_name(libctx, "p256_mldsa44", "provider=hybrid,-fips")`
+  (`-fips` removes `fips` from the default properties for that one lookup). The
+  components still come from the FIPS provider.
+
+Either way, an algorithm is usable only if the FIPS provider serves every one of
+its components; the rest fail at key generation. With OpenSSL 3.5's FIPS
+provider these are the rows built from ML-KEM or ML-DSA with ECDH/ECDSA on
+P-256/P-384/P-521, RSA or EdDSA, including the standardized composites; no row
+with X25519, X448, a brainpool curve or a research algorithm. Three names this
+provider serves, `X25519MLKEM768`, `SecP256r1MLKEM768` and `SecP384r1MLKEM1024`,
+the FIPS provider also serves itself; under `default_properties = fips=yes` a
+lookup of them gets its implementation.
+
+Checked once by hand against OpenSSL 3.5.6's FIPS provider (key generation, the
+operations, key files, and which provider served each component); not yet part of
+CI, and TLS with the FIPS provider is not yet tested
+([#287](https://github.com/baentsch/hybrid-provider/issues/287)).
 
 ### Private component context (`component-providers` / `component-path`)
 
