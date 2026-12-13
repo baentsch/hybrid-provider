@@ -59,6 +59,25 @@ issue left untriaged.
       `oqs-hybrid-drift.yml`, `spec-drift.yml`, `pqc-certs-interop.yml`,
       `xwing-interop.yml`, `deprecation-tripwire.yml`.
 
+### Open issues
+
+The items above cover only the scheduled jobs' labels. Every other open issue
+is reviewed at code freeze, early enough to fix what has to be fixed.
+
+- [ ] An AI-assisted report goes through every open issue
+      (`gh issue list --state open --limit 1000`) and recommends for each one
+      either *resolve before release* or *can stay open*, with a one-line
+      reason based on the issue itself. Resolve it first if leaving it open
+      would ship a defect in a served algorithm (wrong result, security or
+      interop failure), a documented claim that is not true, or a provisional
+      identifier that clashes with a released one. It can stay open if it is a
+      feature or future work, if it waits for an upstream release, or if it is
+      a gap the release notes state. The report goes into the release's
+      tracking issue, and a maintainer decides on each recommendation.
+- [ ] Each issue kept open that users of the release can run into is listed,
+      with its number, under *Known gaps* in [CHANGES.md](../CHANGES.md).
+      Before tagging, issues opened since the report are reviewed the same way.
+
 ### Security review ([SECURITY.md](../SECURITY.md))
 
 - [ ] AI-assisted security review of `git diff <previous release tag>..<release
