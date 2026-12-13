@@ -161,9 +161,9 @@ implements them.
 ## Configuration
 
 The hybrid provider's settings — `alg<N>-propquery`, `component-providers`,
-`component-path`, `cede-to-default`, `log` — live in its section of an
-`openssl.cnf` and have **no command-line equivalent** (only `cede-to-default`
-and `log` also have environment overrides, see
+`component-path`, `cede-to-default`, `cede-to-providers`, `log` — live in its
+section of an `openssl.cnf` and have **no command-line equivalent** (only
+`cede-to-default` and `log` also have environment overrides, see
 [Environment variables](#environment-variables)).
 
 The provider still works without a cnf. Loaded on the command line (`openssl …
@@ -404,6 +404,107 @@ Accepted booleans: `1`/`0`, `yes`/`no`, `on`/`off`, `true`/`false`. `hybrid_cede
 verifies both states across the whole inventory; detection only ever affects
 identifiers the default provider actually serves, so anything unique to this
 provider is never withdrawn.
+
+### Ceding to other providers (`cede-to-providers`)
+
+The same withdrawal can also apply to **other providers** that serve the same
+hybrids, for example oqsprovider, which serves many of them too. Without
+it, adding this provider to such a setup leaves two implementations behind each
+shared name. Which one an application gets is left unspecified by OpenSSL (see
+"Note on naming clashes" in [provider(7)](https://docs.openssl.org/master/man7/provider/))
+and has differed between versions; in TLS, a group's description and its
+implementation can even come from different providers, and the handshake fails.
+Name the other providers, and each shared name has exactly one implementation,
+the other provider's; this provider adds only what that provider lacks. If the
+other provider later drops those hybrids, this provider serves them from its
+next load on, with no configuration change.
+
+Two setups, depending on who should serve the hybrids both providers have:
+
+- **The other provider serves them.** Load it in the application and name it
+  in `cede-to-providers`. This provider keeps the hybrids the other one lacks,
+  and can still take components from it. For example, oqsprovider's hybrids
+  from oqsprovider, plus this provider's three-component HQC groups with their
+  HQC half from oqsprovider:
+
+  ```ini
+  [provider_sect]
+  default     = default_sect
+  oqsprovider = oqs_sect
+  hybrid      = hybrid_sect
+
+  [hybrid_sect]
+  activate          = 1
+  cede-to-providers = oqsprovider            # space/comma list
+  alg3-propquery    = provider=oqsprovider   # HQC, the groups' third component
+  ```
+
+  `component-providers` is not needed here: the application's providers are
+  already the component sources. Listing oqsprovider there as well also works.
+
+- **This provider serves them all.** Load the other provider only in the
+  [private component context](#private-component-context-component-providers--component-path)
+  (`component-providers`), not in the application, and do not name it in
+  `cede-to-providers`. It then supplies only components; the application no
+  longer reaches its own algorithms.
+
+Off unless set: merely loading this provider next to another one never moves a
+name. At load, each named provider is looked up, in this order:
+
+1. **already loaded in the application** under that name: that instance is
+   inspected, so its own configuration counts;
+2. **in the component context** (listed in `component-providers` too);
+3. otherwise **loaded into a private probe context** (search path:
+   `component-path`, else `OPENSSL_MODULES`, else OpenSSL's default), inspected
+   and unloaded again. This instance has no configuration, so it reports the
+   provider's built-in algorithm set.
+
+So the result does not depend on where this provider is listed, unless the
+other provider's algorithm set depends on its cnf configuration (next
+paragraph).
+
+**Both providers giving way.** Only what the inspected instance serves is
+ceded. If the other provider withdraws its hybrids by a setting of its own, this
+provider keeps serving them, provided the inspected instance has that setting:
+
+- set in the other provider's cnf section: list that provider **before** this
+  one, so its configured instance is inspected (step 1). Listed after, a probe
+  instance without that configuration is inspected (step 3); it still reports
+  the hybrids, this provider cedes them, and nobody serves them.
+- set in the environment: either order works, as every instance sees the
+  environment.
+
+A provider that cannot be found or loaded is skipped: nothing is withdrawn for
+it (`HYBRID_LOG=caps` says so). So is this provider itself, under any name:
+ceding to itself would withdraw everything.
+
+Differences from `cede-to-default`:
+
+- **Matched by name or OID only**, not by TLS code point: outside the
+  IANA-assigned range, code points are private-use values, so a shared value
+  does not mean the same algorithm. Ceding cannot resolve such a clash: libssl
+  registers both groups and resolves the code point to the one it registered
+  first, so the other cannot be negotiated, and a handshake whose peer means
+  it fails. Avoiding a clash is a matter of choosing the code points.
+- **Name only providers the application also loads.** The list is trusted: a
+  provider named here that the application does not load leaves its names
+  served by nobody. A provider loaded only through `component-providers` is
+  such a case, as the application cannot reach it (second setup above).
+- **Use the provider's own name.** Algorithms are matched by a fetch pinned to
+  `provider=<listed name>` and by the provider's TLS capabilities. A provider
+  loaded under another section name is still found (step 1), but only what it
+  advertises for TLS is matched then.
+- **Config key only**, no environment variable: one would also reach a probe
+  instance of this provider. This provider recognises itself under any name and
+  is never probed.
+
+`hybrid_cede_providers_test` verifies this across the whole inventory against
+oqsprovider: unset, nothing is ceded; named, an unpinned fetch of a shared name
+lands on the other provider whether this provider is listed first or last; a
+provider loaded under another section name is found as the application's
+instance; an unloadable name or this provider's own module cedes nothing; and
+when the other provider withdraws its hybrids as well, this provider serves
+every one of them.
 
 ## Only operable algorithms are advertised
 
