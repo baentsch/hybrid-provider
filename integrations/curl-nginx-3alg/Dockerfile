@@ -1,6 +1,6 @@
 # =============================================================================
 # hybrid-provider downstream proof: curl <-> nginx TLS 1.3 handshake over the
-# draft-preussmattsson 3-component group HQCKEM192MLKEM768X25519 (0xfe44),
+# draft-preussmattsson 3-component group HQCKEM192MLKEM768X25519 (0xfefe),
 # with each component sourced from a DIFFERENT provider:
 #
 #     X25519      <- OpenSSL default provider

@@ -151,7 +151,7 @@ private key is a 32-byte seed (OpenSSL 3.5+). None of them has a TLS code point.
 Six hybrids from draft-preussmattsson-tls-hqckem, combined by fixed-length
 concatenation (RFC 9954) in name order. HQC comes from oqsprovider. The draft
 has no code points yet, so these groups use provisional **private-use** TLS code
-points (`0xfe40`–`0xfe45`) that work only between peers running this provider.
+points (`0xfefa`–`0xfeff`) that work only between peers running this provider.
 They have no OID and no key files.
 
 <details><summary>Algorithms</summary>
