@@ -8,8 +8,10 @@
  *
  *   1. Combiner KAT: every worked example the draft includes (its appendix
  *      "Combiner Function Examples": X25519, P-256 and P-384), vendored as the
- *      "combiner" rows of test/composite_kem_kat.txt (argv[1]) — fixed inputs ->
- *      fixed ss, and the draft's label equals our table's for that combo. This
+ *      "combiner" rows of test/composite_kem_kat.txt, and the combiner inputs
+ *      of each composite FrodoKEM vector (test/composite_frodokem_kat.txt; the
+ *      same combiner over frodoSS) — each KAT file an argument — fixed inputs
+ *      -> fixed ss, and the draft's label equals our table's for that combo. This
  *      proves byte-exactness of the SHA3-256 combiner against the draft with no
  *      provider and no ML-KEM (SHA3-256 alone suffices), so it runs anywhere.
  *
@@ -68,6 +70,8 @@ enum {
 static const char *const cmb_col_name[CMB_COLS] = {
     "combiner", "name", "mlkemSS", "tradSS", "tradCT", "tradPK", "Label", "ss"
 };
+/* The first secret's column as a file for another PQ KEM names it. */
+#define CMB_PQ_SS_ALT "pqSS"
 #define CMB_HEADER "#! combiner:"
 
 static const COMPOSITE_INFO *find_info(const char *name)
@@ -147,7 +151,9 @@ static void combiner_kats(OSSL_LIB_CTX *ctx, const char *katfile)
             for (t = strtok_r(line + strlen(CMB_HEADER), " \t\r\n", &save);
                  t != NULL && nt < CMB_COLS;
                  t = strtok_r(NULL, " \t\r\n", &save))
-                if (strcmp(t, cmb_col_name[nt++]) != 0)
+                if (strcmp(t, cmb_col_name[nt++]) != 0
+                        && !(nt - 1 == CMB_MLKEM_SS
+                             && strcmp(t, CMB_PQ_SS_ALT) == 0))
                     break;
             if (nt != CMB_COLS || t != NULL) {
                 bad = "combiner header differs from this test's layout";
@@ -330,9 +336,9 @@ int main(int argc, char **argv)
 {
     OSSL_LIB_CTX *ctx = OSSL_LIB_CTX_new();
     const char *mods = getenv("OPENSSL_MODULES");
-    const char *katfile = argc > 1 ? argv[1] : "composite_kem_kat.txt";
     HYBRID_TEST_LIST src, classic;
     size_t i, k, c;
+    int a;
 
     if (mods != NULL)
         OSSL_PROVIDER_set_default_search_path(ctx, mods);
@@ -350,9 +356,12 @@ int main(int argc, char **argv)
         return 1;
     }
 
-    printf("composite (LAMPS) ML-KEM combiner tests\n");
-    printf("=======================================\n");
-    combiner_kats(ctx, katfile);
+    printf("composite KEM combiner tests\n");
+    printf("============================\n");
+    if (argc < 2)
+        combiner_kats(ctx, "composite_kem_kat.txt");
+    for (a = 1; a < argc; a++)
+        combiner_kats(ctx, argv[a]);
     hybrid_test_roles_list(HYBRID_TEST_STD | HYBRID_TEST_EXP, &src);
     hybrid_test_roles_list(HYBRID_TEST_TRAD, &classic);
     for (c = 0; c < classic.n; c++) {

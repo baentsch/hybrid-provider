@@ -6,7 +6,8 @@
  * composite signatures over X.509 certificates).
  *
  * For every composite ML-KEM in composite_kem_table (standardized ML-KEM combos
- * AND the experimental Frodo/BIKE/HQC combos) plus a few pure-KEM reference rows,
+ * AND the experimental Frodo/BIKE/HQC combos AND the prototype composite
+ * FrodoKEM combos) plus a few pure-KEM reference rows,
  * this measures the quantities that matter for a KEM deployment:
  *
  *   - keygen  : keypair generation time
@@ -193,24 +194,24 @@ int main(int argc, char **argv)
 
         static const struct { int sb; const char *title; } levels[] = {
             { 128, "--- NIST level 1 (128-bit): experimental only ---" },
-            { 192, "--- NIST level 3 (192-bit): ML-KEM-768 vs experimental ---" },
-            { 256, "--- NIST level 5 (256-bit): ML-KEM-1024 vs experimental ---" },
+            { 192, "--- NIST level 3 (192-bit): ML-KEM-768 vs the others ---" },
+            { 256, "--- NIST level 5 (256-bit): ML-KEM-1024 vs the others ---" },
         };
+        /* The "tier" column, indexed by COMPOSITE_TIER_*. */
+        static const char *const tier_tag[] = { "std", "exp", "pro" };
         size_t lv;
         int tier;
 
         for (lv = 0; lv < sizeof(levels) / sizeof(levels[0]); lv++) {
             printf("  %s\n", levels[lv].title);
             for (tier = COMPOSITE_TIER_STANDARD;
-                 tier <= COMPOSITE_TIER_EXPERIMENTAL; tier++) {
+                 tier <= COMPOSITE_TIER_PROTOTYPE; tier++) {
                 for (i = 0; i < COMPOSITE_KEM_ALG_COUNT; i++) {
                     const COMPOSITE_INFO *info = &composite_kem_table[i];
 
                     if (info->security_bits != levels[lv].sb || info->tier != tier)
                         continue;
-                    bench_one(ctx, info->name,
-                              tier == COMPOSITE_TIER_EXPERIMENTAL ? "exp"
-                                                                      : "std",
+                    bench_one(ctx, info->name, tier_tag[tier],
                               HYBRID_TEST_PROPQ);
                 }
             }

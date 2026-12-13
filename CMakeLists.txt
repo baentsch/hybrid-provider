@@ -789,14 +789,16 @@ if(HYBRID_COMPOSITE)
         ENVIRONMENT "OPENSSL_MODULES=${CMAKE_BINARY_DIR}"
     )
 
-    # Composite ML-KEM combiner test (drives composite_kem.c directly): every
-    # worked combiner example of the draft (the "combiner" rows of
-    # composite_kem_kat.txt) + encaps/decaps self-consistency across the combos.
+    # Composite KEM combiner test (drives composite_kem.c directly): every
+    # worked combiner example of the composite ML-KEM draft and the combiner
+    # inputs of every composite FrodoKEM vector (the "combiner" rows of both KAT
+    # files) + encaps/decaps self-consistency across the combos.
     add_executable(composite_kem_test test/composite_kem_test.c composite_kem.c)
     target_include_directories(composite_kem_test PRIVATE ${OPENSSL_INCLUDE_DIR} ${CMAKE_SOURCE_DIR})
     target_link_libraries(composite_kem_test PRIVATE OpenSSL::Crypto)
     add_test(NAME composite_kem_test
-        COMMAND composite_kem_test ${CMAKE_SOURCE_DIR}/test/composite_kem_kat.txt)
+        COMMAND composite_kem_test ${CMAKE_SOURCE_DIR}/test/composite_kem_kat.txt
+                ${CMAKE_SOURCE_DIR}/test/composite_frodokem_kat.txt)
     set_tests_properties(composite_kem_test PROPERTIES
         ENVIRONMENT "OPENSSL_MODULES=${CMAKE_BINARY_DIR}"
     )
@@ -813,6 +815,25 @@ if(HYBRID_COMPOSITE)
         COMMAND composite_kem_kat_test ${CMAKE_SOURCE_DIR}/test/composite_kem_kat.txt)
     set_tests_properties(composite_kem_kat_test PROPERTIES
         ENVIRONMENT "OPENSSL_MODULES=${CMAKE_BINARY_DIR}"
+    )
+
+    # The same checks against the composite FrodoKEM vectors
+    # (draft-song-lamps-pq-composite-frodokem-02, prototype tier, distilled into
+    # composite_frodokem_kat.txt). FrodoKEM comes from oqsprovider, required
+    # (fails closed); the vectors' CA is ML-DSA-65, hence 3.5+ like the rest.
+    add_test(NAME composite_frodokem_kat_test
+        COMMAND composite_kem_kat_test ${CMAKE_SOURCE_DIR}/test/composite_frodokem_kat.txt)
+    set_tests_properties(composite_frodokem_kat_test PROPERTIES
+        ENVIRONMENT "OPENSSL_MODULES=${CMAKE_BINARY_DIR}"
+    )
+    # ... and fails closed when those providers do not load: the same run with
+    # an HYBRID_TEST_EXP_PEERS that names no loadable provider must report it
+    # (not skip the rows).
+    add_test(NAME composite_frodokem_kat_failclosed_test
+        COMMAND composite_kem_kat_test ${CMAKE_SOURCE_DIR}/test/composite_frodokem_kat.txt)
+    set_tests_properties(composite_frodokem_kat_failclosed_test PROPERTIES
+        ENVIRONMENT "OPENSSL_MODULES=${CMAKE_BINARY_DIR};HYBRID_TEST_EXP_PEERS=no-such-provider"
+        PASS_REGULAR_EXPRESSION "FAIL: .*experimental-PQ role providers unavailable"
     )
 
     # An encodable (SPKI) provider KEM as a CMS EnvelopedData KEMRI recipient
@@ -1253,4 +1274,10 @@ if(_hp_all_tests)
         SKIP_RETURN_CODE ${HYBRID_TEST_SKIP_CODE})
     set_property(TEST ${_hp_all_tests} APPEND PROPERTY
         ENVIRONMENT "HYBRID_TEST_SKIP=${HYBRID_TEST_SKIP_CODE}")
+endif()
+# A fail-closed test checks that a missing prerequisite FAILs the run: a skip
+# there is the bug it catches, so it must not count as one.
+if(TEST composite_frodokem_kat_failclosed_test)
+    set_property(TEST composite_frodokem_kat_failclosed_test
+                 PROPERTY SKIP_RETURN_CODE)
 endif()

@@ -263,7 +263,9 @@ the oqsprovider floor (3.2+). Below
 registration (`OPENSSL_SEED_API_AVAILABLE` in `hybrid_prov.h`), leaving only the
 experimental composite signatures and KEMs (the composite ML-KEM family has the
 same two-tier split — standardized ML-KEM 3.5+, experimental FrodoKEM/BIKE/HQC
-3.2+).
+3.2+ — plus a third, **prototype** tier: composite FrodoKEM from
+draft-song-lamps-pq-composite-frodokem under the corpus's prototype OIDs, raw
+private key, 3.2+).
 
 #### Precondition: a PQ component must be reconstructable from its serialized private
 
@@ -294,7 +296,12 @@ provider-agnostically, by carrying the public explicitly: the private encoding i
 `hybrid_component_load_privpub` — the same device the concatenation hybrids use
 ("the public handed to the provider so a research keytype that cannot re-derive it
 still loads"). This is our own experimental arc, so there is no external interop to
-honour; the standardized `seed||tradPriv` single-wrap stays byte-exact.
+honour; the standardized `seed||tradPriv` single-wrap stays byte-exact. The
+prototype tier meets the precondition the second way: composite FrodoKEM's
+private key is FrodoKEM's expanded key `s||pk||S^T||pkh`, so the public key is
+taken from inside it at a fixed offset (`COMPOSITE_PQ_PUB_IN_PRIV`, the row's
+`pq_pub_at`, which `hybrid_sizes_test` checks against a live key) and handed to
+the provider the same way. The draft's `frodoSK||tradSK` stays byte-exact.
 
 Unlike the concatenation hybrids, composite
 uses the draft's message representative and raw-concat serialization, keyed off
@@ -1071,7 +1078,8 @@ have no paths filter — they always run in full.
   file under `test/` is either vendored (with the command that regenerates it)
   or listed as ours, and, when the change touches them, that each vendored
   file equals its regeneration script's output at the pin. Weekly it also asks
-  the IETF datatracker for a newer revision or an RFC, filing and
+  the IETF datatracker for a newer revision or an RFC, and GitHub for a newer
+  commit changing commit-pinned vectors, filing and
   auto-closing a tracking issue the same way (combiners and vectors are
   version-sensitive, so a newer draft is a prompt to evaluate a bump, never an
   auto-chase). A third weekly job, `pqc-certs-interop`

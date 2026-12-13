@@ -400,11 +400,23 @@ static int load_prv(COMPOSITE_KEY *key,
      * Experimental tier: pqpriv is pqPriv||pqPub (COMPOSITE_PQ_CARRIES_PUB) —
      * split off the raw private at its table length and hand the provider both
      * via the shared hybrid_component_load_privpub, since the research
-     * algorithm cannot re-derive the public from the private. Standardized
-     * tier: pqpriv is the ML-DSA / ML-KEM seed (pq_priv_param), from which the
-     * provider re-derives the public itself.
+     * algorithm cannot re-derive the public from the private. Prototype tier:
+     * pqpriv is the full private key, which holds the public key at the row's
+     * pq_pub_at (COMPOSITE_PQ_PUB_IN_PRIV); hand the provider both the same
+     * way. Standardized tier: pqpriv is the ML-DSA / ML-KEM seed
+     * (pq_priv_param), from which the provider re-derives the public itself.
      */
-    if (COMPOSITE_PQ_CARRIES_PUB(key->info)) {
+    if (COMPOSITE_PQ_PUB_IN_PRIV(key->info)) {
+        const COMPOSITE_SIZES *sz = key->info->sizes;
+
+        pqok = pqlen == sz->pq_priv && sz->pq_pub != 0
+            && sz->pq_pub_at != 0 && sz->pq_pub_at < pqlen
+            && sz->pq_pub <= pqlen - sz->pq_pub_at
+            && hybrid_component_load_privpub(key->libctx, key->alg2_propq,
+                                             key->info->pq_alg, pqpriv, pqlen,
+                                             pqpriv + sz->pq_pub_at,
+                                             sz->pq_pub, &key->pq_key);
+    } else if (COMPOSITE_PQ_CARRIES_PUB(key->info)) {
         size_t privlen = key->info->sizes->pq_priv;
 
         pqok = privlen != 0 && privlen < pqlen

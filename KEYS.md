@@ -123,6 +123,7 @@ Verification splits at the length prefix and requires both components to verify.
 | Public key (`PUB_KEY`, SPKI) | `pqPub ‖ tradPub` | `mlkemPK ‖ tradPK` |
 | Private key (`PRIV_KEY`, PKCS#8), standardized | `mldsaSeed ‖ tradSK` | `mlkemSeed ‖ tradSK` |
 | Private key, experimental | `pqPriv ‖ pqPub ‖ tradSK` | `pqPriv ‖ pqPub ‖ tradSK` |
+| Private key, composite FrodoKEM (prototype) | — | `frodoSK ‖ tradSK` (FrodoKEM's expanded key, which holds `frodoPK`) |
 | Output | `sig = mldsaSig ‖ tradSig` over `M' = Prefix ‖ Label ‖ len(ctx) ‖ ctx ‖ PH(M)` | `ct = mlkemCT ‖ tradCT`, `ss = SHA3-256(mlkemSS ‖ tradSS ‖ tradCT ‖ tradPK ‖ Label)` |
 
 Routing numbers the halves the other way round from the name and the bytes:
@@ -134,6 +135,9 @@ There are no length prefixes: each OID fixes its component sizes. `tradPub` and
 key, or RSA's PKCS#1 DER. The experimental tier carries the PQ public key in the
 private key because its research components cannot re-derive it
 ([design.md](design.md), "Precondition: a PQ component must be reconstructable").
+Composite FrodoKEM (draft-song-lamps-pq-composite-frodokem) needs no copy: its
+expanded FrodoKEM private key holds the public key, which the provider takes
+from there.
 The `OSSL_PARAM` bytes and the key-file contents are the same
 (`composite_encode_pub_blob` / `composite_encode_priv_blob`, one implementation
 for both families).
@@ -232,7 +236,7 @@ Any key with an SPKI can be a certificate's subject key. Beyond that:
 |---|---|---|
 | Hybrid signature | yes | — |
 | Composite signature | yes | — |
-| Composite KEM, both tiers | — | yes, OpenSSL 3.6+ (`hybrid_cms_kem_test`) |
+| Composite KEM, all tiers | — | yes, OpenSSL 3.6+ (`hybrid_cms_kem_test`) |
 | Hybrid KEM with an OID, `X-Wing` | — | has an SPKI, but not tested as a recipient |
 
 The signature `AlgorithmIdentifier` in a certificate or SignerInfo carries the

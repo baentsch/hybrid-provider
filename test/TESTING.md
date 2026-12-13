@@ -1,7 +1,7 @@
 # Test inventory, redundancy review, and per-algorithm coverage
 
 This file inventories every test in `test/`, records a redundancy review, and
-tabulates how many tests each of the provider's 138 algorithms is actually
+tabulates how many tests each of the provider's 146 algorithms is actually
 exercised by. The root [TESTING.md](../TESTING.md) remains the how-to-run guide;
 this file is the *what-covers-what* map.
 
@@ -63,7 +63,7 @@ TLS-share `ENCODED_PUBLIC_KEY` exchange path for the OQS-legacy ML-KEM hybrids;
 
 ## Test purposes (two lines each)
 
-### In-process functional (`ctest` #1–#30, #37–#39, #41–#43)
+### In-process functional (`ctest` #1–#30, #37–#39, #41–#47)
 
 #### 1. hybrid_interop_test
 
@@ -148,13 +148,13 @@ TLS-share `ENCODED_PUBLIC_KEY` exchange path for the OQS-legacy ML-KEM hybrids;
 — RFC 10073 KAT interop for composite signatures (cross-impl vs the RFC's Appendix E test vectors), covering every vector field: `s`, `sWithContext` under the RFC's `ctx` (and that ctx is bound), `sk` import, a fresh signature by `sk`, `sk_pkcs8` decode, the self-signed `x5c`, external prehashing over `PH(m)` (K8), and the CMS draft's Appendix B SignedData under the `mldsa65_ecdsa_p256` `x5c` (K9); 3.5+ only.
 #### 28. composite_kem_test
 
-— Composite KEM combiner self-consistency + every worked combiner example of the draft (X25519, P-256, P-384; the `combiner` rows of `composite_kem_kat.txt`), driving `composite_kem.c` directly over EVP-generated components. Covers **both** tiers — standardized ML-KEM from the default provider (3.5+) and experimental Frodo/BIKE/HQC from oqsprovider (best-effort loaded; combos self-skip only if their PQ provider is absent). RSA-OAEP combos: a traditional ciphertext decrypting to a 31- or 33-byte shared secret is refused.
+— Composite KEM combiner self-consistency + every worked combiner example of the composite ML-KEM draft (X25519, P-256, P-384; the `combiner` rows of `composite_kem_kat.txt`) and the combiner inputs of every composite FrodoKEM vector (`composite_frodokem_kat.txt`), driving `composite_kem.c` directly over EVP-generated components. Covers **all three** tiers — standardized ML-KEM from the default provider (3.5+), experimental Frodo/BIKE/HQC and prototype composite FrodoKEM from oqsprovider (best-effort loaded; combos self-skip only if their PQ provider is absent). RSA-OAEP combos: a traditional ciphertext decrypting to a 31- or 33-byte shared secret is refused.
 #### 29. composite_kem_kat_test
 
 — Composite ML-KEM KAT interop against every field of the draft's reference vectors (revision in the vector file's `# draft:` header): raw `ek`/`dk` and `dk_pkcs8` keys, decapsulation of the reference ciphertexts to the reference secret, fresh encapsulation to `ek` and to `x5c`, and each `x5c` under the vectors' `cacert`; 3.5+ only.
 #### 30. hybrid_cms_kem_test
 
-— Composite KEM as CMS EnvelopedData KEMRI recipient (RFC 9629): encrypt→DER→decrypt + wrong-key negative per combo, both tiers; 3.5+.
+— Composite KEM as CMS EnvelopedData KEMRI recipient (RFC 9629): encrypt→DER→decrypt + wrong-key negative per combo, all tiers; 3.5+.
 #### 37. hybrid_cede_test
 
 — cede-to-default lever, table-driven over the whole inventory: resolves with ceding off, and only when default doesn't serve it with ceding on.
@@ -163,7 +163,7 @@ TLS-share `ENCODED_PUBLIC_KEY` exchange path for the OQS-legacy ML-KEM hybrids;
 — Provider robustness under adverse load/coexistence/init ordering (issue #47): activation must not break `SSL_CTX_new`; a TIMEOUT fails hangs. Phase J: with only the null provider in OpenSSL's global libctx, every hybrid signature whose components the default provider ships signs and verifies in the test's own libctx, so the provider fetches nothing in the global one (3.5+; skipped below, where the default provider ships no PQ signature).
 #### 39. hybrid_leakcheck_test
 
-— Leak-check with teeth: exercise+free every allocation path across all 138 algorithms, unload-clean before LSan (no broad libcrypto catch-all).
+— Leak-check with teeth: exercise+free every allocation path across all 146 algorithms, unload-clean before LSan (no broad libcrypto catch-all).
 #### 41. hybrid_op_neg_test
 
 — Operation misuse across every family: missing key material at init, short output buffers, malformed signatures and ciphertexts must fail cleanly (never the real secret). Signature context strings must be bound (a signature verifies only under its own context string) or refused, never ignored, whichever way they are delivered: init param, set after init, a copied context, or the streaming message-signature API. Caller digests: for every digest the library provides, a hybrid's digest-sign init takes each one with a NID and a fixed output length (at init or as the ctx-param) and refuses the rest (XOFs, digests without a NID); under the shortest and the longest it signs H(m), verifying under that digest only; its raw path refuses one; a composite accepts only its own prehash.
@@ -182,6 +182,9 @@ TLS-share `ENCODED_PUBLIC_KEY` exchange path for the OQS-legacy ML-KEM hybrids;
 #### 46. cfrg_kat_test
 
 — The three instances of `draft-irtf-cfrg-concrete-hybrid-kems` (MLKEM768-P256, MLKEM768-X25519 = X-Wing, MLKEM1024-P384) against its Appendix B vectors (`test/cfrg_kat.txt`, from `test/regen_cfrg_kat.py`), 10 per instance: the key from the seed has the vector's encapsulation key and reports the seed; the seed expands to the vector's PQ seed and group scalar (a reference in the test, group order from OpenSSL's `EC_GROUP`); encapsulation with the vector's randomness gives its ciphertext and shared secret; decapsulation recovers it. Then RandomScalar's rejection sampling through the ephemeral seed: a zero or order-valued first candidate is skipped (P-256), and no valid candidate is refused (P-256, P-384). 3.5+, SKIP below. Added to the per-algorithm counts below by hand.
+#### 47. composite_frodokem_kat_test
+
+— `composite_kem_kat_test` (#29) over the composite FrodoKEM vectors of `draft-song-lamps-pq-composite-frodokem-02` (`test/composite_frodokem_kat.txt`, from `test/regen_composite_frodokem_kat.py`): the same checks, plus `dk_pkcs8_v2` (a version 2 OneAsymmetricKey carrying `ek`) decoding to `dk`'s key. FrodoKEM comes from oqsprovider, required (fails closed without it); the vectors' CA is ML-DSA-65, so 3.5+. `composite_frodokem_kat_failclosed_test` checks that failure: the same run with `HYBRID_TEST_EXP_PEERS` naming no loadable provider must FAIL with "experimental-PQ role providers unavailable"; a skip fails it.
 
 ### Benchmarks (guard-only smoke under `ctest`)
 
@@ -277,7 +280,7 @@ skip in the tables below is one of these, all structural, none a failure):
 Three whole-inventory tests are attributed to every algorithm they cover from
 their aggregate summary lines rather than per-name output:
 `hybrid_coexist_test` (#14), `hybrid_sizes_test` (#20) and `hybrid_cede_test`
-(#37) over the 86 hybrids; `hybrid_leakcheck_test` (#39) over all 138. Single-
+(#37) over the 86 hybrids; `hybrid_leakcheck_test` (#39) over all 146. Single-
 target summary tests are likewise attributed: `hybrid_config_test` (#3) and
 `hybrid_threads_test` (#19) → X25519MLKEM768; #19 → p256_mldsa44;
 `hybrid_log_test` (#11) → p256_frodo640aes. `hybrid_adverse_test` (#38) names
@@ -416,7 +419,7 @@ specific inventory algorithm; both are omitted.
 | `exp_mqom2cat3_ecdsa_p384` | 9 ([6](#6-hybrid_replace_test), [9](#9-hybrid_extract_test), [16](#16-hybrid_text_test), [17](#17-hybrid_decode_neg_test), [24](#24-composite_sig_test), [25](#25-composite_sig_evp_test), [26](#26-composite_sig_cms_test), [31](#31-composite_sig_bench), [39](#39-hybrid_leakcheck_test)) | 1 ([35](#35-hybrid_scenarios_sig_certs)) | 10 |
 | `exp_mqom2cat5_ecdsa_p521` | 9 ([6](#6-hybrid_replace_test), [9](#9-hybrid_extract_test), [16](#16-hybrid_text_test), [17](#17-hybrid_decode_neg_test), [24](#24-composite_sig_test), [25](#25-composite_sig_evp_test), [26](#26-composite_sig_cms_test), [31](#31-composite_sig_bench), [39](#39-hybrid_leakcheck_test)) | 1 ([35](#35-hybrid_scenarios_sig_certs)) | 10 |
 
-### Composite KEMs (21)
+### Composite KEMs (29)
 
 | Algorithm | #tests run (ids) | #tests skipped (ids) | total |
 |---|---|---|--:|
@@ -441,3 +444,11 @@ specific inventory algorithm; both are omitted.
 | `exp_hqc1_p256` | 7 ([1](#1-hybrid_interop_test), [13](#13-hybrid_kem_encode_test), [16](#16-hybrid_text_test), [28](#28-composite_kem_test), [30](#30-hybrid_cms_kem_test), [32](#32-composite_kem_bench), [39](#39-hybrid_leakcheck_test)) | 0 | 7 |
 | `exp_hqc3_p384` | 7 ([1](#1-hybrid_interop_test), [13](#13-hybrid_kem_encode_test), [16](#16-hybrid_text_test), [28](#28-composite_kem_test), [30](#30-hybrid_cms_kem_test), [32](#32-composite_kem_bench), [39](#39-hybrid_leakcheck_test)) | 0 | 7 |
 | `exp_hqc5_p521` | 7 ([1](#1-hybrid_interop_test), [13](#13-hybrid_kem_encode_test), [16](#16-hybrid_text_test), [28](#28-composite_kem_test), [30](#30-hybrid_cms_kem_test), [32](#32-composite_kem_bench), [39](#39-hybrid_leakcheck_test)) | 0 | 7 |
+| `frodo976shake_rsa3072` | 8 ([1](#1-hybrid_interop_test), [13](#13-hybrid_kem_encode_test), [16](#16-hybrid_text_test), [17](#17-hybrid_decode_neg_test), [28](#28-composite_kem_test), [30](#30-hybrid_cms_kem_test), [39](#39-hybrid_leakcheck_test), [47](#47-composite_frodokem_kat_test)) | 0 | 8 |
+| `frodo976shake_x25519` | 8 ([1](#1-hybrid_interop_test), [13](#13-hybrid_kem_encode_test), [16](#16-hybrid_text_test), [28](#28-composite_kem_test), [30](#30-hybrid_cms_kem_test), [32](#32-composite_kem_bench), [39](#39-hybrid_leakcheck_test), [47](#47-composite_frodokem_kat_test)) | 0 | 8 |
+| `frodo1344shake_rsa4096` | 8 ([1](#1-hybrid_interop_test), [13](#13-hybrid_kem_encode_test), [16](#16-hybrid_text_test), [17](#17-hybrid_decode_neg_test), [28](#28-composite_kem_test), [30](#30-hybrid_cms_kem_test), [39](#39-hybrid_leakcheck_test), [47](#47-composite_frodokem_kat_test)) | 0 | 8 |
+| `frodo1344shake_x448` | 8 ([1](#1-hybrid_interop_test), [13](#13-hybrid_kem_encode_test), [16](#16-hybrid_text_test), [28](#28-composite_kem_test), [30](#30-hybrid_cms_kem_test), [32](#32-composite_kem_bench), [39](#39-hybrid_leakcheck_test), [47](#47-composite_frodokem_kat_test)) | 0 | 8 |
+| `frodo976aes_rsa3072` | 8 ([1](#1-hybrid_interop_test), [13](#13-hybrid_kem_encode_test), [16](#16-hybrid_text_test), [17](#17-hybrid_decode_neg_test), [28](#28-composite_kem_test), [30](#30-hybrid_cms_kem_test), [39](#39-hybrid_leakcheck_test), [47](#47-composite_frodokem_kat_test)) | 0 | 8 |
+| `frodo976aes_x25519` | 8 ([1](#1-hybrid_interop_test), [13](#13-hybrid_kem_encode_test), [16](#16-hybrid_text_test), [28](#28-composite_kem_test), [30](#30-hybrid_cms_kem_test), [32](#32-composite_kem_bench), [39](#39-hybrid_leakcheck_test), [47](#47-composite_frodokem_kat_test)) | 0 | 8 |
+| `frodo1344aes_rsa4096` | 8 ([1](#1-hybrid_interop_test), [13](#13-hybrid_kem_encode_test), [16](#16-hybrid_text_test), [17](#17-hybrid_decode_neg_test), [28](#28-composite_kem_test), [30](#30-hybrid_cms_kem_test), [39](#39-hybrid_leakcheck_test), [47](#47-composite_frodokem_kat_test)) | 0 | 8 |
+| `frodo1344aes_x448` | 8 ([1](#1-hybrid_interop_test), [13](#13-hybrid_kem_encode_test), [16](#16-hybrid_text_test), [28](#28-composite_kem_test), [30](#30-hybrid_cms_kem_test), [32](#32-composite_kem_bench), [39](#39-hybrid_leakcheck_test), [47](#47-composite_frodokem_kat_test)) | 0 | 8 |

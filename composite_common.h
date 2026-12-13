@@ -23,16 +23,30 @@ enum {
 /* Tier: governs the OID arc and the wire-format contract; never blurred.
  * Standardized rows use ML-DSA / ML-KEM under the LAMPS OIDs, with a seed as
  * the PQ private key (OpenSSL 3.5+); experimental rows use any other PQ
- * algorithm under our private arc, with its raw private key. */
+ * algorithm under our private arc, with its raw private key. Prototype rows
+ * follow another party's draft under the prototype OIDs its implementers use
+ * until final ones are assigned (the IETF Hackathon pqc-certificates
+ * docs/oid_mapping.md), in that draft's own key format. */
 enum {
     COMPOSITE_TIER_STANDARD = 0,
-    COMPOSITE_TIER_EXPERIMENTAL
+    COMPOSITE_TIER_EXPERIMENTAL,
+    COMPOSITE_TIER_PROTOTYPE
 };
 
 /* The experimental tier's private key carries pqPriv || pqPub: its research
  * components cannot re-derive the public key (design.md, "Precondition"). */
 #define COMPOSITE_PQ_CARRIES_PUB(info) \
     ((info)->tier == COMPOSITE_TIER_EXPERIMENTAL)
+
+/* The prototype tier's private key is the PQ algorithm's full private key,
+ * which holds the public key at sizes->pq_pub_at. Spec'd: FrodoKEM's secret
+ * key is s || pk || S^T || pkh with pk = seedA || b (draft-longa-cfrg-frodokem
+ * §7.1), carried in full (draft-song-lamps-pq-composite-frodokem-02 §3.1,
+ * §4.2). The public key is taken from there and imported with the private key,
+ * so no PQ provider has to supply it (oqsprovider, for one, imports a private-
+ * only FrodoKEM key without a public key). */
+#define COMPOSITE_PQ_PUB_IN_PRIV(info) \
+    ((info)->tier == COMPOSITE_TIER_PROTOTYPE)
 
 /* Key material states (parallels the hybrid family's HYBRID_HAVE_*). Ordered:
  * each includes the one before, so key->state < X means "lacks X". */
@@ -56,6 +70,8 @@ typedef struct {
     size_t pq_ct;    /* KEM: PQ ciphertext                                   */
     size_t trad_ct;  /* KEM: traditional ciphertext, an ephemeral public key */
                      /* (ECDH/X) or the RSA-OAEP ciphertext (modulus bytes)  */
+    size_t pq_pub_at;/* COMPOSITE_PQ_PUB_IN_PRIV rows: offset of the PQ      */
+                     /* public key inside the PQ private key; 0 otherwise    */
 } COMPOSITE_SIZES;
 
 /*
@@ -88,7 +104,8 @@ typedef struct {
                              /* sizes->pq_priv. It touches only the PKCS#8      */
                              /* private key: SPKI, signatures and ciphertexts   */
                              /* are the same either way.                        */
-    int         tier;        /* COMPOSITE_TIER_STANDARD | _EXPERIMENTAL         */
+    int         tier;        /* COMPOSITE_TIER_STANDARD | _EXPERIMENTAL |       */
+                             /* _PROTOTYPE                                      */
     int         security_bits;/* strength (ML-DSA 44/65/87 -> 128/192/256;     */
                              /* ML-KEM 768/1024 -> 192/256)                     */
     const COMPOSITE_SIZES *sizes;/* -> this combo's row of its sizes table    */

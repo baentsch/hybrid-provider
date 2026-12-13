@@ -162,14 +162,35 @@ static void cmp(const char *name, const char *field, size_t want, size_t got)
 #ifdef HYBRID_COMPOSITE
 /* --- composite families --------------------------------------------------- */
 
+/* Where a PQ private key embeds its own public key: the offset of the one
+ * copy of pub[0..publen) inside prv[0..prvlen) (FrodoKEM: s || pk || ...).
+ * 0 when there is no copy, or more than one, so the table's pq_pub_at must
+ * then be 0 too. */
+static size_t pub_offset_in_priv(const unsigned char *prv, size_t prvlen,
+                                 const unsigned char *pub, size_t publen)
+{
+    size_t i, at = 0, n = 0;
+
+    for (i = 0; publen != 0 && i + publen <= prvlen; i++)
+        if (memcmp(prv + i, pub, publen) == 0) {
+            at = i;
+            n++;
+        }
+    return n == 1 ? at : 0;
+}
+
 /* PQ public, private (the row's pq_priv_param) and, for a KEM, ciphertext
- * length of a fresh component key: what the provider splits blobs at. */
+ * length of a fresh component key: what the provider splits blobs at. With
+ * pub_at, also where the public key sits inside the private key (0: it does
+ * not, exactly once). */
 static int disc_composite_pq(OSSL_LIB_CTX *lc, const char *alg,
                              const char *priv_param, int is_kem,
-                             size_t *pub, size_t *prv, size_t *ct)
+                             size_t *pub, size_t *prv, size_t *ct,
+                             size_t *pub_at)
 {
     EVP_PKEY *k = ckeygen(lc, alg, NULL, 0);
     EVP_PKEY_CTX *c = NULL;
+    unsigned char *pb = NULL, *pv = NULL;
     size_t ss = 0;
     int ret = 0;
 
@@ -184,8 +205,20 @@ static int disc_composite_pq(OSSL_LIB_CTX *lc, const char *alg,
                 || EVP_PKEY_encapsulate_init(c, NULL) <= 0
                 || EVP_PKEY_encapsulate(c, NULL, ct, NULL, &ss) <= 0))
         goto end;
+    if (pub_at != NULL) {
+        if ((pb = OPENSSL_malloc(*pub)) == NULL
+                || (pv = OPENSSL_malloc(*prv)) == NULL
+                || EVP_PKEY_get_octet_string_param(k, OSSL_PKEY_PARAM_PUB_KEY,
+                                                   pb, *pub, NULL) <= 0
+                || EVP_PKEY_get_octet_string_param(k, priv_param, pv, *prv,
+                                                   NULL) <= 0)
+            goto end;
+        *pub_at = pub_offset_in_priv(pv, *prv, pb, *pub);
+    }
     ret = 1;
 end:
+    OPENSSL_free(pb);
+    OPENSSL_clear_free(pv, *prv);
     EVP_PKEY_CTX_free(c);
     EVP_PKEY_free(k);
     return ret;
@@ -244,21 +277,25 @@ static int disc_composite_sig(OSSL_LIB_CTX *lc, size_t i, size_t out[2])
     size_t ct;
 
     return disc_composite_pq(lc, r->pq_alg, r->pq_priv_param, 0,
-                             &out[0], &out[1], &ct);
+                             &out[0], &out[1], &ct, NULL);
 }
 
-static int disc_composite_kem(OSSL_LIB_CTX *lc, size_t i, size_t out[4])
+/* out[]: {pq_pub, pq_priv, pq_ct, trad_ct, pq_pub_at}; pq_pub_at only for a
+ * row whose private key holds its public key (COMPOSITE_PQ_PUB_IN_PRIV). */
+static int disc_composite_kem(OSSL_LIB_CTX *lc, size_t i, size_t out[5])
 {
     const COMPOSITE_INFO *r = &composite_kem_table[i];
 
+    out[4] = 0;
     return disc_composite_pq(lc, r->pq_alg, r->pq_priv_param, 1,
-                             &out[0], &out[1], &out[2])
+                             &out[0], &out[1], &out[2],
+                             COMPOSITE_PQ_PUB_IN_PRIV(r) ? &out[4] : NULL)
         && disc_composite_trad_ct(lc, r, &out[3]);
 }
 
 static void verify_composite(OSSL_LIB_CTX *lc)
 {
-    size_t i, live[4];
+    size_t i, live[5];
 
     for (i = 0; i < COMPOSITE_SIG_ALG_COUNT; i++) {
         const COMPOSITE_INFO *r = &composite_sig_table[i];
@@ -284,9 +321,10 @@ static void verify_composite(OSSL_LIB_CTX *lc)
         const COMPOSITE_SIZES *t = r->sizes;
 
         if (t->pq_pub == 0 || t->pq_priv == 0 || t->pq_ct == 0
-                || t->trad_ct == 0) {
+                || t->trad_ct == 0
+                || (COMPOSITE_PQ_PUB_IN_PRIV(r) != 0) != (t->pq_pub_at != 0)) {
             fails++;
-            printf("  FAIL %s: no composite_kem_sizes[] row\n", r->name);
+            printf("  FAIL %s: no complete composite_kem_sizes[] row\n", r->name);
             continue;
         }
         if (!disc_composite_kem(lc, i, live)) {
@@ -299,12 +337,13 @@ static void verify_composite(OSSL_LIB_CTX *lc)
         cmp(r->name, "pq_priv", t->pq_priv, live[1]);
         cmp(r->name, "pq_ct", t->pq_ct, live[2]);
         cmp(r->name, "trad_ct", t->trad_ct, live[3]);
+        cmp(r->name, "pq_pub_at", t->pq_pub_at, live[4]);
     }
 }
 
 static void emit_composite(OSSL_LIB_CTX *lc)
 {
-    size_t i, live[4];
+    size_t i, live[5];
 
     printf("\n/* composite_sig_prov.h */\n");
     for (i = 0; i < COMPOSITE_SIG_ALG_COUNT; i++) {
@@ -323,8 +362,11 @@ static void emit_composite(OSSL_LIB_CTX *lc)
             ERR_clear_error();
             continue;
         }
-        printf("    [COMPOSITE_KEM_IDX_%s] = { %zu, %zu, %zu, %zu },\n",
+        printf("    [COMPOSITE_KEM_IDX_%s] = { %zu, %zu, %zu, %zu",
                composite_kem_cf[i], live[0], live[1], live[2], live[3]);
+        if (COMPOSITE_PQ_PUB_IN_PRIV(&composite_kem_table[i]))
+            printf(", %zu", live[4]);
+        printf(" },\n");
     }
 }
 #endif /* HYBRID_COMPOSITE */

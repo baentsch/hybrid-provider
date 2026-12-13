@@ -11,7 +11,9 @@ name: Spec drift
 #             output at the pin (catches a hand-edit, a corrupted file, or a
 #             pin bumped without regenerating);
 #   upstream  the IETF datatracker lists no newer revision of a pinned draft,
-#             and does not list it as an RFC.
+#             and does not list it as an RFC; and no newer commit changes the
+#             vectors of a source pinned to a commit rather than a revision
+#             tag (they can change while the draft revision stays).
 #
 # Every PR, and every push to main, runs `pins` and `inventory`: they are
 # offline, take seconds, and a docs-only change can cite a revision too

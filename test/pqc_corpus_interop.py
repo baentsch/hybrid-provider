@@ -62,7 +62,7 @@ import tempfile
 # silences flake8's "module import not at top of file" for exactly that reason.
 sys.path.insert(0, os.path.dirname(__file__))
 from pqc_corpus_common import (  # noqa: E402  (import must follow sys.path setup)
-    ARC, KEMRI_GLOB, N_COMPOSITE_KEM_OIDS, N_COMPOSITE_SIG_OIDS,
+    ARC, KEMRI_GLOB, N_COMPOSITE_KEM_OIDS, N_COMPOSITE_SIG_OIDS, OUR_ARCS,
     PLAINTEXT_FILE, RAW_BASE, SUF_CT, SUF_EE, SUF_KEMRI, SUF_PRIV, SUF_PUB,
     SUF_SS, SUF_TA, SUF_TA_PEM, _objects, cert_public_key_bits, file_oid,
     files_equal, oid_check, privs, report_oid, soext)
@@ -75,13 +75,15 @@ from pqc_corpus_common import (  # noqa: E402  (import must follow sys.path setu
 SIG_PEERS = ('bc carl-redhound cht composite-crypto composite-sigs-ref-impl '
              'crypto4a cryptonext entrust entrust-pkihub leancrypto '
              'openssl-composite-preliminary-impl safelogic')
-KEM_PEERS = 'composite-kem-ref-impl bc cht crypto4a cryptonext entrust'
-CMS_PEERS = 'composite-crypto bc'
+KEM_PEERS = ('composite-kem-ref-impl bc cht crypto4a cryptonext entrust '
+             'composite-frodokem-ref-impl')
+CMS_PEERS = 'composite-crypto bc composite-frodokem-ref-impl'
 
 # Our generated CMS EnvelopedData payload.
 PLAINTEXT = os.environ.get('PLAINTEXT', 'Hello, World!')
 
 _ARC_RE = re.compile(ARC + r'$')
+_OUR_ARCS_RE = re.compile(OUR_ARCS + r'$')
 
 
 class Corpus:
@@ -153,6 +155,13 @@ class Corpus:
         p.add_argument('--propquery', dest='propq',
                        default=os.environ.get('PQC_PROPQ', ''),
                        help='default property query, e.g. "?provider=oqsprovider"')
+        p.add_argument('--component-providers', dest='comp_provs',
+                       default=os.environ.get('PQC_COMPONENT_PROVIDERS', ''),
+                       help='providers the hybrid provider loads into its own '
+                            'component context only, e.g. "default '
+                            'oqsprovider" (composite FrodoKEM\'s PQ half): the '
+                            'application never sees them, so only hybrid can '
+                            'serve what it is tested on')
         p.add_argument('--provider-param', action='append', default=[],
                        metavar='NAME:KEY=VAL',
                        help='extra provider config param (repeatable), e.g. '
@@ -195,6 +204,10 @@ class Corpus:
         self.providers = a.providers
         self.propq = a.propq
         self.provider_params = a.provider_param
+        self.comp_provs = a.comp_provs
+        if a.comp_provs:
+            self.provider_params.append(
+                'hybrid:component-providers=' + a.comp_provs)
         self.csv_path = a.csv_path
         self.compat_dir = a.compat_dir
         self.csv_consumer = a.csv_consumer
@@ -693,9 +706,9 @@ class Corpus:
             # the peer's business.  The OID lives in a DER file, which differs by
             # kind (the cert / the KEMRI blob / the KEM private key -- never the
             # raw _ss.bin shared secret).
-            if self.must_pass(oid) and _ARC_RE.fullmatch(oid):
+            if self.must_pass(oid) and _OUR_ARCS_RE.fullmatch(oid):
                 why = next((w for w in
-                            (oid_check(cf, oid, ARC, self.openssl_bin)
+                            (oid_check(cf, oid, OUR_ARCS, self.openssl_bin)
                              for cf in self._coherence_files(fam, art)) if w),
                            None)
                 if why:
@@ -773,7 +786,9 @@ class Corpus:
         print(f'  corpus: certs {self.round}, cms {self.cms_ver}   '
               f'openssl: {self._openssl_version()}')
         print(f'  providers: {self.providers}'
-              + (f'   propquery: {self.propq}' if self.propq else ''))
+              + (f'   propquery: {self.propq}' if self.propq else '')
+              + (f'   inside hybrid only: {self.comp_provs}'
+                 if self.comp_provs else ''))
         print(f'  hybrid serves {len(self.ours)} OIDs (discovered at runtime)')
 
         for name, prefix, tag, pattern, probe, defpeers, minver in self._kinds():
@@ -911,7 +926,7 @@ class Corpus:
 
     def _oid_of(self, der):
         for o in _objects(der, self.openssl_bin):
-            if _ARC_RE.fullmatch(o):
+            if _OUR_ARCS_RE.fullmatch(o):
                 return o
         return ''
 

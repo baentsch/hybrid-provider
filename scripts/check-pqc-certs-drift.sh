@@ -3,7 +3,8 @@
 # Copyright 2026 hybrid-provider contributors
 # SPDX-License-Identifier: Apache-2.0
 #
-# Detect drift between this provider's composite (LAMPS) OIDs and the IETF
+# Detect drift between this provider's composite OIDs (LAMPS, and the composite
+# FrodoKEM prototype OIDs) and the IETF
 # Hackathon PQC certificate corpus (github.com/IETF-Hackathon/pqc-certificates),
 # the multi-vendor X.509/CMS interop set. Run weekly by
 # .github/workflows/pqc-certs-interop.yml; also runnable locally.
@@ -33,6 +34,11 @@
 #
 # Env (passed through to test/pqc_corpus_interop.py):
 #   OPENSSL_BIN, OPENSSL_LIBPATH, MODULE_DIR   as for that tool
+#   PQC_PROVIDERS  as for that tool, e.g. "default hybrid"
+#   PQC_COMPONENT_PROVIDERS  as for that tool; must name oqsprovider (composite
+#                  FrodoKEM's PQ half), e.g. "default oqsprovider" with
+#                  oqsprovider in MODULE_DIR: loaded inside the hybrid provider
+#                  only, so the application cannot fetch from it
 #   ROUND (certs, default r5), VER (cms, default v3)
 #   GH_TOKEN   optional; authenticates the one GitHub API call (round listing)
 #   OID_MAPPING_SRC  local oid_mapping.md to use instead of fetching (testing)
@@ -47,10 +53,13 @@ TREE_API="https://api.github.com/repos/$CORPUS/git/trees/master?recursive=1"
 ROUND="${ROUND:-r5}"
 VER="${VER:-v3}"
 export ROUND VER
-# The LAMPS composite OID arc (sigs .37..54, KEMs .55..66), single-sourced from
-# the Python corpus module so the regex lives in exactly one place.
-ARC="$(python3 -c "import sys; sys.path.insert(0, '$REPO_ROOT/test'); import pqc_corpus_common as c; print(c.ARC)")" \
-    || { echo "error: cannot read ARC from test/pqc_corpus_common.py" >&2; exit 2; }
+# The arcs we emit OIDs on (LAMPS composite, composite FrodoKEM prototype),
+# single-sourced from the Python corpus module so the regexes live in exactly
+# one place.
+ARC="$(python3 -c "import sys; sys.path.insert(0, '$REPO_ROOT/test'); import pqc_corpus_common as c; print(c.OUR_ARCS)")" \
+    || { echo "error: cannot read OUR_ARCS from test/pqc_corpus_common.py" >&2; exit 2; }
+FRODO_ARC="$(python3 -c "import sys; sys.path.insert(0, '$REPO_ROOT/test'); import pqc_corpus_common as c; print(c.FRODO_ARC)")" \
+    || { echo "error: cannot read FRODO_ARC from test/pqc_corpus_common.py" >&2; exit 2; }
 # Check OUR implementations: if the default provider ever serves a composite, the
 # cede-to-default lever would otherwise withdraw ours and we would test theirs.
 export HYBRID_CEDE_TO_DEFAULT=0
@@ -79,6 +88,8 @@ find "$tmp/gen" -name '*_ss.bin' 2>/dev/null | grep -oE "$ARC" | sort -u > "$tmp
 cp "$tmp/ours-kem" "$tmp/ours-cms"
 sort -u "$tmp/ours-sig" "$tmp/ours-kem" > "$tmp/ours"
 [ -s "$tmp/ours" ] || die "provider emitted no composite-arc OIDs (built without HYBRID_COMPOSITE, or OpenSSL < 3.5?)"
+grep -qE "^${FRODO_ARC}\$" "$tmp/ours" \
+    || die "provider emitted no composite FrodoKEM OIDs: PQC_COMPONENT_PROVIDERS must name oqsprovider"
 
 # ---- 2. vs the corpus OID table ----------------------------------------------
 if [ -n "${OID_MAPPING_SRC:-}" ]; then

@@ -8,7 +8,9 @@ name: PQC certs interop drift
 # peer's composite sig certs, KEM decaps vectors and CMS KEMRI blobs in --strict
 # mode, each artifact's embedded OID checked against its filename, and (3) flags
 # a newer artifact round. The report also lists per-peer OID coverage (info only). On drift it opens a tracking issue
-# in this repo; it auto-closes that issue once back in sync.
+# in this repo; it auto-closes that issue once back in sync. Composite FrodoKEM
+# (draft-song-lamps-pq-composite-frodokem) takes its PQ half from oqsprovider,
+# built at the pins ci.yml uses, so this job loads it too.
 #
 # Unlike the buildless oqs-hybrid-drift / spec-drift jobs this one builds
 # OpenSSL + the provider: OID alignment is only proven by reading third-party
@@ -35,8 +37,14 @@ jobs:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       LABEL: pqc-certs-drift
       OSSL_INSTALL: ${{ github.workspace }}/ossl-install
+      OQS_INSTALL: ${{ github.workspace }}/oqs-install
+      PREFIX: ${{ github.workspace }}/.local
+      # The pins of ci.yml (keep in step with it).
+      LIBOQS_REF: "0.16.0"
+      OQSPROV_REF: "72e7dae5aab022167aa7ae8f5afdb9667d848104"
     steps:
       - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build
 
       - name: Resolve latest OpenSSL release
         id: ossl
@@ -67,19 +75,54 @@ jobs:
           make -j"$(nproc)"
           make install_sw
 
-      # Provider only (composite family is on by default): no tests, no oqsprovider.
+      # liboqs and oqs-provider as in ci.yml (same cache keys, so normally hits).
+      - name: Cache liboqs (pinned)
+        id: cache-liboqs
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.OQS_INSTALL }}
+          key: liboqs-${{ runner.os }}-ossl-${{ steps.ossl.outputs.sha }}-liboqs-${{ env.LIBOQS_REF }}-${{ hashFiles('test/setup_liboqs.sh') }}
+
+      - name: Build liboqs (pinned)
+        if: steps.cache-liboqs.outputs.cache-hit != 'true'
+        run: OPENSSL_PREFIX="$OSSL_INSTALL" LIBOQS_PREFIX="$OQS_INSTALL" ./test/setup_liboqs.sh
+
+      - name: Stage OpenSSL + liboqs into .local
+        run: |
+          set -euo pipefail
+          mkdir -p "$PREFIX"
+          cp -a "$OSSL_INSTALL"/. "$PREFIX"/
+          cp -a "$OQS_INSTALL"/. "$PREFIX"/
+
+      # Provider only (composite family is on by default): no tests.
       - name: Build hybrid provider
         run: |
           set -euo pipefail
-          cmake -S . -B build -DOPENSSL_ROOT_DIR="$OSSL_INSTALL"
+          cmake -S . -B build -DOPENSSL_ROOT_DIR="$PREFIX"
           cmake --build build --target hybrid-provider -j"$(nproc)"
+
+      - name: Cache oqs-provider (pinned)
+        id: cache-oqsp
+        uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}/.interop/oqs-provider
+          key: oqsp-${{ runner.os }}-ossl-${{ steps.ossl.outputs.sha }}-liboqs-${{ env.LIBOQS_REF }}-oqsp-${{ env.OQSPROV_REF }}-kemenc-OFF-${{ hashFiles('test/setup_liboqs.sh', 'test/setup_oqs_interop.sh') }}
+
+      # Builds oqs-provider (ninja no-ops a cached build) and symlinks
+      # oqsprovider.so into build/, the MODULE_DIR below.
+      - name: Build oqs-provider (pinned)
+        run: OPENSSL_PREFIX="$PREFIX" BUILD_DIR="$PWD/build" ./test/setup_oqs_interop.sh
 
       - name: Check composite OIDs vs pqc-certificates
         id: check
         env:
-          OPENSSL_BIN: ${{ env.OSSL_INSTALL }}/bin/openssl
-          OPENSSL_LIBPATH: ${{ env.OSSL_INSTALL }}/lib64
+          OPENSSL_BIN: ${{ env.PREFIX }}/bin/openssl
+          OPENSSL_LIBPATH: ${{ env.PREFIX }}/lib64
           MODULE_DIR: ${{ github.workspace }}/build
+          PQC_PROVIDERS: default hybrid
+          # oqsprovider serves composite FrodoKEM's PQ half from inside the
+          # hybrid provider only, so nothing else can serve what is tested.
+          PQC_COMPONENT_PROVIDERS: default oqsprovider
         run: |
           set +e
           ./scripts/check-pqc-certs-drift.sh | tee report.txt

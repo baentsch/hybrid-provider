@@ -75,11 +75,12 @@ int main(int argc, char **argv)
         if (HYBRID_KEM_ROW_SEEDED(i))       /* withdrawn below 3.5 */
             seeded++;
     }
-    /* Below 3.5 the standardized (seed) composite tiers withdraw as well. */
+    /* Below 3.5 the standardized (seed) composite tiers withdraw as well; the
+     * experimental and prototype tiers stay (COMPOSITE_*_ROW_SERVABLE). */
     for (size_t i = 0; i < COMPOSITE_SIG_ALG_COUNT; i++)
-        xsig += composite_sig_table[i].tier == COMPOSITE_TIER_EXPERIMENTAL;
+        xsig += composite_sig_table[i].tier != COMPOSITE_TIER_STANDARD;
     for (size_t i = 0; i < COMPOSITE_KEM_ALG_COUNT; i++)
-        xkem += composite_kem_table[i].tier == COMPOSITE_TIER_EXPERIMENTAL;
+        xkem += composite_kem_table[i].tier != COMPOSITE_TIER_STANDARD;
 
     if (argc < 2) {
         fprintf(stderr, "usage: %s <path-to-README.md>\n", argv[0]);
@@ -162,8 +163,8 @@ int main(int argc, char **argv)
                "total=%ld\n", o[0], o[1], o[2], o[3], o[4]);
         CHECK("seeded hybrid KEMs (< 3.5 line)",      o[0], seeded);
         CHECK("hybrids below 3.5",                    o[1], core - seeded);
-        CHECK("experimental composite signatures",    o[2], xsig);
-        CHECK("experimental composite KEMs",          o[3], xkem);
+        CHECK("non-standardized composite signatures", o[2], xsig);
+        CHECK("non-standardized composite KEMs",      o[3], xkem);
         CHECK("total below 3.5",                      o[4], core - seeded + xsig + xkem);
     }
 #undef CHECK

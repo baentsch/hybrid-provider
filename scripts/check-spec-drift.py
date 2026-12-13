@@ -25,7 +25,11 @@ With no argument, all four checks run.
   upstream  (network) the IETF datatracker lists no newer revision of a pinned
             draft, and does not list it as published as an RFC. A newer
             revision is a prompt to evaluate a bump, not to chase it: the
-            vectors only compare at a matched revision.
+            vectors only compare at a matched revision. Vectors pinned to a
+            commit rather than a revision tag (a "source: <owner>/<repo>
+            <commit> <path>..." line in a vendored file) can change while the
+            draft revision stays: the check also flags a newer commit on the
+            repository's default branch that changes one of those paths.
 
 Exit status: 0 = in sync, 1 = drift (report on stdout), 2 = tooling error.
 Run weekly by .github/workflows/spec-drift.yml, which opens an issue on drift.
@@ -54,6 +58,10 @@ CITATION = re.compile(r"\b(draft-[a-z0-9]+(?:-[a-z0-9]+)+)"
 REGENERATE = re.compile(
     r"regenerate: python3 (test/regen_\w+\.py)((?: [^\s>]+)*) > (\S+)")
 REGEN_SCRIPT = re.compile(r"test/regen_\w+\.py")
+# A vendored file's source pinned to a commit: "source: <owner>/<repo>
+# <40-hex commit> <path> ...". Sources pinned to a revision tag do not match.
+COMMIT_SOURCE = re.compile(r"source: ([\w.-]+/[\w.-]+) ([0-9a-f]{40})\b(.*)")
+GITHUB_API = "https://api.github.com/repos/%s"
 
 # Tracked files under test/ that are data but not copied from a spec, each with
 # what it is. Any other data file there has to declare itself vendored. Code
@@ -217,8 +225,65 @@ def check_upstream(pins):
                           "the bump: diff the revisions, bump the pin, "
                           "regenerate, re-run the tests."
                           % (pin.name, doc.get("rev"), pin.rev))
-    return report, "%d drafts looked up, %d pinned as RFC skipped" % (
-        len(drafts), len(pins) - len(drafts))
+    commit_report, n_commit = check_commit_sources()
+    report += commit_report
+    return report, ("%d drafts looked up, %d pinned as RFC skipped, "
+                    "%d commit-pinned vector sources compared" % (
+                        len(drafts), len(pins) - len(drafts), n_commit))
+
+
+def github(path):
+    """GET a GitHub REST path (GH_TOKEN, when set, lifts the rate limit)."""
+    req = urllib.request.Request(GITHUB_API % path,
+                                 headers={"Accept": "application/vnd.github+json"})
+    if os.environ.get("GH_TOKEN"):
+        req.add_header("Authorization", "Bearer " + os.environ["GH_TOKEN"])
+    try:
+        with urllib.request.urlopen(req, timeout=30) as f:
+            return json.load(f)
+    except (OSError, ValueError) as e:
+        raise ToolingError("GitHub lookup of %s failed: %s" % (path, e))
+
+
+def commit_sources():
+    """(vendored file, repo, commit, [paths]) of each source pinned to a
+    commit."""
+    sources = []
+    for path, _, _ in vendored_files():
+        with open(os.path.join(ROOT, path)) as f:
+            for line in f:
+                m = COMMIT_SOURCE.search(line)
+                if m:
+                    paths = [t for t in m.group(3).split() if "/" in t]
+                    if not paths:
+                        raise ToolingError("%s: source line names no path: %s"
+                                           % (path, line.strip()))
+                    sources.append((path, m.group(1), m.group(2), paths))
+    return sources
+
+
+def check_commit_sources():
+    """Flag a newer default-branch commit that changes a commit-pinned
+    vendored source path."""
+    report = []
+    sources = commit_sources()
+    for path, repo, pinned, paths in sources:
+        branch = github(repo)["default_branch"]
+        cmp = github("%s/compare/%s...%s" % (repo, pinned, branch))
+        changed = sorted({f["filename"] for f in cmp.get("files", [])}
+                         & set(paths))
+        if cmp.get("behind_by"):
+            report.append("%s: pinned %s commit %s is not on %s's history"
+                          % (path, repo, pinned[:7], branch))
+        elif changed:
+            head = cmp["commits"][-1]
+            report.append("%s: %s %s changes %s since the pinned %s (newest: "
+                          "%s %s). Evaluate: diff the vectors, bump the "
+                          "regen script's commit, regenerate, re-run the tests."
+                          % (path, repo, branch, ", ".join(changed),
+                             pinned[:7], head["sha"][:7],
+                             head["commit"]["message"].splitlines()[0][:80]))
+    return report, len(sources)
 
 
 def main():
