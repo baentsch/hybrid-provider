@@ -62,15 +62,17 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import zipfile
 
 # The sibling helper module is found by prepending this file's directory to
 # sys.path first, so the import deliberately follows a statement; "noqa: E402"
 # silences flake8's "module import not at top of file" for exactly that reason.
 sys.path.insert(0, os.path.dirname(__file__))
 from pqc_corpus_common import (  # noqa: E402  (import must follow sys.path setup)
-    ARC, KEMRI_GLOB, N_COMPOSITE_KEM_OIDS, N_COMPOSITE_SIG_OIDS, OUR_ARCS,
-    PLAINTEXT_FILE, RAW_BASE, SUF_CT, SUF_EE, SUF_KEMRI, SUF_PRIV, SUF_PUB,
-    SUF_SS, SUF_TA, SUF_TA_PEM, _objects, cert_public_key_bits, embedded_oids,
+    ARC, KEMRI_GLOB, KEMRI_KDF, N_COMPOSITE_KEM_OIDS, N_COMPOSITE_SIG_OIDS,
+    OUR_ARCS, OUR_PROJECT, OUR_PROVIDER, PLAINTEXT_FILE, RAW_BASE, SUF_CT,
+    SUF_EE, SUF_KEMRI, SUF_KEMRI_AUTH, SUF_KEMRI_AUTH_KDF, SUF_KEMRI_UKM,
+    SUF_PRIV, SUF_SS, SUF_TA, _objects, cert_public_key_bits, embedded_oids,
     file_oid, files_equal, oid_check, privs, report_oid, soext)
 
 # Peers that publish each artifact kind.  Classification is arc-free/capability-
@@ -91,6 +93,36 @@ PLAINTEXT = os.environ.get('PLAINTEXT', 'Hello, World!')
 # x509_vfy.h: the certificate's signature does not verify under its issuer.
 X509_V_ERR_CERT_SIGNATURE_FAILURE = 7
 
+# What generate writes: the corpus readme's "Zip Format (R5)" and "CMS --
+# artifacts_cms_v3.zip" layouts, one directory and one zip each.
+GEN_CERTS = 'artifacts_certs_r5'
+GEN_CMS = 'artifacts_cms_v3'
+GEN_TA_EXT = ('-addext', 'basicConstraints=critical,CA:TRUE',
+              '-addext', 'keyUsage=critical,keyCertSign,cRLSign')
+GEN_EE_EXT = ('basicConstraints=critical,CA:FALSE\n'
+              'keyUsage=critical,keyEncipherment\n'
+              'subjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid\n')
+# A KEM's end-entity certificate is signed by "the ML-DSA TA of the equivalent
+# security level" (readme, R5): by the PQ parameter set's NIST category,
+# ML-KEM-768 / FrodoKEM-976 are category 3, ML-KEM-1024 / FrodoKEM-1344
+# category 5. (name, OID): FIPS 204 parameter sets, NIST CSOR OIDs.
+_MLDSA65 = ('ML-DSA-65', '2.16.840.1.101.3.4.3.18')
+_MLDSA87 = ('ML-DSA-87', '2.16.840.1.101.3.4.3.19')
+GEN_KEM_TA = {'768': _MLDSA65, '976': _MLDSA65,
+              '1024': _MLDSA87, '1344': _MLDSA87}
+GEN_CMS_TA = 'ML-DSA-44'          # the CMS v3 ta.der ("We're using ML-DSA-44")
+# The CMS v3 recipient messages, each HKDF-SHA256 + AES-256 key wrap; content
+# AES-256-CBC, or AES-256-GCM in AuthEnvelopedData (readme: "Use aes-<size>-gcm
+# ... in the <oid>_kemri_auth.der artifact. Use aes-<size>-cbc for all others").
+_KDF = ('-recip_kdf', KEMRI_KDF, '-aes256-wrap')
+GEN_KEMRI = {
+    SUF_KEMRI: ('-aes-256-cbc',) + _KDF,
+    SUF_KEMRI_UKM: ('-aes-256-cbc',) + _KDF
+                   + ('-recip_ukm', '00112233445566778899aabbccddeeff'),
+    SUF_KEMRI_AUTH: ('-aes-256-gcm',) + _KDF,
+    SUF_KEMRI_AUTH_KDF: ('-aes-256-gcm',) + _KDF,
+}
+
 _ARC_RE = re.compile(ARC + r'$')
 _OUR_ARCS_RE = re.compile(OUR_ARCS + r'$')
 
@@ -105,12 +137,12 @@ class Corpus:
         self.peers = ''             # '' = per-kind lists; non-empty overrides
         self.round = 'r5'           # certs zip round
         self.cms_ver = 'v3'         # cms zip version
-        self.providers = 'default hybrid'
+        self.providers = f'default {OUR_PROVIDER}'
         self.propq = ''
         self.provider_params = []   # "name:key=value"
         self.csv_path = ''
         self.compat_dir = ''
-        self.csv_consumer = ''
+        self.csv_consumer = OUR_PROJECT
         self.outdir = ''
         self.outname = 'pqc-corpus-artifacts'
         self.keep = False
@@ -160,7 +192,8 @@ class Corpus:
         p.add_argument('--cms-version', default=os.environ.get('VER', 'v3'),
                        help='cms artifact version (default: %(default)s)')
         p.add_argument('--providers',
-                       default=os.environ.get('PQC_PROVIDERS', 'default hybrid'),
+                       default=os.environ.get('PQC_PROVIDERS',
+                                              f'default {OUR_PROVIDER}'),
                        help='providers to load: "name" or "name=/path/module" '
                             'each (default: %(default)s)')
         p.add_argument('--propquery', dest='propq',
@@ -184,10 +217,11 @@ class Corpus:
                        help="also write the corpus's compatMatrices submission "
                             'CSVs (<peer>_<consumer>.csv) under this dir')
         p.add_argument('--csv-consumer', dest='csv_consumer',
-                       default=os.environ.get('PQC_CSV_CONSUMER', ''),
-                       help='consumer name in the compatMatrices file names '
-                            '(default: last --providers entry other than '
-                            'base/default)')
+                       default=os.environ.get('PQC_CSV_CONSUMER')
+                       or OUR_PROJECT,
+                       help='consumer name in the compatMatrices file names; '
+                            'must match our providers/<name>/ folder in the '
+                            f'corpus (default: {OUR_PROJECT})')
         p.add_argument('--outdir', default='',
                        help='generate output dir (default: <module-dir>/%s)'
                             % self.outname)
@@ -218,10 +252,13 @@ class Corpus:
         self.comp_provs = a.comp_provs
         if a.comp_provs:
             self.provider_params.append(
-                'hybrid:component-providers=' + a.comp_provs)
+                f'{OUR_PROVIDER}:component-providers=' + a.comp_provs)
         self.csv_path = a.csv_path
         self.compat_dir = a.compat_dir
         self.csv_consumer = a.csv_consumer
+        if self.compat_dir and not self.csv_consumer:
+            sys.exit('--csv-consumer must not be empty: it names the '
+                     'compatMatrices files')
         self.outdir = a.outdir
         self.keep = a.keep
         self.workdir_opt = a.workdir
@@ -257,7 +294,7 @@ class Corpus:
         for e in self.providers.split():
             name = e.split('=', 1)[0]
             mod = e.split('=', 1)[1] if '=' in e else ''
-            if name == 'hybrid' and not mod:
+            if name == OUR_PROVIDER and not mod:
                 mod = hybrid_path
             lines.append(f'[s_{name}]')
             if mod:
@@ -284,9 +321,11 @@ class Corpus:
         self._use_color = sys.stdout.isatty()
         self.ver = self._openssl_version_tuple()
 
-        hybrid_path = os.path.join(self.module_dir, f'hybrid.{self.soext}')
-        if self.has_provider('hybrid') and not os.path.isfile(hybrid_path):
-            sys.exit(f'hybrid.{self.soext} not found in {self.module_dir} '
+        hybrid_path = os.path.join(self.module_dir,
+                                   f'{OUR_PROVIDER}.{self.soext}')
+        if self.has_provider(OUR_PROVIDER) and not os.path.isfile(hybrid_path):
+            sys.exit(f'{OUR_PROVIDER}.{self.soext} not found in '
+                     f'{self.module_dir} '
                      f'-- build the provider first')
 
         if self.workdir_opt:
@@ -309,13 +348,6 @@ class Corpus:
                          f"{self.openssl_bin} ({self._openssl_version()}). "
                          f"Wrong module path, ABI/libcrypto mismatch, or a "
                          f"missing component dependency.")
-
-        # compatMatrices consumer defaults to the last loaded provider that is
-        # not base/default (the distinguishing one, e.g. hybrid or oqsprovider).
-        if self.compat_dir and not self.csv_consumer:
-            names = [e.split('=', 1)[0] for e in self.providers.split()]
-            cand = [n for n in names if n not in ('base', 'default')]
-            self.csv_consumer = (cand or names or ['hybrid'])[-1]
 
     def _compat_row(self, peer, fam, zip_tag, oid, typ, ok):
         """Append one corpus compatMatrices row (deduped), creating the file.
@@ -491,14 +523,14 @@ class Corpus:
                 oid = next(_objects(pub, self.openssl_bin), '')
                 if oid:
                     oids.add(oid)
-                    if name == 'hybrid':
+                    if name == OUR_PROVIDER:
                         self._our_key.setdefault(oid, key)
         return oids
 
     def discover_ours(self):
         """OIDs the hybrid provider serves (the must-pass set)."""
-        if self.has_provider('hybrid'):
-            self.ours = self._oids_served_by('hybrid')
+        if self.has_provider(OUR_PROVIDER):
+            self.ours = self._oids_served_by(OUR_PROVIDER)
 
     def must_pass(self, oid):
         """Artifacts we are obliged to read: anything we serve, plus (in strict
@@ -955,7 +987,7 @@ class Corpus:
     def _component_names(self):
         """Loaded provider names other than hybrid (the qualification candidates)."""
         return [e.split('=', 1)[0] for e in self.providers.split()
-                if e.split('=', 1)[0] != 'hybrid']
+                if e.split('=', 1)[0] != OUR_PROVIDER]
 
     def _component_of(self, oid):
         """Name the loaded component provider(s) that serve a qualified OID.
@@ -1029,24 +1061,31 @@ class Corpus:
     # ---- generate ----------------------------------------------------------
 
     def can_generate(self):
-        if self.has_provider('hybrid'):
+        if self.has_provider(OUR_PROVIDER):
             return True
-        self.note('generate writes hybrid-provider composite artifacts: '
-                  'needs hybrid in --providers')
+        self.note(f'generate writes {OUR_PROJECT} composite artifacts: '
+                  f'needs {OUR_PROVIDER} in --providers')
         return False
 
     def _hybrid_algs(self, flag):
-        return self._list_algs(flag, 'hybrid')
+        return self._list_algs(flag, OUR_PROVIDER)
 
     def generate(self):
         if not self.can_generate():
             return
-        self.hdr('Generate: hybrid-provider composite artifacts + self-verify')
-        os.makedirs(self.outdir, exist_ok=True)
-        self._gen_sig()
-        self._gen_kem()
+        self.hdr(f'Generate: {OUR_PROJECT} composite artifacts + self-verify')
+        certs = os.path.join(self.outdir, GEN_CERTS)
+        cms = os.path.join(self.outdir, GEN_CMS)
+        for d in (certs, cms):
+            shutil.rmtree(d, ignore_errors=True)
+        os.makedirs(certs)
+        self._gen_sig(certs)
+        self._gen_kem(certs)
+        self._gen_zip(certs, '')
         if self.cms_enabled():
-            self._gen_cms()
+            os.makedirs(cms)
+            self._gen_cms(cms)
+            self._gen_zip(cms, GEN_CMS)
         else:
             self.note('cms generate skipped: needs OpenSSL 3.6.0+')
 
@@ -1056,114 +1095,173 @@ class Corpus:
                 return o
         return ''
 
-    def _gen_sig(self):
+    def _gen_zip(self, d, prefix):
+        """Zip directory d as d + '.zip', its entries under prefix/."""
+        with zipfile.ZipFile(d + '.zip', 'w', zipfile.ZIP_DEFLATED) as z:
+            for f in sorted(os.listdir(d)):
+                z.write(os.path.join(d, f), os.path.join(prefix, f))
+
+    def _gen_ta(self, name, alg, subj, key=None):
+        """A self-signed `alg` trust anchor in the work dir: (key, PEM cert),
+        self-verified, or None. Signed by `key`, or by a fresh key."""
+        pem = os.path.join(self.workdir, f'{name}.pem')
+        if key is None:
+            key = os.path.join(self.workdir, f'{name}.key')
+            if not self.oss_ok('genpkey', '-algorithm', alg, '-out', key):
+                return None
+        if (self.oss_ok('req', '-x509', '-key', key, '-subj', subj,
+                        '-days', '3650', *GEN_TA_EXT, '-out', pem)
+                and self.oss_ok('verify', '-no_check_time', '-CAfile', pem,
+                                pem)):
+            return key, pem
+        return None
+
+    def _gen_ee(self, base, alg, pub, ta):
+        """base + SUF_EE: an end-entity certificate for the public key in file
+        pub, issued by trust anchor ta = (key, PEM) and path-validated. Its PEM
+        copy in the work dir, or '' on failure."""
+        ext = os.path.join(self.workdir, 'ee.ext')
+        with open(ext, 'w') as f:
+            f.write(GEN_EE_EXT)
+        pem = os.path.join(self.workdir, f'{alg}.ee.pem')
+        ok = (self.oss_ok('x509', '-new', '-force_pubkey', pub, '-CA', ta[1],
+                          '-CAkey', ta[0],
+                          '-subj', f'/CN={OUR_PROJECT} {alg}',
+                          '-days', '3650', '-extfile', ext,
+                          '-outform', 'DER', '-out', base + SUF_EE)
+              and self.oss_ok('x509', '-inform', 'DER', '-in', base + SUF_EE,
+                              '-out', pem)
+              and self.oss_ok('verify', '-no_check_time', '-CAfile', ta[1],
+                              pem))
+        return pem if ok else ''
+
+    def _gen_keypair(self, alg, tag):
+        """A fresh `alg` key: (private key file, DER SPKI file, OID on our
+        arcs), or None when the key is not one of our composites."""
+        key = os.path.join(self.workdir, f'{alg}.{tag}.key')
+        pub = os.path.join(self.workdir, f'{alg}.{tag}.pub')
+        if not (self.oss_ok('genpkey', '-algorithm', alg, '-out', key)
+                and self.oss_ok('pkey', '-in', key, '-pubout', '-outform',
+                                'DER', '-out', pub)):
+            return None
+        oid = self._oid_of(pub)
+        return (key, pub, oid) if oid else None
+
+    def _gen_sig(self, d):
         n = p = 0
         for alg in self._hybrid_algs('-signature-algorithms'):
-            key = os.path.join(self.workdir, f'{alg}.key')
-            crt = os.path.join(self.workdir, f'{alg}.crt')
-            der = os.path.join(self.workdir, f'{alg}.crt.der')
-            if not self.oss_ok('genpkey', '-algorithm', alg, '-out', key):
+            kp = self._gen_keypair(alg, 'sig')
+            if kp is None:
                 continue
-            if not self.oss_ok('req', '-x509', '-key', key, '-subj',
-                               f'/CN=hybrid-provider {alg}', '-days', '3650',
-                               '-out', crt):
-                continue
-            if not self.oss_ok('x509', '-in', crt, '-outform', 'DER', '-out', der):
-                continue
-            oid = self._oid_of(der)
-            if not oid:
-                continue
+            key, _, oid = kp
             n += 1
-            base = os.path.join(self.outdir, f'id-{alg}-{oid}')
-            self.oss_ok('x509', '-in', crt, '-outform', 'DER',
-                        '-out', base + SUF_TA)
-            shutil.copy2(crt, base + SUF_TA_PEM)
-            self.oss_ok('pkey', '-in', key, '-outform', 'DER',
-                        '-out', base + SUF_PRIV)
-            if self.oss_ok('verify', '-no_check_time', '-CAfile',
-                           base + SUF_TA_PEM, base + SUF_TA_PEM):
+            base = os.path.join(d, f'id-{alg}-{oid}')
+            ta = self._gen_ta(f'{alg}.ta', alg, f'/CN={OUR_PROJECT} {alg}',
+                              key)
+            if (ta is not None
+                    and self.oss_ok('x509', '-in', ta[1], '-outform', 'DER',
+                                    '-out', base + SUF_TA)
+                    and self.oss_ok('pkey', '-in', ta[0], '-outform', 'DER',
+                                    '-out', base + SUF_PRIV)):
                 p += 1
             else:
-                self.no(f'{alg} ({oid}) self-verify of generated trust anchor')
+                self.no(f'{alg} ({oid}) generated trust anchor')
         self._gen_report('signature', n, p)
 
-    def _gen_kem(self):
+    def _kem_anchor(self, d, alg, anchors):
+        """The ML-DSA trust anchor that signs `alg`'s KEM certificate, created
+        (and written to d) on first use; None if there is none."""
+        m = re.match(r'(?:mlkem|e?frodo)(\d+)', alg)
+        level = GEN_KEM_TA.get(m.group(1)) if m else None
+        if level is None:
+            self.no(f'{alg}: no ML-DSA trust anchor level for its PQ '
+                    f'parameter set (add it to GEN_KEM_TA)')
+            return None
+        if level not in anchors:
+            name, oid = level
+            ta = self._gen_ta(name, name, f'/CN={OUR_PROJECT} {name} TA')
+            if ta is not None and not self.oss_ok(
+                    'x509', '-in', ta[1], '-outform', 'DER', '-out',
+                    os.path.join(d, f'{name.lower()}-{oid}{SUF_TA}')):
+                ta = None
+            if ta is None:
+                self.no(f'cannot create the {name} trust anchor for the KEM '
+                        f'certificates')
+            anchors[level] = ta
+        return anchors[level]
+
+    def _gen_kem(self, d):
         n = p = 0
+        anchors = {}
         for alg in self._hybrid_algs('-kem-algorithms'):
-            key = os.path.join(self.workdir, f'{alg}.kkey')
-            pub = os.path.join(self.workdir, f'{alg}.kpub')
-            if not self.oss_ok('genpkey', '-algorithm', alg, '-out', key):
+            kp = self._gen_keypair(alg, 'kem')
+            if kp is None:
                 continue
-            if not self.oss_ok('pkey', '-in', key, '-pubout', '-outform', 'DER',
-                               '-out', pub):
-                continue
-            oid = self._oid_of(pub)
-            if not oid:
-                continue
+            key, pub, oid = kp
             n += 1
-            base = os.path.join(self.outdir, f'id-{alg}-{oid}')
-            self.oss_ok('pkey', '-in', key, '-outform', 'DER',
-                        '-out', base + SUF_PRIV)
-            shutil.copy2(pub, base + SUF_PUB)
-            self.oss_ok('pkeyutl', '-encap', '-inkey', pub, '-pubin', '-keyform',
-                        'DER', '-out', base + SUF_CT,
-                        '-secret', base + SUF_SS)
+            base = os.path.join(d, f'id-{alg}-{oid}')
+            ta = self._kem_anchor(d, alg, anchors)
             chk = os.path.join(self.workdir, f'{alg}.chk')
-            if self.oss_ok('pkeyutl', '-decap', '-inkey', base + SUF_PRIV,
-                           '-keyform', 'DER', '-in', base + SUF_CT,
-                           '-secret', chk) and files_equal(chk, base + SUF_SS):
+            if (ta is not None
+                    and self.oss_ok('pkey', '-in', key, '-outform', 'DER',
+                                    '-out', base + SUF_PRIV)
+                    and self._gen_ee(base, alg, pub, ta)
+                    and self.oss_ok('pkeyutl', '-encap', '-inkey', pub,
+                                    '-pubin', '-keyform', 'DER',
+                                    '-out', base + SUF_CT,
+                                    '-secret', base + SUF_SS)
+                    and self.oss_ok('pkeyutl', '-decap', '-inkey',
+                                    base + SUF_PRIV, '-keyform', 'DER',
+                                    '-in', base + SUF_CT, '-secret', chk)
+                    and files_equal(chk, base + SUF_SS)):
                 p += 1
             else:
-                self.no(f'{alg} ({oid}) self-decapsulation of generated ciphertext')
+                self.no(f'{alg} ({oid}) KEM certificate, or self-decapsulation '
+                        f'of the generated ciphertext')
         self._gen_report('composite-KEM', n, p)
 
-    def _gen_cms(self):
-        ca_key = os.path.join(self.workdir, 'ca.key')
-        ca_crt = os.path.join(self.workdir, 'ca.crt')
-        if not self.oss_ok('genpkey', '-algorithm', 'ED25519', '-out', ca_key) \
-                or not self.oss_ok('x509', '-new', '-key', ca_key, '-subj',
-                                   '/CN=hybrid-cms-kem-ca', '-days', '3650',
-                                   '-out', ca_crt):
+    def _gen_cms(self, d):
+        ta = self._gen_ta('cms-ta', GEN_CMS_TA, f'/CN={OUR_PROJECT} '
+                          f'{GEN_CMS_TA} CMS TA')
+        if ta is None or not self.oss_ok('x509', '-in', ta[1], '-outform',
+                                         'DER', '-out',
+                                         os.path.join(d, 'ta.der')):
             # Fail hard: a silent note+return made 0/0 CMS look clean when
-            # --providers had no Ed25519 source (see PR #227 review).
-            self.no('cms generate: cannot create Ed25519 CA cert')
+            # --providers had no source for the trust anchor (PR #227 review).
+            self.no(f'cms generate: cannot create the {GEN_CMS_TA} trust '
+                    f'anchor')
             return
-        pt = os.path.join(self.outdir, PLAINTEXT_FILE)
+        pt = os.path.join(d, PLAINTEXT_FILE)
         with open(pt, 'w') as f:
             f.write(PLAINTEXT)
         n = p = 0
         for alg in self._hybrid_algs('-kem-algorithms'):
-            key = os.path.join(self.workdir, f'{alg}.ckey')
-            pub = os.path.join(self.workdir, f'{alg}.cpub')
-            if not self.oss_ok('genpkey', '-algorithm', alg, '-out', key):
+            kp = self._gen_keypair(alg, 'cms')
+            if kp is None:
                 continue
-            if not self.oss_ok('pkey', '-in', key, '-pubout', '-outform', 'DER',
-                               '-out', pub):
-                continue
-            oid = self._oid_of(pub)
-            if not oid:
-                continue
+            key, pub, oid = kp
             n += 1
-            base = os.path.join(self.outdir, f'id-{alg}-{oid}')
-            self.oss_ok('pkey', '-in', key, '-outform', 'DER',
-                        '-out', base + SUF_PRIV)
-            ee = base + SUF_EE
-            kemri = base + SUF_KEMRI
-            if not self.oss_ok('x509', '-new', '-force_pubkey', pub, '-CA',
-                               ca_crt, '-CAkey', ca_key, '-subj', f'/CN=ee-{oid}',
-                               '-days', '365', '-out', ee, '-outform', 'DER') \
-                    or not self.oss_ok('cms', '-encrypt', '-recip', ee,
-                                       '-aes-256-cbc', '-binary', '-in', pt,
-                                       '-outform', 'DER', '-out', kemri):
-                self.no(f'{alg} ({oid}) could not produce EE cert / EnvelopedData')
-                continue
-            r = self.oss('cms', '-decrypt', '-inform', 'DER', '-in', kemri,
-                         '-inkey', base + SUF_PRIV, '-keyform', 'DER',
-                         check=False, capture=True)
-            if r.returncode == 0 and r.stdout == PLAINTEXT:
+            base = os.path.join(d, f'id-{alg}-{oid}')
+            ok = self.oss_ok('pkey', '-in', key, '-outform', 'DER',
+                             '-out', base + SUF_PRIV)
+            ee = self._gen_ee(base, alg, pub, ta) if ok else ''
+            ok = bool(ee)
+            for suf, opts in GEN_KEMRI.items():
+                if not ok:
+                    break
+                # -recip_kdf / -recip_ukm apply to the -recip before them
+                ok = self.oss_ok('cms', '-encrypt', '-binary', '-in', pt,
+                                 '-recip', ee, *opts, '-outform', 'DER',
+                                 '-out', base + suf)
+                r = self.oss('cms', '-decrypt', '-inform', 'DER',
+                             '-in', base + suf, '-inkey', base + SUF_PRIV,
+                             '-keyform', 'DER', check=False, capture=True)
+                ok = ok and r.returncode == 0 and r.stdout == PLAINTEXT
+            if ok:
                 p += 1
             else:
-                self.no(f'{alg} ({oid}) self-decrypt of generated EnvelopedData')
+                self.no(f'{alg} ({oid}) EE certificate, or an EnvelopedData '
+                        f'variant that does not self-decrypt')
         self._gen_report('composite-KEM CMS', n, p)
 
     def _gen_report(self, noun, n, p):

@@ -29,6 +29,13 @@ import subprocess
 # scope.  scripts/check-pqc-certs-drift.sh imports this as the single source for
 # its OID-table diff; the tool treats artifacts on it as must-pass (see module
 # docstring).  NOT used to decide which corpus artifacts to read.
+# This provider: its OpenSSL provider and module name (CMakeLists.txt,
+# OUTPUT_NAME), and its project name: subject names of generated artifacts and
+# its providers/<name>/ folder in the corpus, which names the compatMatrices
+# consumer (<producer>_<consumer>.csv; the corpus readme, "Folder structure").
+OUR_PROVIDER = 'hybrid'
+OUR_PROJECT = 'hybrid-provider'
+
 ARC = r'1\.3\.6\.1\.5\.5\.7\.6\.[0-9]+'
 
 # The prototype OIDs the corpus's docs/oid_mapping.md lists for composite
@@ -61,9 +68,7 @@ RAW_BASE = ('https://raw.githubusercontent.com/'
 # every peer names files id-<combo>-<OID><suffix>.  Single-sourced here (used by
 # privs() below and by the tool) rather than scattered as string literals.
 SUF_TA = '_ta.der'               # self-signed trust-anchor cert (DER)
-SUF_TA_PEM = '_ta.pem'           # same trust anchor, PEM (our generate direction)
 SUF_PRIV = '_priv.der'           # PKCS#8 private key (DER)
-SUF_PUB = '_pub.der'             # SubjectPublicKeyInfo (DER)
 SUF_SS = '_ss.bin'               # KEM reference shared secret (raw bytes)
 SUF_CT = '_ciphertext.bin'       # KEM ciphertext (raw bytes)
 SUF_EE = '_ee.der'               # end-entity cert (our generate direction)
@@ -74,9 +79,14 @@ PLAINTEXT_FILE = 'expected_plaintext.txt'   # per-peer CMS reference plaintext
 # LAMPS default), authenticated-KEM (_kemri_auth) and user-keying-material
 # (_kemri_ukm).  We READ all of them -- OpenSSL + the composite key decrypt each
 # with a plain `cms -decrypt` (verified against bc / composite-crypto), so there
-# is no reason to skip any -- and GENERATE the HKDF-SHA256 default.
+# is no reason to skip any -- and GENERATE the four the corpus readme lists for
+# a recipient (CMS v3: _kemri_<kdf>, _kemri_ukm, _kemri_auth and
+# _kemri_auth_<kdf>), each with the HKDF-SHA256 default.
 KEMRI_KDF = 'id-alg-hkdf-with-sha256'
-SUF_KEMRI = f'_kemri_{KEMRI_KDF}.der'   # the variant we generate
+SUF_KEMRI = f'_kemri_{KEMRI_KDF}.der'
+SUF_KEMRI_UKM = '_kemri_ukm.der'
+SUF_KEMRI_AUTH = '_kemri_auth.der'
+SUF_KEMRI_AUTH_KDF = f'_kemri_auth_{KEMRI_KDF}.der'
 KEMRI_GLOB = '*_kemri_*.der'            # every recipient variant we read
 
 # ---------------------------------------------------------------------------

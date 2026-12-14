@@ -89,12 +89,27 @@ python3 ./test/pqc_corpus_interop.py --openssl <ossl> --libpath <libdir> \
 - **`verify`** (*they generate, we read*): download each peer's zip and classify
   every artifact as above. `--strict` turns an unreachable peer — and any
   composite OID we cannot read — from SKIP into FAIL.
-- **`generate`** (*we generate, others read*): emit this provider's composite
-  `sig` + `kem` + `cms` artifacts in the corpus flat layout (`id-<alg>-<OID>_…`)
-  and self-verify: those on the LAMPS composite arc and, with oqsprovider
-  loaded, composite FrodoKEM's prototype OIDs (`OUR_ARCS` in
-  `test/pqc_corpus_common.py`). This is the set to zip under `providers/hybrid-provider/` for a
-  submission, after which the corpus CI verifies *us*.
+- **`generate`** (*we generate, others read*): write this provider's composite
+  artifacts in the layouts of the corpus readme ("Zip Format (R5)", "CMS --
+  artifacts_cms_v3.zip"), as `artifacts_certs_r5.zip` and
+  `artifacts_cms_v3.zip` (each also unpacked) under `--outdir`: those on the
+  LAMPS composite arc and, with oqsprovider loaded, composite FrodoKEM's
+  prototype OIDs (`OUR_ARCS` in `test/pqc_corpus_common.py`).
+  - certs: per signature a self-signed `_ta.der` and its `_priv.der`; per KEM
+    an `_ee.der` signed by the ML-DSA trust anchor of the KEM's NIST category
+    (ML-DSA-65 or -87, shipped as `ml-dsa-NN-<OID>_ta.der`), its `_priv.der`,
+    `_ciphertext.bin` and `_ss.bin`.
+  - cms: an ML-DSA-44 `ta.der`, `expected_plaintext.txt`, and per KEM an
+    `_ee.der` signed by it, its own `_priv.der` (not the certs zip's key), and
+    four messages: `_kemri_id-alg-hkdf-with-sha256`, `_kemri_ukm`,
+    `_kemri_auth` and `_kemri_auth_id-alg-hkdf-with-sha256` (HKDF-SHA256,
+    AES-256 key wrap; AES-256-CBC, AES-256-GCM for the AuthEnvelopedData).
+
+  Every artifact is self-checked as written: each trust anchor verifies, each
+  `_ee.der` passes `openssl verify` under its anchor, each ciphertext
+  decapsulates to its `_ss.bin` and each message decrypts with its key. The
+  two zips are what a submission puts under `providers/hybrid-provider/`,
+  after which the corpus CI verifies *us*.
 - **`all`** — both.
 
 Beyond verifying the cert / decapsulating / decrypting, the tool also checks
@@ -119,7 +134,8 @@ signature is the issuer's algorithm, not this provider's code.
 Useful flags: `--providers "name[=/path] …"` (what to load), `--propquery` (pin a
 contested algorithm to a provider), `--provider-param NAME:KEY=VAL`, `--csv PATH`
 (flat per-OID coverage table), `--compat-csv DIR` / `--csv-consumer NAME` (write
-the corpus's own `compatMatrices` submission CSVs, `<peer>_<consumer>.csv`; rows
+the corpus's own `compatMatrices` submission CSVs, `<peer>_<consumer>.csv`; the
+consumer defaults to `hybrid-provider`, the name of our corpus folder; rows
 only for the OIDs this provider serves, each the result of a composition it
 performs: a plain algorithm a component provider serves directly is that
 provider's result, not ours; a missing row means the check did not apply, `N`
@@ -195,8 +211,8 @@ Pure ML-DSA/ML-KEM/SLH-DSA artifacts from the same corpus come out as
 **qualified** (served by the default provider), demonstrating the plain-PQ
 components this provider composes with; loading another component provider
 qualifies its algorithms the same way. Write direction: `generate` produces and
-self-verifies **18 sig + 20 kem + 20 cms** conformant artifacts (the 8
-composite FrodoKEM ones with oqsprovider loaded). No artifacts
+self-verifies **18 sig + 20 kem + 20 cms** (×4 messages) composite artifact
+sets (the 8 composite FrodoKEM ones with oqsprovider loaded). No artifacts
 have been submitted to the corpus yet — the capability is in place, participation
 would be opt-in.
 
