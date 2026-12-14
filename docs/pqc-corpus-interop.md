@@ -36,13 +36,22 @@ currently loaded handle this?* — which partitions each algorithm OID:
   with that component is confirmed. Loading `oqsprovider` thus qualifies its
   plain-PQ algorithms (Falcon, …) against the corpus for free — no arc to curate
   (`--providers "default hybrid oqsprovider=/path/oqsprovider.so"`).
-- **not-served** — nothing loaded can complete the operation: informational (the
+- **failed outside our OIDs (N)** — not ours, and a loaded provider implements
+  the algorithm (it decodes a key of the artifact and re-encodes it under the
+  artifact's own OID), but the check failed. The tool assigns no fault: the
+  peer's artifact or the implementing provider may be wrong, so each such line
+  is untriaged until someone looks. Informational and never gating, but printed
+  as its own `N` line so such a failure is not hidden among the not-served ones.
+  Known causes are listed under
+  [Failures outside our OIDs](#failures-outside-our-oids).
+- **not-served** — nothing loaded implements the algorithm: informational (the
   corpus ships ~30 algorithm families; e.g. McEliece with no such provider).
 
 "Served" means the **operation actually completed to the right answer**, not that
 the key merely parsed — so an algorithm whose SPKI decodes but whose signature
 OpenSSL cannot verify (e.g. pre-hash HashML-DSA on an OpenSSL that lacks it) is
-correctly *not-served*, not a false failure.
+correctly *not-served*, not a false failure: the key decodes only as the pure
+algorithm, so the artifact's own (pre-hash) algorithm is not implemented here.
 
 ## The three artifact kinds
 
@@ -51,7 +60,7 @@ One walk covers all three overlaps the corpus and this provider share:
 | Kind | Corpus artifact | Check | Floor |
 |---|---|---|---|
 | `sig` | `…_ta.der` trust-anchor cert | `openssl verify` the self-signed cert | 3.5+ |
-| `kem` | `…_ciphertext.bin` + `…_ss.bin` + `…_priv.der` | decapsulate → match the shipped shared secret | 3.5+ |
+| `kem` | `…_ciphertext.bin` + `…_ss.bin` + `…_priv.der` (+ `…_ee.der`) | decapsulate → match the shipped shared secret; the KEM certificate verifies under the shipped trust anchors (informational) | 3.5+ |
 | `cms` | `…_kemri_*.der` — all RFC 9629 recipient variants (plain HKDF-SHA256, authenticated `_kemri_auth`, user-keying-material `_kemri_ukm`) | `cms -decrypt` → match `expected_plaintext.txt` | 3.6+ |
 
 Composite components (ML-DSA/ML-KEM + RSA/ECDSA/EdDSA/ECDH/X25519/X448) come from
@@ -96,13 +105,29 @@ This exercises the PKCS#8 decoder and signer the cert verify never touches; a
 form that does not load is a SKIP (peers ship encodings the spec does not
 define), a loadable form that fails is a FAIL for an OID we must read.
 
+For a KEM, "consistent" also covers the KEM certificate (`…_ee.der`): every
+private key form and the certificate carry the same public key. The certificate
+also gets the corpus's `cert` row, defined by its signature alone ("a valid
+signature, by the associated ML-DSA TA"), from a plain `openssl verify` under
+the trust anchors shipped in the same zip: `Y` when it verifies, `N` when
+OpenSSL reports the signature itself bad, and no row otherwise. "Otherwise"
+covers no anchors shipped, a key no loaded provider decodes, and any other
+verify error, e.g. no shipped anchor matching the issuer the certificate names,
+which says nothing about the signature. The check is informational: the
+signature is the issuer's algorithm, not this provider's code.
+
 Useful flags: `--providers "name[=/path] …"` (what to load), `--propquery` (pin a
 contested algorithm to a provider), `--provider-param NAME:KEY=VAL`, `--csv PATH`
 (flat per-OID coverage table), `--compat-csv DIR` / `--csv-consumer NAME` (write
-the corpus's own `compatMatrices` submission CSVs, `<peer>_<consumer>.csv`),
+the corpus's own `compatMatrices` submission CSVs, `<peer>_<consumer>.csv`; rows
+only for the OIDs this provider serves, each the result of a composition it
+performs: a plain algorithm a component provider serves directly is that
+provider's result, not ours; a missing row means the check did not apply, `N`
+that it ran and failed),
 `-v/--verbose` (per-artifact trail behind the summary — each line ends in
 `PASS (ours)`, `PASS (component: <provider>)` naming the component that served
-it, `FAIL (...)`, `NONCONF (...)` with the broken rule, or
+it, `FAIL (...)`, `NONCONF (...)` with the broken rule,
+`N (implemented here: ...)`, or
 `skip (not served: ...)`), `--workdir` / `--keep`,
 `--round` / `--cms-version`.
 
@@ -152,6 +177,19 @@ blocks (see [release-checklist.md](release-checklist.md)). Current findings:
   in their size-table appendix, a bullet older than the §4 MUST; RFC 10073
   Appendix A drops it, and its Table 6 gives every ECDSA public key the fixed,
   uncompressed length.
+
+### Failures outside our OIDs
+
+An `N` line is a failure in another provider's algorithm, so it never blocks a
+release, but each one is triaged by hand: whether the artifact breaks a spec
+rule, or the implementing provider is at fault. Known causes, by the rule
+involved (a line whose cause is not listed here is new: triage it, then add it):
+
+- **CMS AuthEnvelopedData with an ML-KEM key in a KeyTransRecipientInfo.**
+  RFC 9629 conveys a KEM through `KEMRecipientInfo` (`ori`, `id-ori-kem`); a
+  KEM cannot do key transport, so OpenSSL finds no matching recipient although
+  the private key loads. The same producer's messages that use
+  `KEMRecipientInfo` decrypt. Seen for ML-KEM-512/768/1024 (round cms v3).
 
 Pure ML-DSA/ML-KEM/SLH-DSA artifacts from the same corpus come out as
 **qualified** (served by the default provider), demonstrating the plain-PQ

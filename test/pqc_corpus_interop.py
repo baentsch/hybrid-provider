@@ -28,6 +28,12 @@
 #               (explain_peer), and printed with that rule.  Not a FAIL: we do
 #               not relax a MUST to read it.  A must-read artifact the tool
 #               cannot explain stays a FAIL, so every peer failure is explained.
+#   failed outside our OIDs (N)
+#               not ours, but a loaded provider implements the algorithm (it
+#               decodes a key of the artifact under the artifact's own OID) and
+#               the check failed.  Untriaged: the tool assigns no fault -- the
+#               peer's artifact or that provider may be wrong.  Informational,
+#               never gating; known causes: docs/pqc-corpus-interop.md.
 #   not-served  none of the providers WE loaded can complete the operation.  The
 #               artifact is of course valid -- the peer that produced it ran some
 #               provider we have not loaded (or one that assigns the algorithm a
@@ -64,8 +70,8 @@ sys.path.insert(0, os.path.dirname(__file__))
 from pqc_corpus_common import (  # noqa: E402  (import must follow sys.path setup)
     ARC, KEMRI_GLOB, N_COMPOSITE_KEM_OIDS, N_COMPOSITE_SIG_OIDS, OUR_ARCS,
     PLAINTEXT_FILE, RAW_BASE, SUF_CT, SUF_EE, SUF_KEMRI, SUF_PRIV, SUF_PUB,
-    SUF_SS, SUF_TA, SUF_TA_PEM, _objects, cert_public_key_bits, file_oid,
-    files_equal, oid_check, privs, report_oid, soext)
+    SUF_SS, SUF_TA, SUF_TA_PEM, _objects, cert_public_key_bits, embedded_oids,
+    file_oid, files_equal, oid_check, privs, report_oid, soext)
 
 # Peers that publish each artifact kind.  Classification is arc-free/capability-
 # driven, but *which peers* ship a given kind is curated: it mirrors the corpus
@@ -81,6 +87,9 @@ CMS_PEERS = 'composite-crypto bc composite-frodokem-ref-impl'
 
 # Our generated CMS EnvelopedData payload.
 PLAINTEXT = os.environ.get('PLAINTEXT', 'Hello, World!')
+
+# x509_vfy.h: the certificate's signature does not verify under its issuer.
+X509_V_ERR_CERT_SIGNATURE_FAILURE = 7
 
 _ARC_RE = re.compile(ARC + r'$')
 _OUR_ARCS_RE = re.compile(OUR_ARCS + r'$')
@@ -119,6 +128,7 @@ class Corpus:
         self.fail_count = 0
         self.skip_count = 0
         self.nonconf_count = 0
+        self.outside_count = 0
         self._use_color = False
         # Aggregated per-OID state for the coverage report / CSV:
         #   oid -> {'fam','ship':set(peers),'served':set(peers),'wrong':bool,
@@ -129,6 +139,7 @@ class Corpus:
         self._component_cache = None  # lazily-built oid -> [component names]
         self._our_key = {}          # oid -> a key file the hybrid provider made
         self._our_parts = {}        # oid -> [(label, bytes)] of its public key
+        self._anchors_pem = {}      # dir -> PEM bundle of its trust anchors
 
     # ---- CLI ---------------------------------------------------------------
 
@@ -354,6 +365,9 @@ class Corpus:
     def nonconf(self, msg):
         print(f'  {self._c(35, "NONCONF")}  {msg}'); self.nonconf_count += 1
 
+    def outside(self, msg):
+        print(f'  {self._c(33, "N")}  {msg}'); self.outside_count += 1
+
     def miss(self, msg):
         self.no(msg) if self.strict else self.note(msg)
 
@@ -526,6 +540,30 @@ class Corpus:
                 and self.oss_ok('pkeyutl', '-verify', '-pubin', '-inkey',
                                 pub_pem, '-rawin', '-in', msg, '-sigfile', sig))
 
+    def _implemented(self, fam, art, oid):
+        """Does a loaded provider implement the artifact's own algorithm?
+
+        True when it decodes a key of the artifact (the trust anchor's public
+        key; a KEM/CMS private key form) and, re-encoding it, writes *oid*: a
+        key decoded as some other algorithm (e.g. a pre-hash signature OID on a
+        pure-key SPKI) does not count. Separates "implemented here but failed"
+        from "not served" for OIDs that are not ours.
+        """
+        spki = os.path.join(self.workdir, 'impl-spki.der')
+        if fam == 'sig':
+            pub = os.path.join(self.workdir, 'impl-pub.pem')
+            srcs = [('x509', '-inform', 'DER', '-in', art, '-noout', '-pubkey',
+                     '-out', pub)]
+            conv = [('pkey', '-pubin', '-in', pub, '-outform', 'DER', '-out', spki)]
+        else:
+            base = art.split('_kemri_', 1)[0] if fam == 'cms' else art[:-len(SUF_SS)]
+            srcs = [()] * len(privs(base))
+            conv = [('pkey', '-in', f, '-inform', 'DER', '-pubout', '-outform',
+                     'DER', '-out', spki) for f in privs(base)]
+        return any((not src or self.oss_ok(*src)) and self.oss_ok(*cmd)
+                   and embedded_oids(spki, re.escape(oid), self.openssl_bin)
+                   for src, cmd in zip(srcs, conv))
+
     def probe_sig(self, ta):
         pem = ta + '.pem'
         if not self.oss_ok('x509', '-inform', 'DER', '-in', ta, '-out', pem):
@@ -553,6 +591,49 @@ class Corpus:
             rows.append(('consistent', consistent))
         return served, ('' if served else 'not verified'), rows
 
+    def _anchors(self, d):
+        """A PEM file with every trust anchor (*_ta.der) shipped in dir *d*, or
+        '' if it ships none. Cached per dir (the corpus readme asks for a flat
+        folder per zip)."""
+        if d not in self._anchors_pem:
+            pems = ''.join(self.oss_output('x509', '-inform', 'DER', '-in', ta)
+                           for ta in sorted(glob.glob(os.path.join(d, '*' + SUF_TA))))
+            bundle = ''
+            if pems:
+                bundle = os.path.join(self.workdir,
+                                      'anchors-%d.pem' % len(self._anchors_pem))
+                with open(bundle, 'w') as f:
+                    f.write(pems)
+            self._anchors_pem[d] = bundle
+        return self._anchors_pem[d]
+
+    def _kem_cert(self, ee):
+        """(verdict, public key PEM) of a KEM end-entity certificate for the
+        corpus compat-matrix `cert` row, defined by the signature alone ("had a
+        valid signature, by the associated ML-DSA TA"), from a plain `openssl
+        verify` under the trust anchors shipped beside it:
+          True   it verifies (path validation includes that signature);
+          False  OpenSSL reports the signature itself bad (error
+                 X509_V_ERR_CERT_SIGNATURE_FAILURE);
+          None   no row: no anchors shipped, the key does not decode (path
+                 validation decodes every key on the path), or any other error,
+                 e.g. no shipped anchor matches the issuer the certificate
+                 names -- which says nothing about its signature."""
+        pem = ee + '.pem'
+        if not self.oss_ok('x509', '-inform', 'DER', '-in', ee, '-out', pem):
+            return False, ''
+        pub = self.oss_output('x509', '-in', pem, '-noout', '-pubkey')
+        anchors = self._anchors(os.path.dirname(ee))
+        if not anchors or not pub:
+            return None, pub
+        r = self.oss('verify', '-no_check_time', '-CAfile', anchors, pem,
+                     check=False, capture=True)
+        if r.returncode == 0:
+            return True, pub
+        m = re.search(r'^error (\d+) at ', r.stdout + r.stderr, re.M)
+        return (False if m and int(m.group(1)) == X509_V_ERR_CERT_SIGNATURE_FAILURE
+                else None), pub
+
     def probe_kem(self, ss):
         base = ss[:-len(SUF_SS)]
         ct = base + SUF_CT
@@ -561,7 +642,14 @@ class Corpus:
             return False, f'missing {SUF_PRIV} / {SUF_CT}', []
         served = False
         rows = []
-        consistent = None
+        cert_pub = ''
+        if os.path.isfile(base + SUF_EE):
+            cert_ok, cert_pub = self._kem_cert(base + SUF_EE)
+            rows.append(('cert', cert_ok))
+        # "consistent" (corpus compat-matrix instructions): every private key
+        # form yields the same public key, which is also the certificate's.
+        # Not applicable to one form without a certificate.
+        pubs = [cert_pub] if cert_pub else []
         for priv in forms:
             form = self._key_form(priv)
             if not self.oss_ok('pkey', '-in', priv, '-inform', 'DER', '-noout'):
@@ -572,10 +660,11 @@ class Corpus:
                               'DER', '-in', ct, '-secret', out)
                   and files_equal(out, ss))
             rows.append((form, ok))
-            consistent = ok if consistent is None else (consistent and ok)
+            pubs.append(self.oss_output('pkey', '-in', priv, '-inform', 'DER',
+                                        '-pubout'))
             served = served or ok
-        if consistent is not None:
-            rows.append(('consistent', consistent))
+        if len(pubs) > 1:
+            rows.append(('consistent', all(p and p == pubs[0] for p in pubs)))
         return served, ('' if served else 'no key form decapsulated'), rows
 
     def probe_cms(self, blob, expected):
@@ -668,7 +757,8 @@ class Corpus:
 
     # ---- verify ------------------------------------------------------------
 
-    def _classify(self, fam, peer, oid, src, served, detail, why=''):
+    def _classify(self, fam, peer, oid, src, served, detail, why='',
+                  implemented=True):
         """Record one probed artifact and emit its FAIL / NONCONF line.
 
         *why* is explain_peer's finding for an unread must-read artifact.
@@ -676,7 +766,7 @@ class Corpus:
         report_oid(fam, peer, oid)
         st = self._oidstat.setdefault(
             oid, {'fam': fam, 'ship': set(), 'served': set(), 'wrong': False,
-                  'nonconf': set()})
+                  'nonconf': set(), 'outside': set()})
         st['ship'].add(peer)
         base = os.path.basename(src)
         if served:
@@ -691,10 +781,17 @@ class Corpus:
             st['wrong'] = True
             self.no(f'{peer}: {oid} ({base}) {detail} '
                     f'[served by hybrid: must read]')
+        elif implemented:
+            # Not ours, but a loaded provider implements the algorithm and the
+            # check failed.  No fault assigned (the artifact or that provider):
+            # informational, never gating, but never hidden among "not served".
+            st['outside'].add(peer)
+            self.outside(f'{peer}: {oid} ({base}) {detail} [implemented by a '
+                         f'loaded provider; outside our OIDs, untriaged]')
 
     def _walk_kind(self, peer, d, fam, zip_tag, pattern, probe, expected=None):
         """Probe every artifact of one kind under a peer dir.  Returns counts."""
-        n = ours = qual = unserved = 0
+        n = ours = qual = unserved = outside = 0
         for art in sorted(glob.glob(os.path.join(d, '**', pattern),
                                     recursive=True)):
             oid = file_oid(art)
@@ -719,7 +816,9 @@ class Corpus:
                                     else probe(art))
             why = (self.explain_peer(fam, art)
                    if not served and self.must_pass(oid) else '')
-            self._classify(fam, peer, oid, art, served, detail, why)
+            implemented = (served or self.must_pass(oid)
+                           or self._implemented(fam, art, oid))
+            self._classify(fam, peer, oid, art, served, detail, why, implemented)
             self._key_forms(peer, fam, zip_tag, oid, served, rows, why)
             if served and oid in self.ours:
                 ours += 1
@@ -730,6 +829,9 @@ class Corpus:
                 verdict = f'PASS (component: {comp})'
             elif self.must_pass(oid):
                 verdict = f'NONCONF ({why})' if why else f'FAIL ({detail})'
+            elif implemented:
+                outside += 1
+                verdict = f'N (implemented here: {detail})'
             else:
                 unserved += 1
                 verdict = f'skip (not served: {detail})' if detail \
@@ -737,7 +839,7 @@ class Corpus:
             if self.verbose:
                 print(f'    {peer} [{fam}] {oid} {os.path.basename(art)}'
                       f'  ->  {verdict}')
-        return n, ours, qual, unserved
+        return n, ours, qual, unserved, outside
 
     def _key_forms(self, peer, fam, zip_tag, oid, served, rows, why=''):
         """Apply per-key-form results: compatMatrices CSV + FAIL/SKIP policy.
@@ -749,17 +851,37 @@ class Corpus:
         counted as a SKIP (those count real environment gaps, not per-form detail).
         So is a failure on an artifact explained as peer non-conformance (*why*):
         the key forms are checked against that same non-conforming public key.
+
+        compatMatrices rows are written only for the OIDs this provider serves:
+        each row is the result of a composition it performs. A plain algorithm
+        a component provider serves directly is that provider's result, not
+        ours. Within that, no row means the check did not apply, N that it ran
+        and failed.
         """
         for typ, ok in rows:
-            if self.compat_dir and ok is not None:
+            if self.compat_dir and ok is not None and oid in self.ours:
                 self._compat_row(peer, fam, zip_tag, oid, typ, ok)
-            if typ == 'cert' or ok:          # primary handled by _classify
+            # A cert row is the primary check (handled by _classify) except for
+            # a KEM, whose primary is decapsulation.
+            if (typ == 'cert' and fam != 'kem') or ok:
                 continue
-            label = f'{peer}: {oid} key form {typ}' if typ != 'consistent' \
-                else f'{peer}: {oid} key forms inconsistent with trust anchor'
+            label = {'consistent': f'{peer}: {oid} key forms inconsistent with '
+                                   f'the certificate',
+                     'cert': f'{peer}: {oid} KEM certificate under the shipped '
+                             f'trust anchors'}.get(typ, f'{peer}: {oid} key form {typ}')
             if ok is None:
                 if self.verbose:
-                    print(f'    .. {peer}: {oid} key form {typ} not loadable')
+                    print(f'    .. {label}: ' + (
+                        'no row (no anchors shipped, its key not loadable, or '
+                        'not verified for a reason other than its signature, '
+                        'e.g. no shipped anchor matches its issuer)'
+                        if typ == 'cert' else 'not loadable'))
+            elif typ == 'cert':
+                # Informational: the signature is the issuer's algorithm (a
+                # component's). Our code's part, decoding the certificate's
+                # key, is under "consistent".
+                if self.verbose:
+                    print(f'    .. {label}: signature does not verify')
             elif self.must_pass(oid) and why:
                 if self.verbose:
                     print(f'    .. {label} failed: follows from the peer '
@@ -811,14 +933,15 @@ class Corpus:
                         self.miss(f'{peer} [cms]: no {PLAINTEXT_FILE} '
                                   f'(cannot assert content)')
                         continue
-                n, o, q, u = self._walk_kind(peer, d, name, f'{prefix}_{tag}',
-                                             pattern, probe, expected)
+                n, o, q, u, x = self._walk_kind(peer, d, name, f'{prefix}_{tag}',
+                                                pattern, probe, expected)
                 if n == 0:
                     self.miss(f'{peer} [{name}]: ships no {name} artifacts '
                               f'in {prefix}_{tag}')
                 else:
                     self.ok(f'{peer} [{name}]: {o} PASS(ours), '
-                            f'{q} PASS(component), {u} not-served (of {n})')
+                            f'{q} PASS(component), {x} N(outside our OIDs), '
+                            f'{u} not-served (of {n})')
 
         self._coverage()
 
@@ -858,7 +981,7 @@ class Corpus:
     def _coverage(self):
         """Global per-OID partition + composite coverage lines + optional CSV."""
         comp_sig = comp_kem = 0
-        n_ours = n_qual = n_unserved = 0
+        n_ours = n_qual = n_unserved = n_outside = 0
         rows = []
         for oid in sorted(self._oidstat):
             st = self._oidstat[oid]
@@ -877,6 +1000,8 @@ class Corpus:
                 status = 'peer-nonconformant'
             elif self.must_pass(oid):
                 status = 'FAIL'
+            elif st['outside']:
+                status = 'failed-untriaged'; n_outside += 1
             else:
                 status = 'not-served'; n_unserved += 1
             rows.append((st['fam'], oid, is_ours, len(st['ship']),
@@ -886,6 +1011,7 @@ class Corpus:
         print(f'  Coverage over {len(self._oidstat)} distinct corpus OIDs:')
         print(f'    served by hybrid (ours):       {n_ours}')
         print(f'    served by a component only:    {n_qual}')
+        print(f'    implemented here, failed:      {n_outside}')
         print(f'    not served by anything loaded: {n_unserved}')
         print(f'  distinct composite OIDs verified: '
               f'sig {comp_sig}/{N_COMPOSITE_SIG_OIDS}, '
@@ -1062,7 +1188,8 @@ class Corpus:
             self.hdr(f'Summary ({self.mode})')
             print(f'  passed: {self.pass_count}   failed: {self.fail_count}'
                   f'   skipped: {self.skip_count}'
-                  f'   peer non-conformance: {self.nonconf_count}')
+                  f'   peer non-conformance: {self.nonconf_count}'
+                  f'   failed outside our OIDs: {self.outside_count}')
             sys.exit(0 if self.fail_count == 0 else 1)
         finally:
             self.cleanup()
