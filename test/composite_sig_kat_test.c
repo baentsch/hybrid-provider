@@ -15,7 +15,9 @@
  *   K5. a fresh signature by `sk` under `ctx` verifies under `pk` (ML-DSA
  *       signing is randomized, so there is no byte-exact signing KAT).
  *   K6. `sk_pkcs8` decodes to the same key: public equals `pk`, and the raw
- *       private export equals `sk` byte-for-byte.
+ *       private export equals `sk` byte-for-byte. A freshly generated key's
+ *       PKCS#8 encodes its traditional component like `sk` does: RFC 10073
+ *       sec. 4 allows one encoding (an ECPrivateKey without `publicKey`).
  *   K7. `x5c` decodes, carries `pk`, and its self-signature verifies.
  *   K8. External prehash: `s`/`sWithContext` verify over PH(m), a PH(m)
  *       signature verifies over m, a short ph / other digest is refused.
@@ -378,6 +380,10 @@ static void check(OSSL_LIB_CTX *ctx, const KAT *k,
            "K6: sk_pkcs8 decode");
     EXPECT(EVP_PKEY_eq(p8, pub) == 1, "K6: sk_pkcs8 public key != pk");
     EXPECT(priv_equals(p8, KAT_FIELD(k, KAT_SK)), "K6: sk_pkcs8 private != sk");
+    EXPECT(hybrid_test_fresh_priv_like(ctx, k->name, KAT_FIELD(k, KAT_SK),
+                                       info->sizes->pq_priv),
+           "K6: a generated key's traditional private key is not encoded "
+           "like sk's");
     /* K7 */
     /* Decode in the test's libctx, where the hybrid provider is loaded. No
      * propq: verify maps the signature OID to (PH, key) and fetches PH under

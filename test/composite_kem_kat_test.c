@@ -16,7 +16,9 @@
  *   K3. `dk_pkcs8` decodes to the same key: public equals `ek`, and the raw
  *       private export equals `dk` byte for byte. So does `dk_pkcs8_v2` (a
  *       version 2 OneAsymmetricKey that also carries `ek`), where the file has
- *       that column.
+ *       that column. A freshly generated key's PKCS#8 encodes its traditional
+ *       component like `dk` does: the draft allows one encoding (an
+ *       ECPrivateKey without `publicKey`).
  *   K4. Decapsulating `c` recovers `k`, with the `dk` key and with the
  *       `dk_pkcs8` key.
  *   K5. Encapsulating to `ek` gives a ciphertext that `dk` decapsulates to the
@@ -247,6 +249,10 @@ static void check(OSSL_LIB_CTX *ctx, const KAT *k, X509 *cacert)
            "K3: dk_pkcs8 decode");
     EXPECT(EVP_PKEY_eq(p8, pub) == 1, "K3: dk_pkcs8 public key != ek");
     EXPECT(priv_equals(p8, KAT_FIELD(k, KAT_DK)), "K3: dk_pkcs8 private != dk");
+    EXPECT(hybrid_test_fresh_priv_like(ctx, k->name, KAT_FIELD(k, KAT_DK),
+                                       info->sizes->pq_priv),
+           "K3: a generated key's traditional private key is not encoded "
+           "like dk's");
     if (k->v[KAT_DK_PKCS8_V2] != NULL) {
         EXPECT((p8v2 = decode_p8(ctx, k->name,
                                  KAT_FIELD(k, KAT_DK_PKCS8_V2))) != NULL,

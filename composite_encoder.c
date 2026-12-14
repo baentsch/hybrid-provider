@@ -21,6 +21,7 @@
 #include "hybrid_prov.h"
 #include <openssl/evp.h>
 #include <openssl/core_names.h>
+#include <openssl/params.h>
 #include <openssl/x509.h>
 #include <openssl/pem.h>
 #include <openssl/err.h>
@@ -77,11 +78,20 @@ err:
     return NULL;
 }
 
-/* One classical private component: raw for raw-key types (Ed, X), else i2d DER. */
+/*
+ * One classical private component: raw for raw-key types (Ed, X), else i2d DER.
+ * A key type that can leave its public key out of its private encoding (EC's
+ * "include-public") is encoded without it: the composite specs define a single
+ * encoding, "ECPrivateKey ... but without the 'publicKey' field" (RFC 10073
+ * sec. 4; draft-ietf-lamps-pq-composite-kem-24, "Serialization", ECDH). OpenSSL
+ * writes the field by default for a generated key, so it is switched off on a
+ * duplicate, leaving the component key itself unchanged.
+ */
 static int component_priv(EVP_PKEY *pkey, unsigned char **buf, size_t *len)
 {
     size_t n = 0;
     unsigned char *der = NULL;
+    EVP_PKEY *nopub = NULL;
     int dlen;
 
     if (EVP_PKEY_get_raw_private_key(pkey, NULL, &n) > 0 && n > 0) {
@@ -95,7 +105,19 @@ static int component_priv(EVP_PKEY *pkey, unsigned char **buf, size_t *len)
         return 1;
     }
     ERR_clear_error();
-    if ((dlen = i2d_PrivateKey(pkey, &der)) <= 0)
+    if (OSSL_PARAM_locate_const(EVP_PKEY_settable_params(pkey),
+                                OSSL_PKEY_PARAM_EC_INCLUDE_PUBLIC) != NULL) {
+        if ((nopub = EVP_PKEY_dup(pkey)) == NULL
+                || !EVP_PKEY_set_int_param(nopub,
+                                           OSSL_PKEY_PARAM_EC_INCLUDE_PUBLIC, 0)) {
+            EVP_PKEY_free(nopub);
+            return 0;
+        }
+        pkey = nopub;
+    }
+    dlen = i2d_PrivateKey(pkey, &der);
+    EVP_PKEY_free(nopub);
+    if (dlen <= 0)
         return 0;
     *buf = der;
     *len = (size_t)dlen;
