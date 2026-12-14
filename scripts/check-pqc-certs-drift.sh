@@ -172,6 +172,17 @@ if grep -qE '^ *NONCONF' "$tmp/verify.log"; then
     echo
 fi
 
+# Informational: artifacts outside our OIDs that a loaded provider implements
+# but fails (the tool's "N" lines). No fault is assigned; they do not set
+# drift, and are listed so such a failure is never hidden among the not-served
+# artifacts. A new one is triaged and its cause added to
+# docs/pqc-corpus-interop.md "Failures outside our OIDs".
+if grep -qE '^ *N  ' "$tmp/verify.log"; then
+    echo "## Failed outside our OIDs, untriaged (informational; known causes: docs/pqc-corpus-interop.md):"
+    grep -E '^ *N  ' "$tmp/verify.log" | sed -E 's/^ *N +/  - /'
+    echo
+fi
+
 # Informational: each peer's coverage of our OIDs. It does not set drift. A
 # shipped OID we do not serve is already a check-3 FAIL above.
 echo "## Per-peer coverage of our OIDs (informational):"
