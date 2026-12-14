@@ -168,7 +168,9 @@ provider assigns **private-use** points `0xFFE0…` (RFC 8446 §4.2.3) instead. 
 RFC 10073 reference vectors: `s` and `sWithContext` verify (the latter under the
 draft's `ctx`, which must also be bound), `sk` imports to `pk` and signs, the
 `sk_pkcs8` decode matches `sk` byte-for-byte, and the self-signed `x5c` carries
-`pk` and verifies. M' matches the draft's two worked samples byte-for-byte
+`pk` and verifies. A freshly generated key's private key encodes its traditional
+component in §4's single form, the DER layout of `sk`'s (an ECPrivateKey without
+`publicKey`; `composite_sig_kat_test` K6). M' matches the draft's two worked samples byte-for-byte
 (`composite_sig_test`), and a context string over 255 bytes is refused. The
 context string is bound whichever way it is delivered (init param, set after
 init, a copied operation context, the streaming message-signature API;
@@ -225,7 +227,9 @@ Underlying: FIPS 203 (ML-KEM), RFC 8017 (RSA-OAEP), RFC 7748, RFC 5480.
 **Conformance evidence.** *Tested:* for all 12 combos, every field of the
 reference vectors (`composite_kem_kat_test`): `ek` and raw `dk` import, and
 `dk`'s public key is `ek`; `dk_pkcs8` decodes to the same key, its raw private
-export equal to `dk`; decapsulating `c` with either key recovers `k`; a fresh
+export equal to `dk`; a freshly generated key's private key encodes its
+traditional component in the draft's single form, the DER layout of `dk`'s (an
+ECPrivateKey without `publicKey`; K3); decapsulating `c` with either key recovers `k`; a fresh
 encapsulation to `ek` and to `x5c`'s key decapsulates under `dk` (the draft's
 two tests); `x5c` carries `ek` and verifies under `cacert`, which verifies
 itself. All three worked combiner examples the draft includes (X25519, P-256,

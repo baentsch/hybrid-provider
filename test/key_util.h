@@ -26,6 +26,8 @@
 #include <openssl/objects.h>
 #include <openssl/core_names.h>
 #include <openssl/params.h>
+#include <openssl/encoder.h>
+#include <openssl/x509.h>       /* PKCS8_PRIV_KEY_INFO */
 #include "prov_util.h"          /* HYBRID_TEST_PROPQ */
 
 /* Fail the current check: print `what` and the error queue, clear `ok`, and
@@ -428,6 +430,103 @@ static inline int hybrid_test_digest_extremes(const HYBRID_TEST_DIGESTS *ds,
         found = 1;
     }
     return found;
+}
+
+/* The tags of the elements of the DER SEQUENCE der[0..len), in order, into
+ * tags[0..max); their count, or -1 if der is not one well-formed SEQUENCE
+ * filling len (a raw key, e.g. Ed25519's 32 bytes, is not). */
+static inline int hybrid_test_der_seq_tags(const unsigned char *der, size_t len,
+                                           unsigned char *tags, int max)
+{
+    size_t i = 0, end = 0;
+    int n = 0, first = 1;
+
+    while (i < len) {
+        unsigned char tag = der[i];
+        size_t l, hl = 2;
+
+        if (len - i < 2)
+            return -1;
+        l = der[i + 1];
+        if (l & 0x80) {
+            size_t k = l & 0x7f;
+
+            if (k == 0 || k > sizeof(size_t) || len - i - 2 < k)
+                return -1;
+            for (l = 0; k > 0; k--, hl++)
+                l = (l << 8) | der[i + hl];
+        }
+        if (len - i - hl < l)
+            return -1;
+        if (first) {                     /* the outer SEQUENCE: step inside */
+            if (tag != 0x30 || hl + l != len)
+                return -1;
+            first = 0;
+            i = hl;
+            end = len;
+            continue;
+        }
+        if (n == max)
+            return -1;
+        tags[n++] = tag;
+        i += hl + l;
+    }
+    return first || i != end ? -1 : n;
+}
+
+/* 1 iff a[0..alen) and b[0..blen) are encoded alike: DER SEQUENCEs whose
+ * elements carry the same tags in the same order (so the same OPTIONAL fields
+ * present), or both not a SEQUENCE and of equal length. */
+static inline int hybrid_test_same_der_layout(const unsigned char *a, size_t alen,
+                                              const unsigned char *b, size_t blen)
+{
+    unsigned char ta[16], tb[16];
+    int na = hybrid_test_der_seq_tags(a, alen, ta, (int)sizeof(ta));
+    int nb = hybrid_test_der_seq_tags(b, blen, tb, (int)sizeof(tb));
+
+    if (na < 0 || nb < 0)
+        return na == nb && alen == blen;
+    return na == nb && memcmp(ta, tb, (size_t)na) == 0;
+}
+
+/* 1 iff a freshly generated `alg` key's PKCS#8 privateKey, from byte `skip` on,
+ * is encoded like ref[skip..reflen): a spec vector's private key of the same
+ * algorithm. For a composite, `skip` is the PQ part, so this compares the
+ * traditional component's encoding (e.g. ECPrivateKey with or without its
+ * OPTIONAL publicKey). A fresh key matters: OpenSSL re-encodes a decoded EC key
+ * as it was read, but writes the public key for a generated one. */
+static inline int hybrid_test_fresh_priv_like(OSSL_LIB_CTX *ctx, const char *alg,
+                                              const unsigned char *ref,
+                                              size_t reflen, size_t skip)
+{
+    EVP_PKEY *k = hybrid_test_keygen(ctx, alg);
+    OSSL_ENCODER_CTX *e = NULL;
+    unsigned char *der = NULL;
+    const unsigned char *p;
+    size_t derlen = 0;
+    PKCS8_PRIV_KEY_INFO *p8 = NULL;
+    const unsigned char *pk;
+    int pklen = 0, r = 0;
+
+    if (k == NULL
+            || (e = OSSL_ENCODER_CTX_new_for_pkey(k, EVP_PKEY_KEYPAIR, "DER",
+                                                  "PrivateKeyInfo",
+                                                  HYBRID_TEST_PROPQ)) == NULL
+            || OSSL_ENCODER_to_data(e, &der, &derlen) != 1)
+        goto end;
+    p = der;
+    if ((p8 = d2i_PKCS8_PRIV_KEY_INFO(NULL, &p, (long)derlen)) == NULL
+            || !PKCS8_pkey_get0(NULL, &pk, &pklen, NULL, p8)
+            || (size_t)pklen < skip || reflen < skip)
+        goto end;
+    r = hybrid_test_same_der_layout(pk + skip, (size_t)pklen - skip,
+                                    ref + skip, reflen - skip);
+end:
+    PKCS8_PRIV_KEY_INFO_free(p8);
+    OPENSSL_clear_free(der, derlen);
+    OSSL_ENCODER_CTX_free(e);
+    EVP_PKEY_free(k);
+    return r;
 }
 
 #endif /* HYBRID_TEST_KEY_UTIL_H */
