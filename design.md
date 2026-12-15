@@ -240,7 +240,7 @@ RSA-3072 — there are **no** EdDSA concatenation hybrids. The core ML-DSA set:
 
 The full matrix additionally pairs the same classical curves with the research
 PQ signatures from oqsprovider — Falcon (incl. padded), MAYO, UOV, SNOVA and
-MQOM2. Because the sign/verify path is slot-symmetric (see *Operation:
+MQOM3. Because the sign/verify path is slot-symmetric (see *Operation:
 Signature*), the list also carries four provider-private rows that no other
 provider serves: three **PQ/PQ** pairs (`mldsa65_falcon1024`, `mldsa44_mayo1`,
 `falcon512_mayo1`) with a post-quantum algorithm in *both* slots — the signature
@@ -332,7 +332,7 @@ are never blurred:
 | Tier | PQ component | OID arc | Wire contract |
 | --- | --- | --- | --- |
 | **standardized** | ML-DSA only | IANA/LAMPS registered (`…6.37`–`.54`) | byte-exact vs BouncyCastle / future OpenSSL-native; normative |
-| **experimental** | any other PQ sig — one per NIST level per OQS family: Falcon (padded), MAYO, CROSS, UOV, SNOVA, MQOM2 | disjoint private arc `1.3.9999.99.*` (a leaf of the arc OQS uses for its own hybrids) | non-normative; interop only with this provider (oqsprovider supplies the PQ components but implements no composites) |
+| **experimental** | any other PQ sig — one per NIST level per OQS family: Falcon (padded), MAYO, CROSS, UOV, SNOVA, MQOM3 | disjoint private arc `1.3.9999.99.*` (a leaf of the arc OQS uses for its own hybrids) | non-normative; interop only with this provider (oqsprovider supplies the PQ components but implements no composites) |
 
 The experimental tier reuses the draft's construction with one difference: its
 PQ components (Falcon, MAYO, …) have no context-string input, so they sign `M'`
@@ -1326,7 +1326,7 @@ standalone components. The ~1.2× is the SHA3-256 combiner pass / provider dispa
 as a *fixed* cost on a tiny (~0.07 ms) base — negligible for anything ≳ 1 ms. A
 hybrid runs at essentially the same cost as oqsprovider's own hybrid of the same
 name (identical components, so comparing the composed times measures glue-vs-glue);
-in one run, for example, `p256_OV_Is_pkc` signed at ~0.048 ms versus ~0.049 ms for
+in one run, for example, `p256_ov_is_pkc` signed at ~0.048 ms versus ~0.049 ms for
 oqsprovider's hybrid on 3.4. Numbers are hardware-specific — regenerate with
 `test/hybrid_bench.c`. KEM encaps/decaps sit in the same ~1.0–1.2× band as their
 standalone components; keygen is randomised and is not covered by the overhead

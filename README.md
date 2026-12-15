@@ -63,11 +63,11 @@ component, and `openssl.cnf` configuration.
 
 <!-- The three bold-prefixed lines below are parsed by hybrid_count_test:
      keep each line's numbers in order and add no other digits before them. -->
-**Algorithms served:** 56 hybrid KEMs + 30 hybrid signatures = 86 hybrid algorithms; with `-DHYBRID_COMPOSITE`, 31 composite signatures + 29 composite KEMs = 60 more, for 146 total.
+**Algorithms served:** 56 hybrid KEMs + 46 hybrid signatures = 102 hybrid algorithms; with `-DHYBRID_COMPOSITE`, 31 composite signatures + 29 composite KEMs = 60 more, for 162 total.
 
 **Usable in TLS:** 49 of the 56 hybrid KEMs have a TLS group code point; the rest, and all composite KEMs, are KEM-API only. A given installation offers fewer: a group is offered only if every component is available, and groups the default provider already serves are left to it, as, when configured, are those of other named providers (`cede-to-providers`).
 
-**Below OpenSSL 3.5:** 5 seed-keyed hybrid KEMs and the standardized composites are withdrawn, leaving 81 hybrids plus the experimental and prototype composites (13 signatures + 17 KEMs), 111 in total.
+**Below OpenSSL 3.5:** 5 seed-keyed hybrid KEMs and the standardized composites are withdrawn, leaving 97 hybrids plus the experimental and prototype composites (13 signatures + 17 KEMs), 127 in total.
 
 | Family | Specification ([STANDARDS.md](STANDARDS.md)) | Checked against | OpenSSL |
 |---|---|---|---|
@@ -183,9 +183,13 @@ oqsprovider.
 | Falcon | `p256_falcon512`, `rsa3072_falcon512`, `p521_falcon1024` |
 | Falcon-padded | `p256_falconpadded512`, `rsa3072_falconpadded512`, `p521_falconpadded1024` |
 | MAYO | `p256_mayo1`, `p256_mayo2`, `p384_mayo3`, `p521_mayo5` |
-| UOV | `p256_OV_Is_pkc`, `p256_OV_Ip_pkc`, `p256_OV_Is_pkc_skc`, `p256_OV_Ip_pkc_skc` |
-| SNOVA | `p256_snova2454`, `p256_snova2454esk`, `p256_snova37172`, `p384_snova2455`, `p521_snova2965` |
-| MQOM2 | `p256_mqom2cat1gf16fastr5`, `p384_mqom2cat3gf16fastr5`, `p521_mqom2cat5gf16fastr5` |
+| UOV | `p256_ov_is_pkc`, `p256_ov_ip_pkc`, `p256_ov_is_pkc_skc`, `p256_ov_ip_pkc_skc` |
+| SNOVA | `p256_snova1k`, `p256_snova1b`, `p256_snova1s`, `p384_snova3k`, `p384_snova3b`, `p384_snova3s`, `p521_snova5k`, `p521_snova5b`, `p521_snova5s` |
+| MQOM3 | `p256_mqom3cat1gf16fastct`, `p384_mqom3cat3gf16fastct`, `p521_mqom3cat5gf16fastct` |
+| FAEST | `p256_faest128f`, `p384_faest192f`, `p521_faest256f` |
+| SDitH | `p256_sdith3l1gf2fast`, `p384_sdith3l3gf2fast`, `p521_sdith3l5gf2fast` |
+| SQIsign | `p256_sqisignp3243`, `p384_sqisignp50027`, `p521_sqisignp66417` |
+| QR-UOV | `p256_qruov1q31l10shake`, `p384_qruov3q31l10shake`, `p521_qruov5q31l10shake` |
 
 </details>
 
@@ -220,7 +224,7 @@ test vectors (`composite_sig_kat_test`). Built by default (`-DHYBRID_COMPOSITE`)
 | ML-DSA-44 | `mldsa44_rsa2048_pss`, `mldsa44_rsa2048_pkcs15`, `mldsa44_ed25519`, `mldsa44_ecdsa_p256` |
 | ML-DSA-65 | `mldsa65_rsa3072_pss`, `mldsa65_rsa3072_pkcs15`, `mldsa65_rsa4096_pss`, `mldsa65_rsa4096_pkcs15`, `mldsa65_ecdsa_p256`, `mldsa65_ecdsa_p384`, `mldsa65_ecdsa_bp256`, `mldsa65_ed25519` |
 | ML-DSA-87 | `mldsa87_ecdsa_p384`, `mldsa87_ecdsa_bp384`, `mldsa87_ed448`, `mldsa87_rsa3072_pss`, `mldsa87_rsa4096_pss`, `mldsa87_ecdsa_p521` |
-| Experimental | `exp_falconpadded512_ecdsa_p256`, `exp_falconpadded1024_ecdsa_p521`, `exp_mayo2_ecdsa_p256`, `exp_mayo3_ecdsa_p384`, `exp_mayo5_ecdsa_p521`, `exp_cross128bal_ecdsa_p256`, `exp_ovIspkc_ecdsa_p256`, `exp_snova2454_ecdsa_p256`, `exp_snova2455_ecdsa_p384`, `exp_snova2965_ecdsa_p521`, `exp_mqom2cat1_ecdsa_p256`, `exp_mqom2cat3_ecdsa_p384`, `exp_mqom2cat5_ecdsa_p521` |
+| Experimental | `exp_falconpadded512_ecdsa_p256`, `exp_falconpadded1024_ecdsa_p521`, `exp_mayo2_ecdsa_p256`, `exp_mayo3_ecdsa_p384`, `exp_mayo5_ecdsa_p521`, `exp_cross128bal_ecdsa_p256`, `exp_ovIspkc_ecdsa_p256`, `exp_snova1s_ecdsa_p256`, `exp_snova3s_ecdsa_p384`, `exp_snova5s_ecdsa_p521`, `exp_mqom3cat1_ecdsa_p256`, `exp_mqom3cat3_ecdsa_p384`, `exp_mqom3cat5_ecdsa_p521` |
 
 </details>
 
@@ -280,7 +284,7 @@ FrodoKEM comes from oqsprovider; OpenSSL 3.2+.
 
 ML-KEM and ML-DSA come from the default provider on 3.5+ and from
 [oqsprovider][oqs] below that. All other PQ algorithms (FrodoKEM, BIKE, HQC,
-Falcon, MAYO, UOV, SNOVA, MQOM2, CROSS) always come from oqsprovider. Below 3.2
+Falcon, MAYO, UOV, SNOVA, MQOM3, CROSS, FAEST, SDitH, SQIsign, QR-UOV) always come from oqsprovider. Below 3.2
 the provider serves the hybrid KEMs only. Algorithms whose components are missing
 are simply not offered. CI runs only on 64-bit x86
 Linux; other platforms are best effort ([#51](https://github.com/baentsch/hybrid-provider/issues/51)).

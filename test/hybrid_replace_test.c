@@ -6,8 +6,7 @@
  * algorithms, composing over a PQ-only oqsprovider.
  *
  * The test sets OQS_CEDE_HYBRIDS before loading providers, so oqsprovider
- * withdraws every hybrid KEM/signature (the OQS_CEDE_HYBRIDS lever; carried as
- * test/patches/oqsprovider-cede-hybrids.patch until it lands upstream) while
+ * withdraws every hybrid KEM/signature (its OQS_CEDE_HYBRIDS switch) while
  * keeping the standalone PQ + classical component algorithms. With default +
  * (PQ-only) oqsprovider + hybrid all in one libctx it then asserts:
  *
@@ -47,7 +46,7 @@
 
 /* The provider replaced, by name, not from a role list: the test is the
  * drop-in replacement of oqsprovider's own hybrids, through its
- * OQS_CEDE_HYBRIDS lever (test/patches/oqsprovider-cede-hybrids.patch). A
+ * OQS_CEDE_HYBRIDS switch. A
  * provider in HYBRID_TEST_EXP_PEERS has no such lever unless it is that
  * oqsprovider. */
 #define REPLACED "oqsprovider"
@@ -214,15 +213,14 @@ int main(void)
     printf("===============================================================\n");
 
     /* Precondition 1: oqsprovider must serve NO hybrids (cede active). Failing
-     * this means the cede patch is missing or has drifted -- a real regression
+     * this means the switch is missing or has changed -- a real regression
      * for the drop-in, so FAIL (do not skip): the weekly drift watcher must go
      * red rather than silently pass an untested drop-in. */
     if (provider_serves(ctx, "SecP256r1MLKEM512", REPLACED_PROPQ, 1)
         || provider_serves(ctx, "p256_mldsa44", REPLACED_PROPQ, 0)) {
         printf("FAIL: oqsprovider still serves hybrids -- OQS_CEDE_HYBRIDS not "
                "honored\n");
-        printf("(oqsprovider not built with the cede patch, or the patch drifted "
-               "off upstream)\n");
+        printf("(this oqsprovider has no OQS_CEDE_HYBRIDS switch)\n");
         hybrid_test_libctx_free(ctx);
         return 1;
     }

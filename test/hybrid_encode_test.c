@@ -369,9 +369,16 @@ int main(void)
     printf("hybrid SPKI encode -> peer decode + verify\n");
     printf("==========================================\n");
     for (i = 0; i < HYBRID_SIG_ALG_COUNT; i++) {
-        const char *alg = hybrid_sig_table[i].hybrid_name;
+        const char *alg = hybrid_sig_table[i].hybrid_name, *defer;
         int any = 0;
 
+        /* A row the CI push legs defer (HYBRID_TEST_DEFER, prov_util.h). */
+        if ((defer = hybrid_test_deferred(alg)) != NULL) {
+            printf("  %-28s SKIPPED (deferred to the slow legs: "
+                   "HYBRID_TEST_DEFER has %s)\n", alg, defer);
+            skipped++;
+            continue;
+        }
         for (k = 0; k < peers.n; k++) {
             peer = peers.name[k];
             hybrid_test_propq(peerprop, peer, 0);

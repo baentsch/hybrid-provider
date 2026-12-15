@@ -179,15 +179,15 @@
       "COMPSIG-EXP-FALCONPADDED1024-ECDSA-P521-SHA512", "SHA512", "SHA512",     \
       OSSL_PKEY_PARAM_PRIV_KEY, \
       COMPOSITE_TIER_EXPERIMENTAL, 0, 256)                                     \
-  /* MAYO: L1 (mayo2), L3 (mayo3), L5 (mayo5) */                               \
+  /* MAYO, NIST round-3 parameters: L1 (mayo2), L3 (mayo3), L5 (mayo5) */     \
   X(exp_mayo2_ecdsa_p256, "exp_mayo2_ecdsa_p256", "mayo2", "EC", "P-256",      \
-      0, "1.3.9999.99.3", "COMPSIG-EXP-MAYO2-ECDSA-P256-SHA256",              \
+      0, "1.3.9999.99.14", "COMPSIG-EXP-MAYO2-ECDSA-P256-SHA256",              \
       "SHA256", "SHA256", OSSL_PKEY_PARAM_PRIV_KEY, COMPOSITE_TIER_EXPERIMENTAL, 0, 128)             \
   X(exp_mayo3_ecdsa_p384, "exp_mayo3_ecdsa_p384", "mayo3", "EC", "P-384",      \
-      0, "1.3.9999.99.4", "COMPSIG-EXP-MAYO3-ECDSA-P384-SHA512",              \
+      0, "1.3.9999.99.15", "COMPSIG-EXP-MAYO3-ECDSA-P384-SHA512",              \
       "SHA512", "SHA384", OSSL_PKEY_PARAM_PRIV_KEY, COMPOSITE_TIER_EXPERIMENTAL, 0, 192)             \
   X(exp_mayo5_ecdsa_p521, "exp_mayo5_ecdsa_p521", "mayo5", "EC", "P-521",      \
-      0, "1.3.9999.99.5", "COMPSIG-EXP-MAYO5-ECDSA-P521-SHA512",              \
+      0, "1.3.9999.99.16", "COMPSIG-EXP-MAYO5-ECDSA-P521-SHA512",              \
       "SHA512", "SHA512", OSSL_PKEY_PARAM_PRIV_KEY, COMPOSITE_TIER_EXPERIMENTAL, 0, 256)             \
   /* CROSS (RSDP, category-1 balanced): only L1 built in this oqsprovider */   \
   X(exp_cross128bal_ecdsa_p256, "exp_cross128bal_ecdsa_p256",                  \
@@ -195,34 +195,34 @@
       "COMPSIG-EXP-CROSSR128B-ECDSA-P256-SHA256", "SHA256", "SHA256",         \
       OSSL_PKEY_PARAM_PRIV_KEY,      \
       COMPOSITE_TIER_EXPERIMENTAL, 0, 128)                                     \
-  /* UOV (OV_Is, pkc): only category-1 built in this oqsprovider */            \
-  X(exp_ovIspkc_ecdsa_p256, "exp_ovIspkc_ecdsa_p256", "OV_Is_pkc", "EC",       \
+  /* UOV (ov_is, pkc): only category-1 built in this oqsprovider */            \
+  X(exp_ovIspkc_ecdsa_p256, "exp_ovIspkc_ecdsa_p256", "ov_is_pkc", "EC",       \
       "P-256", 0, "1.3.9999.99.7", "COMPSIG-EXP-OVIS-ECDSA-P256-SHA256",      \
       "SHA256", "SHA256", OSSL_PKEY_PARAM_PRIV_KEY, COMPOSITE_TIER_EXPERIMENTAL, 0, 128)             \
-  /* SNOVA: L1 (24-5-4), L3 (24-5-5), L5 (29-6-5) */                          \
-  X(exp_snova2454_ecdsa_p256, "exp_snova2454_ecdsa_p256", "snova2454", "EC",   \
-      "P-256", 0, "1.3.9999.99.8", "COMPSIG-EXP-SNOVA2454-ECDSA-P256-SHA256", \
+  /* SNOVA, NIST round-3 "S" sets: L1, L3, L5 */                              \
+  X(exp_snova1s_ecdsa_p256, "exp_snova1s_ecdsa_p256", "snova1s", "EC",         \
+      "P-256", 0, "1.3.9999.99.17", "COMPSIG-EXP-SNOVA1S-ECDSA-P256-SHA256",  \
       "SHA256", "SHA256", OSSL_PKEY_PARAM_PRIV_KEY, COMPOSITE_TIER_EXPERIMENTAL, 0, 128)             \
-  X(exp_snova2455_ecdsa_p384, "exp_snova2455_ecdsa_p384", "snova2455", "EC",   \
-      "P-384", 0, "1.3.9999.99.9", "COMPSIG-EXP-SNOVA2455-ECDSA-P384-SHA512", \
+  X(exp_snova3s_ecdsa_p384, "exp_snova3s_ecdsa_p384", "snova3s", "EC",         \
+      "P-384", 0, "1.3.9999.99.18", "COMPSIG-EXP-SNOVA3S-ECDSA-P384-SHA512",  \
       "SHA512", "SHA384", OSSL_PKEY_PARAM_PRIV_KEY, COMPOSITE_TIER_EXPERIMENTAL, 0, 192)             \
-  X(exp_snova2965_ecdsa_p521, "exp_snova2965_ecdsa_p521", "snova2965", "EC",   \
-      "P-521", 0, "1.3.9999.99.10", "COMPSIG-EXP-SNOVA2965-ECDSA-P521-SHA512",\
+  X(exp_snova5s_ecdsa_p521, "exp_snova5s_ecdsa_p521", "snova5s", "EC",         \
+      "P-521", 0, "1.3.9999.99.19", "COMPSIG-EXP-SNOVA5S-ECDSA-P521-SHA512",  \
       "SHA512", "SHA512", OSSL_PKEY_PARAM_PRIV_KEY, COMPOSITE_TIER_EXPERIMENTAL, 0, 256)             \
-  /* MQOM2 (GF16, fast, r5): L1 (cat1), L3 (cat3), L5 (cat5) */               \
-  X(exp_mqom2cat1_ecdsa_p256, "exp_mqom2cat1_ecdsa_p256",                      \
-      "mqom2cat1gf16fastr5", "EC", "P-256", 0, "1.3.9999.99.11",             \
-      "COMPSIG-EXP-MQOM2C1-ECDSA-P256-SHA256", "SHA256", "SHA256",            \
+  /* MQOM3 (GF16, fast, ct): L1 (cat1), L3 (cat3), L5 (cat5) */              \
+  X(exp_mqom3cat1_ecdsa_p256, "exp_mqom3cat1_ecdsa_p256",                      \
+      "mqom3cat1gf16fastct", "EC", "P-256", 0, "1.3.9999.99.20",             \
+      "COMPSIG-EXP-MQOM3C1-ECDSA-P256-SHA256", "SHA256", "SHA256",            \
       OSSL_PKEY_PARAM_PRIV_KEY,         \
       COMPOSITE_TIER_EXPERIMENTAL, 0, 128)                                     \
-  X(exp_mqom2cat3_ecdsa_p384, "exp_mqom2cat3_ecdsa_p384",                      \
-      "mqom2cat3gf16fastr5", "EC", "P-384", 0, "1.3.9999.99.12",             \
-      "COMPSIG-EXP-MQOM2C3-ECDSA-P384-SHA512", "SHA512", "SHA384",            \
+  X(exp_mqom3cat3_ecdsa_p384, "exp_mqom3cat3_ecdsa_p384",                      \
+      "mqom3cat3gf16fastct", "EC", "P-384", 0, "1.3.9999.99.21",             \
+      "COMPSIG-EXP-MQOM3C3-ECDSA-P384-SHA512", "SHA512", "SHA384",            \
       OSSL_PKEY_PARAM_PRIV_KEY,         \
       COMPOSITE_TIER_EXPERIMENTAL, 0, 192)                                     \
-  X(exp_mqom2cat5_ecdsa_p521, "exp_mqom2cat5_ecdsa_p521",                      \
-      "mqom2cat5gf16fastr5", "EC", "P-521", 0, "1.3.9999.99.13",             \
-      "COMPSIG-EXP-MQOM2C5-ECDSA-P521-SHA512", "SHA512", "SHA512",            \
+  X(exp_mqom3cat5_ecdsa_p521, "exp_mqom3cat5_ecdsa_p521",                      \
+      "mqom3cat5gf16fastct", "EC", "P-521", 0, "1.3.9999.99.22",             \
+      "COMPSIG-EXP-MQOM3C5-ECDSA-P521-SHA512", "SHA512", "SHA512",            \
       OSSL_PKEY_PARAM_PRIV_KEY,         \
       COMPOSITE_TIER_EXPERIMENTAL, 0, 256)
 
@@ -259,17 +259,17 @@ static const COMPOSITE_SIZES composite_sig_sizes[COMPOSITE_SIG_ALG_COUNT_ENUM] =
     [COMPOSITE_SIG_IDX_mldsa87_ecdsa_p521] = { 2592, 32 },
     [COMPOSITE_SIG_IDX_exp_falconpadded512_ecdsa_p256] = { 897, 1281 },
     [COMPOSITE_SIG_IDX_exp_falconpadded1024_ecdsa_p521] = { 1793, 2305 },
-    [COMPOSITE_SIG_IDX_exp_mayo2_ecdsa_p256] = { 4912, 24 },
+    [COMPOSITE_SIG_IDX_exp_mayo2_ecdsa_p256] = { 2928, 24 },
     [COMPOSITE_SIG_IDX_exp_mayo3_ecdsa_p384] = { 2986, 32 },
     [COMPOSITE_SIG_IDX_exp_mayo5_ecdsa_p521] = { 5554, 40 },
     [COMPOSITE_SIG_IDX_exp_cross128bal_ecdsa_p256] = { 77, 32 },
     [COMPOSITE_SIG_IDX_exp_ovIspkc_ecdsa_p256] = { 66576, 348704 },
-    [COMPOSITE_SIG_IDX_exp_snova2454_ecdsa_p256] = { 1016, 48 },
-    [COMPOSITE_SIG_IDX_exp_snova2455_ecdsa_p384] = { 1579, 48 },
-    [COMPOSITE_SIG_IDX_exp_snova2965_ecdsa_p521] = { 2716, 48 },
-    [COMPOSITE_SIG_IDX_exp_mqom2cat1_ecdsa_p256] = { 60, 88 },
-    [COMPOSITE_SIG_IDX_exp_mqom2cat3_ecdsa_p384] = { 90, 132 },
-    [COMPOSITE_SIG_IDX_exp_mqom2cat5_ecdsa_p521] = { 122, 180 },
+    [COMPOSITE_SIG_IDX_exp_snova1s_ecdsa_p256] = { 1016, 96 },
+    [COMPOSITE_SIG_IDX_exp_snova3s_ecdsa_p384] = { 2032, 96 },
+    [COMPOSITE_SIG_IDX_exp_snova5s_ecdsa_p521] = { 2716, 96 },
+    [COMPOSITE_SIG_IDX_exp_mqom3cat1_ecdsa_p256] = { 64, 96 },
+    [COMPOSITE_SIG_IDX_exp_mqom3cat3_ecdsa_p384] = { 96, 144 },
+    [COMPOSITE_SIG_IDX_exp_mqom3cat5_ecdsa_p521] = { 128, 192 },
 };
 
 /* Generate the info table from the master list. */

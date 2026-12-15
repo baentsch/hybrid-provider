@@ -26,7 +26,7 @@ docker build -f integrations/curl-nginx-3alg/Dockerfile -t hyp-3alg .
 
 | `UPSTREAM` | liboqs | oqsprovider | use |
 |---|---|---|---|
-| `release` (default) | 0.16.0 | 0.12.0 | the latest release pair known to match hybrid-provider's catalogue (names, OIDs, TLS code points): `interop.sh` should pass |
+| `pinned` (default) | pinned in [`test/oqs_pins.env`](../../test/oqs_pins.env) | pinned there too | what hybrid-provider is built and tested with; its catalogue (names, OIDs, TLS code points) matches: `interop.sh` should pass. |
 | `main` | `main` | `main` | preview of the next releases: `interop.sh` flags groups whose code points they change |
 
 ```sh
@@ -36,7 +36,7 @@ docker build --build-arg UPSTREAM=main -f integrations/curl-nginx-3alg/Dockerfil
 The build needs Docker with BuildKit, network access, about 15 GB of free disk
 for the build cache and roughly 10 minutes of CPU time: it compiles OpenSSL,
 liboqs, wolfSSL, three providers, curl and nginx from source. The resulting
-image is about 70 MB (release) or 85 MB (main). More build options are under
+image is about 70 MB (pinned) or 85 MB (main). More build options are under
 [Build details](#build-details).
 
 ## Try it
@@ -115,19 +115,21 @@ interop.sh -v p384_hqc3             # plus, per pairing, what each side used
 ```
 
 ```
-built against: UPSTREAM=release liboqs=0.16.0 (5a1a854) oqsprovider=0.12.0 (7e9d095) openssl=openssl-3.6.5
+built against: UPSTREAM=pinned liboqs=0.17.0 (53cad90) oqsprovider=4e35abdad7b53fd0f409edceb2ae448a9c2744eb (4e35abd) openssl=openssl-4.1.1
 
 group                    hyb>hyb   hyb>oqs   oqs>hyb   oqs>oqs
 p384_hqc3                OK        OK        OK        OK
 x448_mlkem768            OK        OK        OK        OK
 ...
-RESULT: 146 OK, 0 FAIL (0 of them cross-implementation), 6 n/a of 152 handshakes
+RESULT: 148 OK, 0 FAIL (0 of them cross-implementation), 0 n/a of 148 handshakes
 ```
 
 Columns are client>server: `hyb>hyb` and `oqs>oqs` are the baselines, the other
 two are cross-implementation. Each OK also checks that hybrid-provider ran on
 exactly the `hyb` sides. `n/a` means oqsprovider can't negotiate the group even
-with itself (e.g. the BIKE-L1 hybrids in 0.12.0). With `-v`, each pairing
+with itself (none with the pinned pair). A group only one side offers is not
+listed: on OpenSSL 4.x oqsprovider withdraws `SecP256r1MLKEM512`, which
+hybrid-provider still serves. With `-v`, each pairing
 also shows, for client and server, the stack and config, the group that side
 actually negotiated, and which provider served it:
 
@@ -168,12 +170,12 @@ lines to the active config:
 docker run -d --name hyp2 -e HYP_STEERING=wolfprov hyp-3alg
 docker exec hyp2 interop.sh -v x25519_mlkem512 | grep 'hyb>oqs client'
 #   ... via hybrid-provider: X25519@default MLKEM512@wolfprov
-docker run --rm -e HYP_STEERING=wolfprov hyp-3alg interop    # one-shot: 146 OK, 0 FAIL
+docker run --rm -e HYP_STEERING=wolfprov hyp-3alg interop    # one-shot: 148 OK, 0 FAIL
 ```
 
 Every ML-KEM half is then served by wolfProvider, and the result against
-oqsprovider is the same as by default (146 OK, 0 FAIL, 6 n/a on the release
-build). `?provider=` is a preference: groups whose second component isn't
+oqsprovider is the same as by default (148 OK, 0 FAIL, 0 n/a with the pinned
+pair). `?provider=` is a preference: groups whose second component isn't
 ML-KEM (Frodo, BIKE, HQC) take it from oqsprovider as before. Two limits in
 this image, causes not yet determined:
 
@@ -183,24 +185,24 @@ this image, causes not yet determined:
   works for P-256/384/521, X25519 and X448, but makes the three brainpool
   hybrids fail.
 
-**5. Keeping oqsprovider loaded (preview of oqs-provider PR 855).** In the
+**5. Keeping oqsprovider loaded (with a config switch).** In the
 drop-in config, oqsprovider is only a component source, so applications lose
 its **non-hybrid** algorithms (e.g. `falcon512`, the `frodo640aes` TLS group).
-Loading both providers side by side doesn't work today: both serve the same
-hybrid names. oqs-provider PR 855 lets oqsprovider withdraw its hybrids
-(`OQS_CEDE_HYBRIDS`); this demo adds a proposed config-file switch for the same
-thing, `cede-hybrids = yes` in oqsprovider's section, which can't be forgotten
-per process the way an environment variable can. It's opt-in at build time:
+Loading both providers side by side needs oqsprovider to withdraw its own
+hybrids, since both serve the same names. oqsprovider does that when
+`OQS_CEDE_HYBRIDS` is set in the environment; this demo adds a proposed
+config-file switch for the same thing, `cede-hybrids = yes` in oqsprovider's
+section, which can't be forgotten per process the way an environment variable
+can. It's opt-in at build time:
 
 ```sh
 docker build --build-arg OQSPROVIDER_CEDE=1 -f integrations/curl-nginx-3alg/Dockerfile -t hyp-3alg-cede .
 docker run --rm -e HYP_STEERING=cede hyp-3alg-cede interop
 ```
 
-The image then also contains `oqsprovider-cede.so`, built from the release
-oqsprovider with `test/patches/oqsprovider-cede-hybrids.patch` (the in-repo
-equivalent of PR 855) and `patches/oqsprovider-cede-hybrids-config.patch` (the
-config switch). The stock `oqsprovider.so`, and so the interop baseline on port
+The image then also contains `oqsprovider-cede.so`, built from the pinned
+oqsprovider with `patches/oqsprovider-cede-hybrids-config.patch` (the config
+switch). The stock `oqsprovider.so`, and so the interop baseline on port
 4434, stays untouched. The change against the stock config
 (`/opt/pq/ssl/openssl-cede.cnf`):
 
@@ -224,7 +226,7 @@ Applications keep every algorithm oqsprovider offers (nothing lost in any
 category), the hybrids are served by hybrid-provider, and the composites come
 on top. List `hybrid` before `oqsprovider`: then a missing switch makes hybrid
 handshakes fail loudly instead of oqsprovider silently keeping its hybrids.
-Release builds only: the patches target oqsprovider 0.12.0.
+Pinned builds only: the patch targets the pinned oqsprovider commit.
 
 Leave the shell and stop the containers with `docker rm -f hyp hyp2`.
 
@@ -255,11 +257,10 @@ the same check one-shot and exits with its result.
 All versions are `ARG`s at the top of the `Dockerfile` and can be overridden
 with `--build-arg`, e.g. `--build-arg NGINX_VERSION=1.29.0`.
 
-- **`UPSTREAM`** (above). `LIBOQS_TAG` / `OQSPROVIDER_TAG`, if set, override the
-  pick for that component (any branch or tag). The refs actually built, with
-  their commits, are recorded in the image at `/opt/pq/demo/upstream.txt`, and
-  `interop.sh` prints them. When a new release pair is verified to match, bump
-  `LIBOQS_RELEASE` / `OQSPROVIDER_RELEASE`.
+- **`UPSTREAM`** (above): `pinned` builds the pair in
+  [`test/oqs_pins.env`](../../test/oqs_pins.env), `main` both main branches.
+  The refs actually built, with their commits, are recorded in the image at
+  `/opt/pq/demo/upstream.txt`, and `interop.sh` prints them.
 - **`ENABLE_TRACE=1`** builds OpenSSL with tracing (`OPENSSL_TRACE=…`). Not
   needed to see which provider served a component: hybrid-provider logs that
   itself (`HYBRID_LOG=ops`).

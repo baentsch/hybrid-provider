@@ -14,6 +14,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <ctype.h>
 #include <openssl/crypto.h>
 #include <openssl/provider.h>
 #include <openssl/evp.h>
@@ -133,6 +134,41 @@ static inline void hybrid_test_libctx_free(OSSL_LIB_CTX *ctx)
  * skipped rather than passed (77 is the automake/ctest convention).
  */
 #define HYBRID_TEST_SKIP 77
+
+/*
+ * Rows the CI push legs defer to the slow legs to stay inside the push-time
+ * budget: HYBRID_TEST_DEFER lists tokens (space- or comma-separated), and a
+ * row whose name contains one, ignoring case, is deferred. Unset (the
+ * default, and the coverage, sanitizer and weekly legs) defers nothing. The
+ * matched token, or NULL; it lives in a static buffer (tests call this from
+ * one thread).
+ */
+static inline const char *hybrid_test_deferred(const char *alg)
+{
+    static char tok[64];
+    const char *env = getenv("HYBRID_TEST_DEFER"), *p;
+    size_t n, i, j;
+
+    if (env == NULL || alg == NULL)
+        return NULL;
+    for (p = env; *p != '\0'; p += n) {
+        p += strspn(p, " ,");
+        if ((n = strcspn(p, " ,")) == 0 || n >= sizeof(tok))
+            continue;
+        for (i = 0; alg[i] != '\0'; i++) {
+            for (j = 0; j < n && alg[i + j] != '\0'
+                     && tolower((unsigned char)alg[i + j])
+                        == tolower((unsigned char)p[j]); j++)
+                ;
+            if (j == n) {
+                memcpy(tok, p, n);
+                tok[n] = '\0';
+                return tok;
+            }
+        }
+    }
+    return NULL;
+}
 
 /*
  * A test main's exit status (CONTRIBUTING.md "Skips and notes in tests"): any

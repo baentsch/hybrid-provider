@@ -20,7 +20,7 @@
 # so a reviewer can confirm the functional change is confined to config.
 #
 # Build (context = repo root):   docker build -f integrations/curl-nginx-3alg/Dockerfile -t hyp-3alg .
-#   against liboqs/oqsprovider main instead of their latest matching releases:
+#   against liboqs/oqsprovider main instead of the pinned pair:
 #                                docker build --build-arg UPSTREAM=main -f ... -t hyp-3alg-main .
 # Run the proof:                 docker run --rm hyp-3alg
 # =============================================================================
@@ -29,29 +29,25 @@ ARG ALPINE_VERSION=3.21
 
 ### === oqs-demos: version ARGs ===
 # Pins changed from the oqs-demos defaults, with reasons:
-#  * OPENSSL 3.6.x  : one build known-good for ALL providers. wolfProvider
-#                     requires >= 3.6.0 for its ML-KEM (PQC) support; 3.6 also
-#                     gives the default provider native X25519 + ML-KEM.
+#  * OPENSSL        : the latest release, one build for ALL providers.
+#                     wolfProvider needs >= 3.6.0 for its ML-KEM (PQC) support;
+#                     the default provider serves X25519 + ML-KEM natively.
 #  * liboqs/oqsprovider: UPSTREAM picks the pair (see below). Both choices
 #                     register the *standalone* HQC KEM under the level name
-#                     `hqc3` (enable_kem) that the 3-alg group composes
-#                     (liboqs >= 0.16.0, oqsprovider >= 0.12.0, oqs-provider #787).
-ARG OPENSSL_TAG=openssl-3.6.5
+#                     `hqc3` (enable_kem) that the 3-alg group composes.
+ARG OPENSSL_TAG=openssl-4.1.1
 ### +++ ADDED: which liboqs/oqsprovider to build +++
-#   UPSTREAM=release (default)  the latest release pair known to match this
-#                               provider's algorithm catalogue (names, OIDs,
-#                               TLS code points): interop.sh should pass.
+#   UPSTREAM=pinned (default)   the pair in test/oqs_pins.env, which
+#                               hybrid-provider is built and tested with and
+#                               whose algorithm catalogue (names, OIDs, TLS
+#                               code points) its tables match: interop.sh
+#                               should pass.
 #   UPSTREAM=main               both main branches: shows what the next
 #                               releases will change, e.g. moved code points
 #                               (interop.sh then flags the affected groups).
-# LIBOQS_TAG / OQSPROVIDER_TAG, if set, override the pick for that component.
-ARG UPSTREAM=release
-ARG LIBOQS_RELEASE=0.16.0
-ARG OQSPROVIDER_RELEASE=0.12.0
-ARG LIBOQS_TAG=
-ARG OQSPROVIDER_TAG=
-ARG NGINX_VERSION=1.28.0
-ARG CURL_VERSION=8.14.0
+ARG UPSTREAM=pinned
+ARG NGINX_VERSION=1.30.9
+ARG CURL_VERSION=8.24.0
 ### +++ ADDED: wolfProvider (supplies the ML-KEM-768 component) +++
 ARG WOLFPROVIDER_TAG=master
 
@@ -67,10 +63,6 @@ ARG NGINX_PREFIX=/opt/nginx
 FROM alpine:${ALPINE_VERSION} AS builder
 ARG OPENSSL_TAG
 ARG UPSTREAM
-ARG LIBOQS_RELEASE
-ARG OQSPROVIDER_RELEASE
-ARG LIBOQS_TAG
-ARG OQSPROVIDER_TAG
 ARG NGINX_VERSION
 ARG CURL_VERSION
 ARG WOLFPROVIDER_TAG
@@ -89,14 +81,17 @@ ENV PATH=${INSTALLDIR}/bin:${PATH}
 ### === oqs-demos: fetch sources (ADDED: liboqs/oqsprovider refs from UPSTREAM,
 ### recorded in ${INSTALLDIR}/demo/upstream.txt for interop.sh to report) ===
 WORKDIR /opt
+COPY test/oqs_pins.env /opt/oqs_pins.env
 RUN case "${UPSTREAM}" in \
-        release) L="${LIBOQS_TAG:-${LIBOQS_RELEASE}}"; O="${OQSPROVIDER_TAG:-${OQSPROVIDER_RELEASE}}" ;; \
-        main)    L="${LIBOQS_TAG:-main}";              O="${OQSPROVIDER_TAG:-main}" ;; \
-        *)       echo "UPSTREAM must be 'release' or 'main' (got '${UPSTREAM}')" >&2; exit 1 ;; \
+        pinned)  . /opt/oqs_pins.env; L="${LIBOQS_REF}"; O="${OQSPROV_REF}" ;; \
+        main)    L=main;                O=main ;; \
+        *)       echo "UPSTREAM must be 'pinned' or 'main' (got '${UPSTREAM}')" >&2; exit 1 ;; \
     esac && \
+    fetch() { git init -q "$2" && git -C "$2" fetch -q --depth 1 "$1" "$3" \
+              && git -C "$2" checkout -q FETCH_HEAD; } && \
     git clone --depth 1 --branch ${OPENSSL_TAG}      https://github.com/openssl/openssl.git && \
-    git clone --depth 1 --branch "$L"                https://github.com/open-quantum-safe/liboqs && \
-    git clone --depth 1 --branch "$O"                https://github.com/open-quantum-safe/oqs-provider.git && \
+    fetch https://github.com/open-quantum-safe/liboqs liboqs "$L" && \
+    fetch https://github.com/open-quantum-safe/oqs-provider.git oqs-provider "$O" && \
     mkdir -p ${INSTALLDIR}/demo && \
     printf 'UPSTREAM=%s\nliboqs=%s (%s)\noqsprovider=%s (%s)\nopenssl=%s\n' \
         "${UPSTREAM}" "$L" "$(git -C liboqs rev-parse --short HEAD)" \
@@ -204,30 +199,27 @@ RUN chmod +x ${INSTALLDIR}/bin/entrypoint.sh ${INSTALLDIR}/bin/connect.sh ${INST
 
 # -----------------------------------------------------------------------------
 ### +++ ADDED (opt-in, OFF by default): a second oqsprovider module built with
-### the hybrid-disablement patches, so oqsprovider can stay loaded next to
-### hybrid-provider (HYP_STEERING=cede, openssl-cede.cnf). Preview only:
-###   test/patches/oqsprovider-cede-hybrids.patch           in-repo equivalent of
-###                                                         oqs-provider PR 855
-###                                                         (OQS_CEDE_HYBRIDS)
+### a config switch for its hybrid withdrawal (OQS_CEDE_HYBRIDS), so
+### oqsprovider can stay loaded next to hybrid-provider
+### (HYP_STEERING=cede, openssl-cede.cnf). Preview only:
 ###   patches/oqsprovider-cede-hybrids-config.patch         proposed addition:
 ###                                                         "cede-hybrids = yes"
 ###                                                         in oqsprovider's cnf
 ###                                                         section
 ### Installed as oqsprovider-cede.so; the stock oqsprovider.so (and so the
-### interop baseline on port 4434) is untouched. Release builds only: the
-### patches target oqsprovider 0.12.0 and no longer apply to main.
+### interop baseline on port 4434) is untouched. Pinned builds only: the
+### patch targets the pinned oqs-provider commit.
 ### Enable with:  docker build --build-arg OQSPROVIDER_CEDE=1 ...  +++
 ARG OQSPROVIDER_CEDE=0
 RUN if [ "${OQSPROVIDER_CEDE}" = "1" ]; then \
-        [ "${UPSTREAM}" = "release" ] || { echo "OQSPROVIDER_CEDE=1 needs UPSTREAM=release (the patches target oqsprovider 0.12.0)" >&2; exit 1; } ; \
+        [ "${UPSTREAM}" = "pinned" ] || { echo "OQSPROVIDER_CEDE=1 needs UPSTREAM=pinned (the patch targets the pinned oqs-provider commit)" >&2; exit 1; } ; \
         git clone -q /opt/oqs-provider /opt/oqs-provider-cede && cd /opt/oqs-provider-cede && \
-        git apply /opt/hybrid-provider/test/patches/oqsprovider-cede-hybrids.patch && \
         git apply /opt/hybrid-provider/integrations/curl-nginx-3alg/patches/oqsprovider-cede-hybrids-config.patch && \
         cmake -DCMAKE_BUILD_TYPE=Release -DOPENSSL_ROOT_DIR="${INSTALLDIR}" \
               -DCMAKE_PREFIX_PATH="${INSTALLDIR}" -S . -B build && \
         cmake --build build && \
         cp build/lib/oqsprovider.so "${MODULES}/oqsprovider-cede.so" && \
-        echo "oqsprovider-cede=$(git rev-parse --short HEAD) + cede-hybrids patches (env + config switch)" \
+        echo "oqsprovider-cede=$(git rev-parse --short HEAD) + cede-hybrids config switch patch" \
             >>${INSTALLDIR}/demo/upstream.txt ; \
     fi
 

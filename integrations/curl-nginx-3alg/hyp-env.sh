@@ -52,7 +52,6 @@ OQS_KEM_LOG=${NGINX_PREFIX}/logs/kem-access-oqs.log
 #                  openssl-cede.cnf, which loads a patched oqsprovider
 #                  (oqsprovider-cede.so, image built with OQSPROVIDER_CEDE=1)
 #                  with "cede-hybrids = yes", so it withdraws its own hybrids.
-#                  Preview of oqs-provider PR 855 plus a config-file switch.
 #   strict         the three-provider proof (THREE-PROVIDERS.md; default for
 #                  `entrypoint.sh selftest`): adds the ML-KEM provider
 #                  (HYP_MLKEM_PROVIDER, default wolfProvider) to

@@ -217,7 +217,7 @@ option(HYBRID_COMPOSITE "Build the composite (LAMPS) signature family" ON)
 #     names those macros, but composite_sig_prov.h provides a compile fallback and the
 #     provider does not *register* the standardized tiers below 3.5 (see
 #     hybrid_prov.c / OPENSSL_SEED_API_AVAILABLE).
-#   - experimental (Falcon/MAYO/CROSS/UOV/SNOVA/MQOM2): serialize the RAW private
+#   - experimental (Falcon/MAYO/CROSS/UOV/SNOVA/MQOM3): serialize the RAW private
 #     key (OSSL_PKEY_PARAM_PRIV_KEY, present since 3.0) and take their PQ half from
 #     oqsprovider, so they run on the oqsprovider floor (3.2+) — no seed API needed.
 # So the composite family builds on 3.2+; the standardized tiers self-activate at
@@ -356,13 +356,13 @@ set_tests_properties(hybrid_oqs_test PROPERTIES
     ENVIRONMENT "OPENSSL_MODULES=${CMAKE_BINARY_DIR}"
 )
 
-# Drop-in replacement test: with oqsprovider in PQ-only mode (OQS_CEDE_HYBRIDS,
-# applied via test/patches/oqsprovider-cede-hybrids.patch until it lands
-# upstream), hybrid-provider must serve every hybrid — KEMs on OpenSSL 3.0+,
-# sigs on 3.2+, composite on 3.5+. Self-skips only when oqsprovider is absent;
-# FAILS if oqsprovider is present but not honoring the cede lever, so patch drift
-# turns the (weekly) run red instead of silently passing. The test also setenv()s
-# OQS_CEDE_HYBRIDS itself before loading providers; it is set here too for visibility.
+# Drop-in replacement test: with oqsprovider in PQ-only mode (its
+# OQS_CEDE_HYBRIDS switch), hybrid-provider must serve every hybrid — KEMs on
+# OpenSSL 3.0+, sigs on 3.2+, composite on 3.5+. Self-skips only when
+# oqsprovider is absent; FAILS if oqsprovider is present but does not honour
+# the switch, so the run goes red instead of silently passing. The test also
+# setenv()s OQS_CEDE_HYBRIDS itself before loading providers; it is set here
+# too for visibility.
 add_executable(hybrid_replace_test test/hybrid_replace_test.c)
 target_include_directories(hybrid_replace_test PRIVATE ${OPENSSL_INCLUDE_DIR} ${CMAKE_SOURCE_DIR})
 target_link_libraries(hybrid_replace_test PRIVATE OpenSSL::Crypto)

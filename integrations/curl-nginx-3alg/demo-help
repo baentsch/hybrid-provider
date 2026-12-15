@@ -43,8 +43,8 @@ ${B}4. Second source for ML-KEM${N}: wolfProvider instead of OpenSSL's default p
 EOF
 
 if [ -e "${MODULES}/oqsprovider-cede.so" ]; then cat <<EOF
-${B}5. Keep oqsprovider loaded${N} (its non-hybrid algorithms too; preview of oqs-provider
-   PR 855 with a cede-hybrids config switch):
+${B}5. Keep oqsprovider loaded${N} (its non-hybrid algorithms too; oqsprovider
+   withdraws its hybrids, set by a cede-hybrids config switch):
      diff -u /opt/pq/ssl/openssl-stock.cnf /opt/pq/ssl/openssl-cede.cnf
      docker run --rm -e HYP_STEERING=cede <this image> interop     (one-shot)
 

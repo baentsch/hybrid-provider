@@ -68,9 +68,9 @@ GITHUB_API = "https://api.github.com/repos/%s"
 # and prose (CODE) are not data.
 NOT_VENDORED = {
     "test/spec_pins.txt": "the pins themselves",
+    "test/oqs_pins.env": "the liboqs / oqs-provider pair we build against",
     "test/lsan.supp": "our LeakSanitizer suppressions",
     "test/tsan.supp": "our ThreadSanitizer suppressions",
-    "test/patches/*": "our oqsprovider patches",
     "test/corpus/*": "hand-made malformed decoder fuzz seeds (docs/FUZZING.md)",
 }
 CODE = (".c", ".h", ".py", ".sh", ".md")

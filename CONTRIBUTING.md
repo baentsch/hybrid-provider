@@ -153,7 +153,10 @@ skip has to earn its place:
   informational note. Before generating a key, probe with
   `hybrid_test_skip_unavailable()` ([test/avail_util.h](test/avail_util.h)): it
   skips only a row the provider does not serve in this build or one whose
-  version-dependent component no loaded provider offers.
+  version-dependent component no loaded provider offers. The one configured
+  exception: rows named in `HYBRID_TEST_DEFER`, which the CI push legs set to
+  stay inside their time budget (`hybrid_test_deferred()` in
+  [test/prov_util.h](test/prov_util.h)); the other legs run them.
 - **Say why, every time.** The output names the reason (`SKIP: <alg>: <probe>
   says ...`), and a one-line comment beside the skip says which probe triggers
   it and why a failure is not the right outcome there.
@@ -209,7 +212,7 @@ component keygens.
    signature, `HYBRID_KEM_LIST` for a KEM. Each row's `X(...)` field order is
    documented in the comment directly above the list. The component names
    (`alg1` / `alg2`) are the EVP fetch names their provider registers (e.g.
-   `"MLDSA65"`, `"snova2454"`, `"CROSSrsdp128balanced"`); a classical EC half
+   `"MLDSA65"`, `"snova1s"`, `"CROSSrsdp128balanced"`); a classical EC half
    carries its curve in `alg1_group` / `alg2_group`, everything else is `NULL`.
    For identifiers, follow
    [Experimenting with a provider-private combination](#experimenting-with-a-provider-private-combination-no-interop-peer)
@@ -220,7 +223,7 @@ component keygens.
    is positional (`HYBRID_*_IDX_*`), so it must line up with your new list row:
 
    ```c
-   { 0 },   /* snova2454_crossrsdp128balanced */   /* filled in step 4 */
+   { 0 },   /* snova1s_crossrsdp128balanced */   /* filled in step 4 */
    ```
    The `{ 0 }` is just a placeholder; step 4 fills it with the real, emitted form:
    a `HYBRID_SIZES` row is nested per logical component —

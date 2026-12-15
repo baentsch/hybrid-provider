@@ -40,9 +40,7 @@
  *      inventory, nothing left unserved.
  *
  * Fails (not skips) without oqsprovider: it is this test's interop peer.
- * Stock oqsprovider has no OQS_CEDE_HYBRIDS: test/setup_oqs_interop.sh (CI's
- * oqsprovider build) applies test/patches/oqsprovider-cede-hybrids.patch for
- * testing unless oqsprovider already carries the switch. A stock oqsprovider
+ * OQS_CEDE_HYBRIDS is oqsprovider's own switch. An oqsprovider without it
  * passes A-F and fails G, saying so, as hybrid_replace_test does.
  */
 #include <stdio.h>

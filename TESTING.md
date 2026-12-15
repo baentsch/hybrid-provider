@@ -206,7 +206,7 @@ asserts the version contract per running OpenSSL:
 - **hybrid signatures** — OpenSSL **3.2+** (skipped below),
 - **composite signatures** — standardized (ML-DSA) tier OpenSSL **3.5+** (the
   draft mandates a *seed* private key, which needs the 3.5 seed API); experimental
-  (Falcon/MAYO/CROSS/UOV/SNOVA/MQOM2) tier **3.2+** (raw private key, no seed API),
+  (Falcon/MAYO/CROSS/UOV/SNOVA/MQOM3) tier **3.2+** (raw private key, no seed API),
 - **composite KEMs** — standardized (ML-KEM) tier OpenSSL **3.5+** (seed private
   key); experimental (FrodoKEM/BIKE/HQC) and prototype (composite FrodoKEM) tiers
   **3.2+** (raw private key, no seed API). Below 3.5 the standardized ML-KEM
@@ -346,10 +346,8 @@ All composite tests run only when built with the composite family
 
 The Frodo/BIKE/HQC hybrids make the "PQ from
 [oqsprovider](https://github.com/open-quantum-safe/oqs-provider)" claim concrete
-(their PQ base exists nowhere else). The `OQS_CEDE_HYBRIDS` lever is carried as
-`test/patches/oqsprovider-cede-hybrids.patch` until it lands upstream;
-`test/setup_oqs_interop.sh` applies it automatically (a no-op once upstream
-carries it). In CI (`.github/workflows/ci.yml`) the weekly job runs this across
+(their PQ base exists nowhere else). `OQS_CEDE_HYBRIDS` is oqsprovider's own
+switch. In CI (`.github/workflows/ci.yml`) the weekly job runs this across
 OpenSSL 3.0 / 3.2 / latest / master (against liboqs/oqs-provider `main`), and the
 fast push/PR job also exercises it on 3.4 + latest — so the contract is proven
 per regime. The test **fails** when
@@ -796,6 +794,7 @@ runtime variables `HYBRID_CEDE_TO_DEFAULT` and `HYBRID_LOG` are in
 | `HYBRID_TEST_EXP_PEERS` | interop and component-source tests | Experimental PQ peer providers (see the provider roles above), e.g. `oqsprovider libwolfprov`. Default `oqsprovider`. |
 | `HYBRID_TEST_STD_PQ_PEERS` | interop and component-source tests | Standardized-PQ providers, e.g. `default libwolfprov`. Default `default`. |
 | `HYBRID_TEST_CLASSIC_PROVIDERS` | composite and component-source tests | Classical-component providers (replaces the former `COMPOSITE_TRAD_PROPQ`), e.g. `default fips`. Default `default`. |
+| `HYBRID_TEST_DEFER` | table-driven tests, `hybrid_scenarios.sh` | Rows to skip, as tokens a row name contains (ignoring case), e.g. `faest sqisign`; each prints `SKIP (deferred to the slow legs ...)`. Unset by default. The CI push legs set it to keep inside their time budget; the other legs run every row. |
 | `OQS_CEDE_HYBRIDS` | `hybrid_replace_test` | oqsprovider's own lever (set by the test before loading it) to withdraw its hybrids so the hybrid provider serves them over oqsprovider's PQ primitives. See [Drop-in replacement over a PQ-only oqsprovider](#drop-in-replacement-over-a-pq-only-oqsprovider-hybrid_replace_test). |
 
 `OPENSSL_MODULES` / `LD_LIBRARY_PATH` are the standard OpenSSL module-search-path

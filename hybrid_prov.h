@@ -548,23 +548,23 @@ static inline int hybrid_arg_check(int ok, int reason, const char *fn,
       "MLKEM768",  1, 0x11ee, 192, "curveSM2+ML-KEM-768", NULL)\
   /* --- oqsprovider OQS-legacy ML-KEM hybrids --- */                         \
   /* mlkem512 P-256/X25519 code points follow                                 \
-   * draft-rosomakho-tls-ecdhe-mlkem512-01 (0x11e9/0x11ea, adopted by          \
-   * oqsprovider #802); the P-256 row also takes the draft's SecP256r1MLKEM512 \
-   * name. OIDs are retained (oqsprovider's, per its generate.yml). */         \
+   * draft-rosomakho-tls-ecdhe-mlkem512-01 (0x11e9/0x11ea); the P-256 row also \
+   * takes the draft's SecP256r1MLKEM512 name. No OID: oqsprovider assigns     \
+   * none. */                                                                  \
   X(x25519_mlkem512,   "x25519_mlkem512",    "X25519", NULL,            0,    \
-      "MLKEM512",  0, 0x11ea, 128, "X25519+ML-KEM-512", "1.3.6.1.4.1.22554.5.8.1")\
+      "MLKEM512",  0, 0x11ea, 128, "X25519+ML-KEM-512", NULL)\
   X(secp256r1mlkem512, "SecP256r1MLKEM512",  "EC",     "P-256",         0,    \
-      "MLKEM512",  1, 0x11e9, 128, "P-256+ML-KEM-512", "1.3.6.1.4.1.22554.5.7.1")\
+      "MLKEM512",  1, 0x11e9, 128, "P-256+ML-KEM-512", NULL)\
   X(bp256_mlkem512,    "bp256_mlkem512",     "EC",   "brainpoolP256r1", 0,    \
       "MLKEM512",  0, 0xfe20, 128, "brainpoolP256r1+ML-KEM-512", NULL)\
   X(p384_mlkem768,     "p384_mlkem768",      "EC",     "P-384",         0,    \
-      "MLKEM768",  1, 0x2f4c, 192, "P-384+ML-KEM-768", NULL)\
+      "MLKEM768",  1, 0xfe3b, 192, "P-384+ML-KEM-768", NULL)\
   X(x448_mlkem768,     "x448_mlkem768",      "X448",   NULL,            0,    \
-      "MLKEM768",  0, 0x2fb7, 192, "X448+ML-KEM-768", NULL)\
+      "MLKEM768",  0, 0xfe3c, 192, "X448+ML-KEM-768", NULL)\
   X(bp384_mlkem768,    "bp384_mlkem768",     "EC",   "brainpoolP384r1", 0,    \
       "MLKEM768",  0, 0xfe21, 192, "brainpoolP384r1+ML-KEM-768", NULL)\
   X(p521_mlkem1024,    "p521_mlkem1024",     "EC",     "P-521",         0,    \
-      "MLKEM1024", 1, 0x2f4d, 256, "P-521+ML-KEM-1024", NULL)\
+      "MLKEM1024", 1, 0xfe3d, 256, "P-521+ML-KEM-1024", NULL)\
   X(bp512_mlkem1024,   "bp512_mlkem1024",    "EC",   "brainpoolP512r1", 0,    \
       "MLKEM1024", 0, 0xfe22, 256, "brainpoolP512r1+ML-KEM-1024", NULL)\
   /* --- oqsprovider FrodoKEM hybrids (PQ base from oqsprovider only) --- */   \
@@ -622,15 +622,15 @@ static inline int hybrid_arg_check(int ok, int reason, const char *fn,
       "bikel5", 1, 0xfe17, 256, "P-521+BIKE-L5", NULL)\
   /* --- oqsprovider HQC hybrids --- */                                       \
   X(p256_hqc1,         "p256_hqc1",          "EC",     "P-256",         0,    \
-      "hqc1", 1, 0xfe34, 128, "P-256+HQC-1", NULL)\
+      "hqc1", 1, 0xfe3f, 128, "P-256+HQC-1", NULL)\
   X(x25519_hqc1,       "x25519_hqc1",        "X25519", NULL,            0,    \
-      "hqc1", 1, 0xfe35, 128, "X25519+HQC-1", NULL)\
+      "hqc1", 1, 0xfe40, 128, "X25519+HQC-1", NULL)\
   X(p384_hqc3,         "p384_hqc3",          "EC",     "P-384",         0,    \
-      "hqc3", 1, 0xfe37, 192, "P-384+HQC-3", NULL)\
+      "hqc3", 1, 0xfe42, 192, "P-384+HQC-3", NULL)\
   X(x448_hqc3,         "x448_hqc3",          "X448",   NULL,            0,    \
-      "hqc3", 1, 0xfe38, 192, "X448+HQC-3", NULL)\
+      "hqc3", 1, 0xfe43, 192, "X448+HQC-3", NULL)\
   X(p521_hqc5,         "p521_hqc5",          "EC",     "P-521",         0,    \
-      "hqc5", 1, 0xfe3a, 256, "P-521+HQC-5", NULL)\
+      "hqc5", 1, 0xfe45, 256, "P-521+HQC-5", NULL)\
   /* --- CFRG X-Wing: X25519 + ML-KEM-768, SHA3-256 strongly-binding combiner --- */ \
   /* draft-connolly-cfrg-xwing-kem-11. NOT the X25519MLKEM768 TLS group          \
    * (0x11ec): same two primitives, but X-Wing folds the ML-KEM public key and   \
@@ -827,11 +827,11 @@ static const HYBRID_SIZES hybrid_kem_sizes[HYBRID_KEM_ALG_COUNT] = {
     { { {97,48,48,97,0}, {3083,10105,32,3115,0} } },        /* p384_bikel3 */
     { { {56,56,56,56,0}, {3083,10105,32,3115,0} } },        /* x448_bikel3 */
     { { {133,66,66,133,0}, {5122,16494,32,5154,0} } },      /* p521_bikel5 */
-    { { {65,32,32,65,0}, {2241,2321,32,4433,0} } },         /* p256_hqc1 */
-    { { {32,32,32,32,0}, {2241,2321,32,4433,0} } },         /* x25519_hqc1 */
-    { { {97,48,48,97,0}, {4514,4602,32,8978,0} } },         /* p384_hqc3 */
-    { { {56,56,56,56,0}, {4514,4602,32,8978,0} } },         /* x448_hqc3 */
-    { { {133,66,66,133,0}, {7237,7333,32,14421,0} } },      /* p521_hqc5 */
+    { { {65,32,32,65,0}, {2241,32,32,4433,0} } },           /* p256_hqc1 */
+    { { {32,32,32,32,0}, {2241,32,32,4433,0} } },           /* x25519_hqc1 */
+    { { {97,48,48,97,0}, {4514,32,32,8978,0} } },           /* p384_hqc3 */
+    { { {56,56,56,56,0}, {4514,32,32,8978,0} } },           /* x448_hqc3 */
+    { { {133,66,66,133,0}, {7237,32,32,14421,0} } },        /* p521_hqc5 */
     { { {32,32,32,32,0}, {1184,2400,32,1088,0} } },         /* X-Wing (same components
                                                              * as X25519MLKEM768; the
                                                              * combiner, not these sizes,
@@ -843,7 +843,7 @@ static const HYBRID_SIZES hybrid_kem_sizes[HYBRID_KEM_ALG_COUNT] = {
     { { {65,32,32,65,0}, {1184,2400,32,1088,0} } },         /* MLKEM768-P256 */
     { { {97,48,48,97,0}, {1568,3168,32,1568,0} } },         /* MLKEM1024-P384 */
     /* PQ/PQ: alg1 = ML-KEM-768 (pub/prv/ss/ct), alg2 = HQC-3 (pub/prv/ss/ct). */
-    { { {1184,2400,32,1088,0}, {4514,4602,32,8978,0} } },   /* hqc3_mlkem768_expxwing */
+    { { {1184,2400,32,1088,0}, {4514,32,32,8978,0} } },     /* hqc3_mlkem768_expxwing */
     { { {65,32,32,65,0}, {9616,19888,16,9752,0} } },        /* exphyb_p256_frodo640aes
                                                              * (= p256_frodo640aes:
                                                              * same P-256 + FrodoKEM-640-
@@ -852,14 +852,14 @@ static const HYBRID_SIZES hybrid_kem_sizes[HYBRID_KEM_ALG_COUNT] = {
      * order is the slot, not this table. Sizes reuse the ML-KEM/HQC/X25519/X448
      * component figures already proven above (e.g. the ML-KEM-768+HQC-3 row equals
      * hqc3_mlkem768_expxwing). Regenerate with `hybrid_sizes_test emit` after build. */
-    { { {32,32,32,32,0}, {4514,4602,32,8978,0} } },         /* HQCKEM192X25519  (X25519 + HQC-3) */
-    { { {56,56,56,56,0}, {7237,7333,32,14421,0} } },        /* HQCKEM256X448    (X448 + HQC-5) */
-    { { {1184,2400,32,1088,0}, {4514,4602,32,8978,0} } },   /* HQCKEM192MLKEM768  (ML-KEM-768 + HQC-3) */
-    { { {1568,3168,32,1568,0}, {7237,7333,32,14421,0} } },  /* HQCKEM256MLKEM1024 (ML-KEM-1024 + HQC-5) */
+    { { {32,32,32,32,0}, {4514,32,32,8978,0} } },           /* HQCKEM192X25519  (X25519 + HQC-3) */
+    { { {56,56,56,56,0}, {7237,32,32,14421,0} } },          /* HQCKEM256X448    (X448 + HQC-5) */
+    { { {1184,2400,32,1088,0}, {4514,32,32,8978,0} } },     /* HQCKEM192MLKEM768  (ML-KEM-768 + HQC-3) */
+    { { {1568,3168,32,1568,0}, {7237,32,32,14421,0} } },    /* HQCKEM256MLKEM1024 (ML-KEM-1024 + HQC-5) */
     /* 3-component PQ/PQ/T: logical order classical, ML-KEM, HQC (wire = {2,1,0}).
      * Component figures reuse the X25519/X448 + ML-KEM + HQC numbers above. */
-    { { {32,32,32,32,0}, {1184,2400,32,1088,0}, {4514,4602,32,8978,0} } },   /* HQCKEM192MLKEM768X25519 */
-    { { {56,56,56,56,0}, {1568,3168,32,1568,0}, {7237,7333,32,14421,0} } },  /* HQCKEM256MLKEM1024X448 */
+    { { {32,32,32,32,0}, {1184,2400,32,1088,0}, {4514,32,32,8978,0} } },     /* HQCKEM192MLKEM768X25519 */
+    { { {56,56,56,56,0}, {1568,3168,32,1568,0}, {7237,32,32,14421,0} } },    /* HQCKEM256MLKEM1024X448 */
 };
 
 /*
@@ -1012,41 +1012,78 @@ static inline int hybrid_kem_is_default_builtin(const char *name)
   X(p521_falconpadded1024,"p521_falconpadded1024","EC","P-521",               \
       "falconpadded1024", NULL, 5, "1.3.9999.3.20", "P-521+Falcon-padded-1024", 0xfee0)\
   /* --- MAYO hybrids --- */                                                  \
-  X(p256_mayo1,     "p256_mayo1",     "EC",  "P-256", "mayo1", NULL, 1,       \
-      "1.3.9999.8.1.4", "P-256+MAYO-1", 0xff36)                                       \
-  X(p256_mayo2,     "p256_mayo2",     "EC",  "P-256", "mayo2", NULL, 1,       \
-      "1.3.9999.8.2.4", "P-256+MAYO-2", 0xff37)                                       \
-  X(p384_mayo3,     "p384_mayo3",     "EC",  "P-384", "mayo3", NULL, 3,       \
-      "1.3.9999.8.3.4", "P-384+MAYO-3", 0xff38)                                       \
-  X(p521_mayo5,     "p521_mayo5",     "EC",  "P-521", "mayo5", NULL, 5,       \
-      "1.3.9999.8.5.4", "P-521+MAYO-5", 0xff39)                                       \
-  /* --- OV (UOV) hybrids; all NIST level 1 --- */                            \
-  X(p256_OV_Is_pkc, "p256_OV_Is_pkc", "EC",  "P-256", "OV_Is_pkc", NULL, 1,   \
-      "1.3.9999.9.5.2", "P-256+OV-Is-pkc", 0xff1a)                                    \
-  X(p256_OV_Ip_pkc, "p256_OV_Ip_pkc", "EC",  "P-256", "OV_Ip_pkc", NULL, 1,   \
-      "1.3.9999.9.6.2", "P-256+OV-Ip-pkc", 0xff1b)                                    \
-  X(p256_OV_Is_pkc_skc,"p256_OV_Is_pkc_skc","EC","P-256","OV_Is_pkc_skc", NULL, 1,\
-      "1.3.9999.9.9.2", "P-256+OV-Is-pkc-skc", 0xff1e)                                \
-  X(p256_OV_Ip_pkc_skc,"p256_OV_Ip_pkc_skc","EC","P-256","OV_Ip_pkc_skc", NULL, 1,\
-      "1.3.9999.9.10.2", "P-256+OV-Ip-pkc-skc", 0xff1f)                               \
-  /* --- SNOVA hybrids --- */                                                 \
-  X(p256_snova2454, "p256_snova2454", "EC",  "P-256", "snova2454", NULL, 1,   \
-      "1.3.9999.10.1.2", "P-256+SNOVA-24-5-4", 0xff3b)                                \
-  X(p256_snova2454esk,"p256_snova2454esk","EC","P-256","snova2454esk", NULL, 1,\
-      "1.3.9999.10.3.2", "P-256+SNOVA-24-5-4-esk", 0xff3f)                            \
-  X(p256_snova37172,"p256_snova37172","EC",  "P-256", "snova37172", NULL, 1,  \
-      "1.3.9999.10.5.2", "P-256+SNOVA-37-17-2", 0xff43)                               \
-  X(p384_snova2455, "p384_snova2455", "EC",  "P-384", "snova2455", NULL, 3,   \
-      "1.3.9999.10.10.2", "P-384+SNOVA-24-5-5", 0xff4d)                               \
-  X(p521_snova2965, "p521_snova2965", "EC",  "P-521", "snova2965", NULL, 5,   \
-      "1.3.9999.10.12.2", "P-521+SNOVA-29-6-5", 0xff52)                               \
-  /* --- MQOM2 hybrids (GF16 fast r5) --- */                                  \
-  X(p256_mqom2cat1gf16fastr5,"p256_mqom2cat1gf16fastr5","EC","P-256",         \
-      "mqom2cat1gf16fastr5", NULL, 1, "1.3.9999.11.1.2", "P-256+MQOM2-cat1", 0xff64)  \
-  X(p384_mqom2cat3gf16fastr5,"p384_mqom2cat3gf16fastr5","EC","P-384",         \
-      "mqom2cat3gf16fastr5", NULL, 3, "1.3.9999.11.3.2", "P-384+MQOM2-cat3", 0xff6c)  \
-  X(p521_mqom2cat5gf16fastr5,"p521_mqom2cat5gf16fastr5","EC","P-521",         \
-      "mqom2cat5gf16fastr5", NULL, 5, "1.3.9999.11.5.2", "P-521+MQOM2-cat5", 0xff74)  \
+  X(p256_mayo1, "p256_mayo1", "EC", "P-256", "mayo1", NULL, 1,                \
+      "1.3.9999.8.1.6", "P-256+MAYO-1", 0xff7f)                               \
+  X(p256_mayo2, "p256_mayo2", "EC", "P-256", "mayo2", NULL, 1,                \
+      "1.3.9999.8.2.6", "P-256+MAYO-2", 0xff80)                               \
+  X(p384_mayo3, "p384_mayo3", "EC", "P-384", "mayo3", NULL, 3,                \
+      "1.3.9999.8.3.6", "P-384+MAYO-3", 0xff81)                               \
+  X(p521_mayo5, "p521_mayo5", "EC", "P-521", "mayo5", NULL, 5,                \
+      "1.3.9999.8.5.6", "P-521+MAYO-5", 0xff82)                               \
+  /* --- OV (UOV) hybrids; all NIST level 1. oqsprovider makes only the -Ip   \
+   * sets TLS sigalgs, so the -Is rows carry no code point (0). --- */      \
+  X(p256_ov_is_pkc, "p256_ov_is_pkc", "EC", "P-256", "ov_is_pkc", NULL, 1,    \
+      "1.3.9999.9.5.4", "P-256+OV-Is-pkc", 0)                                 \
+  X(p256_ov_ip_pkc, "p256_ov_ip_pkc", "EC", "P-256", "ov_ip_pkc", NULL, 1,    \
+      "1.3.9999.9.6.4", "P-256+OV-Ip-pkc", 0xfe01)                            \
+  X(p256_ov_is_pkc_skc, "p256_ov_is_pkc_skc", "EC", "P-256", "ov_is_pkc_skc", NULL, 1,\
+      "1.3.9999.9.9.4", "P-256+OV-Is-pkc-skc", 0)                             \
+  X(p256_ov_ip_pkc_skc, "p256_ov_ip_pkc_skc", "EC", "P-256", "ov_ip_pkc_skc", NULL, 1,\
+      "1.3.9999.9.10.4", "P-256+OV-Ip-pkc-skc", 0xfe03)                       \
+  /* --- SNOVA hybrids (NIST round 3) --- */                                  \
+  X(p256_snova1k, "p256_snova1k", "EC", "P-256", "snova1k", NULL, 1,          \
+      "1.3.9999.10.1.4", "P-256+SNOVA-I-K", 0xff84)                           \
+  X(p256_snova1b, "p256_snova1b", "EC", "P-256", "snova1b", NULL, 1,          \
+      "1.3.9999.10.2.4", "P-256+SNOVA-I-B", 0xff86)                           \
+  X(p256_snova1s, "p256_snova1s", "EC", "P-256", "snova1s", NULL, 1,          \
+      "1.3.9999.10.3.4", "P-256+SNOVA-I-S", 0xff88)                           \
+  X(p384_snova3k, "p384_snova3k", "EC", "P-384", "snova3k", NULL, 3,          \
+      "1.3.9999.10.4.4", "P-384+SNOVA-III-K", 0xff8a)                         \
+  X(p384_snova3b, "p384_snova3b", "EC", "P-384", "snova3b", NULL, 3,          \
+      "1.3.9999.10.5.4", "P-384+SNOVA-III-B", 0xff8c)                         \
+  X(p384_snova3s, "p384_snova3s", "EC", "P-384", "snova3s", NULL, 3,          \
+      "1.3.9999.10.6.4", "P-384+SNOVA-III-S", 0xff8e)                         \
+  X(p521_snova5k, "p521_snova5k", "EC", "P-521", "snova5k", NULL, 5,          \
+      "1.3.9999.10.7.4", "P-521+SNOVA-V-K", 0xff90)                           \
+  X(p521_snova5b, "p521_snova5b", "EC", "P-521", "snova5b", NULL, 5,          \
+      "1.3.9999.10.8.4", "P-521+SNOVA-V-B", 0xff92)                           \
+  X(p521_snova5s, "p521_snova5s", "EC", "P-521", "snova5s", NULL, 5,          \
+      "1.3.9999.10.9.4", "P-521+SNOVA-V-S", 0xff94)                           \
+  /* --- MQOM3 hybrids (GF16, fast, ct) --- */                                \
+  X(p256_mqom3cat1gf16fastct, "p256_mqom3cat1gf16fastct", "EC", "P-256", "mqom3cat1gf16fastct", NULL, 1,\
+      "1.3.9999.11.1.10", "P-256+MQOM3-cat1", 0xff9a)                         \
+  X(p384_mqom3cat3gf16fastct, "p384_mqom3cat3gf16fastct", "EC", "P-384", "mqom3cat3gf16fastct", NULL, 3,\
+      "1.3.9999.11.3.10", "P-384+MQOM3-cat3", 0xffa6)                         \
+  X(p521_mqom3cat5gf16fastct, "p521_mqom3cat5gf16fastct", "EC", "P-521", "mqom3cat5gf16fastct", NULL, 5,\
+      "1.3.9999.11.5.10", "P-521+MQOM3-cat5", 0xffb2)                         \
+  /* --- FAEST hybrids (fast) --- */                                          \
+  X(p256_faest128f, "p256_faest128f", "EC", "P-256", "faest128f", NULL, 1,    \
+      "1.3.9999.12.2.4", "P-256+FAEST-128F", 0xfe05)                          \
+  X(p384_faest192f, "p384_faest192f", "EC", "P-384", "faest192f", NULL, 3,    \
+      "1.3.9999.12.4.4", "P-384+FAEST-192F", 0xfe07)                          \
+  X(p521_faest256f, "p521_faest256f", "EC", "P-521", "faest256f", NULL, 5,    \
+      "1.3.9999.12.6.4", "P-521+FAEST-256F", 0xfe09)                          \
+  /* --- SDitH hybrids (GF2, fast) --- */                                     \
+  X(p256_sdith3l1gf2fast, "p256_sdith3l1gf2fast", "EC", "P-256", "sdith3l1gf2fast", NULL, 1,\
+      "1.3.9999.13.14.4", "P-256+SDitH3-L1-gf2-fast", 0xfe10)                 \
+  X(p384_sdith3l3gf2fast, "p384_sdith3l3gf2fast", "EC", "P-384", "sdith3l3gf2fast", NULL, 3,\
+      "1.3.9999.13.16.4", "P-384+SDitH3-L3-gf2-fast", 0xfe12)                 \
+  X(p521_sdith3l5gf2fast, "p521_sdith3l5gf2fast", "EC", "P-521", "sdith3l5gf2fast", NULL, 5,\
+      "1.3.9999.13.18.4", "P-521+SDitH3-L5-gf2-fast", 0xfe14)                 \
+  /* --- SQIsign hybrids --- */                                               \
+  X(p256_sqisignp3243, "p256_sqisignp3243", "EC", "P-256", "sqisignp3243", NULL, 1,\
+      "1.3.9999.14.1.4", "P-256+SQIsign-p324-3", 0xfe16)                      \
+  X(p384_sqisignp50027, "p384_sqisignp50027", "EC", "P-384", "sqisignp50027", NULL, 3,\
+      "1.3.9999.14.2.4", "P-384+SQIsign-p500-27", 0xfe18)                     \
+  X(p521_sqisignp66417, "p521_sqisignp66417", "EC", "P-521", "sqisignp66417", NULL, 5,\
+      "1.3.9999.14.3.4", "P-521+SQIsign-p664-17", 0xfe1a)                     \
+  /* --- QR-UOV hybrids (q31, L10, SHAKE) --- */                              \
+  X(p256_qruov1q31l10shake, "p256_qruov1q31l10shake", "EC", "P-256", "qruov1q31l10shake", NULL, 1,\
+      "1.3.9999.15.3.4", "P-256+QRUOV-1q31L10-shake", 0xfe1c)                 \
+  X(p384_qruov3q31l10shake, "p384_qruov3q31l10shake", "EC", "P-384", "qruov3q31l10shake", NULL, 3,\
+      "1.3.9999.15.7.4", "P-384+QRUOV-3q31L10-shake", 0xfe1e)                 \
+  X(p521_qruov5q31l10shake, "p521_qruov5q31l10shake", "EC", "P-521", "qruov5q31l10shake", NULL, 5,\
+      "1.3.9999.15.11.4", "P-521+QRUOV-5q31L10-shake", 0xfe20)                \
   /*                                                                          \
    * --- PQ/PQ concatenation signatures (RFC 9794 terminology; §3.4) ---      \
    * Experimental rows: both components post-quantum, so there is no          \
@@ -1163,26 +1200,42 @@ static const HYBRID_SIZES hybrid_sig_sizes[HYBRID_SIG_ALG_COUNT] = {
     { { {65,32,0,0,72}, {897,1281,0,0,666} } },          /* p256_falconpadded512 */
     { { {398,384,0,0,384}, {897,1281,0,0,666} } },       /* rsa3072_falconpadded512 */
     { { {133,66,0,0,139}, {1793,2305,0,0,1280} } },      /* p521_falconpadded1024 */
-    { { {65,32,0,0,72}, {1420,24,0,0,454} } },           /* p256_mayo1 */
-    { { {65,32,0,0,72}, {4912,24,0,0,186} } },           /* p256_mayo2 */
+    { { {65,32,0,0,72}, {1456,24,0,0,464} } },           /* p256_mayo1 */
+    { { {65,32,0,0,72}, {2928,24,0,0,239} } },           /* p256_mayo2 */
     { { {97,48,0,0,104}, {2986,32,0,0,681} } },          /* p384_mayo3 */
     { { {133,66,0,0,139}, {5554,40,0,0,964} } },         /* p521_mayo5 */
-    { { {65,32,0,0,72}, {66576,348704,0,0,96} } },       /* p256_OV_Is_pkc */
-    { { {65,32,0,0,72}, {43576,237896,0,0,128} } },      /* p256_OV_Ip_pkc */
-    { { {65,32,0,0,72}, {66576,32,0,0,96} } },           /* p256_OV_Is_pkc_skc */
-    { { {65,32,0,0,72}, {43576,32,0,0,128} } },          /* p256_OV_Ip_pkc_skc */
-    { { {65,32,0,0,72}, {1016,48,0,0,248} } },           /* p256_snova2454 */
-    { { {65,32,0,0,72}, {1016,36848,0,0,248} } },        /* p256_snova2454esk */
-    { { {65,32,0,0,72}, {9842,48,0,0,124} } },           /* p256_snova37172 */
-    { { {97,48,0,0,104}, {1579,48,0,0,379} } },          /* p384_snova2455 */
-    { { {133,66,0,0,139}, {2716,48,0,0,454} } },         /* p521_snova2965 */
-    { { {65,32,0,0,72}, {60,88,0,0,3280} } },            /* p256_mqom2cat1gf16fastr5 */
-    { { {97,48,0,0,104}, {90,132,0,0,7738} } },          /* p384_mqom2cat3gf16fastr5 */
-    { { {133,66,0,0,139}, {122,180,0,0,13772} } },       /* p521_mqom2cat5gf16fastr5 */
+    { { {65,32,0,0,72}, {66576,348704,0,0,96} } },       /* p256_ov_is_pkc */
+    { { {65,32,0,0,72}, {46591,278087,0,0,135} } },      /* p256_ov_ip_pkc */
+    { { {65,32,0,0,72}, {66576,32,0,0,96} } },           /* p256_ov_is_pkc_skc */
+    { { {65,32,0,0,72}, {46591,32,0,0,135} } },          /* p256_ov_ip_pkc_skc */
+    { { {65,32,0,0,72}, {376,96,0,0,528} } },            /* p256_snova1k */
+    { { {65,32,0,0,72}, {656,96,0,0,388} } },            /* p256_snova1b */
+    { { {65,32,0,0,72}, {1016,96,0,0,272} } },           /* p256_snova1s */
+    { { {97,48,0,0,104}, {912,96,0,0,688} } },           /* p384_snova3k */
+    { { {97,48,0,0,104}, {1416,96,0,0,532} } },          /* p384_snova3b */
+    { { {97,48,0,0,104}, {2032,96,0,0,456} } },          /* p384_snova3s */
+    { { {133,66,0,0,139}, {1216,96,0,0,896} } },         /* p521_snova5k */
+    { { {133,66,0,0,139}, {1891,96,0,0,691} } },         /* p521_snova5b */
+    { { {133,66,0,0,139}, {2716,96,0,0,591} } },         /* p521_snova5s */
+    { { {65,32,0,0,72}, {64,96,0,0,3316} } },            /* p256_mqom3cat1gf16fastct */
+    { { {97,48,0,0,104}, {96,144,0,0,7564} } },          /* p384_mqom3cat3gf16fastct */
+    { { {133,66,0,0,139}, {128,192,0,0,13540} } },       /* p521_mqom3cat5gf16fastct */
+    { { {65,32,0,0,72}, {32,32,0,0,5170} } },            /* p256_faest128f */
+    { { {97,48,0,0,104}, {48,40,0,0,11738} } },          /* p384_faest192f */
+    { { {133,66,0,0,139}, {48,48,0,0,20856} } },         /* p521_faest256f */
+    { { {65,32,0,0,72}, {70,147,0,0,4914} } },           /* p256_sdith3l1gf2fast */
+    { { {97,48,0,0,104}, {98,208,0,0,10852} } },         /* p384_sdith3l3gf2fast */
+    { { {133,66,0,0,139}, {132,275,0,0,19144} } },       /* p521_sdith3l5gf2fast */
+    { { {65,32,0,0,72}, {83,270,0,0,200} } },            /* p256_sqisignp3243 */
+    { { {97,48,0,0,104}, {129,417,0,0,306} } },          /* p384_sqisignp50027 */
+    { { {133,66,0,0,139}, {169,549,0,0,406} } },         /* p521_sqisignp66417 */
+    { { {65,32,0,0,72}, {12266,32,0,0,435} } },          /* p256_qruov1q31l10shake */
+    { { {97,48,0,0,104}, {34391,32,0,0,643} } },         /* p384_qruov3q31l10shake */
+    { { {133,66,0,0,139}, {58516,32,0,0,807} } },        /* p521_qruov5q31l10shake */
     /* PQ/PQ (§3.4): a1 is the first PQ component, a2 the second. */
     { { {1952,4032,0,0,3309}, {1793,2305,0,0,1462} } },  /* mldsa65_falcon1024 */
-    { { {1312,2560,0,0,2420}, {1420,24,0,0,454} } },     /* mldsa44_mayo1 */
-    { { {897,1281,0,0,752}, {1420,24,0,0,454} } },       /* falcon512_mayo1 */
+    { { {1312,2560,0,0,2420}, {1456,24,0,0,464} } },     /* mldsa44_mayo1 */
+    { { {897,1281,0,0,752}, {1456,24,0,0,464} } },       /* falcon512_mayo1 */
     /* EC in slot 2: a1 is the PQ component, a2 the classical EC half. */
     { { {1952,4032,0,0,3309}, {65,32,0,0,72} } },        /* mldsa65_p256 */
 };

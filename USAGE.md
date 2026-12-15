@@ -247,8 +247,8 @@ also pins the second component of every hybrid, as for X-Wing above).
 **Composite rows** number their halves the other way round from their names
 and key bytes, which put the PQ half first: `alg1-propquery` steers the
 traditional half and `alg2-propquery` the PQ half. In `mldsa65_ecdsa_p256`,
-`alg1` is ECDSA P-256 and `alg2` is ML-DSA-65; in `exp_mqom2cat1_ecdsa_p256`,
-`alg1` is ECDSA P-256 and `alg2` is MQOM2.
+`alg1` is ECDSA P-256 and `alg2` is ML-DSA-65; in `exp_mqom3cat1_ecdsa_p256`,
+`alg1` is ECDSA P-256 and `alg2` is MQOM3.
 
 The mapping is **positional** — `alg1-propquery` steers the first component
 (`alg1`), `alg2-propquery` the second — so for a PQ/PQ row, whose `alg1` is

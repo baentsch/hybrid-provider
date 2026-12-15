@@ -526,9 +526,13 @@ need oqsprovider.
 | Falcon | `p256_falcon512`, `rsa3072_falcon512`, `p521_falcon1024` |
 | Falcon-padded | `p256_falconpadded512`, `rsa3072_falconpadded512`, `p521_falconpadded1024` |
 | MAYO | `p256_mayo1`, `p256_mayo2`, `p384_mayo3`, `p521_mayo5` |
-| UOV | `p256_OV_Is_pkc`, `p256_OV_Ip_pkc`, `p256_OV_Is_pkc_skc`, `p256_OV_Ip_pkc_skc` |
-| SNOVA | `p256_snova2454`, `p256_snova2454esk`, `p256_snova37172`, `p384_snova2455`, `p521_snova2965` |
-| MQOM2 | `p256_mqom2cat1gf16fastr5`, `p384_mqom2cat3gf16fastr5`, `p521_mqom2cat5gf16fastr5` |
+| UOV | `p256_ov_is_pkc`, `p256_ov_ip_pkc`, `p256_ov_is_pkc_skc`, `p256_ov_ip_pkc_skc` |
+| SNOVA | `p256_snova1k`, `p256_snova1b`, `p256_snova1s`, `p384_snova3k`, `p384_snova3b`, `p384_snova3s`, `p521_snova5k`, `p521_snova5b`, `p521_snova5s` |
+| MQOM3 | `p256_mqom3cat1gf16fastct`, `p384_mqom3cat3gf16fastct`, `p521_mqom3cat5gf16fastct` |
+| FAEST | `p256_faest128f`, `p384_faest192f`, `p521_faest256f` |
+| SDitH | `p256_sdith3l1gf2fast`, `p384_sdith3l3gf2fast`, `p521_sdith3l5gf2fast` |
+| SQIsign | `p256_sqisignp3243`, `p384_sqisignp50027`, `p521_sqisignp66417` |
+| QR-UOV | `p256_qruov1q31l10shake`, `p384_qruov3q31l10shake`, `p521_qruov5q31l10shake` |
 
 ### 3.3 Experimental composite tiers — this provider's private arc
 
@@ -543,7 +547,7 @@ the raw PQ private key rather than a seed, they run from the oqsprovider floor
 
 | | Algorithms |
 |---|---|
-| Composite sigs (exp.) | `exp_falconpadded512_ecdsa_p256`, `exp_falconpadded1024_ecdsa_p521`, `exp_mayo2_ecdsa_p256`, `exp_mayo3_ecdsa_p384`, `exp_mayo5_ecdsa_p521`, `exp_cross128bal_ecdsa_p256`, `exp_ovIspkc_ecdsa_p256`, `exp_snova2454_ecdsa_p256`, `exp_snova2455_ecdsa_p384`, `exp_snova2965_ecdsa_p521`, `exp_mqom2cat1_ecdsa_p256`, `exp_mqom2cat3_ecdsa_p384`, `exp_mqom2cat5_ecdsa_p521` |
+| Composite sigs (exp.) | `exp_falconpadded512_ecdsa_p256`, `exp_falconpadded1024_ecdsa_p521`, `exp_mayo2_ecdsa_p256`, `exp_mayo3_ecdsa_p384`, `exp_mayo5_ecdsa_p521`, `exp_cross128bal_ecdsa_p256`, `exp_ovIspkc_ecdsa_p256`, `exp_snova1s_ecdsa_p256`, `exp_snova3s_ecdsa_p384`, `exp_snova5s_ecdsa_p521`, `exp_mqom3cat1_ecdsa_p256`, `exp_mqom3cat3_ecdsa_p384`, `exp_mqom3cat5_ecdsa_p521` |
 | Composite KEM (exp.) | `exp_frodo640aes_p256`, `exp_frodo976aes_p384`, `exp_frodo1344aes_p521`, `exp_bikel1_p256`, `exp_bikel3_p384`, `exp_bikel5_p521`, `exp_hqc1_p256`, `exp_hqc3_p384`, `exp_hqc5_p521` |
 
 (Default-provider extensions such as `curveSM2MLKEM768` — standards-conforming MLX
