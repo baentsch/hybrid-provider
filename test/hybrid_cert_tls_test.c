@@ -18,7 +18,7 @@
  * classical, standardized PQ, experimental peers):
  *   - ML-DSA hybrids and the LAMPS composite combos take ML-DSA from a
  *     standardized-PQ provider;
- *   - hybrids over research PQ signatures (Falcon, MAYO, UOV, SNOVA, MQOM2, ...)
+ *   - hybrids over research PQ signatures (Falcon, MAYO, UOV, SNOVA, MQOM3, ...)
  *     take their PQ component from whichever peer serves it, inside the private
  *     context, so no peer enters the app libctx.
  *
@@ -408,8 +408,9 @@ int main(void)
      * its PQ base from a private component context of all role providers (see
      * hybrid_test_app_ctx() and the file header). Keeping the peers out of the app
      * libctx makes hybrid the sole TLS-SIGALG advertiser for the shared hybrid
-     * names, so every hybrid (OV_Is included) classifies as a TLS cert
-     * (issue #14). Rows still self-skip when their base is genuinely absent.
+     * names, so every hybrid classifies as a TLS cert, including those no peer
+     * advertises, such as the provider-private PQ/PQ rows (issue #14). Rows
+     * still self-skip when their base is genuinely absent.
      */
     if ((ctx = hybrid_test_app_ctx(NULL)) == NULL
             || (comp_mirror = hybrid_test_component_mirror()) == NULL) {

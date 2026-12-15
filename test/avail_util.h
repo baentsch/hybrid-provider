@@ -12,7 +12,9 @@
 
 /*
  * Probe-before-keygen (CONTRIBUTING.md "Skips and notes in tests"). Exactly two
- * reasons make a row legitimately untestable here:
+ * reasons make a row legitimately untestable here, plus one configured
+ * deferral (HYBRID_TEST_DEFER, hybrid_test_deferred in prov_util.h: the CI
+ * push legs leave a few slow rows to the slow legs):
  *
  *   - the hybrid provider does not serve it in this build: it withdraws rows
  *     this OpenSSL or build cannot serve (seed-keyed rows below 3.5, signatures
@@ -118,10 +120,15 @@ static inline const char *hybrid_test_unavailable(OSSL_LIB_CTX *ctx,
                                                   OSSL_LIB_CTX *comp_ctx,
                                                   const char *alg)
 {
-    static char why[96];
-    const char *gated[HYBRID_MAX_COMP];
+    static char why[128];   /* the longest reason, with a 63-byte token */
+    const char *gated[HYBRID_MAX_COMP], *defer;
     size_t i, n;
 
+    if ((defer = hybrid_test_deferred(alg)) != NULL) {
+        snprintf(why, sizeof(why),
+                 "deferred to the slow legs: HYBRID_TEST_DEFER has %s", defer);
+        return why;
+    }
     if (!hybrid_test_offers(ctx, alg, HYBRID_TEST_PROPQ))
         return "not served by the hybrid provider here";
     n = hybrid_test_gated_components(alg, gated);

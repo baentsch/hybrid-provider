@@ -79,9 +79,9 @@ ML-KEM with wolfProvider `master`.)
 
 | component    | pin | reason |
 |--------------|-----|--------|
-| OpenSSL      | `openssl-3.6.5` | one build known-good for all providers; wolfProvider needs ≥ 3.6.0 for ML-KEM |
-| liboqs       | `UPSTREAM`: 0.16.0 (release) or `main`, with `-DOQS_ENABLE_KEM_HQC=ON` | HQC under the level name `hqc3` since 0.16.0 |
-| oqsprovider  | `UPSTREAM`: 0.12.0 (release) or `main` | registers the **standalone** `hqc3` KEM (`enable_kem`) since 0.12.0 (oqs-provider PR 787) |
+| OpenSSL      | `openssl-4.1.1` | the latest release, one build for all providers; wolfProvider needs ≥ 3.6.0 for ML-KEM |
+| liboqs       | `UPSTREAM`: the pin in `test/oqs_pins.env`, or `main`; with `-DOQS_ENABLE_KEM_HQC=ON` | HQC under the level name `hqc3` |
+| oqsprovider  | `UPSTREAM`: the pin in `test/oqs_pins.env`, or `main` | registers the **standalone** `hqc3` KEM (`enable_kem`) |
 | wolfProvider | `master` (+ wolfSSL `v5.9.4-stable`), `--enable-mlkem` | supplies ML-KEM-768 as `MLKEM768`; wolfSSL flags pinned + drift-checked against upstream |
 | nginx / curl | released | unchanged downstream software |
 

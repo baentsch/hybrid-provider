@@ -128,6 +128,15 @@ else C_OK=""; C_NO=""; C_SK=""; C_Z=""; fi
 ok()   { echo "  ${C_OK}PASS${C_Z}  $*"; pass=$((pass+1)); }
 no()   { echo "  ${C_NO}FAIL${C_Z}  $*"; fail=$((fail+1)); }
 note() { echo "  ${C_SK}SKIP${C_Z}  $*"; skip=$((skip+1)); }
+# The HYBRID_TEST_DEFER token that $1 contains (ignoring case), if any: rows the
+# CI push legs leave to the slow legs (test/prov_util.h hybrid_test_deferred).
+deferred() {
+    local t
+    for t in ${HYBRID_TEST_DEFER//,/ }; do
+        case "${1,,}" in *"${t,,}"*) echo "$t"; return 0 ;; esac
+    done
+    return 1
+}
 hdr()  { echo; echo "== $* =="; }
 
 usage() {
@@ -611,7 +620,7 @@ CNFEOF
 #
 # The hybrid provider is driven via a cnf (never -provider flags). When
 # oqsprovider is present it is given as a PRIVATE component provider, so the
-# oqs-sourced research hybrids (Falcon/MAYO/UOV/SNOVA/MQOM2) can be built too;
+# oqs-sourced research hybrids (Falcon/MAYO/UOV/SNOVA/MQOM3) can be built too;
 # otherwise only the default-sourced ML-DSA hybrids and LAMPS composite combos
 # are exercised and the rest self-skip at keygen.
 #
@@ -655,8 +664,11 @@ sig_certs_cnf() {   # echo path to a cnf: default + hybrid (+ private oqs if pre
 # One signature algorithm through the full CLI cert + CMS path.
 # $1 = cnf path, $2 = algorithm name.
 sig_cert_one() {
-    local cnf="$1" alg="$2"
+    local cnf="$1" alg="$2" t
     local d="$WORKDIR/sig_$alg"; mkdir -p "$d"
+    if t=$(deferred "$alg"); then
+        note "$alg  (deferred to the slow legs: HYBRID_TEST_DEFER has $t)"; return
+    fi
     local key="$d/k.pem" crt="$d/c.pem" msg="$d/m.txt" cms="$d/m.cms" log="$d/err"
 
     # keygen: with oqsprovider present every advertised signature must build, so a
@@ -768,8 +780,11 @@ CNFEOF
 # provider (pkey -pubout forces a full decode incl. the public key).
 # $1 = hybrid cnf, $2 = oqs cnf, $3 = algorithm name.
 sig_interop_one() {
-    local hcnf="$1" ocnf="$2" alg="$3" d="$WORKDIR/int_$3"
+    local hcnf="$1" ocnf="$2" alg="$3" d="$WORKDIR/int_$3" t
     mkdir -p "$d"
+    if t=$(deferred "$alg"); then
+        note "$alg  (deferred to the slow legs: HYBRID_TEST_DEFER has $t)"; return
+    fi
     if ! OPENSSL_CONF="$hcnf" "$OPENSSL_BIN" genpkey -algorithm "$alg" \
             -out "$d/h.key" 2>/dev/null; then
         note "$alg  (hybrid keygen unavailable — component base absent?)"; return

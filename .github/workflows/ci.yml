@@ -2,9 +2,10 @@ name: CI
 
 # Two tiers (see design.md "Continuous integration tiers"):
 #   regular (push / PR / manual) — FAST and deterministic: a minimal PINNED matrix
-#     (one pre-3.5 + one >=3.5 OpenSSL release, liboqs 0.16.0, oqs-provider @
-#     known-good commit). It must not scale with OpenSSL releases or track
-#     upstream main, so push/PR signal stays fast and independent of upstream.
+#     (one pre-3.5 + one >=3.5 OpenSSL release, liboqs and oqs-provider at the
+#     pair in test/oqs_pins.env, the setup scripts' default). It must not scale
+#     with OpenSSL releases or track upstream main, so push/PR signal stays fast
+#     and independent of upstream.
 #   weekly (schedule / manual) — EXHAUSTIVE + bleeding edge: the full
 #     per-OpenSSL-version floor matrix (3.0 .. master) built against liboqs main +
 #     oqs-provider main, re-validating the drop-in contract as upstream moves.
@@ -170,9 +171,12 @@ jobs:
       COVERAGE_NAME: coverage-${{ matrix.openssl.name }}${{ matrix.kem_encoders == 'ON' && '-kem-encoders' || '' }}
       OSSL_INSTALL: ${{ github.workspace }}/ossl-install
       OQS_INSTALL: ${{ github.workspace }}/oqs-install
-      LIBOQS_REF: "0.16.0"
-      # incl. oqsprovider #802: mlkem512 rename (SecP256r1MLKEM512) + code points
-      OQSPROV_REF: "72e7dae5aab022167aa7ae8f5afdb9667d848104"
+      # Push-time budget (#189): the table-driven tests skip the FAEST and
+      # SQIsign rows here (test/prov_util.h hybrid_test_deferred), about a
+      # quarter of this job's test time. Every other job leaves it unset, so
+      # the sanitizer, coverage and TSan legs run them on each push to main,
+      # and the weekly legs too.
+      HYBRID_TEST_DEFER: "faest sqisign"
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y ninja-build
@@ -194,8 +198,8 @@ jobs:
       # OpenSSL is keyed on its resolved commit (moves on each patch release);
       # liboqs and oqs-provider are both built against this leg's OpenSSL (as
       # deployed: liboqs uses libcrypto for its symmetric primitives), so each is
-      # keyed on the OpenSSL commit and its own ref(s) and rebuilt only when one
-      # moves. Each key also hashes its build recipe: liboqs only
+      # keyed on the OpenSSL commit and the pins (test/oqs_pins.env) and rebuilt
+      # only when one moves. Each key also hashes its build recipe: liboqs only
       # test/setup_liboqs.sh, oqs-provider that and test/setup_oqs_interop.sh.
       - name: Cache OpenSSL
         id: cache-ossl
@@ -220,7 +224,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ env.OQS_INSTALL }}
-          key: liboqs-${{ runner.os }}-ossl-${{ steps.ossl.outputs.sha }}-liboqs-${{ env.LIBOQS_REF }}-${{ hashFiles('test/setup_liboqs.sh') }}
+          key: liboqs-${{ runner.os }}-ossl-${{ steps.ossl.outputs.sha }}-${{ hashFiles('test/setup_liboqs.sh', 'test/oqs_pins.env') }}
 
       - name: Build liboqs (pinned)
         if: steps.cache-liboqs.outputs.cache-hit != 'true'
@@ -251,7 +255,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ github.workspace }}/.interop/oqs-provider
-          key: oqsp-${{ runner.os }}-ossl-${{ steps.ossl.outputs.sha }}-liboqs-${{ env.LIBOQS_REF }}-oqsp-${{ env.OQSPROV_REF }}-kemenc-${{ matrix.kem_encoders }}-${{ hashFiles('test/setup_liboqs.sh', 'test/setup_oqs_interop.sh') }}
+          key: oqsp-${{ runner.os }}-ossl-${{ steps.ossl.outputs.sha }}-kemenc-${{ matrix.kem_encoders }}-${{ hashFiles('test/setup_liboqs.sh', 'test/setup_oqs_interop.sh', 'test/oqs_pins.env') }}
 
       # liboqs is already staged in $PREFIX (so the script skips it); this builds
       # oqs-provider (ninja no-ops the cached build) and symlinks oqsprovider.so.
@@ -276,7 +280,7 @@ jobs:
 
       # Pre-3.5 the default provider has no native ML-KEM/ML-DSA (and no seed
       # API), so MLX-vs-default checks and the STANDARDIZED composite tiers
-      # self-skip. The PQ half comes from the cede-patched, PQ-only oqsprovider, so
+      # self-skip. The PQ half comes from oqsprovider made PQ-only (OQS_CEDE_HYBRIDS), so
       # the drop-in replacement and oqs-compose tests still apply: hybrid_replace_test
       # proves hybrid-provider serves the hybrid KEMs on 3.0+ and, from 3.2, the
       # sigs. The EXPERIMENTAL composite signatures (raw private key, no seed API)
@@ -405,9 +409,6 @@ jobs:
       PREFIX: ${{ github.workspace }}/.local
       OSSL_INSTALL: ${{ github.workspace }}/ossl-install
       OQS_INSTALL: ${{ github.workspace }}/oqs-install
-      LIBOQS_REF: "0.16.0"
-      # incl. oqsprovider #802: mlkem512 rename (SecP256r1MLKEM512) + code points
-      OQSPROV_REF: "72e7dae5aab022167aa7ae8f5afdb9667d848104"
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y ninja-build
@@ -424,7 +425,7 @@ jobs:
           echo "OpenSSL: $REF ($SHA)"
 
       # Split caches (see the regular job): OpenSSL keyed on its commit, pinned
-      # liboqs and oqs-provider on that commit plus their refs.
+      # liboqs and oqs-provider on that commit plus test/oqs_pins.env.
       - name: Cache OpenSSL
         id: cache-ossl
         uses: actions/cache@v4
@@ -448,7 +449,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ env.OQS_INSTALL }}
-          key: liboqs-${{ runner.os }}-ossl-${{ steps.ossl.outputs.sha }}-liboqs-${{ env.LIBOQS_REF }}-${{ hashFiles('test/setup_liboqs.sh') }}
+          key: liboqs-${{ runner.os }}-ossl-${{ steps.ossl.outputs.sha }}-${{ hashFiles('test/setup_liboqs.sh', 'test/oqs_pins.env') }}
 
       - name: Build liboqs (pinned)
         if: steps.cache-liboqs.outputs.cache-hit != 'true'
@@ -469,7 +470,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ github.workspace }}/.interop/oqs-provider
-          key: oqsp-${{ runner.os }}-ossl-${{ steps.ossl.outputs.sha }}-liboqs-${{ env.LIBOQS_REF }}-oqsp-${{ env.OQSPROV_REF }}-kemenc-OFF-ON-${{ hashFiles('test/setup_liboqs.sh', 'test/setup_oqs_interop.sh') }}
+          key: oqsp-${{ runner.os }}-ossl-${{ steps.ossl.outputs.sha }}-kemenc-OFF-ON-${{ hashFiles('test/setup_liboqs.sh', 'test/setup_oqs_interop.sh', 'test/oqs_pins.env') }}
 
       - name: Build oqs-provider (pinned)
         run: OPENSSL_PREFIX="$PREFIX" BUILD_DIR="$PWD/build" ./test/setup_oqs_interop.sh
@@ -537,9 +538,6 @@ jobs:
       PREFIX: ${{ github.workspace }}/.local
       OSSL_INSTALL: ${{ github.workspace }}/ossl-install
       OQS_INSTALL: ${{ github.workspace }}/oqs-install
-      LIBOQS_REF: "0.16.0"
-      # incl. oqsprovider #802: mlkem512 rename (SecP256r1MLKEM512) + code points
-      OQSPROV_REF: "72e7dae5aab022167aa7ae8f5afdb9667d848104"
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y ninja-build gcovr
@@ -579,7 +577,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ env.OQS_INSTALL }}
-          key: liboqs-${{ runner.os }}-ossl-${{ steps.ossl.outputs.sha }}-liboqs-${{ env.LIBOQS_REF }}-${{ hashFiles('test/setup_liboqs.sh') }}
+          key: liboqs-${{ runner.os }}-ossl-${{ steps.ossl.outputs.sha }}-${{ hashFiles('test/setup_liboqs.sh', 'test/oqs_pins.env') }}
 
       - name: Build liboqs (pinned)
         if: steps.cache-liboqs.outputs.cache-hit != 'true'
@@ -603,7 +601,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ github.workspace }}/.interop/oqs-provider
-          key: oqsp-${{ runner.os }}-ossl-${{ steps.ossl.outputs.sha }}-liboqs-${{ env.LIBOQS_REF }}-oqsp-${{ env.OQSPROV_REF }}-kemenc-ON-${{ hashFiles('test/setup_liboqs.sh', 'test/setup_oqs_interop.sh') }}
+          key: oqsp-${{ runner.os }}-ossl-${{ steps.ossl.outputs.sha }}-kemenc-ON-${{ hashFiles('test/setup_liboqs.sh', 'test/setup_oqs_interop.sh', 'test/oqs_pins.env') }}
 
       - name: Build oqs-provider (pinned)
         run: OQS_KEM_ENCODERS=ON OPENSSL_PREFIX="$PREFIX" BUILD_DIR="$PWD/build" ./test/setup_oqs_interop.sh
@@ -675,9 +673,6 @@ jobs:
       PREFIX: ${{ github.workspace }}/.local
       OSSL_INSTALL: ${{ github.workspace }}/ossl-install
       OQS_INSTALL: ${{ github.workspace }}/oqs-install
-      LIBOQS_REF: "0.16.0"
-      # incl. oqsprovider #802: mlkem512 rename (SecP256r1MLKEM512) + code points
-      OQSPROV_REF: "72e7dae5aab022167aa7ae8f5afdb9667d848104"
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y ninja-build
@@ -694,7 +689,8 @@ jobs:
           echo "OpenSSL: $REF ($SHA)"
 
       # Split caches shared with the regular/sanitize legs (same keys): OpenSSL
-      # keyed on its commit, pinned liboqs and oqs-provider on it plus their refs.
+      # keyed on its commit, pinned liboqs and oqs-provider on it plus
+      # test/oqs_pins.env.
       - name: Cache OpenSSL
         id: cache-ossl
         uses: actions/cache@v4
@@ -718,7 +714,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ env.OQS_INSTALL }}
-          key: liboqs-${{ runner.os }}-ossl-${{ steps.ossl.outputs.sha }}-liboqs-${{ env.LIBOQS_REF }}-${{ hashFiles('test/setup_liboqs.sh') }}
+          key: liboqs-${{ runner.os }}-ossl-${{ steps.ossl.outputs.sha }}-${{ hashFiles('test/setup_liboqs.sh', 'test/oqs_pins.env') }}
 
       - name: Build liboqs (pinned)
         if: steps.cache-liboqs.outputs.cache-hit != 'true'
@@ -740,7 +736,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ github.workspace }}/.interop/oqs-provider
-          key: oqsp-${{ runner.os }}-ossl-${{ steps.ossl.outputs.sha }}-liboqs-${{ env.LIBOQS_REF }}-oqsp-${{ env.OQSPROV_REF }}-kemenc-OFF-${{ hashFiles('test/setup_liboqs.sh', 'test/setup_oqs_interop.sh') }}
+          key: oqsp-${{ runner.os }}-ossl-${{ steps.ossl.outputs.sha }}-kemenc-OFF-${{ hashFiles('test/setup_liboqs.sh', 'test/setup_oqs_interop.sh', 'test/oqs_pins.env') }}
 
       - name: Build oqs-provider (pinned)
         run: OPENSSL_PREFIX="$PREFIX" BUILD_DIR="$PWD/build" ./test/setup_oqs_interop.sh
@@ -859,9 +855,6 @@ jobs:
       SAN_PRE35_TESTS: "hybrid_config_test|hybrid_replace_test|hybrid_oqs_test|hybrid_compctx_test|hybrid_capability_test|hybrid_bench|hybrid_sizes_test|hybrid_threads_test|hybrid_leakcheck_test|composite_sig_test|composite_sig_evp_test|composite_sig_bench|composite_kem_bench|hybrid_interop_test|hybrid_kem_encode_test|hybrid_oqs_digest_test|hybrid_cms_test|hybrid_tls_test|hybrid_cert_tls_test"
       OSSL_INSTALL: ${{ github.workspace }}/ossl-install
       OQS_INSTALL: ${{ github.workspace }}/oqs-install
-      LIBOQS_REF: "0.16.0"
-      # incl. oqsprovider #802: mlkem512 rename (SecP256r1MLKEM512) + code points
-      OQSPROV_REF: "72e7dae5aab022167aa7ae8f5afdb9667d848104"
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y ninja-build
@@ -902,7 +895,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ env.OQS_INSTALL }}
-          key: liboqs-${{ runner.os }}-ossl-${{ steps.ossl.outputs.sha }}-liboqs-${{ env.LIBOQS_REF }}-${{ hashFiles('test/setup_liboqs.sh') }}
+          key: liboqs-${{ runner.os }}-ossl-${{ steps.ossl.outputs.sha }}-${{ hashFiles('test/setup_liboqs.sh', 'test/oqs_pins.env') }}
 
       - name: Build liboqs (pinned)
         if: steps.cache-liboqs.outputs.cache-hit != 'true'
@@ -923,7 +916,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ github.workspace }}/.interop/oqs-provider
-          key: oqsp-${{ runner.os }}-ossl-${{ steps.ossl.outputs.sha }}-liboqs-${{ env.LIBOQS_REF }}-oqsp-${{ env.OQSPROV_REF }}-kemenc-OFF-ON-${{ hashFiles('test/setup_liboqs.sh', 'test/setup_oqs_interop.sh') }}
+          key: oqsp-${{ runner.os }}-ossl-${{ steps.ossl.outputs.sha }}-kemenc-OFF-ON-${{ hashFiles('test/setup_liboqs.sh', 'test/setup_oqs_interop.sh', 'test/oqs_pins.env') }}
 
       - name: Build oqs-provider (pinned)
         run: OPENSSL_PREFIX="$PREFIX" BUILD_DIR="$PWD/build" ./test/setup_oqs_interop.sh

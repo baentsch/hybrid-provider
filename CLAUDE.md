@@ -139,7 +139,6 @@ hybrid-provider/
     ├── hybrid_matrix_test.c       ← full cross-version matrix vs oqsprovider
     ├── hybrid_oqs_digest_test.c   ← digest-sign under a caller digest vs oqsprovider
     ├── hybrid_replace_test.c      ← drop-in replacement over PQ-only oqsprovider (OQS_CEDE_HYBRIDS)
-    ├── patches/                   ← in-repo oqsprovider patches (cede-hybrids lever)
     ├── composite_sig_evp_test.c   ← composite sig provider via EVP: keygen/sign/verify/tamper
     ├── composite_sig_test.c       ← composite sig combiner self-consistency (no provider)
     ├── composite_sig_kat_test.c   ← composite sig KAT vs RFC 10073 (ex draft-ietf-lamps-pq-composite-sigs)

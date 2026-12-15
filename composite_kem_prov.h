@@ -157,15 +157,16 @@
   X(exp_bikel5_p521, "exp_bikel5_p521", "bikel5", "EC", "P-521",               \
       0, "1.3.9999.99.55", "COMPKEM-EXP-BIKEL5-P521", 256,                     \
       OSSL_PKEY_PARAM_PRIV_KEY, COMPOSITE_TIER_EXPERIMENTAL)                   \
-  /* HQC: L1 (hqc1), L3 (hqc3), L5 (hqc5) — 64-byte shared secret */           \
+  /* HQC v5.1.0: L1 (hqc1), L3 (hqc3), L5 (hqc5); 64-byte shared secret,      \
+   * 32-byte seed as the private key */                                        \
   X(exp_hqc1_p256, "exp_hqc1_p256", "hqc1", "EC", "P-256",                     \
-      0, "1.3.9999.99.56", "COMPKEM-EXP-HQC1-P256", 128,                       \
+      0, "1.3.9999.99.59", "COMPKEM-EXP-HQC1-P256", 128,                       \
       OSSL_PKEY_PARAM_PRIV_KEY, COMPOSITE_TIER_EXPERIMENTAL)                   \
   X(exp_hqc3_p384, "exp_hqc3_p384", "hqc3", "EC", "P-384",                     \
-      0, "1.3.9999.99.57", "COMPKEM-EXP-HQC3-P384", 192,                       \
+      0, "1.3.9999.99.60", "COMPKEM-EXP-HQC3-P384", 192,                       \
       OSSL_PKEY_PARAM_PRIV_KEY, COMPOSITE_TIER_EXPERIMENTAL)                   \
   X(exp_hqc5_p521, "exp_hqc5_p521", "hqc5", "EC", "P-521",                     \
-      0, "1.3.9999.99.58", "COMPKEM-EXP-HQC5-P521", 256,                       \
+      0, "1.3.9999.99.61", "COMPKEM-EXP-HQC5-P521", 256,                       \
       OSSL_PKEY_PARAM_PRIV_KEY, COMPOSITE_TIER_EXPERIMENTAL)                   \
   /* prototype: draft-song-lamps-pq-composite-frodokem-02 §5.1 */              \
   X(frodo976shake_rsa3072, "frodo976shake_rsa3072", "frodo976shake",           \
@@ -233,9 +234,9 @@ static const COMPOSITE_SIZES composite_kem_sizes[COMPOSITE_KEM_ALG_COUNT_ENUM] =
     [COMPOSITE_KEM_IDX_exp_bikel1_p256] = { 1541, 5223, 1573, 65 },
     [COMPOSITE_KEM_IDX_exp_bikel3_p384] = { 3083, 10105, 3115, 97 },
     [COMPOSITE_KEM_IDX_exp_bikel5_p521] = { 5122, 16494, 5154, 133 },
-    [COMPOSITE_KEM_IDX_exp_hqc1_p256] = { 2241, 2321, 4433, 65 },
-    [COMPOSITE_KEM_IDX_exp_hqc3_p384] = { 4514, 4602, 8978, 97 },
-    [COMPOSITE_KEM_IDX_exp_hqc5_p521] = { 7237, 7333, 14421, 133 },
+    [COMPOSITE_KEM_IDX_exp_hqc1_p256] = { 2241, 32, 4433, 65 },
+    [COMPOSITE_KEM_IDX_exp_hqc3_p384] = { 4514, 32, 8978, 97 },
+    [COMPOSITE_KEM_IDX_exp_hqc5_p521] = { 7237, 32, 14421, 133 },
     [COMPOSITE_KEM_IDX_frodo976shake_rsa3072] = { 15632, 31296, 15792, 384, 24 },
     [COMPOSITE_KEM_IDX_frodo976shake_x25519] = { 15632, 31296, 15792, 32, 24 },
     [COMPOSITE_KEM_IDX_frodo1344shake_rsa4096] = { 21520, 43088, 21696, 512, 32 },

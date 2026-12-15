@@ -20,7 +20,7 @@
  *    M' examples (composite_sig_test).
  *  - The concat split assumes a FIXED-length PQ signature (verify splits at
  *    EVP_PKEY_get_size(pq)). Every experimental-tier PQ component is chosen to be
- *    fixed-length for this reason: MAYO/CROSS/UOV/SNOVA/MQOM2 already are, and
+ *    fixed-length for this reason: MAYO/CROSS/UOV/SNOVA/MQOM3 already are, and
  *    Falcon is included only via its *padded* variants (constant-size sig). A
  *    genuinely variable-length PQ sig (plain Falcon) would need a length prefix —
  *    a follow-up if such a combo is ever added.

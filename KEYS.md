@@ -128,7 +128,7 @@ Verification splits at the length prefix and requires both components to verify.
 
 Routing numbers the halves the other way round from the name and the bytes:
 `alg1-propquery` steers the traditional half and `alg2-propquery` the PQ half
-(in `exp_mqom2cat1_ecdsa_p256`, `alg1` is ECDSA P-256 and `alg2` is MQOM2).
+(in `exp_mqom3cat1_ecdsa_p256`, `alg1` is ECDSA P-256 and `alg2` is MQOM3).
 
 There are no length prefixes: each OID fixes its component sizes. `tradPub` and
 `tradSK` are the drafts' encodings: an EC point, a raw X25519/X448/Ed25519/Ed448

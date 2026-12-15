@@ -7,8 +7,8 @@
 #
 # Run on its own (CI fills its liboqs cache this way), or sourced by
 # setup_oqs_interop.sh, which builds oqs-provider on top. CI keys its liboqs
-# cache on this file alone: everything that decides how liboqs is built belongs
-# here, and nothing about oqs-provider does.
+# cache on this file and test/oqs_pins.env: everything that decides how liboqs
+# is built belongs in them, and nothing about oqs-provider does here.
 #
 #   OPENSSL_PREFIX  OpenSSL to build against (default: the repo's .local/, which
 #                   you build yourself first). No system OpenSSL is assumed.
@@ -16,13 +16,27 @@
 #                   i.e. everything in one prefix — the local-dev default). CI
 #                   sets this to a separate dir so the pinned liboqs is cached
 #                   on its own (still built against OPENSSL_PREFIX).
-#   LIBOQS_REF      Branch, tag or commit to build (default: main).
+#   LIBOQS_REF      Branch, tag or commit to build (default: the pin in
+#                   test/oqs_pins.env).
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OPENSSL_PREFIX="${OPENSSL_PREFIX:-$REPO/.local}"
 LIBOQS_PREFIX="${LIBOQS_PREFIX:-$OPENSSL_PREFIX}"
-LIBOQS_REF="${LIBOQS_REF:-main}"
+# The pinned pair, test/oqs_pins.env (KEY=value lines): `oqs_pin KEY`. Fails
+# unless KEY has exactly one line with a non-empty, blank-free value.
+OQS_PINS="$REPO/test/oqs_pins.env"
+oqs_pin() {
+    local v
+    v="$(sed -n "s/^$1=//p" "$OQS_PINS")"
+    case "$v" in
+        ''|*[[:space:]]*)
+            echo "!! $OQS_PINS: needs exactly one $1=<ref> line, no blanks" >&2
+            return 1 ;;
+    esac
+    printf '%s\n' "$v"
+}
+LIBOQS_REF="${LIBOQS_REF:-$(oqs_pin LIBOQS_REF)}"
 INTEROP="$REPO/.interop"
 LIBOQS_SRC="$INTEROP/liboqs"
 
@@ -80,7 +94,7 @@ check_liboqs_cache_matches_ref() {
         echo "!! is a branch/commit. If the oqs-provider build fails with undeclared" >&2
         echo "!! OQS_SIG_alg_{snova,mqom}_... symbols, this stale cache is why. Pin a" >&2
         echo "!! matching pair (OQSPROV_REF for liboqs $installed; see" >&2
-        echo "!! .github/workflows/ci.yml) or force a liboqs rebuild:" >&2
+        echo "!! test/oqs_pins.env) or force a liboqs rebuild:" >&2
         echo "!!     rm -rf $LIBOQS_PREFIX/include/oqs && ./test/setup_liboqs.sh" >&2
     fi
 }

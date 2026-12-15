@@ -14,13 +14,13 @@ the hybrid groups, one where **oqsprovider** serves its own. curl then connects
 in all four client/server combinations, one group at a time:
 
 ```
-built against: UPSTREAM=release liboqs=0.16.0 (5a1a854) oqsprovider=0.12.0 (7e9d095) openssl=openssl-3.6.5
+built against: UPSTREAM=pinned liboqs=0.17.0 (53cad90) oqsprovider=4e35abdad7b53fd0f409edceb2ae448a9c2744eb (4e35abd) openssl=openssl-4.1.1
 
 group                    hyb>hyb   hyb>oqs   oqs>hyb   oqs>oqs
 p384_hqc3                OK        OK        OK        OK
 x25519_mlkem512          OK        OK        OK        OK
 ...
-RESULT: 146 OK, 0 FAIL (0 of them cross-implementation), 6 n/a of 152 handshakes
+RESULT: 148 OK, 0 FAIL (0 of them cross-implementation), 0 n/a of 148 handshakes
 ```
 
 `hyb` = hybrid-provider, `oqs` = oqsprovider, columns are client>server. The two
@@ -245,8 +245,8 @@ nothing is hardcoded. The hybrid server offers every TLS group available under
 its config that hybrid-provider contributes: those that disappear when the
 `hybrid` line is removed from the config. Groups OpenSSL's default provider
 serves natively are left to it (cede-to-default) and not part of the demo. The
-oqsprovider server offers the subset oqsprovider also serves (38 in the
-release build).
+oqsprovider server offers the subset oqsprovider also serves (38 with the
+pinned pair).
 
 The startup output (`docker logs hyp`) shows the steering, the `diff` between
 the stock and the active config, and the offered groups; a `*` marks names the
@@ -292,7 +292,7 @@ hybrid-provider's operation log is described in the main
 - **`n/a`**: oqsprovider's `oqs>oqs` baseline fails, so its pairings can't be
   judged. Typically it lists the group but doesn't enable it for TLS
   (`openssl list -tls-groups` shows implemented, not negotiable groups; e.g.
-  the BIKE-L1 hybrids in oqsprovider 0.12.0). Not a failure; a failing
+  the BIKE-L1 hybrids in oqsprovider 0.12.0; none with the pinned pair). Not a failure; a failing
   `hyb>hyb` always is.
 - **A failing cross pairing with both baselines OK** usually means the two
   stacks assign **different TLS code points** to the same name; each server

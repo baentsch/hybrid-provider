@@ -10,7 +10,7 @@ name: PQC certs interop drift
 # a newer artifact round. The report also lists per-peer OID coverage (info only). On drift it opens a tracking issue
 # in this repo; it auto-closes that issue once back in sync. Composite FrodoKEM
 # (draft-song-lamps-pq-composite-frodokem) takes its PQ half from oqsprovider,
-# built at the pins ci.yml uses, so this job loads it too.
+# built at the pins in test/oqs_pins.env, so this job loads it too.
 #
 # Unlike the buildless oqs-hybrid-drift / spec-drift jobs this one builds
 # OpenSSL + the provider: OID alignment is only proven by reading third-party
@@ -39,9 +39,6 @@ jobs:
       OSSL_INSTALL: ${{ github.workspace }}/ossl-install
       OQS_INSTALL: ${{ github.workspace }}/oqs-install
       PREFIX: ${{ github.workspace }}/.local
-      # The pins of ci.yml (keep in step with it).
-      LIBOQS_REF: "0.16.0"
-      OQSPROV_REF: "72e7dae5aab022167aa7ae8f5afdb9667d848104"
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y ninja-build
@@ -81,7 +78,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ env.OQS_INSTALL }}
-          key: liboqs-${{ runner.os }}-ossl-${{ steps.ossl.outputs.sha }}-liboqs-${{ env.LIBOQS_REF }}-${{ hashFiles('test/setup_liboqs.sh') }}
+          key: liboqs-${{ runner.os }}-ossl-${{ steps.ossl.outputs.sha }}-${{ hashFiles('test/setup_liboqs.sh', 'test/oqs_pins.env') }}
 
       - name: Build liboqs (pinned)
         if: steps.cache-liboqs.outputs.cache-hit != 'true'
@@ -106,7 +103,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ github.workspace }}/.interop/oqs-provider
-          key: oqsp-${{ runner.os }}-ossl-${{ steps.ossl.outputs.sha }}-liboqs-${{ env.LIBOQS_REF }}-oqsp-${{ env.OQSPROV_REF }}-kemenc-OFF-${{ hashFiles('test/setup_liboqs.sh', 'test/setup_oqs_interop.sh') }}
+          key: oqsp-${{ runner.os }}-ossl-${{ steps.ossl.outputs.sha }}-kemenc-OFF-${{ hashFiles('test/setup_liboqs.sh', 'test/setup_oqs_interop.sh', 'test/oqs_pins.env') }}
 
       # Builds oqs-provider (ninja no-ops a cached build) and symlinks
       # oqsprovider.so into build/, the MODULE_DIR below.
