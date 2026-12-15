@@ -183,7 +183,10 @@ the reference `OSSL_PROVIDER_load` returned, so a provider still held that way i
 torn down only at `OPENSSL_cleanup`, after LeakSanitizer's check, and all it holds
 is reported as leaked. Tests therefore load through `hybrid_test_load()` and free
 each libctx with `hybrid_test_libctx_free()` (`test/prov_util.h`), which unloads
-that libctx's providers first.
+that libctx's providers first. Unloading a provider also unmaps its module, so in a
+sanitizer build `test/lsan_pin_components.c` keeps every role provider's module
+mapped: state a component provider keeps for its module's lifetime stays
+reachable instead of being reported.
 
 `hybrid_leakcheck_test` is the systematic guard. It exercises **and frees**
 every provider allocation path (keygen/free, raw import/export, `match`,

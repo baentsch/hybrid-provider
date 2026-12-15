@@ -1163,6 +1163,12 @@ foreach(_t ${_hp_targets})
             HYBRID_TEST_DEFAULT_EXP_PEERS="${HYBRID_TEST_EXP_PEERS}"
             HYBRID_TEST_DEFAULT_STD_PQ_PEERS="${HYBRID_TEST_STD_PQ_PEERS}"
             HYBRID_TEST_DEFAULT_CLASSIC_PROVIDERS="${HYBRID_TEST_CLASSIC_PROVIDERS}")
+        # Sanitizer build: keep the role providers' modules mapped, so their
+        # module-lifetime state is not reported as leaked (see the file).
+        if(HYBRID_SANITIZE)
+            target_sources(${_t} PRIVATE test/lsan_pin_components.c)
+            target_link_libraries(${_t} PRIVATE ${CMAKE_DL_LIBS})
+        endif()
     endif()
 endforeach()
 

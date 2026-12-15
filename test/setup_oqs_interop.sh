@@ -67,7 +67,10 @@ cmake -S "$OQSPROV_SRC" -B "$OQSPROV_BUILD" -GNinja \
     -DCMAKE_PREFIX_PATH="$OPENSSL_PREFIX;$LIBOQS_PREFIX" \
     -DOQS_KEM_ENCODERS="$OQS_KEM_ENCODERS" \
     -DCMAKE_BUILD_TYPE=Release
-cmake --build "$OQSPROV_BUILD"
+# Only the provider module (its CMake target, oqsprov/CMakeLists.txt): the tests
+# here load the module and use none of oqs-provider's own test programs.
+OQSPROV_TARGET=oqsprovider
+cmake --build "$OQSPROV_BUILD" --target "$OQSPROV_TARGET"
 
 OQSPROV_SO="$OQSPROV_BUILD/lib/oqsprovider.so"
 [ -f "$OQSPROV_SO" ] || { echo "!! build produced no oqsprovider.so" >&2; exit 1; }

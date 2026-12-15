@@ -1190,7 +1190,10 @@ as `[malloc, CRYPTO_malloc]`; since all provider heap goes through
 Leaving it out works because every test is unload-clean: it unloads the
 providers it loaded before freeing their libctx (`test/prov_util.h`), so
 `hybrid_teardown()` and the libctx's method-store cleanup run before LSan's
-end-of-run check rather than at `OPENSSL_cleanup`. A leak in provider code
+end-of-run check rather than at `OPENSSL_cleanup`. Unloading also unmaps a
+provider's module, so the sanitizer build keeps every role provider's module
+mapped (`test/lsan_pin_components.c`): state a component provider keeps for its
+module's lifetime stays reachable, with no suppression. A leak in provider code
 therefore fails whichever test reaches it. `hybrid_leakcheck_test` makes sure
 every allocation path is reached: it exercises and frees keygen, import/export,
 match, sign/verify, encaps/decaps and encode/decode across the whole inventory.
