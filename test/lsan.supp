@@ -16,6 +16,11 @@
 # torn down only at OPENSSL_cleanup, after the check, and everything it holds
 # would be reported. A new test must follow the same discipline.
 #
+# The last unload of a provider also unmaps its module. A component provider's
+# module-lifetime state (pointed to only by its globals) would then be reported;
+# test/lsan_pin_components.c keeps every role provider's module mapped instead,
+# so that state stays reachable and needs no rule here.
+#
 # When this was set up (2026-11, OpenSSL 3.5 and 4.2-dev with liboqs 0.16), the
 # whole in-process suite was leak-clean even with this file empty; the two rules
 # are a margin for other liboqs/oqsprovider builds. If a genuine dependency init leak ever surfaces, suppress that specific

@@ -20,7 +20,10 @@
  * to it (exactly how the eFrodoKEM hybrids stayed absent from M6 until #25).
  * This test iterates an ORIGIN provider's advertised algorithms instead and
  * fails if any hybrid name is not in our tables, so a future upstream hybrid
- * family we forget to mirror breaks CI immediately.
+ * family we forget to mirror breaks CI immediately. A KEM the origin advertises
+ * as a TLS group at a code point one of our rows serves is covered under the
+ * origin's own spelling: it is the same wire group, and the provider cedes it
+ * by that code point too (hybrid_probe_cede in hybrid_prov.c).
  *
  * "Hybrid" is recognised structurally, so no name list needs hand-maintaining:
  *   - peer hybrids carry a classical <curve>_/<rsa>_ prefix (the naming
@@ -114,37 +117,75 @@ static int is_hybrid_name(const char *name)
     return is_mlx_hybrid_name(name);
 }
 
-/* A peer's older name for one of our rows (hybrid_test_renamed[]) counts too. */
-static int in_kem_table(const char *name)
-{
-    size_t i;
-
-    name = hybrid_test_current_name(name);
-    for (i = 0; i < HYBRID_KEM_ALG_COUNT; i++)
-        if (strcmp(name, hybrid_kem_table[i].hybrid_name) == 0)
-            return 1;
-    return 0;
-}
-
-static int in_sig_table(const char *name)
-{
-    size_t i;
-
-    for (i = 0; i < HYBRID_SIG_ALG_COUNT; i++)
-        if (strcmp(name, hybrid_sig_table[i].hybrid_name) == 0)
-            return 1;
-    return 0;
-}
-
 /* Per-scan state threaded through the enumeration callbacks. */
 struct scan {
     const char *op;                 /* "KEM" or "SIG", for messages */
     const char *src;                /* origin provider name (as loaded) */
-    int (*in_table)(const char *);  /* our-table membership predicate */
+    const OSSL_PROVIDER *prov;      /* the origin, set per enumerated algorithm */
+    /* the row of our table that serves an origin name, NULL if none */
+    const char *(*in_table)(const char *, const struct scan *);
     int (*is_hybrid)(const char *); /* which names this origin can offer */
     int checked;                    /* origin hybrid names inspected */
     int missing;                    /* those absent from our table */
 };
+
+/* The TLS code point an origin advertises for the group one of whose names
+ * (TLS, internal or algorithm name) is `name`; 0 if it advertises none. */
+struct group_lookup {
+    const char *name;
+    unsigned int id;
+};
+
+static int group_lookup_cb(const OSSL_PARAM params[], void *arg)
+{
+    static const char *const keys[] = {
+        OSSL_CAPABILITY_TLS_GROUP_NAME, OSSL_CAPABILITY_TLS_GROUP_NAME_INTERNAL,
+        OSSL_CAPABILITY_TLS_GROUP_ALG};
+    struct group_lookup *g = arg;
+    const OSSL_PARAM *p;
+    size_t i;
+
+    for (i = 0; i < NELEM(keys); i++)
+        if ((p = OSSL_PARAM_locate_const(params, keys[i])) != NULL
+                && p->data_type == OSSL_PARAM_UTF8_STRING
+                && strcmp(p->data, g->name) == 0) {
+            if ((p = OSSL_PARAM_locate_const(params,
+                                             OSSL_CAPABILITY_TLS_GROUP_ID)) != NULL)
+                (void)OSSL_PARAM_get_uint(p, &g->id);
+            return 0;               /* found: stop the enumeration */
+        }
+    return 1;
+}
+
+/* By name (a peer's older name for one of our rows, hybrid_test_renamed[],
+ * counts too), or by the TLS code point the origin advertises for it. */
+static const char *in_kem_table(const char *name, const struct scan *s)
+{
+    struct group_lookup g = {name, 0};
+    const char *cur = hybrid_test_current_name(name);
+    size_t i;
+
+    for (i = 0; i < HYBRID_KEM_ALG_COUNT; i++)
+        if (strcmp(cur, hybrid_kem_table[i].hybrid_name) == 0)
+            return hybrid_kem_table[i].hybrid_name;
+    (void)OSSL_PROVIDER_get_capabilities(s->prov, "TLS-GROUP",
+                                         group_lookup_cb, &g);
+    for (i = 0; g.id != 0 && i < HYBRID_KEM_ALG_COUNT; i++)
+        if ((unsigned int)hybrid_kem_table[i].tls_codepoint == g.id)
+            return hybrid_kem_table[i].hybrid_name;
+    return NULL;
+}
+
+static const char *in_sig_table(const char *name, const struct scan *s)
+{
+    size_t i;
+
+    (void)s;
+    for (i = 0; i < HYBRID_SIG_ALG_COUNT; i++)
+        if (strcmp(name, hybrid_sig_table[i].hybrid_name) == 0)
+            return hybrid_sig_table[i].hybrid_name;
+    return NULL;
+}
 
 static int prov_is(const OSSL_PROVIDER *prov, const char *name)
 {
@@ -155,12 +196,17 @@ static int prov_is(const OSSL_PROVIDER *prov, const char *name)
 static void name_cb(const char *name, void *arg)
 {
     struct scan *s = arg;
+    const char *ours;
 
     if (!s->is_hybrid(name))
         return;
     s->checked++;
-    if (s->in_table(name)) {
-        printf("  ok:      %-24s served by hybrid provider\n", name);
+    if ((ours = s->in_table(name, s)) != NULL) {
+        if (strcmp(ours, name) == 0)
+            printf("  ok:      %-24s served by hybrid provider\n", name);
+        else
+            printf("  ok:      %-24s served by hybrid provider as %s\n",
+                   name, ours);
     } else {
         printf("  MISSING: %-24s advertised by %s, absent from HYBRID_%s_LIST\n",
                name, s->src, strcmp(s->op, "KEM") == 0 ? "KEM" : "SIG");
@@ -171,13 +217,19 @@ static void name_cb(const char *name, void *arg)
 /* The scan's origin provider's own KEMs / signatures (struct scan .src). */
 static void peer_kem_cb(EVP_KEM *kem, void *arg)
 {
-    if (prov_is(EVP_KEM_get0_provider(kem), ((struct scan *)arg)->src))
+    struct scan *s = arg;
+
+    s->prov = EVP_KEM_get0_provider(kem);
+    if (prov_is(s->prov, s->src))
         EVP_KEM_names_do_all(kem, name_cb, arg);
 }
 
 static void peer_sig_cb(EVP_SIGNATURE *sig, void *arg)
 {
-    if (prov_is(EVP_SIGNATURE_get0_provider(sig), ((struct scan *)arg)->src))
+    struct scan *s = arg;
+
+    s->prov = EVP_SIGNATURE_get0_provider(sig);
+    if (prov_is(s->prov, s->src))
         EVP_SIGNATURE_names_do_all(sig, name_cb, arg);
 }
 
@@ -206,7 +258,7 @@ int main(void)
         missing++;                  /* the guard could not run: fail */
     } else {
         for (k = 0; k < peers.n; k++) {
-            struct scan sk = {"KEM", peers.name[k], in_kem_table,
+            struct scan sk = {"KEM", peers.name[k], NULL, in_kem_table,
                               is_mlx_hybrid_name, 0, 0};
 
             printf("%s MLX coverage guard\n", peers.name[k]);
@@ -222,9 +274,9 @@ int main(void)
         missing++;                  /* the guard could not run: fail */
     } else {
         for (k = 0; k < peers.n; k++) {
-            struct scan pk = {"KEM", peers.name[k], in_kem_table,
+            struct scan pk = {"KEM", peers.name[k], NULL, in_kem_table,
                               is_hybrid_name, 0, 0};
-            struct scan ps = {"SIG", peers.name[k], in_sig_table,
+            struct scan ps = {"SIG", peers.name[k], NULL, in_sig_table,
                               is_hybrid_name, 0, 0};
 
             printf("%s hybrid coverage guard\n", peers.name[k]);

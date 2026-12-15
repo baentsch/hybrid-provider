@@ -114,7 +114,7 @@ is reviewed at code freeze, early enough to fix what has to be fixed.
       the default provider serves interoperates with ours in both directions,
       byte for byte.
 - [ ] oqsprovider: interop passes at the CI pin (`OQSPROV_REF` in
-      `.github/workflows/ci.yml`), at oqsprovider's latest release and at its
+      `test/oqs_pins.env`), at oqsprovider's latest release and at its
       main branch (`hybrid_matrix_test`, weekly tier). If the pin has fallen
       behind the latest release, bump it in this release cycle.
 - [ ] IETF Hackathon corpus at the newest artifact round, 0 FAIL, on an
