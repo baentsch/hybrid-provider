@@ -170,6 +170,10 @@ hybrid-provider/
 - OpenSSL coding style (4-space indent, K&R braces)
 - All public symbols prefixed with `hybrid_`
 - Error handling via `ERR_raise` / `ERR_raise_data`
+- No magic strings or numbers, in C, tests, scripts or tooling: define each
+  name, OID, size, code point, version or path once, as a named constant
+  next to its source (spec section, CMakeLists.txt, OpenSSL header), and use
+  it by name everywhere else
 - Secure-coding principles: follow the OpenSSF [Security-Focused Guide for AI
   Code Assistant Instructions](https://best.openssf.org/Security-Focused-Guide-for-AI-Code-Assistant-Instructions).
   See CONTRIBUTING.md "Security conventions" for the concrete rules (validate
