@@ -82,10 +82,11 @@ from pqc_corpus_common import (  # noqa: E402  (import must follow sys.path setu
 # reddening our gate.  --peers (or $PEERS) overrides all three at once.
 SIG_PEERS = ('bc carl-redhound cht composite-crypto composite-sigs-ref-impl '
              'crypto4a cryptonext entrust entrust-pkihub leancrypto '
-             'openssl-composite-preliminary-impl safelogic')
+             'openssl-composite-preliminary-impl qubip-aurora safelogic '
+             'sanctum-secops-llc seventhsense.ai')
 KEM_PEERS = ('composite-kem-ref-impl bc cht crypto4a cryptonext entrust '
              'composite-frodokem-ref-impl')
-CMS_PEERS = 'composite-crypto bc composite-frodokem-ref-impl'
+CMS_PEERS = 'composite-crypto bc composite-frodokem-ref-impl cryptonext'
 
 # Our generated CMS EnvelopedData payload.
 PLAINTEXT = os.environ.get('PLAINTEXT', 'Hello, World!')

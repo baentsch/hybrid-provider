@@ -152,17 +152,18 @@ it, `FAIL (...)`, `NONCONF (...)` with the broken rule,
 Representative run — every default peer, 0 failures:
 
 - **`sig` — composite ML-DSA** (RFC 10073, OIDs
-  `.37`–`.54`, 18 combos): **18/18 distinct OIDs** verified from all 12 draft-19
+  `.37`–`.54`, 18 combos): **18/18 distinct OIDs** verified from all 15
   composite providers (`bc`, `cht`, `composite-crypto`, `composite-sigs-ref-impl`,
   `crypto4a`, `cryptonext`, `entrust`, `openssl-composite-preliminary-impl`,
-  `safelogic`, …; `carl-redhound`/`entrust-pkihub`/`leancrypto` ship subsets).
+  `safelogic`, `sanctum-secops-llc`, `seventhsense.ai`, …;
+  `carl-redhound`/`entrust-pkihub`/`leancrypto`/`qubip-aurora` ship subsets).
 - **`kem` — composite ML-KEM** (`draft-ietf-lamps-pq-composite-kem`, OIDs
   `.55`–`.66`, 12 combos): **12/12** decapsulated from each of six independent
   impls (`composite-kem-ref-impl`, `bc`, `cht`, `crypto4a`, `cryptonext`,
   `entrust`) — the full matrix incl. brainpool `.61`/`.64`.
 - **`cms` — composite ML-KEM KEMRI** (RFC 9629, 3.6+, all recipient variants incl.
   authenticated and UKM): **12/12** OIDs decrypted from
-  each of two independent draft-18 impls (`composite-crypto`, `bc`).
+  each of three independent impls (`composite-crypto`, `bc`, `cryptonext`).
 - **`kem` + `cms` — composite FrodoKEM** (`draft-song-lamps-pq-composite-frodokem`,
   prototype OIDs `1.3.6.1.4.1.22554.5.12.1`–`.8`, with oqsprovider loaded):
   **8/8** decapsulated and all 32 KEMRI messages (8 OIDs × 4 recipient
