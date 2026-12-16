@@ -586,14 +586,6 @@ int hybrid_key_load_prv_blob_sig(HYBRID_KEY *key, const unsigned char *prv,
     return 1;
 }
 
-/* --- Component keygen forward declaration --- */
-
-/* Forward declaration; defined in the Key Generation section below. */
-static EVP_PKEY *
-hybrid_component_keygen(OSSL_LIB_CTX *libctx, const char *propq,
-                        const char *alg_name, const char *group_name,
-                        int modulus_bits);
-
 /*
  * Determine slot offsets for concatenated key material. Walks the wire order
  * (hybrid_wire_to_comp) and reports each logical component's offset+length into
@@ -1407,7 +1399,7 @@ static int hybrid_set_params_fn(void *vkey, const OSSL_PARAM params[])
  * EVP_PKEY_CTX_new_from_name() resolves the algorithm purely by name and
  * property query, with no such restriction.
  */
-static EVP_PKEY *
+EVP_PKEY *
 hybrid_component_keygen(OSSL_LIB_CTX *libctx, const char *propq,
                         const char *alg_name, const char *group_name,
                         int modulus_bits)
