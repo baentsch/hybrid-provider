@@ -1099,7 +1099,10 @@ have no paths filter — they always run in full.
   `pqc-certs-drift` issue the same way. A fourth, `xwing-interop`
   (`test/xwing_interop.sh`), crosses our X-Wing with BoringSSL's, built from its
   `main`: keys, derandomized encapsulation and decapsulation both ways, and the
-  peer-input cases. It files and auto-closes an `xwing-interop` issue.
+  peer-input cases. It files and auto-closes an `xwing-interop` issue. A fifth,
+  `pkcs11-interop` (`hybrid_pkcs11_test`), takes the components from a PKCS#11
+  token through pkcs11-provider over the Kryoptic soft token, both built from
+  `test/pkcs11_pins.env`, and files and auto-closes a `pkcs11-interop` issue.
 
 The pinned tier caches its toolchain as **three independent `actions/cache`
 entries**, not one bundle, so a pin that did not change is never rebuilt: OpenSSL

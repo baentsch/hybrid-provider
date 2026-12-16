@@ -267,17 +267,107 @@ static inline int hybrid_test_sign_verify(OSSL_LIB_CTX *ctx, EVP_PKEY *signer,
     return r;
 }
 
-/* Decapsulate `ct` with `k` into ss (in: capacity, out: length); 1 on success. */
-static inline int hybrid_test_decaps(OSSL_LIB_CTX *ctx, EVP_PKEY *k,
-                                     const unsigned char *ct, size_t ctlen,
-                                     unsigned char *ss, size_t *sslen)
+/* Decapsulate `ct` with `k` into ss (in: capacity, out: length), the
+ * operation fetched under `propq`; 1 on success. A failure leaves its reason
+ * on the error queue. */
+static inline int hybrid_test_decaps_from(OSSL_LIB_CTX *ctx, EVP_PKEY *k,
+                                          const char *propq,
+                                          const unsigned char *ct,
+                                          size_t ctlen, unsigned char *ss,
+                                          size_t *sslen)
 {
-    EVP_PKEY_CTX *c = EVP_PKEY_CTX_new_from_pkey(ctx, k, HYBRID_TEST_PROPQ);
+    EVP_PKEY_CTX *c = EVP_PKEY_CTX_new_from_pkey(ctx, k, propq);
     int r = c != NULL && EVP_PKEY_decapsulate_init(c, NULL) > 0
         && EVP_PKEY_decapsulate(c, ss, sslen, ct, ctlen) > 0;
 
     EVP_PKEY_CTX_free(c);
+    return r;
+}
+
+/* hybrid_test_decaps_from this provider; clears the error queue. */
+static inline int hybrid_test_decaps(OSSL_LIB_CTX *ctx, EVP_PKEY *k,
+                                     const unsigned char *ct, size_t ctlen,
+                                     unsigned char *ss, size_t *sslen)
+{
+    int r = hybrid_test_decaps_from(ctx, k, HYBRID_TEST_PROPQ, ct, ctlen, ss,
+                                    sslen);
+
     ERR_clear_error();
+    return r;
+}
+
+/* Encapsulate to `pub`, the operation fetched under `propq`: the ciphertext
+ * and the secret in buffers the caller frees (OPENSSL_clear_free the secret,
+ * *sslen bytes). 1 on success; a failure leaves its reason on the error queue
+ * and nothing to free. */
+static inline int hybrid_test_encaps_from(OSSL_LIB_CTX *ctx, EVP_PKEY *pub,
+                                          const char *propq,
+                                          unsigned char **ct, size_t *ctlen,
+                                          unsigned char **ss, size_t *sslen)
+{
+    EVP_PKEY_CTX *c = EVP_PKEY_CTX_new_from_pkey(ctx, pub, propq);
+    int r;
+
+    *ct = *ss = NULL;
+    *ctlen = *sslen = 0;
+    r = c != NULL && EVP_PKEY_encapsulate_init(c, NULL) > 0
+        && EVP_PKEY_encapsulate(c, NULL, ctlen, NULL, sslen) > 0
+        && (*ct = OPENSSL_malloc(*ctlen)) != NULL
+        && (*ss = OPENSSL_malloc(*sslen)) != NULL
+        && EVP_PKEY_encapsulate(c, *ct, ctlen, *ss, sslen) > 0;
+
+    if (!r) {
+        OPENSSL_free(*ct);
+        OPENSSL_clear_free(*ss, *sslen);
+        *ct = *ss = NULL;
+    }
+    EVP_PKEY_CTX_free(c);
+    return r;
+}
+
+/* The KEM round trip: encapsulate to `pub` under `eprop`, decapsulate with
+ * `k` (its private half, possibly in another provider) under `dprop`. 1 iff
+ * both succeed and the two secrets agree byte for byte. */
+static inline int hybrid_test_kem_agree(OSSL_LIB_CTX *ctx, EVP_PKEY *pub,
+                                        const char *eprop, EVP_PKEY *k,
+                                        const char *dprop)
+{
+    unsigned char *ct = NULL, *s1 = NULL, *s2 = NULL;
+    size_t ctlen = 0, l1 = 0, l2;
+    int r = hybrid_test_encaps_from(ctx, pub, eprop, &ct, &ctlen, &s1, &l1)
+        && (s2 = OPENSSL_malloc(l1)) != NULL;
+
+    l2 = l1;
+    r = r && hybrid_test_decaps_from(ctx, k, dprop, ct, ctlen, s2, &l2)
+        && l1 == l2 && CRYPTO_memcmp(s1, s2, l1) == 0;
+
+    OPENSSL_free(ct);
+    OPENSSL_clear_free(s1, l1);
+    OPENSSL_clear_free(s2, l1);
+    return r;
+}
+
+/* The signature self-check of `k` under `propq`: it signs a message, verifies
+ * that signature and refuses it over a changed message. 1 iff all three hold;
+ * a failure leaves its reason on the error queue. */
+static inline int hybrid_test_sig_selfcheck(OSSL_LIB_CTX *ctx, EVP_PKEY *k,
+                                            const char *propq)
+{
+    static const unsigned char msg[] = "hybrid signature self-check";
+    unsigned char bad[sizeof(msg)];
+    size_t siglen = 0;
+    unsigned char *sig = hybrid_test_sign_from(ctx, k, propq, NULL, NULL, msg,
+                                               sizeof(msg), &siglen);
+    int r;
+
+    memcpy(bad, msg, sizeof(msg));
+    bad[0] ^= 1;
+    r = sig != NULL
+        && hybrid_test_verify_from(ctx, k, propq, NULL, NULL, sig, siglen, msg,
+                                   sizeof(msg))
+        && hybrid_test_verify_rejects(ctx, k, propq, NULL, sig, siglen, bad,
+                                      sizeof(bad));
+    OPENSSL_free(sig);
     return r;
 }
 

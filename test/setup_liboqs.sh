@@ -23,19 +23,21 @@ set -euo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OPENSSL_PREFIX="${OPENSSL_PREFIX:-$REPO/.local}"
 LIBOQS_PREFIX="${LIBOQS_PREFIX:-$OPENSSL_PREFIX}"
-# The pinned pair, test/oqs_pins.env (KEY=value lines): `oqs_pin KEY`. Fails
+# A pin from a pins file (KEY=value lines): `pin_value FILE KEY`. Fails
 # unless KEY has exactly one line with a non-empty, blank-free value.
-OQS_PINS="$REPO/test/oqs_pins.env"
-oqs_pin() {
+pin_value() {
     local v
-    v="$(sed -n "s/^$1=//p" "$OQS_PINS")"
+    v="$(sed -n "s/^$2=//p" "$1")"
     case "$v" in
         ''|*[[:space:]]*)
-            echo "!! $OQS_PINS: needs exactly one $1=<ref> line, no blanks" >&2
+            echo "!! $1: needs exactly one $2=<ref> line, no blanks" >&2
             return 1 ;;
     esac
     printf '%s\n' "$v"
 }
+# The pinned pair, test/oqs_pins.env: `oqs_pin KEY`.
+OQS_PINS="$REPO/test/oqs_pins.env"
+oqs_pin() { pin_value "$OQS_PINS" "$1"; }
 LIBOQS_REF="${LIBOQS_REF:-$(oqs_pin LIBOQS_REF)}"
 INTEROP="$REPO/.interop"
 LIBOQS_SRC="$INTEROP/liboqs"

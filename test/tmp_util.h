@@ -64,4 +64,19 @@ static inline FILE *hybrid_test_tmpfile(char *path, size_t pathsz,
     return f;
 }
 
+/*
+ * Create a unique temporary directory "<tmp dir>/<prefix>.XXXXXX" (mode 0700)
+ * and return its path, written to path[pathsz]. The caller removes it and what
+ * it put there. NULL on failure.
+ */
+static inline char *hybrid_test_tmpdir(char *path, size_t pathsz,
+                                       const char *prefix)
+{
+    int n = snprintf(path, pathsz, "%s/%s.XXXXXX", hybrid_test_tmp_dir(), prefix);
+
+    if (n < 0 || (size_t)n >= pathsz)
+        return NULL;
+    return mkdtemp(path);
+}
+
 #endif /* HYBRID_TEST_TMP_UTIL_H */

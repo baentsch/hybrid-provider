@@ -54,10 +54,10 @@ issue left untriaged.
       upstream churn that does not affect the release:
       `gh issue list --state open --label <label>` for `weekly-ci`, `fuzz`,
       `deprecation`, `oqs-hybrid-drift`, `spec-drift`, `pqc-certs-drift`,
-      `xwing-interop`.
+      `xwing-interop`, `pkcs11-interop`.
 - [ ] Dispatch the drift and interop workflows and confirm they pass:
       `oqs-hybrid-drift.yml`, `spec-drift.yml`, `pqc-certs-interop.yml`,
-      `xwing-interop.yml`, `deprecation-tripwire.yml`.
+      `xwing-interop.yml`, `pkcs11-interop.yml`, `deprecation-tripwire.yml`.
 
 ### Open issues
 

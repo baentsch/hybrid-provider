@@ -413,13 +413,18 @@ static inline const char *hybrid_test_modules_dir(void)
 /*
  * A libctx loaded from a temporary cnf: the platform + the hybrid provider,
  * both activated, with `extra` lines added to the hybrid section (e.g.
- * "alg1-propquery = provider=default\n"), or NULL. NULL on failure, including
- * an activation the cnf cannot complete. The hybrid section has no "module"
- * line: OpenSSL finds the provider under its name on the context's search
- * path (hybrid_test_modules_dir()), adding the platform's module suffix
- * itself, so no test spells the suffix.
+ * "alg1-propquery = provider=default\n"), or NULL. `providers` (or NULL) adds
+ * "name = section" lines to the provider list, ahead of the hybrid provider so
+ * those providers are active when it starts, and `sections` (or NULL) the
+ * sections they name (e.g. a provider that needs its own config keys). NULL
+ * on failure, including an activation the cnf cannot complete. The hybrid
+ * section has no "module" line: OpenSSL finds the provider under its name on
+ * the context's search path (hybrid_test_modules_dir()), adding the
+ * platform's module suffix itself, so no test spells the suffix.
  */
-static inline OSSL_LIB_CTX *hybrid_test_cnf_ctx(const char *extra)
+static inline OSSL_LIB_CTX *hybrid_test_cnf_ctx_ex(const char *providers,
+                                                   const char *sections,
+                                                   const char *extra)
 {
     char cnf[HYBRID_TEST_PATH_MAX];
     OSSL_LIB_CTX *libctx = NULL;
@@ -430,9 +435,12 @@ static inline OSSL_LIB_CTX *hybrid_test_cnf_ctx(const char *extra)
     fprintf(f,
             "openssl_conf = c\n"
             "[c]\nproviders = p\n"
-            "[p]\n" HYBRID_TEST_PLATFORM " = d\nhybrid = h\n"
+            "[p]\n" HYBRID_TEST_PLATFORM " = d\n%shybrid = h\n"
             "[d]\nactivate = 1\n"
+            "%s"
             "[h]\nactivate = 1\n%s",
+            providers != NULL ? providers : "",
+            sections != NULL ? sections : "",
             extra != NULL ? extra : "");
     if (fclose(f) != 0
             || (libctx = OSSL_LIB_CTX_new()) == NULL
@@ -445,6 +453,12 @@ static inline OSSL_LIB_CTX *hybrid_test_cnf_ctx(const char *extra)
     remove(cnf);
     ERR_clear_error();
     return libctx;
+}
+
+/* hybrid_test_cnf_ctx_ex() with no further providers. */
+static inline OSSL_LIB_CTX *hybrid_test_cnf_ctx(const char *extra)
+{
+    return hybrid_test_cnf_ctx_ex(NULL, NULL, extra);
 }
 
 /*

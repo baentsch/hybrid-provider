@@ -360,6 +360,68 @@ operations, key files, and which provider served each component); not yet part o
 CI, and TLS with the FIPS provider is not yet tested
 ([#287](https://github.com/baentsch/hybrid-provider/issues/287)).
 
+### Components from a PKCS#11 token
+
+OpenSSL's [pkcs11-provider](https://github.com/latchset/pkcs11-provider) puts
+the keys and operations of a PKCS#11 token (an HSM, a smart card, a soft token)
+behind the provider API, so the hybrid provider can take components from it like
+from any other provider. Load it ahead of this provider and steer the slots to
+it. Here both slots are on the token:
+
+```ini
+[provider_sect]
+default = default_sect
+pkcs11  = pkcs11_sect
+hybrid  = hybrid_sect
+
+[default_sect]
+activate = 1
+
+[pkcs11_sect]
+module                      = /path/to/pkcs11.so
+pkcs11-module-path          = /path/to/the-token-pkcs11-module.so
+pkcs11-module-token-pin     = file:/path/to/user.pin
+# Initialize the token at load: its mechanisms decide which algorithms the
+# provider offers, which this provider probes when it starts.
+pkcs11-module-load-behavior = early
+activate = 1
+
+[hybrid_sect]
+module         = /path/to/hybrid.so
+activate       = 1
+alg1-propquery = provider=pkcs11    # e.g. ECDH / ECDSA / X25519 on the token
+alg2-propquery = provider=pkcs11    # e.g. ML-KEM / ML-DSA on the token
+```
+
+Either slot can stay in another provider instead (`alg2-propquery =
+provider=default` keeps the PQ half in software). `HYBRID_LOG=ops` names the
+provider that served each component. pkcs11-provider builds its key exchange,
+signature and KEM lists from the token's mechanisms; its key types are a fixed
+list. A key type alone does not mean the token supports a given curve (for
+example, brainpool), so a row on such a curve fails at key generation.
+
+Limits:
+
+- **No private key leaves it.** Exporting the hybrid private key fails, both the
+  raw parameters (`EVP_PKEY_todata` with a private selection) and a PKCS#8 key
+  file. pkcs11-provider creates private keys sensitive and never exports one,
+  whatever the token. The public key exports, so the key can be used as a TLS
+  key share or put into a certificate.
+- **Keys are token objects.** A generated component key is created on the token
+  and stays there; this provider cannot ask for a session-only key.
+- **Seed-keyed rows need private-key import.** X-Wing and the other CFRG
+  framework rows keep a seed as their private key, held by this provider, and
+  expand it into the component keys, which it imports into the component
+  provider. pkcs11-provider builds no usable key from an imported private value
+  alone, so these rows fail with a token component. Through a provider that
+  can, they would work, but the seed would still live outside the token.
+- **Encapsulate to the public key.** pkcs11-provider takes only a public-key
+  object as the key-agreement peer, so encapsulating to a token key *pair* fails;
+  encapsulate to its public key (as TLS does with a received key share).
+
+`hybrid_pkcs11_test` checks all of this against a soft token (TESTING.md,
+[Components from a PKCS#11 token](TESTING.md#components-from-a-pkcs11-token-hybrid_pkcs11_test)).
+
 ### Private component context (`component-providers` / `component-path`)
 
 Some PQ bases (FrodoKEM, BIKE, HQC) exist only in
