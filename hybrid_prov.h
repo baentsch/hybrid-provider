@@ -1786,6 +1786,15 @@ EVP_PKEY *hybrid_component_d2i_rsa_pub(OSSL_LIB_CTX *libctx, const char *propq,
                                        int bits);
 
 /*
+ * A fresh component key of |alg_name| under |propq|, set up by name: the EC
+ * curve |group_name|, else the RSA |modulus_bits| (> 0), else neither
+ * (hybrid_keymgmt.c). NULL on failure.
+ */
+EVP_PKEY *hybrid_component_keygen(OSSL_LIB_CTX *libctx, const char *propq,
+                                  const char *alg_name, const char *group_name,
+                                  int modulus_bits);
+
+/*
  * A CFRG nominal group's private key from seed[0..nseed): RandomScalar
  * (draft-irtf-cfrg-concrete-hybrid-kems-04 §3.1), then the key pair, fetched
  * as |alg| under |propq| (hybrid_prov.c). X25519/X448: the seed is the raw
