@@ -344,6 +344,82 @@ issue on failure. Run it locally:
 ./test/xwing_interop.sh build/xwing_peer_boringssl
 ```
 
+### Components from a PKCS#11 token (`hybrid_pkcs11_test`)
+
+`hybrid_pkcs11_test` takes the components from a PKCS#11 token through OpenSSL's
+pkcs11-provider, with the Kryoptic soft token behind it (USAGE.md,
+[Components from a PKCS#11 token](USAGE.md#components-from-a-pkcs11-token)). It
+makes a fresh token in a temporary directory each run and initializes it through
+the module's own PKCS#11 interface (`C_InitToken`, `C_InitPIN`), with random
+PINs that live only in the token directory and are never printed. Then it runs
+every hybrid KEM and signature row under four slot assignments (`alg1` / `alg2`):
+
+| Slots | alg1 | alg2 | What runs |
+|---|---|---|---|
+| token | token | token | keygen and operations, cross vs default, TLS, private-key export refused |
+| mixed | token | default | the same |
+| mixed, swapped | default | token | the same |
+| control | default | default | only the private-key export, which must work there |
+
+The slot providers come from the role lists (classical for `alg1`,
+standardized PQ for `alg2`); ctest sets both to the token provider. For each
+row:
+
+- **Operations:** a KEM keygen, encapsulation to a public-only copy and
+  decapsulation; a signature keygen, sign, verify, and rejection of a changed
+  message. `HYBRID_LOG=ops` must name each slot's provider for every component.
+- **Cross vs default:** where the default provider serves the same hybrid (the
+  CLAUDE.md baseline), it encapsulates to our key and we decapsulate, then the
+  reverse. The shared secrets match byte for byte, and each side's public key
+  imports into the other and exports unchanged.
+- **TLS:** where the default provider serves the group under the same name, a
+  TLS 1.3 handshake against a default-only server (`tls_util.h`).
+- **Private-key export:** with a component in the token provider, the hybrid
+  private key exports neither as raw parameters nor as a PKCS#8 file, while
+  the public key does. This is pkcs11-provider's behaviour for every token: it
+  creates private keys sensitive (`CKA_SENSITIVE`) and its key export never
+  hands out a private key. Under the control slots both exports work, which
+  shows the refusal comes from the token provider.
+
+A row skips only when a slot's provider lacks a capability it needs:
+
+- one of its components: the key type is missing, or (probed by generating a
+  key) the curve, such as brainpool on this token;
+- for a seed-keyed row (X-Wing and the CFRG framework rows): this provider
+  holds the seed and imports the component keys it expands from it, so the
+  token-side provider must build a usable key from an imported private value.
+  pkcs11-provider does not (it needs the public key with the private one), so
+  these rows skip in the token slots and run in the control slots. A provider
+  that can take such keys runs them in full; their private key is then the
+  seed, which this provider holds and exports like any other.
+
+The test is off by default. `test/setup_pkcs11_interop.sh` builds pkcs11-provider
+(meson) and Kryoptic (cargo, `--features pqc`) against `OPENSSL_PREFIX`. The pins
+are in `test/pkcs11_pins.env`. The script checks that each module resolves
+libcrypto from that prefix, links `pkcs11.so` into the build directory, and
+prints the CMake options. Once enabled, the test fails if it cannot load the
+token module or the token provider, or if no check with a component on the
+token passed. It needs OpenSSL 3.5 or later, because Kryoptic's ML-KEM / ML-DSA
+call OpenSSL's native ones. Kryoptic has no `Cargo.lock` upstream, so its crate
+versions resolve at build time. Run it locally:
+
+```sh
+OPENSSL_PREFIX=/path/to/openssl ./test/setup_pkcs11_interop.sh   # prints the options
+cmake -S . -B build -DOPENSSL_ROOT_DIR=/path/to/openssl \
+      $(cat .interop/pkcs11/cmake-options)
+cmake --build build --target hybrid-provider hybrid_pkcs11_test
+ctest --test-dir build -R hybrid_pkcs11_test -V
+```
+
+It runs weekly and on dispatch in `.github/workflows/pkcs11-interop.yml`, which
+caches OpenSSL and the PKCS#11 stack and files a `pkcs11-interop` tracking issue
+on failure. It is not a push/PR job.
+
+Kryoptic's only cryptographic backend is OpenSSL (linked dynamically, as here,
+or statically, or as its FIPS provider). The token's algorithms are therefore
+the same OpenSSL build the default provider uses, so this shows that the PKCS#11
+path works, not that a second implementation agrees with ours.
+
 All composite tests run only when built with the composite family
 (`-DHYBRID_COMPOSITE`).
 
@@ -797,6 +873,8 @@ runtime variables `HYBRID_CEDE_TO_DEFAULT` and `HYBRID_LOG` are in
 | `HYBRID_TEST_EXP_PEERS` | interop and component-source tests | Experimental PQ peer providers (see the provider roles above), e.g. `oqsprovider libwolfprov`. Default `oqsprovider`. |
 | `HYBRID_TEST_STD_PQ_PEERS` | interop and component-source tests | Standardized-PQ providers, e.g. `default libwolfprov`. Default `default`. |
 | `HYBRID_TEST_CLASSIC_PROVIDERS` | composite and component-source tests | Classical-component providers (replaces the former `COMPOSITE_TRAD_PROPQ`), e.g. `default fips`. Default `default`. |
+| `HYBRID_TEST_PKCS11_PROVIDER` | `hybrid_pkcs11_test` | Provider name of pkcs11-provider. Default: the CMake cache variable of the same name (`pkcs11`). |
+| `HYBRID_TEST_PKCS11_TOKEN_MODULE` | `hybrid_pkcs11_test` | PKCS#11 module of the token. Default: the CMake cache variable of the same name, which `test/setup_pkcs11_interop.sh` prints. |
 | `HYBRID_TEST_DEFER` | table-driven tests, `hybrid_scenarios.sh` | Rows to skip, as tokens a row name contains (ignoring case), e.g. `faest sqisign`; each prints `SKIP (deferred to the slow legs ...)`. Unset by default. The CI push legs set it to keep inside their time budget; the other legs run every row. |
 | `OQS_CEDE_HYBRIDS` | `hybrid_replace_test` | oqsprovider's own lever (set by the test before loading it) to withdraw its hybrids so the hybrid provider serves them over oqsprovider's PQ primitives. See [Drop-in replacement over a PQ-only oqsprovider](#drop-in-replacement-over-a-pq-only-oqsprovider-hybrid_replace_test). |
 

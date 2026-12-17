@@ -238,6 +238,12 @@ the functional suite without them (the fast inner loop). See design.md
 
 — Cross-provider private-key-file interop for hybrid signatures: hybrid-written key read back by oqs and vice versa (composite excluded).
 
+### Opt-in peer tests (off unless enabled in CMake)
+
+#### 48. hybrid_pkcs11_test
+
+— Components from a PKCS#11 token (pkcs11-provider over the Kryoptic soft token, `-DHYBRID_PKCS11_TEST=ON`, built by `test/setup_pkcs11_interop.sh`): every hybrid KEM and signature row under the slots token/token, token/default, default/token: keygen, operations, `HYBRID_LOG=ops` provider per component, cross vs the default provider's hybrids, TLS 1.3 vs a default-only server, and the private-key export (refused with a token-provider component, works under the control slots); seed-keyed rows only where the token-side provider builds a key from an imported private value (probed). Weekly in `pkcs11-interop.yml`; not in the per-algorithm counts below.
+
 ### Not wired into `ctest` (manual tools / fixtures)
 
 - **provider_matrix** (`provider_matrix.c`) — Cross-provider interop + performance
@@ -253,8 +259,9 @@ the functional suite without them (the fast inner loop). See design.md
   (the seed run) without libFuzzer; `hybrid_op_fuzz_seed` is that shape next to a
   libFuzzer build. `fuzz_driver.h` is the shared standalone driver.
 - **probe_oqs_hybrid.c** — Small helper that probes which hybrids a given oqsprovider serves.
-- **pqc_*_interop.sh** (4 scripts) + **setup_oqs_interop.sh** / **setup_liboqs.sh** — External-corpus / oqs
-  build-and-link harnesses used by CI and by hand, not registered as ctests.
+- **pqc_*_interop.sh** (4 scripts) + **setup_oqs_interop.sh** / **setup_liboqs.sh** /
+  **setup_pkcs11_interop.sh** — External-corpus / oqs / PKCS#11 build-and-link harnesses
+  used by CI and by hand, not registered as ctests.
 - **KAT fixtures + regen scripts** — `*_kat*.txt`, `xwing_*.pem`, `cms_composite_sigs_appb.pem`,
   `regen_*.py`, `spec_pins.{txt,py}` (vectors, their regenerators, and the pinned draft
   revisions they fetch); `bench_util.{c,h}` (shared bench helpers).

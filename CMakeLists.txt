@@ -431,6 +431,34 @@ set_tests_properties(hybrid_log_test PROPERTIES
     ENVIRONMENT "OPENSSL_MODULES=${CMAKE_BINARY_DIR}"
 )
 
+# Hybrid components from a PKCS#11 token (TESTING.md). Off by default: it needs
+# pkcs11-provider and a token module, which test/setup_pkcs11_interop.sh builds
+# (it prints these options). Once on, a missing module or token fails the test.
+# Both slot roles point at the token provider.
+option(HYBRID_PKCS11_TEST "Build and run hybrid_pkcs11_test (components from a PKCS#11 token)" OFF)
+# The provider name is pkcs11-provider's module name, which the setup script
+# links into the build directory (P11PROV_NAME there).
+set(HYBRID_TEST_PKCS11_PROVIDER "pkcs11" CACHE STRING
+    "Provider name of pkcs11-provider, for hybrid_pkcs11_test")
+set(HYBRID_TEST_PKCS11_TOKEN_MODULE "" CACHE FILEPATH
+    "PKCS#11 module of the token, for hybrid_pkcs11_test")
+if(HYBRID_PKCS11_TEST)
+    if(NOT HYBRID_TEST_PKCS11_TOKEN_MODULE)
+        message(FATAL_ERROR "HYBRID_PKCS11_TEST needs HYBRID_TEST_PKCS11_TOKEN_MODULE "
+                            "(test/setup_pkcs11_interop.sh prints it)")
+    endif()
+    add_executable(hybrid_pkcs11_test test/hybrid_pkcs11_test.c)
+    target_include_directories(hybrid_pkcs11_test PRIVATE ${OPENSSL_INCLUDE_DIR} ${CMAKE_SOURCE_DIR})
+    target_link_libraries(hybrid_pkcs11_test PRIVATE OpenSSL::SSL OpenSSL::Crypto ${CMAKE_DL_LIBS})
+    target_compile_definitions(hybrid_pkcs11_test PRIVATE
+        HYBRID_TEST_DEFAULT_PKCS11_PROVIDER="${HYBRID_TEST_PKCS11_PROVIDER}"
+        HYBRID_TEST_DEFAULT_PKCS11_TOKEN_MODULE="${HYBRID_TEST_PKCS11_TOKEN_MODULE}")
+    add_test(NAME hybrid_pkcs11_test COMMAND hybrid_pkcs11_test)
+    set_tests_properties(hybrid_pkcs11_test PROPERTIES
+        ENVIRONMENT "OPENSSL_MODULES=${CMAKE_BINARY_DIR};HYBRID_TEST_STD_PQ_PEERS=${HYBRID_TEST_PKCS11_PROVIDER};HYBRID_TEST_CLASSIC_PROVIDERS=${HYBRID_TEST_PKCS11_PROVIDER}"
+        LABELS "pkcs11")
+endif()
+
 # End-to-end hybrid-signature certificate over TLS 1.3 (in-process). Self-skips
 # per-algorithm when the components are unavailable (e.g. no ML-DSA on 3.4).
 add_executable(hybrid_cert_tls_test test/hybrid_cert_tls_test.c)

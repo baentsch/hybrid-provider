@@ -69,6 +69,7 @@ GITHUB_API = "https://api.github.com/repos/%s"
 NOT_VENDORED = {
     "test/spec_pins.txt": "the pins themselves",
     "test/oqs_pins.env": "the liboqs / oqs-provider pair we build against",
+    "test/pkcs11_pins.env": "the pkcs11-provider / Kryoptic pair we test with",
     "test/lsan.supp": "our LeakSanitizer suppressions",
     "test/tsan.supp": "our ThreadSanitizer suppressions",
     "test/corpus/*": "hand-made malformed decoder fuzz seeds (docs/FUZZING.md)",

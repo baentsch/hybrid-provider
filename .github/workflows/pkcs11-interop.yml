@@ -1,0 +1,165 @@
+name: PKCS#11 interop
+
+# Weekly check that the hybrid provider composes its components from a PKCS#11
+# token: hybrid_pkcs11_test over pkcs11-provider and the Kryoptic soft token,
+# both built from the pins in test/pkcs11_pins.env (test/setup_pkcs11_interop.sh).
+# Every hybrid row the token can serve runs with both components on the token,
+# with one on the token and one in the default provider, and crosses the
+# default provider's hybrids both ways; see TESTING.md. Not a push/PR job: it
+# builds two extra projects.
+#
+# On a test failure it opens a tracking issue in this repo and auto-closes it
+# once green. A setup or build error fails the run instead: it is not an
+# interop result. Latest OpenSSL release (Kryoptic's PQC needs 3.5+); the
+# OpenSSL cache key matches ci.yml's, the PKCS#11 stack is cached on that
+# OpenSSL and on the pins and the scripts that build it.
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "30 7 * * 1"   # Mondays 07:30 UTC (after the X-Wing job)
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: pkcs11-interop
+  cancel-in-progress: true
+
+jobs:
+  interop:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      LABEL: pkcs11-interop
+      OSSL_INSTALL: ${{ github.workspace }}/ossl-install
+      PKCS11_PREFIX: ${{ github.workspace }}/pkcs11-install
+    steps:
+      - uses: actions/checkout@v4
+
+      # meson + ninja: pkcs11-provider; libsqlite3-dev: Kryoptic's token store.
+      # cargo and libclang (bindgen) come with the runner image.
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build meson libsqlite3-dev
+
+      - name: Resolve latest OpenSSL release
+        id: ossl
+        run: |
+          set -euo pipefail
+          REF=$(git ls-remote --tags --refs https://github.com/openssl/openssl 'openssl-*' \
+                | awk -F/ '{print $NF}' | grep -E '^openssl-[0-9]+\.[0-9]+\.[0-9]+$' \
+                | sort -V | tail -1)
+          SHA=$(git ls-remote https://github.com/openssl/openssl "refs/tags/$REF" | cut -f1)
+          echo "ref=$REF" >> "$GITHUB_OUTPUT"; echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+          echo "OpenSSL: $REF ($SHA)"
+
+      - name: Cache OpenSSL
+        id: cache-ossl
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.OSSL_INSTALL }}
+          key: ossl-${{ runner.os }}-${{ steps.ossl.outputs.sha }}
+
+      - name: Build OpenSSL
+        if: steps.cache-ossl.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --branch "${{ steps.ossl.outputs.ref }}" \
+            https://github.com/openssl/openssl ossl-src
+          cd ossl-src
+          ./Configure --prefix="$OSSL_INSTALL" --libdir=lib64 no-docs
+          make -j"$(nproc)"
+          make install_sw
+
+      - name: Cache the PKCS#11 stack
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.PKCS11_PREFIX }}
+          key: pkcs11-${{ runner.os }}-ossl-${{ steps.ossl.outputs.sha }}-${{ hashFiles('test/setup_pkcs11_interop.sh', 'test/setup_liboqs.sh', 'test/pkcs11_pins.env') }}
+
+      - name: Build pkcs11-provider and Kryoptic (or reuse the cache)
+        run: OPENSSL_PREFIX="$OSSL_INSTALL" BUILD_DIR="$PWD/build" ./test/setup_pkcs11_interop.sh
+
+      - name: Configure the hybrid provider with the PKCS#11 test
+        run: |
+          # shellcheck disable=SC2046  # the options file holds several words
+          cmake -S . -B build -DOPENSSL_ROOT_DIR="$OSSL_INSTALL" \
+            $(cat "$PKCS11_PREFIX/cmake-options")
+
+      - name: Build the hybrid provider and the test
+        run: cmake --build build --target hybrid-provider hybrid_pkcs11_test -j"$(nproc)"
+
+      - name: Hybrid components from the token
+        id: check
+        run: |
+          set +e
+          {
+            echo "OpenSSL: ${{ steps.ossl.outputs.ref }} (${{ steps.ossl.outputs.sha }})"
+            echo "PKCS#11 stack: $(cat "$PKCS11_PREFIX/build.stamp")"
+            echo "hybrid-provider: ${{ github.sha }}"
+          } > report.txt
+          ctest --test-dir build -R '^hybrid_pkcs11_test$' -V \
+            | tee -a report.txt
+          status=${PIPESTATUS[0]}
+          # ctest exits 8 on a failed test; anything else non-zero, or a test
+          # that did not run, is a setup problem rather than a result.
+          if [ "$status" = 0 ] && ! grep -q '100% tests passed' report.txt; then
+            status=2
+          elif [ "$status" = 8 ]; then
+            status=1
+          elif [ "$status" != 0 ]; then
+            status=2
+          fi
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+
+      - name: Fail on setup error
+        if: steps.check.outputs.status != '0' && steps.check.outputs.status != '1'
+        run: |
+          echo "hybrid_pkcs11_test did not run (status ${{ steps.check.outputs.status }}; see log above)"
+          exit 1
+
+      - name: Open tracking issue on test failure
+        if: steps.check.outputs.status == '1'
+        run: |
+          set -euo pipefail
+          gh label create "$LABEL" --color BFD4F2 --force \
+            --description "Hybrid components from a PKCS#11 token failed"
+          existing=$(gh issue list --label "$LABEL" --state open \
+                       --json number --jq '.[0].number // empty')
+          {
+            echo "Automated weekly check: hybrid_pkcs11_test (hybrid components from"
+            echo "a PKCS#11 token through pkcs11-provider and Kryoptic) failed."
+            echo
+            echo '```'
+            # the environment, every FAIL line and the summary (the full
+            # per-row output is in the run log)
+            grep -E '^(OpenSSL|PKCS#11 stack|hybrid-provider):|provider |FAIL|Results:' \
+              report.txt | head -n 200
+            echo '```'
+            echo
+            echo "**Triage:** reproduce locally with \`./test/setup_pkcs11_interop.sh\`"
+            echo "and \`ctest -R hybrid_pkcs11_test\` (TESTING.md). Each FAIL line names"
+            echo "the slots, the row and the step; a check that names a provider other"
+            echo "than the token's is a component-selection regression on our side."
+            echo
+            echo "_This check runs weekly and will not re-notify while this issue"
+            echo "is open; it auto-closes once green._"
+            echo "_Source: .github/workflows/pkcs11-interop.yml · run ${{ github.run_id }}_"
+          } > body.md
+          if [ -n "$existing" ]; then
+            echo "failure already tracked in #$existing — leaving it open"
+          else
+            gh issue create --title "Hybrid components from a PKCS#11 token failed" \
+              --label "$LABEL" --body-file body.md
+          fi
+
+      - name: Close tracking issue when green
+        if: steps.check.outputs.status == '0'
+        run: |
+          set -euo pipefail
+          for n in $(gh issue list --label "$LABEL" --state open \
+                       --json number --jq '.[].number'); do
+            gh issue comment "$n" \
+              --body "Green again as of run ${{ github.run_id }} — closing."
+            gh issue close "$n"
+          done
