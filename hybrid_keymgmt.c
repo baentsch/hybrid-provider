@@ -305,13 +305,12 @@ static int component_has_pub(EVP_PKEY *pk)
 
 /* --- Decoder support: build a public key from oqs blob components --- */
 
-/* Modulus width of component i, 0 if it has none (an EC size comes from its
- * group): the constraint component_conforms checks beside the group. The size
- * table records an RSA component's private size as its modulus width. */
+/* Modulus width of component i, 0 if it has none: the constraint
+ * component_conforms checks beside the group (hybrid_sizes_modulus_bits). */
 int hybrid_key_comp_modulus_bits(const HYBRID_KEY *key, unsigned i)
 {
-    return strcmp(hybrid_key_comp_name(key, i), "RSA") == 0
-        ? (int)(8 * hybrid_key_comp_prv_bytes(key, i)) : 0;
+    return hybrid_sizes_modulus_bits(hybrid_key_comp_name(key, i), key->sizes,
+                                     i);
 }
 
 /* Free a hybrid key (public wrapper over the static free, for decoders). */

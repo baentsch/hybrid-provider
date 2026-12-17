@@ -42,23 +42,45 @@
         }                                                                    \
     } while (0)
 
-/* A freshly generated `alg` keypair from the provider `propq` selects, or
- * NULL (e.g. components unavailable) with the reason on the error queue.
- * Generic keygen: EVP_PKEY_Q_keygen takes only built-in key types before
- * 3.5. */
-static inline EVP_PKEY *hybrid_test_keygen_from(OSSL_LIB_CTX *ctx,
-                                                const char *alg,
-                                                const char *propq)
+/* A freshly generated `alg` keypair from the provider `propq` selects, on
+ * curve `group` if not NULL, else of an RSA modulus of `bits` if > 0, or NULL
+ * (e.g. components unavailable) with the reason on the error queue. The way
+ * the provider generates a component key (hybrid_component_keygen): by name,
+ * with the curve or modulus as a parameter, as EVP_PKEY_Q_keygen takes only
+ * built-in key types before 3.5. */
+static inline EVP_PKEY *hybrid_test_component_keygen(OSSL_LIB_CTX *ctx,
+                                                     const char *alg,
+                                                     const char *propq,
+                                                     const char *group,
+                                                     int bits)
 {
     EVP_PKEY_CTX *g = EVP_PKEY_CTX_new_from_name(ctx, alg, propq);
     EVP_PKEY *k = NULL;
+    size_t nbits = bits > 0 ? (size_t)bits : 0;
+    OSSL_PARAM p[2];
 
-    if (g != NULL && EVP_PKEY_keygen_init(g) > 0)
+    p[0] = group != NULL
+           ? OSSL_PARAM_construct_utf8_string(OSSL_PKEY_PARAM_GROUP_NAME,
+                                              (char *)group, 0)
+           : OSSL_PARAM_construct_size_t(OSSL_PKEY_PARAM_RSA_BITS, &nbits);
+    p[1] = OSSL_PARAM_construct_end();
+    if (g != NULL && EVP_PKEY_keygen_init(g) > 0
+            && (group == NULL && nbits == 0 ? 1
+                                            : EVP_PKEY_CTX_set_params(g, p) > 0))
         EVP_PKEY_keygen(g, &k);
     EVP_PKEY_CTX_free(g);
     if (k != NULL)
         ERR_clear_error();
     return k;
+}
+
+/* hybrid_test_component_keygen without a curve or modulus: a key type's
+ * default, and every hybrid. */
+static inline EVP_PKEY *hybrid_test_keygen_from(OSSL_LIB_CTX *ctx,
+                                                const char *alg,
+                                                const char *propq)
+{
+    return hybrid_test_component_keygen(ctx, alg, propq, NULL, 0);
 }
 
 /* hybrid_test_keygen_from this provider. */

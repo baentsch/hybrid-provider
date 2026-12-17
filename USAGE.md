@@ -400,6 +400,28 @@ signature and KEM lists from the token's mechanisms; its key types are a fixed
 list. A key type alone does not mean the token supports a given curve (for
 example, brainpool), so a row on such a curve fails at key generation.
 
+A token can bring its own cryptography. NSS's softokn, for example, uses NSS's
+freebl and libcrux (ML-KEM, ML-DSA) rather than OpenSSL. It needs its library
+parameters (where its database is) and its key slot; give the provider section
+these lines instead of the ones above that name the module:
+
+```ini
+[pkcs11_sect]
+module                        = /path/to/pkcs11.so
+pkcs11-module-path            = /path/to/libsoftokn3.so
+pkcs11-module-init-args       = configDir=sql:/path/to/nssdb
+# The slot with the key database (NSS: PRIVATE_KEY_SLOT_ID), the one whose
+# token is not write-protected; the first slot, the default, holds no keys.
+pkcs11-module-default-slot-id = 2
+pkcs11-module-token-pin       = file:/path/to/user.pin
+pkcs11-module-load-behavior   = early
+activate = 1
+```
+
+softokn serves ML-KEM-512/768/1024, ML-DSA-44/65/87, ECDH and ECDSA on
+P-256/P-384/P-521, X25519 and RSA, but not X448 or brainpool, so the rows with
+those need another provider for that slot.
+
 Limits:
 
 - **No private key leaves it.** Exporting the hybrid private key fails, both the
@@ -408,18 +430,26 @@ Limits:
   whatever the token. The public key exports, so the key can be used as a TLS
   key share or put into a certificate.
 - **Keys are token objects.** A generated component key is created on the token
-  and stays there; this provider cannot ask for a session-only key.
+  and stays there after the key is freed; pkcs11-provider has no session-only
+  option for asymmetric keys. Every key generated through the token, a TLS key
+  share included, is left on it, and these objects accumulate.
 - **Seed-keyed rows need private-key import.** X-Wing and the other CFRG
   framework rows keep a seed as their private key, held by this provider, and
   expand it into the component keys, which it imports into the component
-  provider. pkcs11-provider builds no usable key from an imported private value
-  alone, so these rows fail with a token component. Through a provider that
-  can, they would work, but the seed would still live outside the token.
-- **Encapsulate to the public key.** pkcs11-provider takes only a public-key
-  object as the key-agreement peer, so encapsulating to a token key *pair* fails;
-  encapsulate to its public key (as TLS does with a received key share).
+  provider. pkcs11-provider takes an X25519 or EC private key only with its
+  public key, and an ML-KEM one only as the expanded private key
+  (`OSSL_PKEY_PARAM_PRIV_KEY`), not as the seed this provider hands over, so
+  these rows do not run with a token component. Through a provider that can
+  take them they would, but the seed would still live outside the token.
+- **Encapsulate to the public key.** Senders encapsulate to a received public
+  key (a TLS key share, a certificate), which works. Only encapsulating to the
+  token key pair itself, as a self-check after key generation does, fails with
+  an X25519, X448 or ECDH component on the token: pkcs11-provider takes only a
+  public-key object as the peer of a key exchange. Encapsulate to the exported
+  public key instead. An ML-KEM component on the token encapsulates to either.
 
-`hybrid_pkcs11_test` checks all of this against a soft token (TESTING.md,
+`hybrid_pkcs11_test` checks each of these against two soft tokens, Kryoptic and
+NSS softokn (TESTING.md,
 [Components from a PKCS#11 token](TESTING.md#components-from-a-pkcs11-token-hybrid_pkcs11_test)).
 
 ### Private component context (`component-providers` / `component-path`)
