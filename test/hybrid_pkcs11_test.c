@@ -10,10 +10,12 @@
 /*
  * Hybrid components from a PKCS#11 token (TESTING.md "Components from a
  * PKCS#11 token"). The token provider (HYBRID_TEST_PKCS11_PROVIDER, OpenSSL's
- * pkcs11-provider) fronts the PKCS#11 module HYBRID_TEST_PKCS11_TOKEN_MODULE
- * (a Kryoptic soft token in CI). The test makes a fresh token in a temporary
- * directory, steers each component slot with alg<N>-propquery, and runs every
- * hybrid KEM and signature row whose components the slot's provider offers:
+ * pkcs11-provider) fronts the PKCS#11 module HYBRID_TEST_PKCS11_TOKEN_MODULE,
+ * a token of kind HYBRID_TEST_PKCS11_TOKEN (the token table below: Kryoptic,
+ * NSS softokn); ctest runs the test once per configured token. The test makes
+ * a fresh token in a temporary directory, steers each component slot with
+ * alg<N>-propquery, and runs every hybrid KEM and signature row whose
+ * components the slot's provider offers:
  *
  *   slots          alg1      alg2      what runs
  *   token          classic   std-PQ    keygen, ops, cross vs default, limits
@@ -28,10 +30,16 @@
  * (the CLAUDE.md baseline) and handshaken over TLS 1.3 with a default-only
  * server. The limits: with a component in the token provider the hybrid key
  * exports no private key, raw or as PKCS#8 (pkcs11-provider never exports a
- * private key); the control slots prove that is the token provider's doing.
- * A seed-keyed row runs only where the token-side provider can take the
- * component keys this provider expands from the seed (a probe), and then
- * exports its seed like any other.
+ * private key); encapsulating to the key pair itself fails with a
+ * key-exchange component there (pkcs11-provider takes only a public-key
+ * object as a key-exchange peer); the control slots prove both are the token
+ * provider's doing. After the rows, the token must still hold the generated
+ * private keys (token objects). A seed-keyed row runs only where the
+ * token-side provider can take the component keys this provider expands from
+ * the seed (a probe), and then exports its seed like any other. A component
+ * the token cannot generate skips its rows only if it is one of the token's
+ * listed gaps (the token table), and every slot setup with the token must
+ * pass checks.
  *
  * PINs are random per run, live only in the token directory (the user PIN in
  * the file the token provider's config names) and are never printed.
@@ -62,9 +70,6 @@
 #ifndef HYBRID_TEST_DEFAULT_PKCS11_PROVIDER
 # define HYBRID_TEST_DEFAULT_PKCS11_PROVIDER ""
 #endif
-#ifndef HYBRID_TEST_DEFAULT_PKCS11_TOKEN_MODULE
-# define HYBRID_TEST_DEFAULT_PKCS11_TOKEN_MODULE ""
-#endif
 
 static int passed, failed, skipped;
 
@@ -83,6 +88,7 @@ typedef CK_ULONG CK_RV;
 typedef CK_ULONG CK_SLOT_ID;
 typedef CK_ULONG CK_FLAGS;
 typedef CK_ULONG CK_SESSION_HANDLE;
+typedef CK_ULONG CK_OBJECT_HANDLE;
 typedef CK_ULONG CK_USER_TYPE;
 typedef unsigned char CK_BYTE;
 typedef CK_BYTE CK_BBOOL;
@@ -96,8 +102,9 @@ typedef struct {
     CK_ANY_FN C_GetInfo, C_GetFunctionList;
     CK_RV (*C_GetSlotList)(CK_BBOOL token_present, CK_SLOT_ID *slots,
                            CK_ULONG *count);
-    CK_ANY_FN C_GetSlotInfo, C_GetTokenInfo, C_GetMechanismList,
-              C_GetMechanismInfo;
+    CK_ANY_FN C_GetSlotInfo;
+    CK_RV (*C_GetTokenInfo)(CK_SLOT_ID slot, void *info);
+    CK_ANY_FN C_GetMechanismList, C_GetMechanismInfo;
     CK_RV (*C_InitToken)(CK_SLOT_ID slot, CK_UTF8CHAR *so_pin, CK_ULONG len,
                          CK_UTF8CHAR *label);
     CK_RV (*C_InitPIN)(CK_SESSION_HANDLE s, CK_UTF8CHAR *pin, CK_ULONG len);
@@ -110,43 +117,93 @@ typedef struct {
     CK_RV (*C_Login)(CK_SESSION_HANDLE s, CK_USER_TYPE user, CK_UTF8CHAR *pin,
                      CK_ULONG len);
     CK_RV (*C_Logout)(CK_SESSION_HANDLE s);
+    CK_ANY_FN C_CreateObject, C_CopyObject, C_DestroyObject, C_GetObjectSize,
+              C_GetAttributeValue, C_SetAttributeValue;
+    CK_RV (*C_FindObjectsInit)(CK_SESSION_HANDLE s, void *tmpl, CK_ULONG n);
+    CK_RV (*C_FindObjects)(CK_SESSION_HANDLE s, CK_OBJECT_HANDLE *objs,
+                           CK_ULONG max, CK_ULONG *count);
+    CK_RV (*C_FindObjectsFinal)(CK_SESSION_HANDLE s);
 } CK_FUNCTION_LIST_HEAD;
 
+/* CK_ATTRIBUTE (PKCS#11 v3.2 §3.4), a search template entry. */
+typedef struct {
+    CK_ULONG type;
+    void *pValue;
+    CK_ULONG ulValueLen;
+} CK_ATTRIBUTE;
+
+/* CK_C_INITIALIZE_ARGS (PKCS#11 v3.2 §5.4): mutex callbacks, flags and
+ * pReserved, which NSS softokn reads as its library parameters. */
+typedef struct {
+    CK_ANY_FN CreateMutex, DestroyMutex, LockMutex, UnlockMutex;
+    CK_FLAGS flags;
+    void *pReserved;
+} CK_C_INITIALIZE_ARGS_HEAD;
+
+/* CK_TOKEN_INFO (PKCS#11 v3.2 §3.2), unchanged since v2.01: C_GetTokenInfo
+ * writes all of it; the test reads its flags. */
+typedef struct {
+    CK_UTF8CHAR label[32], manufacturerID[32], model[16], serialNumber[16];
+    CK_FLAGS flags;
+    CK_ULONG ulMaxSessionCount, ulSessionCount, ulMaxRwSessionCount,
+             ulRwSessionCount, ulMaxPinLen, ulMinPinLen, ulTotalPublicMemory,
+             ulFreePublicMemory, ulTotalPrivateMemory, ulFreePrivateMemory;
+    struct { CK_BYTE major, minor; } hardwareVersion, firmwareVersion;
+    CK_UTF8CHAR utcTime[16];
+} CK_TOKEN_INFO;
+
 #define CKR_OK              0x0UL
+#define CKR_USER_ALREADY_LOGGED_IN         0x100UL
+#define CKR_CRYPTOKI_ALREADY_INITIALIZED   0x191UL
+#define CKA_CLASS           0x0UL
+#define CKA_TOKEN           0x1UL
+#define CKO_PRIVATE_KEY     0x3UL
+#define CKF_OS_LOCKING_OK   0x2UL
 #define CKF_RW_SESSION      0x2UL
 #define CKF_SERIAL_SESSION  0x4UL
 #define CKU_SO              0UL
 #define CKU_USER            1UL
+#define CKF_WRITE_PROTECTED 0x2UL   /* CK_TOKEN_INFO.flags */
 #define CK_TOKEN_LABEL_LEN  32      /* CK_TOKEN_INFO.label, blank padded */
 
 #define TOKEN_LABEL   "hybrid-provider test"
-/* Random PIN bytes, written as hex. */
+/* Random PIN bytes, written as hex: a PIN string holds the hex digits and
+ * the NUL, a line of the PIN file the hex digits, '\n' and the NUL. */
 #define PIN_BYTES     8
 #define PIN_HEX_LEN   (2 * PIN_BYTES)
-/* The Kryoptic configuration: its file, located by KRYOPTIC_CONF (Kryoptic's
- * kryoptic.conf(5)), and the one slot it defines, a SQLite token store. */
-#define KRYOPTIC_CONF_ENV "KRYOPTIC_CONF"
-#define TOKEN_CONF    "kryoptic.conf"
-#define TOKEN_DB      "token.sql"
-#define TOKEN_SLOT    1
+#define PIN_STR_SIZE  (PIN_HEX_LEN + 1)
+#define PIN_LINE_SIZE (PIN_HEX_LEN + 2)
 #define USER_PIN_FILE "user.pin"
+/* Room for a token's library parameters and its token-provider cnf lines. */
+#define TOKEN_TEXT_MAX (2 * HYBRID_TEST_PATH_MAX)
+
+typedef struct token_kind_st TOKEN_KIND;
 
 typedef struct {
+    const TOKEN_KIND *kind;
     char dir[HYBRID_TEST_PATH_MAX];
     char pin_file[HYBRID_TEST_PATH_MAX];
+    char init_args[TOKEN_TEXT_MAX];   /* library parameters; "" for none */
+    char cnf[TOKEN_TEXT_MAX];         /* extra token-provider cnf lines */
+    CK_SLOT_ID slot;                  /* the slot holding the test's keys */
 } TOKEN;
 
-static void hex_pin(char out[PIN_HEX_LEN + 1], const unsigned char *b)
-{
-    static const char hex[] = "0123456789abcdef";
-    size_t i;
-
-    for (i = 0; i < PIN_BYTES; i++) {
-        out[2 * i] = hex[b[i] >> 4];
-        out[2 * i + 1] = hex[b[i] & 0xf];
-    }
-    out[PIN_HEX_LEN] = '\0';
-}
+/*
+ * A kind of token: how it is configured in its directory, how its user PIN is
+ * set the first time, and the components it is known not to generate (its
+ * gaps, "<key type>" or "<key type>:<curve>", NULL-terminated). A token-side
+ * component that does not generate skips its rows only if it is a listed gap,
+ * and fails otherwise, as does a listed gap that does generate: a broken
+ * component never passes for a missing one. A listed gap that no row probes
+ * fails the run (gaps_unprobed).
+ */
+struct token_kind_st {
+    const char *name;
+    int (*configure)(TOKEN *t);
+    int so_pin;                 /* 1: C_InitToken sets an SO PIN first;
+                                 * 0: a new store's SO PIN is empty */
+    const char *const *gaps;
+};
 
 /* Write `text` to dir/name with mode 0600; 1 on success. */
 static int write_private_file(const char *dir, const char *name,
@@ -163,6 +220,88 @@ static int write_private_file(const char *dir, const char *name,
     return close(fd) == 0 && ok;
 }
 
+/* 1 iff snprintf's result `n` fit a buffer of `size`. */
+static int fits(int n, size_t size)
+{
+    return n >= 0 && (size_t)n < size;
+}
+
+/*
+ * Kryoptic: one slot with a SQLite store, in its configuration file, which
+ * KRYOPTIC_CONF locates (kryoptic.conf(5)).
+ */
+#define KRYOPTIC_CONF_ENV  "KRYOPTIC_CONF"
+#define KRYOPTIC_CONF      "kryoptic.conf"
+#define KRYOPTIC_DB        "token.sql"
+#define KRYOPTIC_SLOT      1
+
+static int kryoptic_configure(TOKEN *t)
+{
+    char conf[TOKEN_TEXT_MAX], path[HYBRID_TEST_PATH_MAX];
+
+    return fits(snprintf(conf, sizeof(conf),
+                         "[[slots]]\nslot = %d\ndbtype = \"sqlite\"\n"
+                         "dbargs = \"%s/" KRYOPTIC_DB "\"\n", KRYOPTIC_SLOT,
+                         t->dir), sizeof(conf))
+           && write_private_file(t->dir, KRYOPTIC_CONF, conf, path,
+                                 sizeof(path))
+           && setenv(KRYOPTIC_CONF_ENV, path, 1) == 0;
+}
+
+/*
+ * NSS softokn: its key database in the token directory, named by the library
+ * parameters (NSS's softoken/pkcs11.c, sftk_getParameters), which this test
+ * passes in C_Initialize and the token provider in pkcs11-module-init-args.
+ */
+static int softokn_configure(TOKEN *t)
+{
+    return fits(snprintf(t->init_args, sizeof(t->init_args),
+                         "configDir=sql:%s", t->dir), sizeof(t->init_args))
+           && fits(snprintf(t->cnf, sizeof(t->cnf),
+                            "pkcs11-module-init-args = %s\n", t->init_args),
+                   sizeof(t->cnf));
+}
+
+/* Kryoptic refuses brainpool curves (CKR_CURVE_NOT_SUPPORTED, as its own tests
+ * assert). */
+static const char *const kryoptic_gaps[] = {
+    "EC:brainpoolP256r1", "EC:brainpoolP384r1", "EC:brainpoolP512r1", NULL
+};
+/* NSS's freebl implements the curves P-256, P-384, P-521 and curve25519
+ * (lib/freebl/ecl): no brainpool, no X448. */
+static const char *const softokn_gaps[] = {
+    "X448", "EC:brainpoolP256r1", "EC:brainpoolP384r1", "EC:brainpoolP512r1",
+    NULL
+};
+
+static const TOKEN_KIND token_kinds[] = {
+    { "kryoptic", kryoptic_configure, 1, kryoptic_gaps },
+    { "softokn", softokn_configure, 0, softokn_gaps },
+};
+#define NTOKEN_KINDS (sizeof(token_kinds) / sizeof(token_kinds[0]))
+
+static const TOKEN_KIND *token_kind(const char *name)
+{
+    size_t i;
+
+    for (i = 0; i < NTOKEN_KINDS; i++)
+        if (strcmp(name, token_kinds[i].name) == 0)
+            return &token_kinds[i];
+    return NULL;
+}
+
+static void hex_pin(char out[PIN_STR_SIZE], const unsigned char *b)
+{
+    static const char hex[] = "0123456789abcdef";
+    size_t i;
+
+    for (i = 0; i < PIN_BYTES; i++) {
+        out[2 * i] = hex[b[i] >> 4];
+        out[2 * i + 1] = hex[b[i] & 0xf];
+    }
+    out[PIN_HEX_LEN] = '\0';
+}
+
 /* Remove the token directory and everything the token store put in it. */
 static void token_remove(TOKEN *t)
 {
@@ -174,8 +313,8 @@ static void token_remove(TOKEN *t)
         return;
     while ((e = readdir(d)) != NULL)
         if (strcmp(e->d_name, ".") != 0 && strcmp(e->d_name, "..") != 0
-                && snprintf(path, sizeof(path), "%s/%s", t->dir, e->d_name)
-                   < (int)sizeof(path))
+                && fits(snprintf(path, sizeof(path), "%s/%s", t->dir,
+                                 e->d_name), sizeof(path)))
             remove(path);
     closedir(d);
     rmdir(t->dir);
@@ -183,41 +322,107 @@ static void token_remove(TOKEN *t)
 }
 
 /*
- * A fresh, initialized token: its directory with the token configuration,
- * KRYOPTIC_CONF pointing at it, and the user PIN file. Initialized through the
- * module's own PKCS#11 interface (C_InitToken with an SO PIN, then C_InitPIN),
- * so nothing but the module and this process's libcrypto (for the random
- * PINs) is involved. 1 on success; on failure the reason is printed and the
- * directory removed.
+ * The slot among slots[0..n) whose token can hold keys: the one token not
+ * write-protected (CK_TOKEN_INFO.flags). A module may add slots that cannot
+ * (softokn's crypto-only slot, which has no key database). 1 if there is
+ * exactly one such slot, written to *slot.
  */
-static int token_create(TOKEN *t, const char *module)
+static int pick_slot(const CK_FUNCTION_LIST_HEAD *f, const CK_SLOT_ID *slots,
+                     CK_ULONG n, CK_SLOT_ID *slot)
+{
+    CK_TOKEN_INFO info;
+    CK_ULONG i, found = 0;
+
+    for (i = 0; i < n; i++)
+        if (f->C_GetTokenInfo(slots[i], &info) == CKR_OK
+                && (info.flags & CKF_WRITE_PROTECTED) == 0) {
+            *slot = slots[i];
+            found++;
+        }
+    return found == 1;
+}
+
+/*
+ * The token's PKCS#11 module, loaded and initialized with its library
+ * parameters (TOKEN.init_args).
+ */
+typedef struct {
+    void *h;
+    CK_FUNCTION_LIST_HEAD *f;
+    int inited;                 /* this process initialized it */
+} MODULE;
+
+/* NULL on success, else the step that failed (*dl_error: dlerror's text). A
+ * module some other part of this process (the token provider) still has
+ * initialized is used as it is. */
+static const char *module_open(MODULE *m, const TOKEN *t, const char *module,
+                               const char **dl_error)
 {
     CK_RV (*get_list)(CK_FUNCTION_LIST_HEAD **) = NULL;
-    CK_FUNCTION_LIST_HEAD *f = NULL;
-    CK_SLOT_ID slots[2];
-    CK_ULONG nslots = 2;
+    CK_C_INITIALIZE_ARGS_HEAD args;
+    CK_RV rv;
+
+    memset(m, 0, sizeof(*m));
+    if ((m->h = dlopen(module, RTLD_NOW | RTLD_LOCAL)) == NULL
+            || (*(void **)&get_list = dlsym(m->h, "C_GetFunctionList")) == NULL) {
+        *dl_error = dlerror();
+        return "loading the PKCS#11 module";
+    }
+    if (get_list(&m->f) != CKR_OK || m->f == NULL)
+        return "C_GetFunctionList";
+    memset(&args, 0, sizeof(args));
+    args.flags = CKF_OS_LOCKING_OK;
+    args.pReserved = t->init_args[0] != '\0' ? (void *)t->init_args : NULL;
+    rv = m->f->C_Initialize(&args);
+    if (rv != CKR_OK && rv != CKR_CRYPTOKI_ALREADY_INITIALIZED)
+        return "C_Initialize";
+    m->inited = rv == CKR_OK;
+    return NULL;
+}
+
+static void module_close(MODULE *m)
+{
+    if (m->inited)
+        m->f->C_Finalize(NULL);
+    if (m->h != NULL)
+        dlclose(m->h);
+    memset(m, 0, sizeof(*m));
+}
+
+/*
+ * A fresh, initialized token of kind `k`: its directory with the token's
+ * configuration and the user PIN file. The user PIN is set through the
+ * module's own PKCS#11 interface (C_InitToken with an SO PIN where the token
+ * has one, then C_Login as SO and C_InitPIN), so nothing but the module and
+ * this process's libcrypto (for the random PINs) is involved. 1 on success; on
+ * failure the reason is printed and the directory removed.
+ */
+#define MAX_SLOTS 8
+
+static int token_create(TOKEN *t, const TOKEN_KIND *k, const char *module)
+{
+    MODULE m = { NULL, NULL, 0 };
+    CK_FUNCTION_LIST_HEAD *f;
+    CK_SLOT_ID slots[MAX_SLOTS];
+    CK_ULONG nslots = MAX_SLOTS;
     CK_SESSION_HANDLE s;
     unsigned char rnd[2 * PIN_BYTES];
-    char so_pin[PIN_HEX_LEN + 1], user_pin[PIN_HEX_LEN + 1], pin_line[PIN_HEX_LEN + 2];
-    char conf[2 * HYBRID_TEST_PATH_MAX], path[HYBRID_TEST_PATH_MAX];
+    char so_pin[PIN_STR_SIZE], user_pin[PIN_STR_SIZE];
+    char pin_line[PIN_LINE_SIZE];
     CK_UTF8CHAR label[CK_TOKEN_LABEL_LEN];
     const char *step = "token directory", *dl_error = NULL;
-    void *h = NULL;
-    int ok = 0, inited = 0, n;
+    size_t cnflen;
+    int ok = 0;
 
     memset(t, 0, sizeof(*t));
+    t->kind = k;
     so_pin[0] = user_pin[0] = pin_line[0] = '\0';
     if (hybrid_test_tmpdir(t->dir, sizeof(t->dir), "hybrid_pkcs11") == NULL) {
         t->dir[0] = '\0';
         goto end;
     }
     step = "token configuration";
-    n = snprintf(conf, sizeof(conf),
-                 "[[slots]]\nslot = %d\ndbtype = \"sqlite\"\n"
-                 "dbargs = \"%s/" TOKEN_DB "\"\n", TOKEN_SLOT, t->dir);
-    if (n < 0 || (size_t)n >= sizeof(conf)
-            || !write_private_file(t->dir, TOKEN_CONF, conf, path, sizeof(path))
-            || setenv(KRYOPTIC_CONF_ENV, path, 1) != 0)
+    if (!k->configure(t))
         goto end;
     step = "random PINs";
     if (RAND_bytes(rnd, sizeof(rnd)) <= 0)
@@ -230,53 +435,124 @@ static int token_create(TOKEN *t, const char *module)
                             sizeof(t->pin_file)))
         goto end;
 
-    step = "loading the PKCS#11 module";
-    if ((h = dlopen(module, RTLD_NOW | RTLD_LOCAL)) == NULL
-            || (*(void **)&get_list = dlsym(h, "C_GetFunctionList")) == NULL) {
-        dl_error = dlerror();
+    if ((step = module_open(&m, t, module, &dl_error)) != NULL)
         goto end;
+    f = m.f;
+    step = "C_GetSlotList (one slot whose token can hold keys)";
+    if (f->C_GetSlotList(1, slots, &nslots) != CKR_OK
+            || !pick_slot(f, slots, nslots, &t->slot))
+        goto end;
+    /* the token provider would otherwise use the first slot with a token */
+    step = "token provider configuration";
+    cnflen = strlen(t->cnf);
+    if (!fits(snprintf(t->cnf + cnflen, sizeof(t->cnf) - cnflen,
+                       "pkcs11-module-default-slot-id = %lu\n", t->slot),
+              sizeof(t->cnf) - cnflen))
+        goto end;
+    if (k->so_pin) {
+        memset(label, ' ', sizeof(label));
+        memcpy(label, TOKEN_LABEL, strlen(TOKEN_LABEL));
+        step = "C_InitToken";
+        if (f->C_InitToken(t->slot, (CK_UTF8CHAR *)so_pin,
+                           PIN_HEX_LEN, label) != CKR_OK)
+            goto end;
     }
-    step = "C_GetFunctionList";
-    if (get_list(&f) != CKR_OK || f == NULL)
-        goto end;
-    step = "C_Initialize";
-    if (f->C_Initialize(NULL) != CKR_OK)
-        goto end;
-    inited = 1;
-    step = "C_GetSlotList (one slot configured)";
-    if (f->C_GetSlotList(0, slots, &nslots) != CKR_OK || nslots != 1)
-        goto end;
-    memset(label, ' ', sizeof(label));
-    memcpy(label, TOKEN_LABEL, strlen(TOKEN_LABEL));
-    step = "C_InitToken";
-    if (f->C_InitToken(slots[0], (CK_UTF8CHAR *)so_pin, PIN_HEX_LEN, label)
-            != CKR_OK)
-        goto end;
     step = "C_OpenSession";
-    if (f->C_OpenSession(slots[0], CKF_SERIAL_SESSION | CKF_RW_SESSION, NULL,
-                         NULL, &s) != CKR_OK)
+    if (f->C_OpenSession(t->slot, CKF_SERIAL_SESSION | CKF_RW_SESSION,
+                         NULL, NULL, &s) != CKR_OK)
         goto end;
     step = "C_Login (SO) + C_InitPIN";
-    ok = f->C_Login(s, CKU_SO, (CK_UTF8CHAR *)so_pin, PIN_HEX_LEN) == CKR_OK
+    ok = f->C_Login(s, CKU_SO, (CK_UTF8CHAR *)so_pin,
+                    k->so_pin ? PIN_HEX_LEN : 0) == CKR_OK
          && f->C_InitPIN(s, (CK_UTF8CHAR *)user_pin, PIN_HEX_LEN) == CKR_OK;
     f->C_Logout(s);
     f->C_CloseSession(s);
 end:
-    if (inited)
-        f->C_Finalize(NULL);
-    if (h != NULL)
-        dlclose(h);
+    module_close(&m);
     OPENSSL_cleanse(rnd, sizeof(rnd));
     OPENSSL_cleanse(so_pin, sizeof(so_pin));
     OPENSSL_cleanse(user_pin, sizeof(user_pin));
     OPENSSL_cleanse(pin_line, sizeof(pin_line));
     if (!ok) {
-        printf("FAIL: token setup: %s (module %s)\n", step, module);
+        printf("FAIL: %s token setup: %s (module %s)\n", k->name, step, module);
         if (dl_error != NULL)
             printf("  %s\n", dl_error);
         token_remove(t);
     }
     return ok;
+}
+
+/*
+ * How many private-key objects the token holds (CKA_TOKEN set), looked up
+ * through the module as the user; -1 on failure, with the reason printed.
+ * After the run, with every key freed and every context gone, a count > 0
+ * shows that a generated component key is created on the token and stays
+ * there (pkcs11-provider generates asymmetric keys with CKA_TOKEN set and has
+ * no session-only option for them).
+ */
+#define FIND_BATCH 64
+
+static long token_private_keys(const TOKEN *t, const char *module)
+{
+    static const CK_ULONG cls = CKO_PRIVATE_KEY;
+    static const CK_BBOOL yes = 1;
+    CK_ATTRIBUTE tmpl[2] = {
+        { CKA_CLASS, (void *)&cls, sizeof(cls) },
+        { CKA_TOKEN, (void *)&yes, sizeof(yes) },
+    };
+    CK_OBJECT_HANDLE objs[FIND_BATCH];
+    CK_ULONG got;
+    CK_SESSION_HANDLE s;
+    CK_RV rv;
+    MODULE m;
+    char pin[PIN_LINE_SIZE];
+    const char *step, *dl_error = NULL;
+    long count = -1;
+    FILE *pf;
+    size_t len = 0;
+
+    pin[0] = '\0';
+    if ((step = module_open(&m, t, module, &dl_error)) != NULL)
+        goto end;
+    step = "reading the user PIN file";
+    if ((pf = fopen(t->pin_file, "r")) == NULL)
+        goto end;
+    if (fgets(pin, sizeof(pin), pf) != NULL)
+        len = strcspn(pin, "\n");
+    fclose(pf);
+    if (len == 0)
+        goto end;
+    step = "C_OpenSession + C_Login (user)";
+    if (m.f->C_OpenSession(t->slot, CKF_SERIAL_SESSION, NULL, NULL, &s)
+            != CKR_OK)
+        goto end;
+    rv = m.f->C_Login(s, CKU_USER, (CK_UTF8CHAR *)pin, len);
+    if (rv == CKR_OK || rv == CKR_USER_ALREADY_LOGGED_IN) {
+        step = "C_FindObjects";
+        if (m.f->C_FindObjectsInit(s, tmpl, 2) == CKR_OK) {
+            count = 0;
+            do {
+                if (m.f->C_FindObjects(s, objs, FIND_BATCH, &got) != CKR_OK) {
+                    count = -1;
+                    break;
+                }
+                count += (long)got;
+            } while (got > 0);
+            m.f->C_FindObjectsFinal(s);
+        }
+        if (rv == CKR_OK)
+            m.f->C_Logout(s);
+    }
+    m.f->C_CloseSession(s);
+end:
+    module_close(&m);
+    OPENSSL_cleanse(pin, sizeof(pin));
+    if (count < 0) {
+        printf("FAIL: counting the token's keys: %s\n", step);
+        if (dl_error != NULL)
+            printf("  %s\n", dl_error);
+    }
+    return count;
 }
 
 /* ------------------------------------------------------------------------ */
@@ -303,6 +579,7 @@ typedef struct {
     OSSL_LIB_CTX *ctx;
     const char *prov[2];  /* the provider each slot is steered to */
     int on_token;         /* some slot is the token provider */
+    const char *const *gaps;  /* the token's (TOKEN_KIND.gaps) */
 } RUN;
 
 /* The first provider of role `role` (0: the platform), from the role lists. */
@@ -321,7 +598,7 @@ static int run_open(RUN *r, const SLOTS *cfg, const char *tokprov,
                     HYBRID_TEST_LIST lists[2])
 {
     char providers[HYBRID_TEST_LIST_BUF + 16];
-    char sections[3 * HYBRID_TEST_PATH_MAX];
+    char sections[3 * HYBRID_TEST_PATH_MAX + TOKEN_TEXT_MAX];
     char extra[2 * HYBRID_TEST_PROPQ_MAX + 128];
     size_t i;
 
@@ -335,6 +612,7 @@ static int run_open(RUN *r, const SLOTS *cfg, const char *tokprov,
         }
         r->on_token |= strcmp(r->prov[i], tokprov) == 0;
     }
+    r->gaps = t->kind->gaps;
     snprintf(providers, sizeof(providers), "%s = tok\n", tokprov);
     snprintf(sections, sizeof(sections),
              "[tok]\n"
@@ -344,7 +622,8 @@ static int run_open(RUN *r, const SLOTS *cfg, const char *tokprov,
               * the provider's operations) are known when the hybrid provider
               * probes what it can serve */
              "pkcs11-module-load-behavior = early\n"
-             "activate = 1\n", module, t->pin_file);
+             "%s"
+             "activate = 1\n", module, t->pin_file, t->cnf);
     snprintf(extra, sizeof(extra),
              "alg1-propquery = provider=%s\nalg2-propquery = provider=%s\n"
              "cede-to-default = no\n", r->prov[0], r->prov[1]);
@@ -489,20 +768,113 @@ static void result(int ok)
     }
 }
 
-/* Why `alg` cannot run under r's slots, or NULL: a slot's provider does not
- * offer one of its components (`groups[i]`: its EC curve, or NULL), a
- * capability probe (CONTRIBUTING.md "Skips and notes in tests"). A curve is
- * probed by generating a key on it: a token supports a set of curves, while
- * the key type it registers ("EC") is the same for all. */
+/*
+ * Whether the provider `prop` selects generates a key of component `comp`
+ * (on curve `group`, or NULL; of an RSA modulus of `bits`, or 0) as the
+ * hybrid provider generates it: row_unavailable's probe of the token itself.
+ * Generation is the probe because
+ *   - every check of a row starts with key generation in the slot's provider,
+ *     so it is the precondition itself;
+ *   - PKCS#11 has no query for curves: one key-generation mechanism covers
+ *     every curve of a key type (CKM_EC_KEY_PAIR_GEN, CKM_EC_MONTGOMERY_KEY_
+ *     PAIR_GEN for X25519 and X448), and CK_MECHANISM_INFO gives only a key
+ *     size range and flags; pkcs11-provider's key managers are a fixed list.
+ * Cached per provider and component: each probe makes a key on the token.
+ */
+#define PROBE_CACHE_MAX 64          /* distinct (provider, component) pairs */
+
+static int component_generates(OSSL_LIB_CTX *ctx, const char *prop,
+                               const char *comp, const char *group, int bits)
+{
+    static struct {
+        char key[HYBRID_TEST_LABEL_MAX];
+        int ok;
+    } cache[PROBE_CACHE_MAX];
+    static size_t ncache;
+    char key[HYBRID_TEST_LABEL_MAX];
+    EVP_PKEY *k;
+    size_t i;
+    int ok;
+
+    snprintf(key, sizeof(key), "%s|%s|%s|%d", prop, comp,
+             group != NULL ? group : "", bits);
+    for (i = 0; i < ncache; i++)
+        if (strcmp(cache[i].key, key) == 0)
+            return cache[i].ok;
+    k = hybrid_test_component_keygen(ctx, comp, prop, group, bits);
+    ok = k != NULL;
+    EVP_PKEY_free(k);
+    ERR_clear_error();
+    if (ncache < PROBE_CACHE_MAX) {
+        memcpy(cache[ncache].key, key, sizeof(key));
+        cache[ncache++].ok = ok;
+    }
+    return ok;
+}
+
+/*
+ * Whether `label` ("<key type>[:<curve>]") is a listed gap of r's token,
+ * recording that the gap was probed: a listed gap no row probes during the
+ * run fails it too (gaps_unprobed), so the list holds nothing stale.
+ */
+#define GAPS_MAX 16                 /* entries of a token's gap list */
+
+static unsigned char gap_probed[GAPS_MAX];
+
+static int token_gap(const RUN *r, const char *label)
+{
+    size_t i;
+
+    for (i = 0; i < GAPS_MAX && r->gaps != NULL && r->gaps[i] != NULL; i++)
+        if (strcmp(r->gaps[i], label) == 0) {
+            gap_probed[i] = 1;
+            return 1;
+        }
+    return 0;
+}
+
+/* The listed gaps of `k` no row probed (each printed as a FAIL); a list
+ * longer than GAPS_MAX counts as one. */
+static int gaps_unprobed(const TOKEN_KIND *k)
+{
+    size_t i;
+    int n = 0;
+
+    for (i = 0; k->gaps != NULL && k->gaps[i] != NULL; i++) {
+        if (i == GAPS_MAX) {
+            printf("FAIL: %s lists more than %d gaps (raise GAPS_MAX)\n",
+                   k->name, GAPS_MAX);
+            return n + 1;
+        }
+        if (!gap_probed[i]) {
+            printf("FAIL: %s's listed gap %s was never probed: no row puts it "
+                   "on the token, drop it from the token table\n", k->name,
+                   k->gaps[i]);
+            n++;
+        }
+    }
+    return n;
+}
+
+/* Why `alg` cannot run under r's slots, or NULL (capability probes,
+ * CONTRIBUTING.md "Skips and notes in tests"): a slot's provider has no key
+ * manager for one of its components (pkcs11-provider's are a fixed list,
+ * whatever the token), or the token cannot generate the component
+ * (`groups[i]`: its EC curve, or NULL; `sizes`: the row's size table entry,
+ * for an RSA modulus; component_generates) and it is a listed gap of the
+ * token. *fail is set, and the reason returned, when the generation probe
+ * contradicts the gap list (the caller fails the row). */
 static const char *row_unavailable(const RUN *r, const char *alg,
-                                   const char *const groups[2])
+                                   const char *const groups[2],
+                                   const HYBRID_SIZES *sizes, int *fail)
 {
     static char why[HYBRID_TEST_LABEL_MAX];
     const char *comp[HYBRID_MAX_COMP];
-    char prop[HYBRID_TEST_PROPQ_MAX];
+    char prop[HYBRID_TEST_PROPQ_MAX], label[HYBRID_TEST_LABEL_MAX];
     size_t i, n = hybrid_test_row_components(alg, comp);
-    EVP_PKEY *probe;
+    int bits, gap, gen;
 
+    *fail = 0;
     if (!hybrid_test_offers(r->ctx, alg, HYBRID_TEST_PROPQ))
         return "not served by the hybrid provider here";
     if (n != 2)
@@ -514,16 +886,25 @@ static const char *row_unavailable(const RUN *r, const char *alg,
                      comp[i]);
             return why;
         }
-        if (groups[i] == NULL)
+        if (strcmp(r->prov[i], HYBRID_TEST_PLATFORM) == 0)
             continue;
-        probe = EVP_PKEY_Q_keygen(r->ctx, prop, comp[i], groups[i]);
-        ERR_clear_error();
-        if (probe == NULL) {
-            snprintf(why, sizeof(why), "%s cannot generate %s:%s", r->prov[i],
-                     comp[i], groups[i]);
-            return why;
-        }
-        EVP_PKEY_free(probe);
+        bits = hybrid_sizes_modulus_bits(comp[i], sizes, (unsigned)i);
+        snprintf(label, sizeof(label), "%s%s%s", comp[i],
+                 groups[i] != NULL ? ":" : "",
+                 groups[i] != NULL ? groups[i] : "");
+        gap = token_gap(r, label);
+        gen = component_generates(r->ctx, prop, comp[i], groups[i], bits);
+        if (gen && !gap)
+            continue;
+        *fail = gen || !gap;
+        snprintf(why, sizeof(why), gen ? "%s generates %s, listed as a gap of "
+                                         "this token: update its gaps"
+                                   : gap ? "%s cannot generate %s (a gap of "
+                                           "this token)"
+                                         : "%s cannot generate %s, not a gap "
+                                           "of this token",
+                 r->prov[i], label);
+        return why;
     }
     return NULL;
 }
@@ -721,6 +1102,55 @@ static int limits_row(const RUN *r, const char *alg, const char *priv_param,
 }
 
 /*
+ * Encapsulating to the hybrid key pair itself rather than to a public-only
+ * copy of it. pkcs11-provider takes only a public-key object as the peer of a
+ * key exchange, so this fails when a key-exchange component (not a native KEM)
+ * is in the token provider, and works otherwise: an ML-KEM component on the
+ * token encapsulates to the pair's public half, and under the control slots
+ * everything is the platform's.
+ */
+static int pair_encaps_row(const RUN *r, const HYBRID_KEM_INFO *row,
+                           CAPTURE *cap)
+{
+    EVP_PKEY *k = NULL;
+    int expect = 1, works = 0, ok;
+    size_t i;
+
+    for (i = 0; i < row->n_comp && i < 2; i++)
+        if (!row->component[i].is_kem
+                && strcmp(r->prov[i], HYBRID_TEST_PLATFORM) != 0)
+            expect = 0;
+    printf("  %-14s %-24s encapsulation to the key pair %s ... ", r->cfg->name,
+           row->hybrid_name, expect ? "works" : "fails");
+    fflush(stdout);
+    if (!capture_begin(cap)) {
+        printf("FAIL: cannot capture stderr\n");
+        return 0;
+    }
+    if ((k = hybrid_test_keygen(r->ctx, row->hybrid_name)) != NULL)
+        works = hybrid_test_kem_agree(r->ctx, k, HYBRID_TEST_PROPQ, k,
+                                      HYBRID_TEST_PROPQ);
+    capture_end(cap);
+    ok = k != NULL && works == expect;
+    if (k == NULL)
+        printf("FAIL: keygen\n");
+    else if (!ok)
+        printf("FAIL: it %s\n", works ? "works" : "fails");
+    if (!ok) {
+        ERR_print_errors_fp(stdout);
+        capture_dump(cap);
+    }
+    ERR_clear_error();
+    ok = ok && log_check(r, cap->text, row->hybrid_name, "keygen", 1)
+         && (!expect
+             || (log_check(r, cap->text, row->hybrid_name, "encapsulate", 1)
+                 && log_check(r, cap->text, row->hybrid_name, "decapsulate",
+                              1)));
+    EVP_PKEY_free(k);
+    return ok;
+}
+
+/*
  * Whether the provider `prop` selects builds a usable key pair of component
  * `comp` (on curve `group`, or NULL) from a private value alone, as a
  * seed-keyed row needs (hybrid_kem_cfrg[].t_nseed): there this provider holds
@@ -730,7 +1160,6 @@ static int limits_row(const RUN *r, const char *alg, const char *priv_param,
  * one. Cached like component_generates.
  */
 #define SEEDED_PROBE_LEN 64          /* the ML-KEM seed; enough for the rest */
-#define PROBE_CACHE_MAX  64          /* distinct (provider, component) pairs */
 
 static int component_imports_private(OSSL_LIB_CTX *ctx, const char *prop,
                                      const char *comp, const char *group)
@@ -848,10 +1277,23 @@ static int tls_row(const RUN *r, const char *alg, int codepoint,
     return ok;
 }
 
+/* A row that does not run: a SKIP, or a FAIL if `fail` (row_unavailable). */
+static void row_not_run(const RUN *r, const char *alg, const char *why,
+                        int fail)
+{
+    printf("  %-14s %-24s %s (%s)\n", r->cfg->name, alg,
+           fail ? "FAIL" : "SKIP", why);
+    if (fail)
+        failed++;
+    else
+        skipped++;
+}
+
 static void run_rows(const RUN *r, OSSL_LIB_CTX *srv, CAPTURE *cap)
 {
     const char *why;
     size_t i;
+    int fail;
 
     for (i = 0; i < HYBRID_KEM_ALG_COUNT; i++) {
         const HYBRID_KEM_INFO *row = &hybrid_kem_table[i];
@@ -859,12 +1301,11 @@ static void run_rows(const RUN *r, OSSL_LIB_CTX *srv, CAPTURE *cap)
                                   row->component[1].group };
         int seeded = hybrid_kem_cfrg[i].t_nseed != 0;
 
-        if ((why = row_unavailable(r, row->hybrid_name, groups)) != NULL) {
+        if ((why = row_unavailable(r, row->hybrid_name, groups,
+                                   &hybrid_kem_sizes[i], &fail)) != NULL) {
             /* the slot's provider does not offer a component (a capability
              * the token or this OpenSSL lacks): nothing to steer */
-            printf("  %-14s %-24s SKIP (%s)\n", r->cfg->name, row->hybrid_name,
-                   why);
-            skipped++;
+            row_not_run(r, row->hybrid_name, why, fail);
             continue;
         }
         if (seeded && (why = seeded_unavailable(r, row)) != NULL) {
@@ -897,16 +1338,16 @@ static void run_rows(const RUN *r, OSSL_LIB_CTX *srv, CAPTURE *cap)
                           seeded ? HYBRID_PKEY_PARAM_SEED
                                  : OSSL_PKEY_PARAM_PRIV_KEY,
                           seeded || !r->on_token, cap));
+        result(pair_encaps_row(r, row, cap));
     }
     for (i = 0; i < HYBRID_SIG_ALG_COUNT; i++) {
         const HYBRID_SIG_INFO *row = &hybrid_sig_table[i];
         const char *groups[2] = { row->alg1_group, row->alg2_group };
 
-        if ((why = row_unavailable(r, row->hybrid_name, groups)) != NULL) {
+        if ((why = row_unavailable(r, row->hybrid_name, groups,
+                                   &hybrid_sig_sizes[i], &fail)) != NULL) {
             /* as above */
-            printf("  %-14s %-24s SKIP (%s)\n", r->cfg->name, row->hybrid_name,
-                   why);
-            skipped++;
+            row_not_run(r, row->hybrid_name, why, fail);
             continue;
         }
         if (!r->cfg->limits_only)
@@ -921,7 +1362,9 @@ static void run_rows(const RUN *r, OSSL_LIB_CTX *srv, CAPTURE *cap)
 int main(void)
 {
     const char *tokprov = getenv("HYBRID_TEST_PKCS11_PROVIDER");
+    const char *kind_name = getenv("HYBRID_TEST_PKCS11_TOKEN");
     const char *module = getenv("HYBRID_TEST_PKCS11_TOKEN_MODULE");
+    const TOKEN_KIND *kind;
     HYBRID_TEST_LIST lists[2];
     OSSL_LIB_CTX *srv = NULL;
     static CAPTURE cap;
@@ -931,16 +1374,24 @@ int main(void)
 
     if (tokprov == NULL || *tokprov == '\0')
         tokprov = HYBRID_TEST_DEFAULT_PKCS11_PROVIDER;
-    if (module == NULL || *module == '\0')
-        module = HYBRID_TEST_DEFAULT_PKCS11_TOKEN_MODULE;
     printf("hybrid components from a PKCS#11 token\n");
-    if (*tokprov == '\0' || *module == '\0') {
-        printf("FAIL: HYBRID_TEST_PKCS11_PROVIDER / "
-               "HYBRID_TEST_PKCS11_TOKEN_MODULE unset (test/setup_pkcs11_interop.sh "
-               "prints the CMake options)\n");
+    if (*tokprov == '\0' || kind_name == NULL || module == NULL
+            || *module == '\0') {
+        printf("FAIL: HYBRID_TEST_PKCS11_PROVIDER / HYBRID_TEST_PKCS11_TOKEN / "
+               "HYBRID_TEST_PKCS11_TOKEN_MODULE unset (ctest sets them from "
+               "the CMake options test/setup_pkcs11_interop.sh prints)\n");
         return 1;
     }
-    if (setenv("HYBRID_LOG", "ops", 1) != 0 || !token_create(&tok, module))
+    if ((kind = token_kind(kind_name)) == NULL) {
+        printf("FAIL: unknown token kind '%s' (known:", kind_name);
+        for (i = 0; i < NTOKEN_KINDS; i++)
+            printf(" %s", token_kinds[i].name);
+        printf(")\n");
+        return 1;
+    }
+    printf("  token: %s, module %s\n", kind->name, module);
+    if (setenv("HYBRID_LOG", "ops", 1) != 0
+            || !token_create(&tok, kind, module))
         return 1;
 
     /* The server side of the TLS rows: the platform alone. */
@@ -970,6 +1421,11 @@ int main(void)
             }
         }
         run_rows(&r, srv, &cap);
+        if (r.on_token && passed == before) {
+            /* every slot setup with the token must run something there */
+            printf("FAIL: no check passed under the slots %s\n", r.cfg->name);
+            failed++;
+        }
         if (r.on_token)
             token_passed += passed - before;
         OSSL_LIB_CTX_free(r.ctx);
@@ -977,6 +1433,19 @@ int main(void)
     if (token_passed == 0) {
         printf("FAIL: no check with a component on the token passed\n");
         failed++;
+    } else {
+        /* every key and context is gone: what the token still holds */
+        long keys = token_private_keys(&tok, module);
+
+        printf("  token holds generated private keys after the run ... ");
+        if (keys > 0)
+            printf("(%ld) ", keys);
+        else if (keys == 0)
+            printf("FAIL: none\n");
+        result(keys > 0);
+        printf("  every listed gap of the token was probed ... ");
+        fflush(stdout);
+        result(gaps_unprobed(kind) == 0);
     }
 end:
     hybrid_test_libctx_free(srv);

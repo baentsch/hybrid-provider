@@ -346,20 +346,29 @@ issue on failure. Run it locally:
 
 ### Components from a PKCS#11 token (`hybrid_pkcs11_test`)
 
-`hybrid_pkcs11_test` takes the components from a PKCS#11 token through OpenSSL's
-pkcs11-provider, with the Kryoptic soft token behind it (USAGE.md,
-[Components from a PKCS#11 token](USAGE.md#components-from-a-pkcs11-token)). It
-makes a fresh token in a temporary directory each run and initializes it through
-the module's own PKCS#11 interface (`C_InitToken`, `C_InitPIN`), with random
-PINs that live only in the token directory and are never printed. Then it runs
-every hybrid KEM and signature row under four slot assignments (`alg1` / `alg2`):
+`hybrid_pkcs11_test` takes the components from PKCS#11 tokens through OpenSSL's
+pkcs11-provider (USAGE.md,
+[Components from a PKCS#11 token](USAGE.md#components-from-a-pkcs11-token)).
+ctest runs it once per configured token (`hybrid_pkcs11_test_<kind>`):
+
+| Token | Its cryptography | What it shows |
+|---|---|---|
+| `kryoptic`: Kryoptic | OpenSSL, its only backend (linked dynamically, as here, or statically, or as its FIPS provider): the same build the default provider uses | the PKCS#11 path works |
+| `softokn`: NSS softokn | NSS's own: freebl, with libcrux for ML-KEM and ML-DSA; no OpenSSL, wolfCrypt or liboqs | the same, and its cross checks against the default provider compare two independent implementations |
+
+Each run makes a fresh token in a temporary directory and sets its user PIN
+through the module's own PKCS#11 interface (`C_InitToken` with an SO PIN on
+Kryoptic, the empty SO PIN of a new NSS database on softokn, then `C_InitPIN`),
+with random PINs that live only in the token directory and are never printed.
+Then it runs every hybrid KEM and signature row under four slot assignments
+(`alg1` / `alg2`):
 
 | Slots | alg1 | alg2 | What runs |
 |---|---|---|---|
 | token | token | token | keygen and operations, cross vs default, TLS, private-key export refused |
 | mixed | token | default | the same |
 | mixed, swapped | default | token | the same |
-| control | default | default | only the private-key export, which must work there |
+| control | default | default | only the limits (private-key export, encapsulation to the key pair), which must work there |
 
 The slot providers come from the role lists (classical for `alg1`,
 standardized PQ for `alg2`); ctest sets both to the token provider. For each
@@ -380,45 +389,71 @@ row:
   creates private keys sensitive (`CKA_SENSITIVE`) and its key export never
   hands out a private key. Under the control slots both exports work, which
   shows the refusal comes from the token provider.
+- **Encapsulation to the key pair** (KEM rows): encapsulating to the hybrid key
+  pair itself, not to a public-only copy, fails when a key-exchange component
+  (X25519, X448, ECDH) is in the token provider, and works otherwise: with only
+  ML-KEM on the token, and under the control slots. pkcs11-provider takes only
+  a public-key object as the peer of a key exchange.
+
+After the rows, with every key and context freed, the test opens the token
+through its PKCS#11 module as the user and requires private-key objects on it
+(`CKA_TOKEN`): a generated component key is a token object and stays there.
+pkcs11-provider generates asymmetric keys that way and has no session-only
+option for them, so every key generated through the token, a TLS key share
+included, is left on it (some 200 after one run).
 
 A row skips only when a slot's provider lacks a capability it needs:
 
-- one of its components: the key type is missing, or (probed by generating a
-  key) the curve, such as brainpool on this token;
+- one of its components: the key type is missing, or the token cannot
+  generate the component. pkcs11-provider's key types are a fixed list and a
+  PKCS#11 key type covers several curves, so each token-side component is
+  probed by generating a key. A component that does not generate skips only if
+  it is one of the token's listed gaps (its entry in the test's token table:
+  brainpool on both tokens, X448 on softokn); any other generation failure
+  fails the row, and so does a listed gap that generates. A listed gap no row
+  probes during the run fails the test, so the list holds nothing stale;
 - for a seed-keyed row (X-Wing and the CFRG framework rows): this provider
   holds the seed and imports the component keys it expands from it, so the
   token-side provider must build a usable key from an imported private value.
-  pkcs11-provider does not (it needs the public key with the private one), so
-  these rows skip in the token slots and run in the control slots. A provider
+  pkcs11-provider does not: an X25519 or EC private key imports only with its
+  public key, and an ML-KEM one only as the expanded private key
+  (`OSSL_PKEY_PARAM_PRIV_KEY`, with `OSSL_PKEY_PARAM_ML_KEM_SEED` read only
+  beside it), while this provider hands an ML-KEM component over as its seed
+  (`seed_expand` in `hybrid_keymgmt.c`). So these rows skip in the token slots
+  and run in the control slots. A provider
   that can take such keys runs them in full; their private key is then the
   seed, which this provider holds and exports like any other.
 
-The test is off by default. `test/setup_pkcs11_interop.sh` builds pkcs11-provider
-(meson) and Kryoptic (cargo, `--features pqc`) against `OPENSSL_PREFIX`. The pins
-are in `test/pkcs11_pins.env`. The script checks that each module resolves
-libcrypto from that prefix, links `pkcs11.so` into the build directory, and
-prints the CMake options. Once enabled, the test fails if it cannot load the
-token module or the token provider, or if no check with a component on the
-token passed. It needs OpenSSL 3.5 or later, because Kryoptic's ML-KEM / ML-DSA
-call OpenSSL's native ones. Kryoptic has no `Cargo.lock` upstream, so its crate
-versions resolve at build time. Run it locally:
+The test is off by default. `test/setup_pkcs11_interop.sh` builds, from the
+pins in `test/pkcs11_pins.env`:
+
+- pkcs11-provider (meson) and Kryoptic (cargo, `--features pqc`) against
+  `OPENSSL_PREFIX`; it checks that both resolve libcrypto from that prefix.
+  Kryoptic has no `Cargo.lock` upstream, so its crate versions resolve at
+  build time;
+- NSS with NSPR from the Mozilla release tarball, checked against its
+  SHA-256, with NSS's `build.sh` (gyp + ninja); it checks that softokn
+  resolves every NSS library from its own directory (RUNPATH) and links no
+  libcrypto, so a system NSS is never used.
+
+It links `pkcs11.so` into the build directory and prints the CMake options
+(`HYBRID_TEST_PKCS11_TOKENS`, a list of `<kind>=<module>`). Once enabled, a test
+fails if it cannot load its token module or the token provider, or if a slot
+setup with a component on the token passes no check. It needs OpenSSL 3.5 or
+later, because Kryoptic's ML-KEM / ML-DSA call OpenSSL's native ones. Run it
+locally:
 
 ```sh
 OPENSSL_PREFIX=/path/to/openssl ./test/setup_pkcs11_interop.sh   # prints the options
 cmake -S . -B build -DOPENSSL_ROOT_DIR=/path/to/openssl \
       $(cat .interop/pkcs11/cmake-options)
 cmake --build build --target hybrid-provider hybrid_pkcs11_test
-ctest --test-dir build -R hybrid_pkcs11_test -V
+ctest --test-dir build -R hybrid_pkcs11_test_ -V
 ```
 
 It runs weekly and on dispatch in `.github/workflows/pkcs11-interop.yml`, which
 caches OpenSSL and the PKCS#11 stack and files a `pkcs11-interop` tracking issue
 on failure. It is not a push/PR job.
-
-Kryoptic's only cryptographic backend is OpenSSL (linked dynamically, as here,
-or statically, or as its FIPS provider). The token's algorithms are therefore
-the same OpenSSL build the default provider uses, so this shows that the PKCS#11
-path works, not that a second implementation agrees with ours.
 
 All composite tests run only when built with the composite family
 (`-DHYBRID_COMPOSITE`).
@@ -874,7 +909,8 @@ runtime variables `HYBRID_CEDE_TO_DEFAULT` and `HYBRID_LOG` are in
 | `HYBRID_TEST_STD_PQ_PEERS` | interop and component-source tests | Standardized-PQ providers, e.g. `default libwolfprov`. Default `default`. |
 | `HYBRID_TEST_CLASSIC_PROVIDERS` | composite and component-source tests | Classical-component providers (replaces the former `COMPOSITE_TRAD_PROPQ`), e.g. `default fips`. Default `default`. |
 | `HYBRID_TEST_PKCS11_PROVIDER` | `hybrid_pkcs11_test` | Provider name of pkcs11-provider. Default: the CMake cache variable of the same name (`pkcs11`). |
-| `HYBRID_TEST_PKCS11_TOKEN_MODULE` | `hybrid_pkcs11_test` | PKCS#11 module of the token. Default: the CMake cache variable of the same name, which `test/setup_pkcs11_interop.sh` prints. |
+| `HYBRID_TEST_PKCS11_TOKEN` | `hybrid_pkcs11_test` | The token kind (`kryoptic`, `softokn`): its setup in the test. ctest sets it per token from `HYBRID_TEST_PKCS11_TOKENS`. |
+| `HYBRID_TEST_PKCS11_TOKEN_MODULE` | `hybrid_pkcs11_test` | The token's PKCS#11 module. ctest sets it per token from `HYBRID_TEST_PKCS11_TOKENS`, which `test/setup_pkcs11_interop.sh` prints. |
 | `HYBRID_TEST_DEFER` | table-driven tests, `hybrid_scenarios.sh` | Rows to skip, as tokens a row name contains (ignoring case), e.g. `faest sqisign`; each prints `SKIP (deferred to the slow legs ...)`. Unset by default. The CI push legs set it to keep inside their time budget; the other legs run every row. |
 | `OQS_CEDE_HYBRIDS` | `hybrid_replace_test` | oqsprovider's own lever (set by the test before loading it) to withdraw its hybrids so the hybrid provider serves them over oqsprovider's PQ primitives. See [Drop-in replacement over a PQ-only oqsprovider](#drop-in-replacement-over-a-pq-only-oqsprovider-hybrid_replace_test). |
 

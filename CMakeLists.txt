@@ -432,31 +432,46 @@ set_tests_properties(hybrid_log_test PROPERTIES
 )
 
 # Hybrid components from a PKCS#11 token (TESTING.md). Off by default: it needs
-# pkcs11-provider and a token module, which test/setup_pkcs11_interop.sh builds
-# (it prints these options). Once on, a missing module or token fails the test.
-# Both slot roles point at the token provider.
-option(HYBRID_PKCS11_TEST "Build and run hybrid_pkcs11_test (components from a PKCS#11 token)" OFF)
+# pkcs11-provider and the token modules, which test/setup_pkcs11_interop.sh
+# builds (it prints these options). One ctest per token in
+# HYBRID_TEST_PKCS11_TOKENS, a list of <kind>=<PKCS#11 module> entries; the kind
+# names the token's setup in the test (kryoptic, softokn). Once on, a missing
+# module or token fails the test. Both slot roles point at the token provider.
+option(HYBRID_PKCS11_TEST "Build and run hybrid_pkcs11_test (components from PKCS#11 tokens)" OFF)
 # The provider name is pkcs11-provider's module name, which the setup script
 # links into the build directory (P11PROV_NAME there).
 set(HYBRID_TEST_PKCS11_PROVIDER "pkcs11" CACHE STRING
     "Provider name of pkcs11-provider, for hybrid_pkcs11_test")
-set(HYBRID_TEST_PKCS11_TOKEN_MODULE "" CACHE FILEPATH
-    "PKCS#11 module of the token, for hybrid_pkcs11_test")
+set(HYBRID_TEST_PKCS11_TOKENS "" CACHE STRING
+    "Tokens for hybrid_pkcs11_test: <kind>=<PKCS#11 module>;...")
 if(HYBRID_PKCS11_TEST)
-    if(NOT HYBRID_TEST_PKCS11_TOKEN_MODULE)
-        message(FATAL_ERROR "HYBRID_PKCS11_TEST needs HYBRID_TEST_PKCS11_TOKEN_MODULE "
+    if(NOT HYBRID_TEST_PKCS11_TOKENS)
+        message(FATAL_ERROR "HYBRID_PKCS11_TEST needs HYBRID_TEST_PKCS11_TOKENS "
                             "(test/setup_pkcs11_interop.sh prints it)")
     endif()
     add_executable(hybrid_pkcs11_test test/hybrid_pkcs11_test.c)
     target_include_directories(hybrid_pkcs11_test PRIVATE ${OPENSSL_INCLUDE_DIR} ${CMAKE_SOURCE_DIR})
     target_link_libraries(hybrid_pkcs11_test PRIVATE OpenSSL::SSL OpenSSL::Crypto ${CMAKE_DL_LIBS})
     target_compile_definitions(hybrid_pkcs11_test PRIVATE
-        HYBRID_TEST_DEFAULT_PKCS11_PROVIDER="${HYBRID_TEST_PKCS11_PROVIDER}"
-        HYBRID_TEST_DEFAULT_PKCS11_TOKEN_MODULE="${HYBRID_TEST_PKCS11_TOKEN_MODULE}")
-    add_test(NAME hybrid_pkcs11_test COMMAND hybrid_pkcs11_test)
-    set_tests_properties(hybrid_pkcs11_test PROPERTIES
-        ENVIRONMENT "OPENSSL_MODULES=${CMAKE_BINARY_DIR};HYBRID_TEST_STD_PQ_PEERS=${HYBRID_TEST_PKCS11_PROVIDER};HYBRID_TEST_CLASSIC_PROVIDERS=${HYBRID_TEST_PKCS11_PROVIDER}"
-        LABELS "pkcs11")
+        HYBRID_TEST_DEFAULT_PKCS11_PROVIDER="${HYBRID_TEST_PKCS11_PROVIDER}")
+    # The token kinds the test sets up: its token_kinds table, which rejects
+    # any other kind too.
+    set(_pkcs11_kinds kryoptic softokn)
+    foreach(_tok ${HYBRID_TEST_PKCS11_TOKENS})
+        if(NOT _tok MATCHES "^([^=]+)=(.+)$")
+            message(FATAL_ERROR "HYBRID_TEST_PKCS11_TOKENS: '${_tok}' is not <kind>=<module>")
+        endif()
+        set(_kind ${CMAKE_MATCH_1})
+        set(_module ${CMAKE_MATCH_2})
+        if(NOT _kind IN_LIST _pkcs11_kinds)
+            message(FATAL_ERROR "HYBRID_TEST_PKCS11_TOKENS: unknown token kind "
+                                "'${_kind}' (known: ${_pkcs11_kinds})")
+        endif()
+        add_test(NAME hybrid_pkcs11_test_${_kind} COMMAND hybrid_pkcs11_test)
+        set_tests_properties(hybrid_pkcs11_test_${_kind} PROPERTIES
+            ENVIRONMENT "OPENSSL_MODULES=${CMAKE_BINARY_DIR};HYBRID_TEST_PKCS11_TOKEN=${_kind};HYBRID_TEST_PKCS11_TOKEN_MODULE=${_module};HYBRID_TEST_STD_PQ_PEERS=${HYBRID_TEST_PKCS11_PROVIDER};HYBRID_TEST_CLASSIC_PROVIDERS=${HYBRID_TEST_PKCS11_PROVIDER}"
+            LABELS "pkcs11")
+    endforeach()
 endif()
 
 # End-to-end hybrid-signature certificate over TLS 1.3 (in-process). Self-skips

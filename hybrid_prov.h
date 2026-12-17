@@ -296,6 +296,18 @@ typedef struct {
     HYBRID_COMP_SIZES comp[HYBRID_MAX_COMP];
 } HYBRID_SIZES;
 
+/* Modulus width of component i of a row (`name`: its key type, `sizes`: the
+ * row's size-table entry), 0 if it has none (an EC size comes from its group).
+ * The size table records an RSA component's private size as its modulus
+ * width. The one derivation, for keys (hybrid_key_comp_modulus_bits) and for
+ * tests that generate a component as the provider does. */
+static inline int hybrid_sizes_modulus_bits(const char *name,
+                                            const HYBRID_SIZES *sizes,
+                                            unsigned i)
+{
+    return strcmp(name, "RSA") == 0 ? (int)(8 * sizes->comp[i].prv) : 0;
+}
+
 /*
  * X-Wing's decapsulation key is a 32-byte seed sk (draft-connolly-cfrg-xwing-kem-11
  * §5.1); expandDecapsulationKey (§5.2) stretches it with SHAKE-256 to the

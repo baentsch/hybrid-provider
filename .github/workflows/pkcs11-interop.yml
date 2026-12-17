@@ -1,8 +1,9 @@
 name: PKCS#11 interop
 
-# Weekly check that the hybrid provider composes its components from a PKCS#11
-# token: hybrid_pkcs11_test over pkcs11-provider and the Kryoptic soft token,
-# both built from the pins in test/pkcs11_pins.env (test/setup_pkcs11_interop.sh).
+# Weekly check that the hybrid provider composes its components from PKCS#11
+# tokens: hybrid_pkcs11_test over pkcs11-provider, once with the Kryoptic soft
+# token (crypto: OpenSSL) and once with NSS softokn (crypto: NSS's own), all
+# built from the pins in test/pkcs11_pins.env (test/setup_pkcs11_interop.sh).
 # Every hybrid row the token can serve runs with both components on the token,
 # with one on the token and one in the default provider, and crosses the
 # default provider's hybrids both ways; see TESTING.md. Not a push/PR job: it
@@ -38,9 +39,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # meson + ninja: pkcs11-provider; libsqlite3-dev: Kryoptic's token store.
-      # cargo and libclang (bindgen) come with the runner image.
-      - run: sudo apt-get update && sudo apt-get install -y ninja-build meson libsqlite3-dev
+      # meson + ninja: pkcs11-provider; libsqlite3-dev: Kryoptic's token store;
+      # gyp (+ ninja): NSS's build.sh. cargo, libclang (bindgen) and curl come
+      # with the runner image.
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build meson libsqlite3-dev gyp
 
       - name: Resolve latest OpenSSL release
         id: ossl
@@ -98,12 +100,14 @@ jobs:
             echo "PKCS#11 stack: $(cat "$PKCS11_PREFIX/build.stamp")"
             echo "hybrid-provider: ${{ github.sha }}"
           } > report.txt
-          ctest --test-dir build -R '^hybrid_pkcs11_test$' -V \
+          ctest --test-dir build -R '^hybrid_pkcs11_test_' -V \
             | tee -a report.txt
           status=${PIPESTATUS[0]}
-          # ctest exits 8 on a failed test; anything else non-zero, or a test
-          # that did not run, is a setup problem rather than a result.
-          if [ "$status" = 0 ] && ! grep -q '100% tests passed' report.txt; then
+          # ctest exits 8 on a failed test; anything else non-zero, or a token
+          # test that did not run, is a setup problem rather than a result.
+          ntok=$(tr ';' '\n' < "$PKCS11_PREFIX/cmake-options" | grep -c '=.*/')
+          # (ctest's summary reads "100% tests passed[, 0 tests failed] out of N")
+          if [ "$status" = 0 ] && ! grep -q -E "100% tests passed(, 0 tests failed)? out of $ntok\$" report.txt; then
             status=2
           elif [ "$status" = 8 ]; then
             status=1
@@ -128,17 +132,17 @@ jobs:
                        --json number --jq '.[0].number // empty')
           {
             echo "Automated weekly check: hybrid_pkcs11_test (hybrid components from"
-            echo "a PKCS#11 token through pkcs11-provider and Kryoptic) failed."
+            echo "PKCS#11 tokens through pkcs11-provider: Kryoptic, NSS softokn) failed."
             echo
             echo '```'
             # the environment, every FAIL line and the summary (the full
             # per-row output is in the run log)
-            grep -E '^(OpenSSL|PKCS#11 stack|hybrid-provider):|provider |FAIL|Results:' \
+            grep -E '^(OpenSSL|PKCS#11 stack|hybrid-provider):|token: |provider |FAIL|Results:' \
               report.txt | head -n 200
             echo '```'
             echo
             echo "**Triage:** reproduce locally with \`./test/setup_pkcs11_interop.sh\`"
-            echo "and \`ctest -R hybrid_pkcs11_test\` (TESTING.md). Each FAIL line names"
+            echo "and \`ctest -R hybrid_pkcs11_test_\` (TESTING.md). Each FAIL line names"
             echo "the slots, the row and the step; a check that names a provider other"
             echo "than the token's is a component-selection regression on our side."
             echo
