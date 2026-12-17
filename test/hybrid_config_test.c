@@ -51,7 +51,6 @@
 #include <openssl/provider.h>
 #include <openssl/core_names.h>
 #include <openssl/params.h>
-#include <openssl/decoder.h>
 #include "tmp_util.h"           /* hybrid_test_tmpfile */
 #include "prov_util.h"          /* HYBRID_TEST_PLATFORM, hybrid_test_load/offers */
 #include "hybrid_prov.h"
@@ -443,28 +442,6 @@ static int baseline_row(OSSL_LIB_CTX *libctx, ROUTED_ALG *r)
     return 1;
 }
 
-/*
- * Whether libcrypto picks decoders regardless of the property query: an RSA
- * public-key decoder is found under a query naming the hybrid provider, which
- * has none. (Below OpenSSL 3.5 the query does not restrict the decoders.) The
- * provider decodes an RSA component's public key from DER
- * (hybrid_component_d2i_rsa_pub), so there its routing cannot refuse it.
- */
-static int decoders_ignore_propq(OSSL_LIB_CTX *libctx)
-{
-    EVP_PKEY *pk = NULL;
-    OSSL_DECODER_CTX *dctx =
-        OSSL_DECODER_CTX_new_for_pkey(&pk, "DER", "type-specific", "RSA",
-                                      EVP_PKEY_PUBLIC_KEY, libctx,
-                                      HYBRID_TEST_PROPQ);
-    int ignored = dctx != NULL && OSSL_DECODER_CTX_get_num_decoders(dctx) > 0;
-
-    OSSL_DECODER_CTX_free(dctx);
-    ERR_clear_error();
-    return ignored;
-}
-
-static int rsa_pub_unrouted;    /* decoders_ignore_propq() in this libcrypto */
 static int verbose;             /* HYBRID_TEST_VERBOSE: print every check */
 
 /* What one pin did: per use, the rows exercised and the mismatches. */
@@ -530,12 +507,6 @@ static int check_pin(unsigned slot, const char *prov, PIN_RESULT *res)
             OSSL_PARAM *params = forms[f].sel == EVP_PKEY_PUBLIC_KEY
                                  ? r->pub : r->pair;
             char use[HYBRID_TEST_LABEL_MAX];
-
-            /* RSA (and RSA-PSS) is the component type whose public key the
-             * provider decodes from DER (hybrid_component_d2i_rsa_pub). */
-            if (rsa_pub_unrouted && forms[f].sel == EVP_PKEY_PUBLIC_KEY
-                    && !want && strncmp(r->comp[slot], "RSA", 3) == 0)
-                continue;               /* NOTE in main */
 
             res->import++;
             snprintf(use, sizeof(use), "%s import", forms[f].what);
@@ -632,12 +603,6 @@ int main(void)
                 printf("  NOTE: role provider %s did not load: its pins must "
                        "fail every keygen\n", roles.name[i]);
         }
-
-        rsa_pub_unrouted = decoders_ignore_propq(probe);
-        if (rsa_pub_unrouted)
-            printf("  NOTE: this libcrypto picks decoders regardless of the "
-                   "property query: an RSA component's public key imports "
-                   "whatever its routing (USAGE.md); not checked\n");
 
         /* Which rows are testable: untestable only for a probe-detected
          * reason; every other row must keygen unpinned. */

@@ -129,10 +129,8 @@ alg2-propquery = provider=oqsprovider    # component 2 (e.g. ML-KEM / ML-DSA)
 
 The mapping is **positional**: `alg1-propquery` is used for every fetch of the
 first component (`alg1`) and `alg2-propquery` for the second (`alg2`) — in key
-generation, import, TLS advertising, and the KEM/signature operations alike
-(below OpenSSL 3.5 an RSA component's DER public key is the exception: libcrypto
-does not restrict decoders by property query there; USAGE.md "Limits"). Naming the keys by
-slot rather than by "classical"/"PQ" keeps them correct for a PQ/PQ row (§3.4),
+generation, import, TLS advertising, and the KEM/signature operations alike.
+Naming the keys by slot rather than by "classical"/"PQ" keeps them correct for a PQ/PQ row (§3.4),
 whose `alg1` is itself post-quantum. Each falls back to the key's `propq` when
 its config key is absent, so the default behaviour is unchanged.
 Because the values come from configuration (not the per-operation query), they
