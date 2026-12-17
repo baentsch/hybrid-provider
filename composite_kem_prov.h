@@ -284,22 +284,25 @@ int composite_kem_combine(OSSL_LIB_CTX *libctx,
                           unsigned char *ss_out);
 
 /* Encapsulate to (pq_pub, trad_pub): composite ct = mlkemCT||tradCT, ss via the
- * combiner. *ct and *ss are malloc'd; caller frees (*ss with clear). */
+ * combiner. *ct and *ss are malloc'd; caller frees (*ss with clear). prov, if
+ * not NULL, gets the provider that ran each half (composite_log_op order). */
 int composite_kem_encaps(const COMPOSITE_INFO *info,
                          EVP_PKEY *pq_pub, EVP_PKEY *trad_pub,
                          OSSL_LIB_CTX *libctx, const char *alg2_propq,
                          const char *trad_propq,
                          unsigned char **ct, size_t *ctlen,
-                         unsigned char **ss, size_t *sslen);
+                         unsigned char **ss, size_t *sslen,
+                         const OSSL_PROVIDER *prov[]);
 
 /* Decapsulate composite ct with (pq_priv, trad_priv); recompute ss. *ss malloc'd.
- * The ct splits at the row's constant sizes->pq_ct. */
+ * The ct splits at the row's constant sizes->pq_ct. prov as for encaps. */
 int composite_kem_decaps(const COMPOSITE_INFO *info,
                          EVP_PKEY *pq_priv, EVP_PKEY *trad_priv,
                          OSSL_LIB_CTX *libctx, const char *alg2_propq,
                          const char *trad_propq,
                          const unsigned char *ct, size_t ctlen,
-                         unsigned char **ss, size_t *sslen);
+                         unsigned char **ss, size_t *sslen,
+                         const OSSL_PROVIDER *prov[]);
 
 /* Provider KEM dispatch (wraps the combiner over a COMPOSITE_KEY). */
 extern const OSSL_DISPATCH composite_kem_functions[];

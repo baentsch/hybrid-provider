@@ -158,11 +158,13 @@ err:
     return NULL;
 }
 
-/* Traditional encapsulation: produce tradCT and tradSS (both malloc'd). */
+/* Traditional encapsulation: produce tradCT and tradSS (both malloc'd);
+ * *prov gets the provider that ran it. */
 static int trad_encaps(const COMPOSITE_INFO *info, EVP_PKEY *trad_pub,
                        OSSL_LIB_CTX *libctx, const char *propq,
                        unsigned char **ct, size_t *ctlen,
-                       unsigned char **ss, size_t *sslen)
+                       unsigned char **ss, size_t *sslen,
+                       const OSSL_PROVIDER **prov)
 {
     int is_dh;
 
@@ -186,6 +188,7 @@ static int trad_encaps(const COMPOSITE_INFO *info, EVP_PKEY *trad_pub,
             goto rerr;
         *ct = out; *ctlen = outlen; out = NULL;
         *ss = sec; *sslen = COMPOSITE_KEM_SS_BYTES; sec = NULL;
+        *prov = EVP_PKEY_CTX_get0_provider(c);
         ret = 1;
 rerr:
         OPENSSL_free(out);
@@ -217,6 +220,7 @@ rerr:
             goto eerr;
         }
         *sslen = n;
+        *prov = EVP_PKEY_CTX_get0_provider(dctx);
         ret = 1;
 eerr:
         EVP_PKEY_free(eph);
@@ -226,11 +230,13 @@ eerr:
     }
 }
 
-/* Traditional decapsulation from tradCT: recover tradSS (malloc'd). */
+/* Traditional decapsulation from tradCT: recover tradSS (malloc'd); *prov
+ * gets the provider that ran it. */
 static int trad_decaps(const COMPOSITE_INFO *info, EVP_PKEY *trad_priv,
                        OSSL_LIB_CTX *libctx, const char *propq,
                        const unsigned char *ct, size_t ctlen,
-                       unsigned char **ss, size_t *sslen)
+                       unsigned char **ss, size_t *sslen,
+                       const OSSL_PROVIDER **prov)
 {
     int is_dh;
 
@@ -262,6 +268,7 @@ static int trad_decaps(const COMPOSITE_INFO *info, EVP_PKEY *trad_priv,
             goto rerr;
         }
         *ss = out; *sslen = outlen; out = NULL;
+        *prov = EVP_PKEY_CTX_get0_provider(c);
         ret = 1;
 rerr:
         OPENSSL_clear_free(out, cap);
@@ -288,6 +295,7 @@ rerr:
                 || EVP_PKEY_derive(dctx, *ss, &n) <= 0)
             goto derr;
         *sslen = n;
+        *prov = EVP_PKEY_CTX_get0_provider(dctx);
         ret = 1;
 derr:
         EVP_PKEY_free(peer);
@@ -301,9 +309,11 @@ int composite_kem_encaps(const COMPOSITE_INFO *info,
                          OSSL_LIB_CTX *libctx, const char *alg2_propq,
                          const char *trad_propq,
                          unsigned char **ct, size_t *ctlen,
-                         unsigned char **ss, size_t *sslen)
+                         unsigned char **ss, size_t *sslen,
+                         const OSSL_PROVIDER *prov[])
 {
     EVP_PKEY_CTX *pctx = EVP_PKEY_CTX_new_from_pkey(libctx, pq_pub, alg2_propq);
+    const OSSL_PROVIDER *served[2] = { NULL, NULL };
     unsigned char *mlct = NULL, *mlss = NULL, *trct = NULL, *trss = NULL,
                   *trpk = NULL;
     unsigned char out_ss[COMPOSITE_KEM_SS_BYTES];
@@ -322,8 +332,10 @@ int composite_kem_encaps(const COMPOSITE_INFO *info,
             || EVP_PKEY_encapsulate(pctx, mlct, &mlctlen, mlss, &mlsslen) <= 0)
         goto end;
     /* Traditional encapsulation -> tradCT, tradSS; plus tradPK for the combiner. */
+    served[HYBRID_COMP_ALG2] = EVP_PKEY_CTX_get0_provider(pctx);
     if (!trad_encaps(info, trad_pub, libctx, trad_propq,
-                     &trct, &trctlen, &trss, &trsslen)
+                     &trct, &trctlen, &trss, &trsslen,
+                     &served[HYBRID_COMP_ALG1])
             || !trad_pub_bytes(info, trad_pub, &trpk, &trpklen))
         goto end;
     /* The size query and decaps split use the row's constants: a component
@@ -351,6 +363,8 @@ int composite_kem_encaps(const COMPOSITE_INFO *info,
     }
     memcpy(*ss, out_ss, COMPOSITE_KEM_SS_BYTES);
     *sslen = COMPOSITE_KEM_SS_BYTES;
+    if (prov != NULL)
+        memcpy(prov, served, sizeof(served));
     ret = 1;
 end:
     OPENSSL_clear_free(mlss, mlsslen);
@@ -368,9 +382,11 @@ int composite_kem_decaps(const COMPOSITE_INFO *info,
                          OSSL_LIB_CTX *libctx, const char *alg2_propq,
                          const char *trad_propq,
                          const unsigned char *ct, size_t ctlen,
-                         unsigned char **ss, size_t *sslen)
+                         unsigned char **ss, size_t *sslen,
+                         const OSSL_PROVIDER *prov[])
 {
     EVP_PKEY_CTX *pctx = NULL;
+    const OSSL_PROVIDER *served[2] = { NULL, NULL };
     unsigned char *mlss = NULL, *trss = NULL, *trpk = NULL;
     unsigned char out_ss[COMPOSITE_KEM_SS_BYTES];
     size_t mlsslen = 0, trsslen = 0, trpklen = 0;
@@ -401,8 +417,10 @@ int composite_kem_decaps(const COMPOSITE_INFO *info,
             || EVP_PKEY_decapsulate(pctx, mlss, &mlsslen, ct, mlctlen) <= 0)
         goto end;
     /* Traditional decapsulation of the trailing tradCT; own tradPK for combiner. */
+    served[HYBRID_COMP_ALG2] = EVP_PKEY_CTX_get0_provider(pctx);
     if (!trad_decaps(info, trad_priv, libctx, trad_propq,
-                     ct + mlctlen, ctlen - mlctlen, &trss, &trsslen)
+                     ct + mlctlen, ctlen - mlctlen, &trss, &trsslen,
+                     &served[HYBRID_COMP_ALG1])
             || !trad_pub_bytes(info, trad_priv, &trpk, &trpklen))
         goto end;
     if (!composite_kem_combine(libctx, mlss, mlsslen, trss, trsslen,
@@ -414,6 +432,8 @@ int composite_kem_decaps(const COMPOSITE_INFO *info,
         goto end;
     memcpy(*ss, out_ss, COMPOSITE_KEM_SS_BYTES);
     *sslen = COMPOSITE_KEM_SS_BYTES;
+    if (prov != NULL)
+        memcpy(prov, served, sizeof(served));
     ret = 1;
 end:
     OPENSSL_clear_free(mlss, mlsslen);
@@ -429,11 +449,16 @@ end:
 typedef struct {
     COMPOSITE_KEY *key;
     int op;
+    unsigned int log_mask;      /* the provider instance's HYBRID_LOG */
 } COMPOSITE_KEM_CTX;
 
 static void *composite_kem_newctx(void *provctx)
 {
-    return OPENSSL_zalloc(sizeof(COMPOSITE_KEM_CTX));
+    COMPOSITE_KEM_CTX *c = OPENSSL_zalloc(sizeof(*c));
+
+    if (c != NULL)
+        c->log_mask = composite_log_mask(provctx);
+    return c;
 }
 
 static void composite_kem_freectx(void *vctx)
@@ -488,6 +513,7 @@ static int composite_kem_encapsulate(void *vctx,
 {
     COMPOSITE_KEM_CTX *c = vctx;
     COMPOSITE_KEY *k;
+    const OSSL_PROVIDER *prov[2] = { NULL, NULL };
     unsigned char *ct = NULL, *ss = NULL;
     size_t ctlen = 0, sslen = 0;
     int ret = 0;
@@ -506,13 +532,14 @@ static int composite_kem_encapsulate(void *vctx,
         return 0;
     if (!composite_kem_encaps(k->info, k->pq_key, k->trad_key, k->libctx,
                               k->alg2_propq, k->trad_propq,
-                              &ct, &ctlen, &ss, &sslen))
+                              &ct, &ctlen, &ss, &sslen, prov))
         return 0;
     if (*clen >= ctlen && *slen >= sslen) {
         memcpy(ctext, ct, ctlen);
         memcpy(shsec, ss, sslen);
         *clen = ctlen;
         *slen = sslen;
+        composite_log_op(c->log_mask, k, "encapsulate", prov);
         ret = 1;
     }
     OPENSSL_free(ct);
@@ -526,6 +553,7 @@ static int composite_kem_decapsulate(void *vctx,
 {
     COMPOSITE_KEM_CTX *c = vctx;
     COMPOSITE_KEY *k;
+    const OSSL_PROVIDER *prov[2] = { NULL, NULL };
     unsigned char *ss = NULL;
     size_t sslen = 0;
     int ret = 0;
@@ -541,11 +569,12 @@ static int composite_kem_decapsulate(void *vctx,
         return 0;
     if (!composite_kem_decaps(k->info, k->pq_key, k->trad_key, k->libctx,
                               k->alg2_propq, k->trad_propq, ctext, clen,
-                              &ss, &sslen))
+                              &ss, &sslen, prov))
         return 0;
     if (*slen >= sslen) {
         memcpy(shsec, ss, sslen);
         *slen = sslen;
+        composite_log_op(c->log_mask, k, "decapsulate", prov);
         ret = 1;
     }
     OPENSSL_clear_free(ss, sslen);

@@ -13,6 +13,7 @@
 #include <stddef.h>
 #include <openssl/types.h>
 #include <openssl/core_dispatch.h>
+#include "hybrid_prov.h"   /* HYBRID_PROV_CTX, hybrid_log_op_comps */
 
 /* Which family a row belongs to: its operation (signature or KEM). */
 enum {
@@ -148,6 +149,33 @@ typedef struct composite_key_st {
 const COMPOSITE_INFO *composite_info_for_oid(const char *oid);
 COMPOSITE_KEY *composite_key_new(void *provctx, const COMPOSITE_INFO *info);
 void composite_key_free(void *key);
+/*
+ * HYBRID_LOG_OPS line for one operation on `key` (hybrid_log_op_comps), in
+ * slot order: the classical half (alg1-propquery) first, then the PQ half
+ * (alg2-propquery); prov[HYBRID_COMP_ALG1] / [HYBRID_COMP_ALG2] served them.
+ * composite_log_mask gives the provider instance's mask (0 for provctx NULL),
+ * which each operation context copies when it is created. static inline, as
+ * hybrid_log_op_comps.
+ */
+static inline void composite_log_op(unsigned int log_mask,
+                                    const COMPOSITE_KEY *key, const char *op,
+                                    const OSSL_PROVIDER *const prov[])
+{
+    const char *name[2], *group[2];
+
+    name[HYBRID_COMP_ALG1] = key->info->trad_alg;
+    group[HYBRID_COMP_ALG1] = key->info->trad_group;
+    name[HYBRID_COMP_ALG2] = key->info->pq_alg;
+    group[HYBRID_COMP_ALG2] = NULL;
+    hybrid_log_op_comps(log_mask, op, key->info->name, 2, name, group, prov);
+}
+
+static inline unsigned int composite_log_mask(void *provctx)
+{
+    const HYBRID_PROV_CTX *pc = provctx;
+
+    return pc != NULL ? pc->log_mask : 0;
+}
 int composite_key_load_pub_blob(COMPOSITE_KEY *key, const unsigned char *blob,
                                 size_t len);
 int composite_key_load_prv_blob(COMPOSITE_KEY *key, const unsigned char *blob,

@@ -186,12 +186,14 @@ static int composite_sig_mprime(const COMPOSITE_INFO *info,
  *
  * sign: 1 signs mp into *osig (malloc'd, caller frees; isig unused), 0
  * verifies isig over mp (osig unused). propq: the PQ half's property query.
+ * *prov, if prov is not NULL, gets the provider that ran it (HYBRID_LOG=ops).
  */
 static int pq_op(int sign, const COMPOSITE_INFO *info, EVP_PKEY *pq,
                  OSSL_LIB_CTX *libctx, const char *propq,
                  const unsigned char *mp, size_t mplen,
                  unsigned char **osig, size_t *olen,
-                 const unsigned char *isig, size_t ilen)
+                 const unsigned char *isig, size_t ilen,
+                 const OSSL_PROVIDER **prov)
 {
     EVP_MD_CTX *m = EVP_MD_CTX_new();
     OSSL_PARAM sp[2];
@@ -225,6 +227,8 @@ static int pq_op(int sign, const COMPOSITE_INFO *info, EVP_PKEY *pq,
     } else if (EVP_DigestVerify(m, isig, ilen, mp, mplen) != 1) {
         goto end;
     }
+    if (prov != NULL)
+        *prov = EVP_PKEY_CTX_get0_provider(EVP_MD_CTX_get_pkey_ctx(m));
     ret = 1;
 end:
     OPENSSL_free(s);
@@ -238,7 +242,8 @@ static int trad_op(int sign, const COMPOSITE_INFO *info, EVP_PKEY *trad,
                    OSSL_LIB_CTX *libctx, const char *propq,
                    const unsigned char *mp, size_t mplen,
                    unsigned char **osig, size_t *olen,
-                   const unsigned char *isig, size_t ilen)
+                   const unsigned char *isig, size_t ilen,
+                   const OSSL_PROVIDER **prov)
 {
     EVP_MD_CTX *m = EVP_MD_CTX_new();
     EVP_PKEY_CTX *pctx = NULL;
@@ -277,6 +282,8 @@ static int trad_op(int sign, const COMPOSITE_INFO *info, EVP_PKEY *trad,
         if (EVP_DigestVerify(m, isig, ilen, mp, mplen) != 1)
             goto end;
     }
+    if (prov != NULL)
+        *prov = EVP_PKEY_CTX_get0_provider(pctx);
     ret = 1;
 end:
     OPENSSL_free(s);
@@ -296,13 +303,16 @@ end:
  *               steers the classical half (alg1-propquery)
  *   ctx         the caller's context string, bound into M'; NULL/0 for none
  *   sig         out: malloc'd, caller frees
+ *   prov        out, or NULL: the provider that ran each half, at
+ *               [HYBRID_COMP_ALG1] (classical) and [HYBRID_COMP_ALG2] (PQ)
  */
 static int composite_sig_combiner_sign_ex(COMPOSITE_SIG_INPUT input,
                    const COMPOSITE_INFO *info, EVP_PKEY *pq, EVP_PKEY *trad,
                    OSSL_LIB_CTX *libctx, const char *alg2_propq,
                    const char *trad_propq, const unsigned char *msg,
                    size_t msglen, const unsigned char *ctx, size_t ctxlen,
-                   unsigned char **sig, size_t *siglen)
+                   unsigned char **sig, size_t *siglen,
+                   const OSSL_PROVIDER *prov[])
 {
     unsigned char *mp = NULL, *pqsig = NULL, *tradsig = NULL;
     size_t mplen = 0, pqlen = 0, tradlen = 0;
@@ -315,7 +325,8 @@ static int composite_sig_combiner_sign_ex(COMPOSITE_SIG_INPUT input,
         goto end;
     }
     if (!pq_op(1 /* sign */, info, pq, libctx, alg2_propq, mp, mplen,
-               &pqsig, &pqlen, NULL, 0)) {
+               &pqsig, &pqlen, NULL, 0,
+               prov != NULL ? &prov[HYBRID_COMP_ALG2] : NULL)) {
         ERR_raise_data(ERR_LIB_PROV, ERR_R_EVP_LIB,
                        "composite sign: PQ component signing failed");
         goto end;
@@ -330,7 +341,8 @@ static int composite_sig_combiner_sign_ex(COMPOSITE_SIG_INPUT input,
         goto end;
     }
     if (!trad_op(1 /* sign */, info, trad, libctx, trad_propq, mp, mplen,
-                 &tradsig, &tradlen, NULL, 0)) {
+                 &tradsig, &tradlen, NULL, 0,
+                 prov != NULL ? &prov[HYBRID_COMP_ALG1] : NULL)) {
         ERR_raise_data(ERR_LIB_PROV, ERR_R_EVP_LIB,
                        "composite sign: classical component signing failed");
         goto end;
@@ -357,7 +369,8 @@ static int composite_sig_combiner_verify_ex(COMPOSITE_SIG_INPUT input,
                      OSSL_LIB_CTX *libctx, const char *alg2_propq,
                      const char *trad_propq, const unsigned char *msg,
                      size_t msglen, const unsigned char *ctx, size_t ctxlen,
-                     const unsigned char *sig, size_t siglen)
+                     const unsigned char *sig, size_t siglen,
+                     const OSSL_PROVIDER *prov[])
 {
     unsigned char *mp = NULL;
     size_t mplen = 0;
@@ -384,13 +397,15 @@ static int composite_sig_combiner_verify_ex(COMPOSITE_SIG_INPUT input,
         goto end;
     }
     if (!pq_op(0 /* verify */, info, pq, libctx, alg2_propq, mp, mplen,
-               NULL, NULL, sig, (size_t)pqfixed)) {
+               NULL, NULL, sig, (size_t)pqfixed,
+               prov != NULL ? &prov[HYBRID_COMP_ALG2] : NULL)) {
         ERR_raise_data(ERR_LIB_PROV, ERR_R_EVP_LIB,
                        "composite verify: PQ component verification failed");
         goto end;
     }
     if (!trad_op(0 /* verify */, info, trad, libctx, trad_propq, mp, mplen,
-                 NULL, NULL, sig + pqfixed, siglen - (size_t)pqfixed)) {
+                 NULL, NULL, sig + pqfixed, siglen - (size_t)pqfixed,
+                 prov != NULL ? &prov[HYBRID_COMP_ALG1] : NULL)) {
         ERR_raise_data(ERR_LIB_PROV, ERR_R_EVP_LIB,
                        "composite verify: classical component verification "
                        "failed");
@@ -412,7 +427,7 @@ int composite_sig_combiner_sign(const COMPOSITE_INFO *info, EVP_PKEY *pq,
     return composite_sig_combiner_sign_ex(COMPOSITE_SIG_INPUT_MESSAGE, info, pq,
                                           trad, libctx, alg2_propq, trad_propq,
                                           msg, msglen, ctx, ctxlen, sig,
-                                          siglen);
+                                          siglen, NULL);
 }
 
 int composite_sig_combiner_verify(const COMPOSITE_INFO *info, EVP_PKEY *pq,
@@ -426,7 +441,7 @@ int composite_sig_combiner_verify(const COMPOSITE_INFO *info, EVP_PKEY *pq,
     return composite_sig_combiner_verify_ex(COMPOSITE_SIG_INPUT_MESSAGE, info,
                                             pq, trad, libctx, alg2_propq,
                                             trad_propq, msg, msglen, ctx,
-                                            ctxlen, sig, siglen);
+                                            ctxlen, sig, siglen, NULL);
 }
 
 /* --- Provider signature dispatch (wraps the combiner over a COMPOSITE_KEY) --- */
@@ -449,11 +464,16 @@ typedef struct {
      * way). Every other init sets MESSAGE. */
     COMPOSITE_SIG_INPUT input;
     int op;                     /* EVP_PKEY_OP_SIGN or EVP_PKEY_OP_VERIFY */
+    unsigned int log_mask;      /* the provider instance's HYBRID_LOG */
 } COMPOSITE_SIG_CTX;
 
 static void *composite_sig_newctx(void *provctx, const char *propq)
 {
-    return OPENSSL_zalloc(sizeof(COMPOSITE_SIG_CTX));
+    COMPOSITE_SIG_CTX *c = OPENSSL_zalloc(sizeof(*c));
+
+    if (c != NULL)
+        c->log_mask = composite_log_mask(provctx);
+    return c;
 }
 
 static void composite_sig_freectx(void *vctx)
@@ -627,6 +647,7 @@ static int composite_sig_do_sign(void *vctx, COMPOSITE_SIG_INPUT input,
 {
     COMPOSITE_SIG_CTX *c = vctx;
     COMPOSITE_KEY *k;
+    const OSSL_PROVIDER *prov[2] = { NULL, NULL };
     unsigned char *tmp = NULL;
     size_t tlen = 0;
     int ret = 0;
@@ -643,11 +664,12 @@ static int composite_sig_do_sign(void *vctx, COMPOSITE_SIG_INPUT input,
     if (!composite_sig_combiner_sign_ex(input, k->info, k->pq_key, k->trad_key,
                                         k->libctx, k->alg2_propq, k->trad_propq,
                                         tbs, tbslen, c->ctxstr, c->ctxstrlen,
-                                        &tmp, &tlen))
+                                        &tmp, &tlen, prov))
         return 0;                    /* composite_sig_combiner_sign_ex raised */
     if (tlen <= sigsize) {
         memcpy(sig, tmp, tlen);
         *siglen = tlen;
+        composite_log_op(c->log_mask, k, "sign", prov);
         ret = 1;
     } else {
         ERR_raise_data(ERR_LIB_PROV, PROV_R_OUTPUT_BUFFER_TOO_SMALL,
@@ -687,16 +709,20 @@ static int composite_sig_do_verify(void *vctx, COMPOSITE_SIG_INPUT input,
 {
     COMPOSITE_SIG_CTX *c = vctx;
     COMPOSITE_KEY *k;
+    const OSSL_PROVIDER *prov[2] = { NULL, NULL };
 
     if (!HYBRID_INITED(c, EVP_PKEY_OP_VERIFY) || !HYBRID_BUF(sig, siglen)
             || !HYBRID_BUF(tbs, tbslen))
         return 0;
     k = c->key;
-    return composite_sig_combiner_verify_ex(input, k->info, k->pq_key,
-                                            k->trad_key, k->libctx,
-                                            k->alg2_propq, k->trad_propq, tbs,
-                                            tbslen, c->ctxstr, c->ctxstrlen,
-                                            sig, siglen);
+    if (!composite_sig_combiner_verify_ex(input, k->info, k->pq_key,
+                                          k->trad_key, k->libctx,
+                                          k->alg2_propq, k->trad_propq, tbs,
+                                          tbslen, c->ctxstr, c->ctxstrlen,
+                                          sig, siglen, prov))
+        return 0;
+    composite_log_op(c->log_mask, k, "verify", prov);
+    return 1;
 }
 
 static int composite_sig_digest_verify(void *vctx, const unsigned char *sig,

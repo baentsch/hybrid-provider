@@ -100,26 +100,17 @@ void hybrid_log(const HYBRID_PROV_CTX *pc, const char *fmt, ...)
 void hybrid_log_op(unsigned int log_mask, const HYBRID_KEY *key,
                    const char *op, const OSSL_PROVIDER *const prov[])
 {
-    char line[512];
-    size_t off = 0;
+    const char *name[HYBRID_MAX_COMP], *group[HYBRID_MAX_COMP];
     unsigned i;
 
     if ((log_mask & HYBRID_LOG_OPS) == 0)
         return;
-    line[0] = '\0';
     for (i = 0; i < HYBRID_KEY_NCOMP(key); i++) {
-        const char *g = hybrid_key_comp_group(key, i);
-        const char *pn = prov[i] != NULL ? OSSL_PROVIDER_get0_name(prov[i]) : NULL;
-        int r = snprintf(line + off, sizeof(line) - off, "%s%s%s%s@%s",
-                         i > 0 ? " " : "", hybrid_key_comp_name(key, i),
-                         g != NULL ? ":" : "", g != NULL ? g : "",
-                         pn != NULL ? pn : "?");
-
-        if (r < 0 || (size_t)r >= sizeof(line) - off)
-            break;               /* truncated: keep what fits */
-        off += (size_t)r;
+        name[i] = hybrid_key_comp_name(key, i);
+        group[i] = hybrid_key_comp_group(key, i);
     }
-    fprintf(stderr, "hybrid: %s %s: %s\n", op, hybrid_key_name(key), line);
+    hybrid_log_op_comps(log_mask, op, hybrid_key_name(key),
+                        HYBRID_KEY_NCOMP(key), name, group, prov);
 }
 
 /*

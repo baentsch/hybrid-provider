@@ -427,6 +427,9 @@ add_executable(hybrid_log_test test/hybrid_log_test.c)
 target_include_directories(hybrid_log_test PRIVATE ${OPENSSL_INCLUDE_DIR} ${CMAKE_SOURCE_DIR})
 target_link_libraries(hybrid_log_test PRIVATE OpenSSL::Crypto)
 add_test(NAME hybrid_log_test COMMAND hybrid_log_test)
+if(HYBRID_COMPOSITE)
+    target_compile_definitions(hybrid_log_test PRIVATE HYBRID_COMPOSITE)
+endif()
 set_tests_properties(hybrid_log_test PROPERTIES
     ENVIRONMENT "OPENSSL_MODULES=${CMAKE_BINARY_DIR}"
 )
