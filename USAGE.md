@@ -436,9 +436,11 @@ Limits:
 - **Encapsulate to the public key.** Senders encapsulate to a received public
   key (a TLS key share, a certificate), which works. Only encapsulating to the
   token key pair itself, as a self-check after key generation does, fails with
-  an X25519, X448 or ECDH component on the token: pkcs11-provider takes only a
-  public-key object as the peer of a key exchange. Encapsulate to the exported
-  public key instead. An ML-KEM component on the token encapsulates to either.
+  an X25519, X448 or ECDH component, or a composite's RSA-OAEP half, on the
+  token: pkcs11-provider takes only a public-key object as the peer of a key
+  exchange, and encrypts with the key object it is given. Encapsulate to the
+  exported public key instead. An ML-KEM component on the token encapsulates
+  to either.
 
 `hybrid_pkcs11_test` checks each of these against two soft tokens, Kryoptic and
 NSS softokn (TESTING.md,

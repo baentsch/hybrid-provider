@@ -3,11 +3,12 @@ name: PKCS#11 interop
 # Weekly check that the hybrid provider composes its components from PKCS#11
 # tokens: hybrid_pkcs11_test over pkcs11-provider, once with the Kryoptic soft
 # token (crypto: OpenSSL) and once with NSS softokn (crypto: NSS's own), all
-# built from the pins in test/pkcs11_pins.env (test/setup_pkcs11_interop.sh).
-# Every hybrid row the token can serve runs with both components on the token,
-# with one on the token and one in the default provider, and crosses the
-# default provider's hybrids both ways; see TESTING.md. Not a push/PR job: it
-# builds two extra projects.
+# built from the pins in test/pkcs11_pins.env (test/setup_pkcs11_interop.sh),
+# with oqsprovider (test/oqs_pins.env, PQ-only) serving the components no token
+# has. Every row of every family runs with its classical and standardized-PQ
+# components on the token, then with one kind on the token and the other in
+# the default provider, and crosses the default provider's hybrids both ways;
+# see TESTING.md. Not a push/PR job: it builds five extra projects.
 #
 # On a test failure it opens a tracking issue in this repo and auto-closes it
 # once green. A setup or build error fails the run instead: it is not an
@@ -35,6 +36,7 @@ jobs:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       LABEL: pkcs11-interop
       OSSL_INSTALL: ${{ github.workspace }}/ossl-install
+      OQS_INSTALL: ${{ github.workspace }}/oqs-install
       PKCS11_PREFIX: ${{ github.workspace }}/pkcs11-install
     steps:
       - uses: actions/checkout@v4
@@ -81,6 +83,32 @@ jobs:
 
       - name: Build pkcs11-provider and Kryoptic (or reuse the cache)
         run: OPENSSL_PREFIX="$OSSL_INSTALL" BUILD_DIR="$PWD/build" ./test/setup_pkcs11_interop.sh
+
+      # liboqs and oqs-provider at the pins, against the same OpenSSL, cached
+      # as in ci.yml (each key: the OpenSSL commit, the pins, the recipe).
+      - name: Cache liboqs (pinned)
+        id: cache-liboqs
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.OQS_INSTALL }}
+          key: liboqs-${{ runner.os }}-ossl-${{ steps.ossl.outputs.sha }}-${{ hashFiles('test/setup_liboqs.sh', 'test/oqs_pins.env') }}
+
+      - name: Build liboqs (pinned)
+        if: steps.cache-liboqs.outputs.cache-hit != 'true'
+        run: OPENSSL_PREFIX="$OSSL_INSTALL" LIBOQS_PREFIX="$OQS_INSTALL" ./test/setup_liboqs.sh
+
+      # Its own key: the cached build tree records the OpenSSL path it was
+      # configured with, which differs from ci.yml's (same cache path).
+      - name: Cache oqs-provider (pinned)
+        uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}/.interop/oqs-provider
+          key: oqsp-pkcs11-${{ runner.os }}-ossl-${{ steps.ossl.outputs.sha }}-kemenc-OFF-${{ hashFiles('test/setup_liboqs.sh', 'test/setup_oqs_interop.sh', 'test/oqs_pins.env') }}
+
+      # Builds oqs-provider (ninja no-ops a cached build) and links
+      # oqsprovider.so into build/, where the test loads it from.
+      - name: Build oqs-provider (pinned)
+        run: OPENSSL_PREFIX="$OSSL_INSTALL" LIBOQS_PREFIX="$OQS_INSTALL" BUILD_DIR="$PWD/build" ./test/setup_oqs_interop.sh
 
       - name: Configure the hybrid provider with the PKCS#11 test
         run: |

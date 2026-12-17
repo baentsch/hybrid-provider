@@ -457,6 +457,9 @@ if(HYBRID_PKCS11_TEST)
     target_link_libraries(hybrid_pkcs11_test PRIVATE OpenSSL::SSL OpenSSL::Crypto ${CMAKE_DL_LIBS})
     target_compile_definitions(hybrid_pkcs11_test PRIVATE
         HYBRID_TEST_DEFAULT_PKCS11_PROVIDER="${HYBRID_TEST_PKCS11_PROVIDER}")
+    if(HYBRID_COMPOSITE)
+        target_compile_definitions(hybrid_pkcs11_test PRIVATE HYBRID_COMPOSITE)
+    endif()
     # The token kinds the test sets up: its token_kinds table, which rejects
     # any other kind too.
     set(_pkcs11_kinds kryoptic softokn)
@@ -472,7 +475,7 @@ if(HYBRID_PKCS11_TEST)
         endif()
         add_test(NAME hybrid_pkcs11_test_${_kind} COMMAND hybrid_pkcs11_test)
         set_tests_properties(hybrid_pkcs11_test_${_kind} PROPERTIES
-            ENVIRONMENT "OPENSSL_MODULES=${CMAKE_BINARY_DIR};HYBRID_TEST_PKCS11_TOKEN=${_kind};HYBRID_TEST_PKCS11_TOKEN_MODULE=${_module};HYBRID_TEST_STD_PQ_PEERS=${HYBRID_TEST_PKCS11_PROVIDER};HYBRID_TEST_CLASSIC_PROVIDERS=${HYBRID_TEST_PKCS11_PROVIDER}"
+            ENVIRONMENT "OPENSSL_MODULES=${CMAKE_BINARY_DIR};HYBRID_TEST_PKCS11_TOKEN=${_kind};HYBRID_TEST_PKCS11_TOKEN_MODULE=${_module};HYBRID_TEST_STD_PQ_PEERS=${HYBRID_TEST_PKCS11_PROVIDER};HYBRID_TEST_CLASSIC_PROVIDERS=${HYBRID_TEST_PKCS11_PROVIDER};OQS_CEDE_HYBRIDS=1"
             LABELS "pkcs11")
     endforeach()
 endif()
