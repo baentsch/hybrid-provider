@@ -700,6 +700,16 @@ hybrid: encapsulate p384_mlkem768: EC:P-384@default MLKEM768@wolfprov
 hybrid: sign p256_mldsa44: EC:P-256@default MLDSA44@default
 ```
 
+The composite families (built with `HYBRID_COMPOSITE`) log the same lines. In
+their slot order the classical half (`alg1-propquery`) comes first and the PQ
+half (`alg2-propquery`) second, although the composite name starts with the PQ
+algorithm:
+
+```
+hybrid: sign mldsa44_rsa2048_pss: RSA-PSS@default ML-DSA-44@default
+hybrid: encapsulate mlkem768_rsa2048: RSA-OAEP@default ML-KEM-768@default
+```
+
 That answers two questions a cnf alone cannot:
 
 - **Which provider served each component.** The line reports the provider that

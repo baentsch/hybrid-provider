@@ -257,7 +257,7 @@ static int oaep_wrong_len_refused(OSSL_LIB_CTX *ctx, const COMPOSITE_INFO *info,
         if (!made)
             goto end;
         if (composite_kem_decaps(info, pq, trad, ctx, pqprop, tradprop, bad,
-                                 ctlen, &ss, &sslen)) {
+                                 ctlen, &ss, &sslen, NULL)) {
             OPENSSL_clear_free(ss, sslen);
             goto end;
         }
@@ -300,11 +300,11 @@ static void roundtrip(OSSL_LIB_CTX *ctx, const COMPOSITE_INFO *info,
         goto done;
     }
     if (!composite_kem_encaps(info, pq, trad, ctx, pqprop,
-                              tradprop, &ct, &ctlen, &ss1, &ss1len)) {
+                              tradprop, &ct, &ctlen, &ss1, &ss1len, NULL)) {
         printf("FAIL (encaps)\n"); failed++; goto done;
     }
     if (!composite_kem_decaps(info, pq, trad, ctx, pqprop,
-                              tradprop, ct, ctlen, &ss2, &ss2len)) {
+                              tradprop, ct, ctlen, &ss2, &ss2len, NULL)) {
         printf("FAIL (decaps)\n"); failed++; goto done;
     }
     if (ss1len == COMPOSITE_KEM_SS_BYTES && ss1len == ss2len

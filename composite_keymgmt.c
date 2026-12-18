@@ -240,6 +240,13 @@ static void *gen(void *vgctx, OSSL_CALLBACK *cb, void *cbarg)
     if ((k->trad_key = gen_trad(k->libctx, g->info, k->trad_propq)) == NULL)
         goto err2;
     k->state = COMPOSITE_HAVE_PRVKEY;
+    if ((composite_log_mask(g->provctx) & HYBRID_LOG_OPS) != 0) {
+        const OSSL_PROVIDER *prov[2];
+
+        prov[HYBRID_COMP_ALG1] = EVP_PKEY_get0_provider(k->trad_key);
+        prov[HYBRID_COMP_ALG2] = EVP_PKEY_get0_provider(k->pq_key);
+        composite_log_op(composite_log_mask(g->provctx), k, "keygen", prov);
+    }
     return k;
 err:
     EVP_PKEY_CTX_free(pctx);

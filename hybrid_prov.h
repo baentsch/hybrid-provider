@@ -9,6 +9,8 @@
 #include <openssl/core.h>
 #include <openssl/core_dispatch.h>
 #include <openssl/core_names.h>
+#include <openssl/provider.h>    /* OSSL_PROVIDER_get0_name */
+#include <stdio.h>
 #include <openssl/opensslv.h>   /* OPENSSL_VERSION_NUMBER (default-builtin set) */
 #include <openssl/evp.h>
 #include <openssl/params.h>
@@ -1695,6 +1697,37 @@ void hybrid_log(const HYBRID_PROV_CTX *pc, const char *fmt, ...);
  */
 void hybrid_log_op(unsigned int log_mask, const HYBRID_KEY *key,
                    const char *op, const OSSL_PROVIDER *const prov[]);
+/* The same line for `alg` with `n` components given by name (group[i] NULL
+ * for none), in slot order; shared with the composite family
+ * (composite_log_op). static inline because the composite combiner tests
+ * compile composite_{sig,kem}.c without the rest of the provider. */
+static inline void hybrid_log_op_comps(unsigned int log_mask, const char *op,
+                                       const char *alg, size_t n,
+                                       const char *const name[],
+                                       const char *const group[],
+                                       const OSSL_PROVIDER *const prov[])
+{
+    char line[512];
+    size_t off = 0, i;
+
+    if ((log_mask & HYBRID_LOG_OPS) == 0)
+        return;
+    line[0] = '\0';
+    for (i = 0; i < n; i++) {
+        const char *g = group[i];
+        const char *pn = prov[i] != NULL ? OSSL_PROVIDER_get0_name(prov[i])
+                                         : NULL;
+        int r = snprintf(line + off, sizeof(line) - off, "%s%s%s%s@%s",
+                         i > 0 ? " " : "", name[i],
+                         g != NULL ? ":" : "", g != NULL ? g : "",
+                         pn != NULL ? pn : "?");
+
+        if (r < 0 || (size_t)r >= sizeof(line) - off)
+            break;               /* truncated: keep what fits */
+        off += (size_t)r;
+    }
+    fprintf(stderr, "hybrid: %s %s: %s\n", op, alg, line);
+}
 
 /*
  * Component extraction. A hybrid/composite key composes a
