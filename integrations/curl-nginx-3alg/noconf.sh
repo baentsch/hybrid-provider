@@ -8,7 +8,10 @@
 # way documented):
 #
 #   openssl  -provider flags     -> YES, full 3-alg group (all providers in the
-#                                   app context; no per-component steering)
+#                                   app context; no per-component steering),
+#                                   and with -propquery ?provider=hybrid the
+#                                   hybrid provider serves the groups
+#                                   oqsprovider also has
 #   curl     --engine hybrid     -> PARTIAL: curl loads ONE named provider (+
 #                                   default) into its own libctx, so hybrids
 #                                   built from default components work, the
@@ -34,6 +37,11 @@ SSERVER_PORT=4444
 # Everything the hybrid group needs, loaded purely by CLI flags.
 ALL_PROVS="-provider-path ${MODULES} -provider default -provider oqsprovider -provider wolfprov -provider hybrid"
 [ -e "${MODULES}/wolfprov.so" ] || ALL_PROVS=${ALL_PROVS/ -provider wolfprov/}
+# oqsprovider and the hybrid provider both serve the hybrids oqsprovider has;
+# which one a fetch returns is then unspecified (provider(7)). Without a cnf,
+# the openssl command line's -propquery sets the preference that
+# default_properties sets in one.
+HYB_PREF="-propquery ?provider=hybrid"
 
 hr() { printf '\n========== %s ==========\n' "$1"; }
 FAILS=0
@@ -92,20 +100,45 @@ CURL_RC=$?
 # ---------------------------------------------------------------------------
 hr "4. openssl s_client -provider ...: full 3-alg handshake with nginx"
 echo "    flags: $ALL_PROVS"
-NEG=$(negotiated "$NGINX_PORT" $ALL_PROVS -groups "$GROUP")
+NEG=$(negotiated "$NGINX_PORT" $ALL_PROVS $HYB_PREF -groups "$GROUP")
 echo "    $NEG"
 echo "$NEG" | grep -qi "$GROUP"; check "s_client negotiated $GROUP" $?
 
 # ---------------------------------------------------------------------------
 hr "5. no cnf on EITHER side: s_server -provider ... <-> s_client -provider ..."
-"$OPENSSL" s_server $ALL_PROVS -accept "$SSERVER_PORT" -cert "$DEMO/server.crt" \
+"$OPENSSL" s_server $ALL_PROVS $HYB_PREF -accept "$SSERVER_PORT" -cert "$DEMO/server.crt" \
     -key "$DEMO/server.key" -groups "$GROUP" -tls1_3 -www >/tmp/s_server.log 2>&1 &
 SSERVER_PID=$!
 wait_port "$SSERVER_PORT"
-NEG=$(negotiated "$SSERVER_PORT" $ALL_PROVS -groups "$GROUP")
+NEG=$(negotiated "$SSERVER_PORT" $ALL_PROVS $HYB_PREF -groups "$GROUP")
 echo "    $NEG"
 echo "$NEG" | grep -qi "$GROUP"; check "cnf-less s_server/s_client negotiated $GROUP" $?
 kill "$SSERVER_PID" 2>/dev/null; wait "$SSERVER_PID" 2>/dev/null
+
+# A group oqsprovider serves too: with -propquery ?provider=hybrid on both
+# ends, the hybrid provider's log lines must show it ran the client's keygen
+# and the server's encapsulation. Derived, not hardcoded: the first group that
+# default+oqsprovider and default+hybrid both offer and default alone doesn't.
+"$OPENSSL" list -tls-groups 2>/dev/null | tr ':' '\n' >/tmp/g-default
+SHARED=$(comm -12 \
+    <("$OPENSSL" list -provider-path "$MODULES" -provider default -provider oqsprovider \
+          -tls-groups 2>/dev/null | tr ':' '\n' | grep -vxFf /tmp/g-default | sort -u) \
+    <("$OPENSSL" list -provider-path "$MODULES" -provider default -provider hybrid \
+          -tls-groups 2>/dev/null | tr ':' '\n' | grep -vxFf /tmp/g-default | sort -u) \
+    | head -1)
+echo "    group served by both oqsprovider and the hybrid provider: ${SHARED:-<none>}"
+HYBRID_LOG=ops "$OPENSSL" s_server $ALL_PROVS $HYB_PREF -accept "$SSERVER_PORT" \
+    -cert "$DEMO/server.crt" -key "$DEMO/server.key" -groups "$SHARED" -tls1_3 -www \
+    >/tmp/s_server3.log 2>&1 &
+SSERVER_PID=$!
+wait_port "$SSERVER_PORT"
+echo Q | HYBRID_LOG=ops "$OPENSSL" s_client $ALL_PROVS $HYB_PREF -connect "127.0.0.1:${SSERVER_PORT}" \
+    -CAfile "$CA" -tls1_3 -groups "$SHARED" >/tmp/s_client3.log 2>&1
+kill "$SSERVER_PID" 2>/dev/null; wait "$SSERVER_PID" 2>/dev/null
+grep -E "^hybrid: (keygen|encapsulate) " /tmp/s_client3.log /tmp/s_server3.log | sed 's/^/    /'
+[ -n "$SHARED" ] && grep -q "^hybrid: keygen $SHARED: " /tmp/s_client3.log \
+    && grep -q "^hybrid: encapsulate $SHARED: " /tmp/s_server3.log
+check "hybrid provider served ${SHARED:-<none>} on both ends (-propquery ?provider=hybrid)" $?
 
 # ---------------------------------------------------------------------------
 hr "6. curl --engine hybrid (curl's provider hook: ONE provider + default)"
@@ -142,7 +175,9 @@ cat <<EOF
   without openssl.cnf:
     openssl CLI  YES      -provider flags load everything; full $GROUP
                           (components resolve in the app context: no per-component
-                           provider steering, that needs alg<N>-propquery in a cnf)
+                           provider steering, that needs alg<N>-propquery in a cnf);
+                          -propquery ?provider=hybrid makes the hybrid provider
+                          serve the groups oqsprovider also has
     curl         PARTIAL  --engine <provider> loads one provider + default;
                           default-backed hybrids only, not $GROUP
     nginx        NO       needs a cnf (OPENSSL_CONF may point anywhere)

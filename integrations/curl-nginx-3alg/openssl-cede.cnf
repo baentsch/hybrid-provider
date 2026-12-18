@@ -2,24 +2,35 @@
 #     diff openssl-stock.cnf openssl.cnf
 # shows the whole change: openssl-stock.cnf has oqsprovider serve its own
 # hybrids, openssl.cnf has hybrid-provider serve them (see README.md).
+#
+# This one (HYP_STEERING=cede) keeps oqsprovider loaded next to hybrid-provider,
+# for its non-hybrid algorithms. Both then serve the hybrids under the same
+# names; the default property query "?provider=hybrid" makes every fetch prefer
+# hybrid-provider's implementation. It is essential: without it, which of the
+# two a fetch returns is unspecified (provider(7)).
 
 openssl_conf = osslcfg
 
 [osslcfg]
 providers = prov_sect
+alg_section = alg_sect
+
+[alg_sect]
+# prefer, not require: everything hybrid-provider does not serve still comes
+# from the other providers
+default_properties = ?provider=hybrid
 
 [prov_sect]
 default     = default_sect
-hybrid      = hyb_sect
 oqsprovider = pq_sect
+hybrid      = hyb_sect
 
 [default_sect]
 activate = 1
 
 [pq_sect]
-module   = /opt/pq/lib64/ossl-modules/oqsprovider-cede.so
+module   = /opt/pq/lib64/ossl-modules/oqsprovider.so
 activate = 1
-cede-hybrids = yes
 
 [hyb_sect]
 module   = /opt/pq/lib64/ossl-modules/hybrid.so
