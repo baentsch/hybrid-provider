@@ -13,39 +13,56 @@
  * pkcs11-provider) fronts the PKCS#11 module HYBRID_TEST_PKCS11_TOKEN_MODULE,
  * a token of kind HYBRID_TEST_PKCS11_TOKEN (the token table below: Kryoptic,
  * NSS softokn); ctest runs the test once per configured token. The test makes
- * a fresh token in a temporary directory, steers each component slot with
- * alg<N>-propquery, and runs every hybrid KEM and signature row whose
- * components the slot's provider offers:
+ * a fresh token in a temporary directory and runs every row of every family
+ * (hybrid KEMs and signatures, with HYBRID_COMPOSITE the composite ones; any
+ * number of components) under four slot setups, which say where each kind of
+ * component comes from:
  *
- *   slots          alg1      alg2      what runs
- *   token          classic   std-PQ    keygen, ops, cross vs default, limits
- *   mixed          classic   default   the same
- *   mixed, swapped default   std-PQ    the same
- *   control        default   default   the limits only, as their positive twin
+ *   setup          classical  std-PQ    exp-PQ   what runs
+ *   token          classic    std-PQ    exp      keygen, ops, cross, limits
+ *   mixed          classic    default   exp      the same
+ *   mixed-swapped  default    std-PQ    exp      the same
+ *   control        default    default   exp      the limits only, as their
+ *                                                positive twin
  *
- * "classic" and "std-PQ" are the first providers of the classical and
- * standardized-PQ role lists (prov_util.h); ctest sets both to the token
- * provider. HYBRID_LOG=ops proves which provider served every component.
- * Rows the default provider also serves are crossed against it both ways
- * (the CLAUDE.md baseline) and handshaken over TLS 1.3 with a default-only
- * server. The limits: with a component in the token provider the hybrid key
- * exports no private key, raw or as PKCS#8 (pkcs11-provider never exports a
- * private key); encapsulating to the key pair itself fails with a
- * key-exchange component there (pkcs11-provider takes only a public-key
- * object as a key-exchange peer); the control slots prove both are the token
- * provider's doing. After the rows, the token must still hold the generated
- * private keys (token objects). A seed-keyed row runs only where the
- * token-side provider can take the component keys this provider expands from
- * the seed (a probe), and then exports its seed like any other. A component
- * the token cannot generate skips its rows only if it is one of the token's
- * listed gaps (the token table), and every slot setup with the token must
- * pass checks.
+ * "classic" and "std-PQ" are the one provider of the classical and of the
+ * standardized-PQ role list (prov_util.h), which ctest sets to the token
+ * provider; a list naming more fails. "exp" is, per component, the first
+ * provider of the experimental-PQ role list that offers it (exp_provider): it
+ * serves the components no token has (FrodoKEM, BIKE, HQC, Falcon, MAYO,
+ * ...), today oqsprovider made PQ-only (OQS_CEDE_HYBRIDS), and any provider
+ * added to that list serves what it has. A component's kind is probed
+ * (component_kind). Each row's slots (alg1-, alg2-, alg3-propquery ...)
+ * follow its components' kinds, so a row with no component on the token runs
+ * only under control.
+ * A row whose PQ components are all experimental adds to the token only its
+ * classical components; under a setup with the token it runs only where it
+ * puts a classical component there that no other row of its family has run
+ * there, or as the first of its family from its experimental provider
+ * (cover_*). Rows mixing token and experimental PQ
+ * components always run. HYBRID_LOG=ops proves which provider served every
+ * component.
+ * Rows the default provider also serves are crossed against it both ways (the
+ * CLAUDE.md baseline) and handshaken over TLS 1.3 with a default-only server.
+ * The limits: with a component in the token provider the hybrid key exports
+ * no private key, raw or as PKCS#8 (pkcs11-provider never exports a private
+ * key); encapsulating to the key pair itself fails with a key-exchange or
+ * RSA-OAEP component there (pkcs11-provider takes only a public-key object as
+ * a key-exchange peer, and encrypts with the object it is given); the control
+ * slots prove both are the token provider's doing. After the rows, the token
+ * must still hold the generated private keys (token objects). A seed-keyed
+ * row runs only where the token-side provider can take the component keys
+ * this provider expands from the seed (a probe), and then exports its seed
+ * like any other. A component the token cannot generate skips its rows only
+ * if it is one of the token's listed gaps (the token table), and every slot
+ * setup with the token must pass checks.
  *
  * PINs are random per run, live only in the token directory (the user PIN in
  * the file the token provider's config names) and are never printed.
  */
 
 #include <dirent.h>
+#include <stdarg.h>
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -64,7 +81,11 @@
 #include "../hybrid_prov.h"
 #include "prov_util.h"
 #include "key_util.h"
-#include "avail_util.h"   /* hybrid_test_row_components */
+#ifdef HYBRID_COMPOSITE
+# include "../composite_sig_prov.h"
+# include "../composite_kem_prov.h"
+#endif
+#include "avail_util.h"   /* hybrid_test_is_classical */
 #include "tls_util.h"     /* hybrid_test_tls_handshake */
 
 #ifndef HYBRID_TEST_DEFAULT_PKCS11_PROVIDER
@@ -268,10 +289,10 @@ static const char *const kryoptic_gaps[] = {
     "EC:brainpoolP256r1", "EC:brainpoolP384r1", "EC:brainpoolP512r1", NULL
 };
 /* NSS's freebl implements the curves P-256, P-384, P-521 and curve25519
- * (lib/freebl/ecl): no brainpool, no X448. */
+ * (lib/freebl/ecl): no brainpool, no X448, no Ed448. */
 static const char *const softokn_gaps[] = {
-    "X448", "EC:brainpoolP256r1", "EC:brainpoolP384r1", "EC:brainpoolP512r1",
-    NULL
+    "X448", "ED448", "EC:brainpoolP256r1", "EC:brainpoolP384r1",
+    "EC:brainpoolP512r1", NULL
 };
 
 static const TOKEN_KIND token_kinds[] = {
@@ -559,25 +580,166 @@ end:
 /* Contexts                                                                  */
 /* ------------------------------------------------------------------------ */
 
-/* The slot assignments the rows run under (see the file comment). */
+/*
+ * One row of any family as the slots see it: its components in slot order
+ * (alg1 first; a composite's classical half is alg1), each as HYBRID_LOG=ops
+ * names it (comp) and as the provider generates it (keytype, with its curve or
+ * RSA modulus), and whether it is a native KEM (pair_encaps_row).
+ */
+enum { FAM_KEM, FAM_SIG, FAM_CKEM, FAM_CSIG };
+
 typedef struct {
     const char *name;
-    unsigned role[2];     /* the role steering each slot, 0: the platform */
+    int family;
+    size_t n;
+    const char *comp[HYBRID_MAX_COMP], *keytype[HYBRID_MAX_COMP],
+               *group[HYBRID_MAX_COMP];
+    int bits[HYBRID_MAX_COMP], is_kem[HYBRID_MAX_COMP];
+    int seeded;              /* the private key is a seed (hybrid_kem_cfrg) */
+    int tls_codepoint;       /* a hybrid KEM's TLS group, else 0 */
+    const char *priv_param;  /* the private key's raw parameter */
+} ROW;
+
+static void row_kem(ROW *w, size_t i)
+{
+    const HYBRID_KEM_INFO *t = &hybrid_kem_table[i];
+    size_t k;
+
+    memset(w, 0, sizeof(*w));
+    w->name = t->hybrid_name;
+    w->family = FAM_KEM;
+    w->n = t->n_comp;
+    for (k = 0; k < w->n; k++) {
+        w->comp[k] = w->keytype[k] = t->component[k].name;
+        w->group[k] = t->component[k].group;
+        w->bits[k] = hybrid_sizes_modulus_bits(w->comp[k], &hybrid_kem_sizes[i],
+                                               (unsigned)k);
+        w->is_kem[k] = t->component[k].is_kem;
+    }
+    w->seeded = hybrid_kem_cfrg[i].t_nseed != 0;
+    w->tls_codepoint = t->tls_codepoint;
+    w->priv_param = w->seeded ? HYBRID_PKEY_PARAM_SEED
+                              : OSSL_PKEY_PARAM_PRIV_KEY;
+}
+
+static void row_sig(ROW *w, size_t i)
+{
+    const HYBRID_SIG_INFO *t = &hybrid_sig_table[i];
+    size_t k;
+
+    memset(w, 0, sizeof(*w));
+    w->name = t->hybrid_name;
+    w->family = FAM_SIG;
+    w->n = 2;
+    w->comp[0] = w->keytype[0] = t->alg1_name;
+    w->group[0] = t->alg1_group;
+    w->comp[1] = w->keytype[1] = t->alg2_name;
+    w->group[1] = t->alg2_group;
+    for (k = 0; k < w->n; k++)
+        w->bits[k] = hybrid_sizes_modulus_bits(w->comp[k], &hybrid_sig_sizes[i],
+                                               (unsigned)k);
+    w->priv_param = OSSL_PKEY_PARAM_PRIV_KEY;
+}
+
+#ifdef HYBRID_COMPOSITE
+static void row_composite(ROW *w, const COMPOSITE_INFO *t)
+{
+    memset(w, 0, sizeof(*w));
+    w->name = t->name;
+    w->family = t->family == COMPOSITE_FAMILY_KEM ? FAM_CKEM : FAM_CSIG;
+    w->n = 2;
+    w->comp[HYBRID_COMP_ALG1] = t->trad_alg;
+    w->keytype[HYBRID_COMP_ALG1] = composite_trad_keytype(t);
+    w->group[HYBRID_COMP_ALG1] = t->trad_group;
+    w->bits[HYBRID_COMP_ALG1] = t->trad_rsa_bits;
+    /* ECDH / X25519 / X448 take a peer key, RSA-OAEP encrypts with the key
+     * it is given: neither is a native KEM (pair_encaps_row) */
+    w->is_kem[HYBRID_COMP_ALG1] = 0;
+    w->comp[HYBRID_COMP_ALG2] = w->keytype[HYBRID_COMP_ALG2] = t->pq_alg;
+    w->is_kem[HYBRID_COMP_ALG2] = 1;
+    w->priv_param = OSSL_PKEY_PARAM_PRIV_KEY;
+}
+#endif
+
+/* The number of rows of all families, and the i-th of them into *w. */
+static size_t rows_count(void)
+{
+    size_t n = HYBRID_KEM_ALG_COUNT + HYBRID_SIG_ALG_COUNT;
+
+#ifdef HYBRID_COMPOSITE
+    n += COMPOSITE_KEM_ALG_COUNT + COMPOSITE_SIG_ALG_COUNT;
+#endif
+    return n;
+}
+
+static void row_get(ROW *w, size_t i)
+{
+    if (i < HYBRID_KEM_ALG_COUNT) {
+        row_kem(w, i);
+        return;
+    }
+    i -= HYBRID_KEM_ALG_COUNT;
+    if (i < HYBRID_SIG_ALG_COUNT) {
+        row_sig(w, i);
+        return;
+    }
+#ifdef HYBRID_COMPOSITE
+    i -= HYBRID_SIG_ALG_COUNT;
+    if (i < COMPOSITE_KEM_ALG_COUNT)
+        row_composite(w, &composite_kem_table[i]);
+    else
+        row_composite(w, &composite_sig_table[i - COMPOSITE_KEM_ALG_COUNT]);
+#endif
+}
+
+/*
+ * What a component is, which decides where a slot setup takes it from:
+ * classical (avail_util.h's frozen list), standardized PQ (one the platform
+ * serves: ML-KEM, ML-DSA, SLH-DSA from OpenSSL 3.5), or experimental PQ (any
+ * other, an EXP-role provider's). curveSM2, which the platform serves from
+ * 4.0 and is not on the frozen list, counts as standardized; no token
+ * serves it.
+ */
+enum { KIND_TRAD, KIND_STD, KIND_EXP, NKIND };
+
+static int component_kind(OSSL_LIB_CTX *platform, const char *keytype)
+{
+    if (hybrid_test_is_classical(keytype))
+        return KIND_TRAD;
+    return hybrid_test_offers(platform, keytype, HYBRID_TEST_PLATFORM_PROPQ)
+           ? KIND_STD : KIND_EXP;
+}
+
+/* The slot setups the rows run under (see the file comment): the role each
+ * kind of component comes from, 0 for the platform. */
+typedef struct {
+    const char *name;
+    unsigned role[NKIND];
     int limits_only;      /* control: only the limits, which must succeed */
 } SLOTS;
 
+#define TRAD HYBRID_TEST_TRAD
+#define STD  HYBRID_TEST_STD
+#define EXP  HYBRID_TEST_EXP
 static const SLOTS slot_configs[] = {
-    { "token",          { HYBRID_TEST_TRAD, HYBRID_TEST_STD }, 0 },
-    { "mixed",          { HYBRID_TEST_TRAD, 0 },               0 },
-    { "mixed-swapped",  { 0, HYBRID_TEST_STD },                0 },
-    { "control",        { 0, 0 },                              1 },
+    /*                   classical std-PQ exp-PQ */
+    { "token",         { TRAD,     STD,   EXP }, 0 },
+    { "mixed",         { TRAD,     0,     EXP }, 0 },
+    { "mixed-swapped", { 0,        STD,   EXP }, 0 },
+    { "control",       { 0,        0,     EXP }, 1 },
 };
+#undef TRAD
+#undef STD
+#undef EXP
 #define NSLOTCONF (sizeof(slot_configs) / sizeof(slot_configs[0]))
 
+/* One row under one slot setup. */
 typedef struct {
     const SLOTS *cfg;
+    const ROW *row;
     OSSL_LIB_CTX *ctx;
-    const char *prov[2];  /* the provider each slot is steered to */
+    const char *prov[HYBRID_MAX_COMP];  /* each slot's provider */
+    const char *token;    /* the token provider */
     int on_token;         /* some slot is the token provider */
     const char *const *gaps;  /* the token's (TOKEN_KIND.gaps) */
 } RUN;
@@ -590,52 +752,203 @@ static const char *slot_provider(unsigned role, HYBRID_TEST_LIST *buf)
     return hybrid_test_roles_list(role, buf) > 0 ? buf->name[0] : NULL;
 }
 
-/* The app context of `cfg`: platform, the token provider (its own section,
- * active before the hybrid provider starts) and the hybrid provider with each
- * slot's alg<N>-propquery. */
-static int run_open(RUN *r, const SLOTS *cfg, const char *tokprov,
-                    const char *module, const TOKEN *t,
-                    HYBRID_TEST_LIST lists[2])
+/*
+ * The provider an experimental-PQ component comes from: the first provider of
+ * the role list `l` that offers `keytype` in `probe` (every provider of the
+ * list loaded), so each provider of the list serves what it has. If none
+ * does, the list's first: the row then skips, naming it (row_unavailable).
+ * The classical and standardized-PQ slots stay with their list's first
+ * provider, the token, which only its configured context can probe.
+ */
+static const char *exp_provider(OSSL_LIB_CTX *probe, const HYBRID_TEST_LIST *l,
+                                const char *keytype)
 {
-    char providers[HYBRID_TEST_LIST_BUF + 16];
-    char sections[3 * HYBRID_TEST_PATH_MAX + TOKEN_TEXT_MAX];
-    char extra[2 * HYBRID_TEST_PROPQ_MAX + 128];
+    char prop[HYBRID_TEST_PROPQ_MAX];
     size_t i;
 
-    memset(r, 0, sizeof(*r));
-    r->cfg = cfg;
-    for (i = 0; i < 2; i++) {
-        if ((r->prov[i] = slot_provider(cfg->role[i], &lists[i])) == NULL) {
-            printf("FAIL: %s: no provider in the alg%zu role list\n",
-                   cfg->name, i + 1);
-            return 0;
-        }
-        r->on_token |= strcmp(r->prov[i], tokprov) == 0;
-    }
-    r->gaps = t->kind->gaps;
-    snprintf(providers, sizeof(providers), "%s = tok\n", tokprov);
-    snprintf(sections, sizeof(sections),
-             "[tok]\n"
-             "pkcs11-module-path = %s\n"
-             "pkcs11-module-token-pin = file:%s\n"
-             /* initialize the token at load, so its mechanisms (which decide
-              * the provider's operations) are known when the hybrid provider
-              * probes what it can serve */
-             "pkcs11-module-load-behavior = early\n"
-             "%s"
-             "activate = 1\n", module, t->pin_file, t->cnf);
-    snprintf(extra, sizeof(extra),
-             "alg1-propquery = provider=%s\nalg2-propquery = provider=%s\n"
-             "cede-to-default = no\n", r->prov[0], r->prov[1]);
-    r->ctx = hybrid_test_cnf_ctx_ex(providers, sections, extra);
-    if (r->ctx == NULL || !OSSL_PROVIDER_available(r->ctx, tokprov)) {
-        printf("FAIL: %s: the token provider %s is not loaded (not on "
-               "OPENSSL_MODULES?)\n", cfg->name, tokprov);
-        OSSL_LIB_CTX_free(r->ctx);
-        r->ctx = NULL;
+    for (i = 0; i < l->n; i++)
+        if (hybrid_test_offers(probe, keytype,
+                               hybrid_test_propq(prop, l->name[i], 0)))
+            return l->name[i];
+    return l->name[0];
+}
+
+/*
+ * What the rows of one setup have run on the token, for the rows whose PQ
+ * components are all experimental: those add to the token only classical
+ * components, which other rows of their family may already run there. Each
+ * classical component counts with its curve or modulus. A family also counts
+ * once per experimental provider, so its first row from each runs.
+ */
+#define COVER_MAX 128
+
+typedef struct {
+    size_t n, nfirst;
+    struct {
+        int family;
+        const char *keytype, *group;
+        int bits;
+    } e[COVER_MAX];
+    struct {
+        int family;
+        const char *prov;
+    } first[COVER_MAX];
+} COVER;
+
+static int same_str(const char *a, const char *b)
+{
+    return a == b || (a != NULL && b != NULL && strcmp(a, b) == 0);
+}
+
+static int cover_has(const COVER *c, const ROW *w, size_t k)
+{
+    size_t i;
+
+    for (i = 0; i < c->n; i++)
+        if (c->e[i].family == w->family && c->e[i].bits == w->bits[k]
+                && same_str(c->e[i].keytype, w->keytype[k])
+                && same_str(c->e[i].group, w->group[k]))
+            return 1;
+    return 0;
+}
+
+static int cover_first_has(const COVER *c, int family, const char *prov)
+{
+    size_t i;
+
+    for (i = 0; i < c->nfirst; i++)
+        if (c->first[i].family == family && strcmp(c->first[i].prov, prov) == 0)
+            return 1;
+    return 0;
+}
+
+/* Appends to buf (size sz, *off used) like snprintf; 0 if it does not fit. */
+static int append(char *buf, size_t sz, size_t *off, const char *fmt, ...)
+{
+    va_list ap;
+    int r;
+
+    va_start(ap, fmt);
+    r = vsnprintf(buf + *off, sz - *off, fmt, ap);
+    va_end(ap);
+    if (r < 0 || (size_t)r >= sz - *off)
         return 0;
-    }
+    *off += (size_t)r;
     return 1;
+}
+
+/*
+ * The app context for slots steered to prov[0..n-1]: platform, the token
+ * provider (its own section, active before the hybrid provider starts), any
+ * other provider a slot names (an EXP-role peer), and the hybrid provider
+ * with alg<N>-propquery per slot. NULL, said why, on failure.
+ */
+static OSSL_LIB_CTX *ctx_open(const char *const prov[], size_t n,
+                              const char *tokprov, const char *module,
+                              const TOKEN *t)
+{
+    char providers[(HYBRID_MAX_COMP + 1) * (HYBRID_TEST_LIST_BUF + 16)];
+    char sections[3 * HYBRID_TEST_PATH_MAX + TOKEN_TEXT_MAX
+                  + HYBRID_MAX_COMP * 32];
+    char extra[HYBRID_MAX_COMP * (HYBRID_TEST_PROPQ_MAX + 32) + 64];
+    size_t po = 0, so = 0, eo = 0, i, j;
+    OSSL_LIB_CTX *ctx;
+    int ok;
+
+    ok = append(providers, sizeof(providers), &po, "%s = tok\n", tokprov)
+         && append(sections, sizeof(sections), &so,
+                   "[tok]\n"
+                   "pkcs11-module-path = %s\n"
+                   "pkcs11-module-token-pin = file:%s\n"
+                   /* initialize the token at load, so its mechanisms (which
+                    * decide the provider's operations) are known when the
+                    * hybrid provider probes what it can serve */
+                   "pkcs11-module-load-behavior = early\n"
+                   "%s"
+                   "activate = 1\n", module, t->pin_file, t->cnf);
+    for (i = 0; ok && i < n; i++) {
+        int seen = strcmp(prov[i], HYBRID_TEST_PLATFORM) == 0
+                   || strcmp(prov[i], tokprov) == 0;
+
+        for (j = 0; j < i && !seen; j++)
+            seen = strcmp(prov[i], prov[j]) == 0;
+        if (!seen)
+            ok = append(providers, sizeof(providers), &po, "%s = peer%zu\n",
+                        prov[i], i)
+                 && append(sections, sizeof(sections), &so,
+                           "[peer%zu]\nactivate = 1\n", i);
+        ok = ok && append(extra, sizeof(extra), &eo,
+                          "alg%zu-propquery = provider=%s\n", i + 1, prov[i]);
+    }
+    ok = ok && append(extra, sizeof(extra), &eo, "cede-to-default = no\n");
+    if (!ok) {
+        printf("FAIL: the provider configuration does not fit\n");
+        return NULL;
+    }
+    ctx = hybrid_test_cnf_ctx_ex(providers, sections, extra);
+    for (i = 0; ctx != NULL && i <= n; i++) {
+        const char *name = i < n ? prov[i] : tokprov;
+
+        if (!OSSL_PROVIDER_available(ctx, name)) {
+            printf("FAIL: provider %s is not loaded (not on "
+                   "OPENSSL_MODULES?)\n", name);
+            OSSL_LIB_CTX_free(ctx);
+            ctx = NULL;
+        }
+    }
+    if (ctx == NULL && i == 0)
+        printf("FAIL: cannot load the providers' configuration\n");
+    return ctx;
+}
+
+/*
+ * The contexts of one slot setup, one per distinct slot assignment of its
+ * rows (rows differ in the number and the kinds of their components), opened
+ * on first use and freed with the setup.
+ */
+#define CTX_CACHE_MAX 16
+
+typedef struct {
+    size_t n;
+    struct {
+        size_t n;
+        const char *prov[HYBRID_MAX_COMP];
+        OSSL_LIB_CTX *ctx;
+    } e[CTX_CACHE_MAX];
+} CTX_CACHE;
+
+static OSSL_LIB_CTX *ctx_for(CTX_CACHE *c, const RUN *r, const char *module,
+                             const TOKEN *t)
+{
+    size_t i, k;
+
+    for (i = 0; i < c->n; i++) {
+        for (k = 0; k < r->row->n && c->e[i].n == r->row->n; k++)
+            if (strcmp(c->e[i].prov[k], r->prov[k]) != 0)
+                break;
+        if (c->e[i].n == r->row->n && k == r->row->n)
+            return c->e[i].ctx;
+    }
+    if (c->n == CTX_CACHE_MAX) {
+        printf("FAIL: more than %d slot assignments (raise CTX_CACHE_MAX)\n",
+               CTX_CACHE_MAX);
+        return NULL;
+    }
+    c->e[c->n].n = r->row->n;
+    memcpy(c->e[c->n].prov, r->prov, sizeof(r->prov));
+    if ((c->e[c->n].ctx = ctx_open(r->prov, r->row->n, r->token, module,
+                                   t)) == NULL)
+        return NULL;
+    return c->e[c->n++].ctx;
+}
+
+static void ctx_cache_free(CTX_CACHE *c)
+{
+    size_t i;
+
+    for (i = 0; i < c->n; i++)
+        OSSL_LIB_CTX_free(c->e[i].ctx);
+    c->n = 0;
 }
 
 /* ------------------------------------------------------------------------ */
@@ -709,16 +1022,14 @@ static void capture_dump(const CAPTURE *c)
 }
 
 /*
- * Every "hybrid: <op> <alg>: c1@p1 c2@p2" line of `alg` in the capture names
- * each component in slot order (comp[i], optionally ":<group>") with the
- * provider of its slot, and `op` occurs at least `min` times. 1 if so; else
- * prints why.
+ * Every "hybrid: <op> <alg>: c1@p1 c2@p2 ..." line of `alg` in the capture
+ * names each component in slot order (as the row names it, optionally
+ * ":<group>") with the provider of its slot, and `op` occurs at least `min`
+ * times. 1 if so; else prints why.
  */
 static int log_check(const RUN *r, const char *text, const char *alg,
                      const char *op, int min)
 {
-    const char *comp[HYBRID_MAX_COMP];
-    size_t ncomp = hybrid_test_row_components(alg, comp);
     char head[128];
     const char *p = text;
     int seen = 0;
@@ -728,12 +1039,13 @@ static int log_check(const RUN *r, const char *text, const char *alg,
         const char *tok = p + strlen(head);
         size_t i;
 
-        for (i = 0; i < ncomp; i++) {
-            size_t len = strcspn(tok, " \n"), cl = strlen(comp[i]);
+        for (i = 0; i < r->row->n; i++) {
+            const char *comp = r->row->comp[i];
+            size_t len = strcspn(tok, " \n"), cl = strlen(comp);
             const char *at = memchr(tok, '@', len);
             size_t pl = strlen(r->prov[i]);
 
-            if (at == NULL || strncmp(tok, comp[i], cl) != 0
+            if (at == NULL || strncmp(tok, comp, cl) != 0
                     || (tok[cl] != '@' && tok[cl] != ':')
                     || (size_t)(tok + len - at - 1) != pl
                     || strncmp(at + 1, r->prov[i], pl) != 0) {
@@ -856,44 +1168,39 @@ static int gaps_unprobed(const TOKEN_KIND *k)
     return n;
 }
 
-/* Why `alg` cannot run under r's slots, or NULL (capability probes,
+/* Why r's row cannot run under its slots, or NULL (capability probes,
  * CONTRIBUTING.md "Skips and notes in tests"): a slot's provider has no key
  * manager for one of its components (pkcs11-provider's are a fixed list,
- * whatever the token), or the token cannot generate the component
- * (`groups[i]`: its EC curve, or NULL; `sizes`: the row's size table entry,
- * for an RSA modulus; component_generates) and it is a listed gap of the
+ * whatever the token), or the token cannot generate the component as the
+ * hybrid provider does (component_generates) and it is a listed gap of the
  * token. *fail is set, and the reason returned, when the generation probe
  * contradicts the gap list (the caller fails the row). */
-static const char *row_unavailable(const RUN *r, const char *alg,
-                                   const char *const groups[2],
-                                   const HYBRID_SIZES *sizes, int *fail)
+static const char *row_unavailable(const RUN *r, int *fail)
 {
     static char why[HYBRID_TEST_LABEL_MAX];
-    const char *comp[HYBRID_MAX_COMP];
+    const ROW *w = r->row;
     char prop[HYBRID_TEST_PROPQ_MAX], label[HYBRID_TEST_LABEL_MAX];
-    size_t i, n = hybrid_test_row_components(alg, comp);
-    int bits, gap, gen;
+    size_t i;
+    int gap, gen;
 
     *fail = 0;
-    if (!hybrid_test_offers(r->ctx, alg, HYBRID_TEST_PROPQ))
+    if (!hybrid_test_offers(r->ctx, w->name, HYBRID_TEST_PROPQ))
         return "not served by the hybrid provider here";
-    if (n != 2)
-        return "not a two-component row";
-    for (i = 0; i < n; i++) {
+    for (i = 0; i < w->n; i++) {
         hybrid_test_propq(prop, r->prov[i], 0);
-        if (!hybrid_test_offers(r->ctx, comp[i], prop)) {
+        if (!hybrid_test_offers(r->ctx, w->keytype[i], prop)) {
             snprintf(why, sizeof(why), "%s does not offer %s", r->prov[i],
-                     comp[i]);
+                     w->keytype[i]);
             return why;
         }
-        if (strcmp(r->prov[i], HYBRID_TEST_PLATFORM) == 0)
+        if (strcmp(r->prov[i], r->token) != 0)
             continue;
-        bits = hybrid_sizes_modulus_bits(comp[i], sizes, (unsigned)i);
-        snprintf(label, sizeof(label), "%s%s%s", comp[i],
-                 groups[i] != NULL ? ":" : "",
-                 groups[i] != NULL ? groups[i] : "");
+        snprintf(label, sizeof(label), "%s%s%s", w->keytype[i],
+                 w->group[i] != NULL ? ":" : "",
+                 w->group[i] != NULL ? w->group[i] : "");
         gap = token_gap(r, label);
-        gen = component_generates(r->ctx, prop, comp[i], groups[i], bits);
+        gen = component_generates(r->ctx, prop, w->keytype[i], w->group[i],
+                                  w->bits[i]);
         if (gen && !gap)
             continue;
         *fail = gen || !gap;
@@ -923,6 +1230,32 @@ static const char *platform_kem_name(const RUN *r, const char *alg)
     return NULL;
 }
 
+/* `k`'s public key bytes into *out (OPENSSL_free): the TLS key-share form a
+ * hybrid key encodes, else the raw parameter it exports (a composite key has
+ * only that). Their length, 0 on failure. */
+static size_t pub_bytes(const EVP_PKEY *k, unsigned char **out)
+{
+    size_t len = EVP_PKEY_get1_encoded_public_key((EVP_PKEY *)k, out);
+    OSSL_PARAM *params = NULL;
+    const OSSL_PARAM *p;
+    const void *data;
+
+    ERR_clear_error();
+    if (len > 0)
+        return len;
+    *out = NULL;
+    if (EVP_PKEY_todata(k, EVP_PKEY_PUBLIC_KEY, &params) > 0
+            && (p = OSSL_PARAM_locate_const(params,
+                                            OSSL_PKEY_PARAM_PUB_KEY)) != NULL
+            && OSSL_PARAM_get_octet_string_ptr(p, &data, &len) > 0
+            && (*out = OPENSSL_memdup(data, len)) == NULL)
+        len = 0;
+    if (*out == NULL)
+        len = 0;
+    OSSL_PARAM_free(params);
+    return len;
+}
+
 /* `k`'s raw public key imported into the provider `prop` selects as `alg`;
  * its own export of it equals `enc` (the key-material round trip). */
 static EVP_PKEY *pub_into(OSSL_LIB_CTX *ctx, const char *alg, const char *prop,
@@ -934,7 +1267,7 @@ static EVP_PKEY *pub_into(OSSL_LIB_CTX *ctx, const char *alg, const char *prop,
 
     if (pk == NULL)
         return NULL;
-    backlen = EVP_PKEY_get1_encoded_public_key(pk, &back);
+    backlen = pub_bytes(pk, &back);
     if (backlen != enclen || memcmp(back, enc, enclen) != 0) {
         EVP_PKEY_free(pk);
         pk = NULL;
@@ -964,7 +1297,7 @@ static int kem_row(const RUN *r, const char *alg, CAPTURE *cap)
         return 0;
     }
     hk = hybrid_test_keygen(r->ctx, alg);
-    enclen = hk != NULL ? EVP_PKEY_get1_encoded_public_key(hk, &enc) : 0;
+    enclen = hk != NULL ? pub_bytes(hk, &enc) : 0;
     hpub = enclen > 0 ? pub_into(r->ctx, alg, HYBRID_TEST_PROPQ, enc, enclen)
                       : NULL;
     ok = hpub != NULL && hybrid_test_kem_agree(r->ctx, hpub, HYBRID_TEST_PROPQ,
@@ -1104,30 +1437,30 @@ static int limits_row(const RUN *r, const char *alg, const char *priv_param,
 /*
  * Encapsulating to the hybrid key pair itself rather than to a public-only
  * copy of it. pkcs11-provider takes only a public-key object as the peer of a
- * key exchange, so this fails when a key-exchange component (not a native KEM)
- * is in the token provider, and works otherwise: an ML-KEM component on the
- * token encapsulates to the pair's public half, and under the control slots
- * everything is the platform's.
+ * key exchange, and encrypts RSA-OAEP with the object it is given, which for a
+ * key pair is the private key the token will not encrypt with; so this fails
+ * when such a component (not a native KEM) is in the token provider, and works
+ * otherwise: an ML-KEM component on the token encapsulates to the pair's
+ * public half, and under the control slots everything is the platform's.
  */
-static int pair_encaps_row(const RUN *r, const HYBRID_KEM_INFO *row,
-                           CAPTURE *cap)
+static int pair_encaps_row(const RUN *r, CAPTURE *cap)
 {
+    const char *alg = r->row->name;
     EVP_PKEY *k = NULL;
     int expect = 1, works = 0, ok;
     size_t i;
 
-    for (i = 0; i < row->n_comp && i < 2; i++)
-        if (!row->component[i].is_kem
-                && strcmp(r->prov[i], HYBRID_TEST_PLATFORM) != 0)
+    for (i = 0; i < r->row->n; i++)
+        if (!r->row->is_kem[i] && strcmp(r->prov[i], r->token) == 0)
             expect = 0;
     printf("  %-14s %-24s encapsulation to the key pair %s ... ", r->cfg->name,
-           row->hybrid_name, expect ? "works" : "fails");
+           alg, expect ? "works" : "fails");
     fflush(stdout);
     if (!capture_begin(cap)) {
         printf("FAIL: cannot capture stderr\n");
         return 0;
     }
-    if ((k = hybrid_test_keygen(r->ctx, row->hybrid_name)) != NULL)
+    if ((k = hybrid_test_keygen(r->ctx, alg)) != NULL)
         works = hybrid_test_kem_agree(r->ctx, k, HYBRID_TEST_PROPQ, k,
                                       HYBRID_TEST_PROPQ);
     capture_end(cap);
@@ -1141,11 +1474,10 @@ static int pair_encaps_row(const RUN *r, const HYBRID_KEM_INFO *row,
         capture_dump(cap);
     }
     ERR_clear_error();
-    ok = ok && log_check(r, cap->text, row->hybrid_name, "keygen", 1)
+    ok = ok && log_check(r, cap->text, alg, "keygen", 1)
          && (!expect
-             || (log_check(r, cap->text, row->hybrid_name, "encapsulate", 1)
-                 && log_check(r, cap->text, row->hybrid_name, "decapsulate",
-                              1)));
+             || (log_check(r, cap->text, alg, "encapsulate", 1)
+                 && log_check(r, cap->text, alg, "decapsulate", 1)));
     EVP_PKEY_free(k);
     return ok;
 }
@@ -1225,23 +1557,23 @@ static int component_imports_private(OSSL_LIB_CTX *ctx, const char *prop,
     return ok;
 }
 
-/* Why the seed-keyed row `row` cannot run under r's slots (a token-side
+/* Why r's seed-keyed row cannot run under its slots (a token-side
  * component provider cannot take an expanded private key), or NULL. */
-static const char *seeded_unavailable(const RUN *r, const HYBRID_KEM_INFO *row)
+static const char *seeded_unavailable(const RUN *r)
 {
     static char why[HYBRID_TEST_LABEL_MAX];
     char prop[HYBRID_TEST_PROPQ_MAX];
     size_t i;
 
-    for (i = 0; i < row->n_comp && i < 2; i++) {
+    for (i = 0; i < r->row->n; i++) {
         if (strcmp(r->prov[i], HYBRID_TEST_PLATFORM) == 0)
             continue;
         hybrid_test_propq(prop, r->prov[i], 0);
-        if (!component_imports_private(r->ctx, prop, row->component[i].name,
-                                       row->component[i].group)) {
+        if (!component_imports_private(r->ctx, prop, r->row->keytype[i],
+                                       r->row->group[i])) {
             snprintf(why, sizeof(why), "seed-keyed: %s builds no usable %s key "
                      "from an imported private value", r->prov[i],
-                     row->component[i].name);
+                     r->row->keytype[i]);
             return why;
         }
     }
@@ -1289,72 +1621,156 @@ static void row_not_run(const RUN *r, const char *alg, const char *why,
         skipped++;
 }
 
-static void run_rows(const RUN *r, OSSL_LIB_CTX *srv, CAPTURE *cap)
+/* Every check of r's row under its slots that the probes let run. Returns
+ * whether its checks ran (0: the row was not run, said why). */
+static int run_row(const RUN *r, OSSL_LIB_CTX *srv, CAPTURE *cap)
 {
+    const ROW *w = r->row;
+    int kem = w->family == FAM_KEM || w->family == FAM_CKEM;
     const char *why;
-    size_t i;
     int fail;
 
-    for (i = 0; i < HYBRID_KEM_ALG_COUNT; i++) {
-        const HYBRID_KEM_INFO *row = &hybrid_kem_table[i];
-        const char *groups[2] = { row->component[0].group,
-                                  row->component[1].group };
-        int seeded = hybrid_kem_cfrg[i].t_nseed != 0;
+    if ((why = row_unavailable(r, &fail)) != NULL) {
+        /* the slot's provider does not offer a component (a capability the
+         * token or this OpenSSL lacks): nothing to steer */
+        row_not_run(r, w->name, why, fail);
+        return 0;
+    }
+    if (w->seeded && (why = seeded_unavailable(r)) != NULL) {
+        /* the slot's provider cannot take the component key this provider
+         * expands from the seed (a capability probe) */
+        printf("  %-14s %-24s SKIP (%s)\n", r->cfg->name, w->name, why);
+        skipped++;
+        return 0;
+    }
+    if (!r->cfg->limits_only) {
+        result(kem ? kem_row(r, w->name, cap) : sig_row(r, w->name, cap));
+        /* TLS needs the default-only server to serve the group under the
+         * same name (one group name configures both ends) */
+        if (w->tls_codepoint != 0) {
+            const char *dname = platform_kem_name(r, w->name);
 
-        if ((why = row_unavailable(r, row->hybrid_name, groups,
-                                   &hybrid_kem_sizes[i], &fail)) != NULL) {
-            /* the slot's provider does not offer a component (a capability
-             * the token or this OpenSSL lacks): nothing to steer */
-            row_not_run(r, row->hybrid_name, why, fail);
-            continue;
-        }
-        if (seeded && (why = seeded_unavailable(r, row)) != NULL) {
-            /* the slot's provider cannot take the component key this
-             * provider expands from the seed (a capability probe) */
-            printf("  %-14s %-24s SKIP (%s)\n", r->cfg->name, row->hybrid_name,
-                   why);
-            skipped++;
-            continue;
-        }
-        if (!r->cfg->limits_only) {
-            result(kem_row(r, row->hybrid_name, cap));
-            /* TLS needs the default-only server to serve the group under the
-             * same name (one group name configures both ends) */
-            if (row->tls_codepoint != 0) {
-                const char *dname = platform_kem_name(r, row->hybrid_name);
-
-                if (dname != NULL && strcmp(dname, row->hybrid_name) == 0) {
-                    result(tls_row(r, row->hybrid_name, row->tls_codepoint,
-                                   srv, cap));
-                } else if (dname != NULL) {
-                    printf("  %-14s %-24s TLS SKIP (the default provider "
-                           "names the group %s)\n", r->cfg->name,
-                           row->hybrid_name, dname);
-                    skipped++;
-                }
+            if (dname != NULL && strcmp(dname, w->name) == 0) {
+                result(tls_row(r, w->name, w->tls_codepoint, srv, cap));
+            } else if (dname != NULL) {
+                printf("  %-14s %-24s TLS SKIP (the default provider names "
+                       "the group %s)\n", r->cfg->name, w->name, dname);
+                skipped++;
             }
         }
-        result(limits_row(r, row->hybrid_name,
-                          seeded ? HYBRID_PKEY_PARAM_SEED
-                                 : OSSL_PKEY_PARAM_PRIV_KEY,
-                          seeded || !r->on_token, cap));
-        result(pair_encaps_row(r, row, cap));
     }
-    for (i = 0; i < HYBRID_SIG_ALG_COUNT; i++) {
-        const HYBRID_SIG_INFO *row = &hybrid_sig_table[i];
-        const char *groups[2] = { row->alg1_group, row->alg2_group };
+    result(limits_row(r, w->name, w->priv_param, w->seeded || !r->on_token,
+                      cap));
+    if (kem)
+        result(pair_encaps_row(r, cap));
+    return 1;
+}
 
-        if ((why = row_unavailable(r, row->hybrid_name, groups,
-                                   &hybrid_sig_sizes[i], &fail)) != NULL) {
-            /* as above */
-            row_not_run(r, row->hybrid_name, why, fail);
+/* Record what the run row r put on the token (and its first experimental
+ * provider, exp, if any). 0 if the table is full (raise COVER_MAX). */
+static int cover_add(COVER *c, const RUN *r, const char *exp)
+{
+    const ROW *w = r->row;
+    size_t k;
+
+    for (k = 0; k < w->n; k++) {
+        if (strcmp(r->prov[k], r->token) != 0 || cover_has(c, w, k))
             continue;
-        }
-        if (!r->cfg->limits_only)
-            result(sig_row(r, row->hybrid_name, cap));
-        result(limits_row(r, row->hybrid_name, OSSL_PKEY_PARAM_PRIV_KEY,
-                          !r->on_token, cap));
+        if (c->n == COVER_MAX)
+            return 0;
+        c->e[c->n].family = w->family;
+        c->e[c->n].keytype = w->keytype[k];
+        c->e[c->n].group = w->group[k];
+        c->e[c->n++].bits = w->bits[k];
     }
+    if (exp != NULL && !cover_first_has(c, w->family, exp)) {
+        if (c->nfirst == COVER_MAX)
+            return 0;
+        c->first[c->nfirst].family = w->family;
+        c->first[c->nfirst++].prov = exp;
+    }
+    return 1;
+}
+
+/*
+ * Every row under slot setup `cfg`, each component from the provider of its
+ * kind (component_kind; kprov, exp_provider for the experimental ones). A row
+ * with no component on the token runs only under the control slots, as the
+ * positive twin of the limits: the other setups are about the token. Of the
+ * rows whose PQ components are all experimental, a setup with the token runs
+ * only those that add to it (COVER): they come in a second pass, after every
+ * other row has run. Returns how many rows had no component on the token;
+ * *covered how many such rows added nothing.
+ */
+static size_t run_setup(const SLOTS *cfg, const char *const kprov[NKIND],
+                        OSSL_LIB_CTX *probe, const HYBRID_TEST_LIST *exps,
+                        CTX_CACHE *cache, const char *tokprov,
+                        const char *module, const TOKEN *t,
+                        OSSL_LIB_CTX *srv, CAPTURE *cap, size_t *covered)
+{
+    static COVER cover;
+    size_t i, k, off_token = 0, nrows = rows_count();
+    int pass;
+
+    memset(&cover, 0, sizeof(cover));
+    *covered = 0;
+    for (pass = 0; pass < 2; pass++) {
+        for (i = 0; i < nrows; i++) {
+            const char *exp = NULL;
+            int has_std = 0, all_exp, kind, adds = 0;
+            ROW w;
+            RUN r;
+
+            row_get(&w, i);
+            memset(&r, 0, sizeof(r));
+            r.cfg = cfg;
+            r.row = &w;
+            r.token = tokprov;
+            r.gaps = t->kind->gaps;
+            for (k = 0; k < w.n; k++) {
+                kind = component_kind(srv, w.keytype[k]);
+                if (kind == KIND_EXP && cfg->role[KIND_EXP] != 0) {
+                    r.prov[k] = exp_provider(probe, exps, w.keytype[k]);
+                    if (exp == NULL)
+                        exp = r.prov[k];
+                } else {
+                    r.prov[k] = kprov[kind];
+                }
+                has_std |= kind == KIND_STD;
+                r.on_token |= strcmp(r.prov[k], tokprov) == 0;
+            }
+            /* the rule applies to a token setup's full runs only */
+            all_exp = exp != NULL && !has_std && !cfg->limits_only;
+            if (pass != all_exp)
+                continue;
+            if (!cfg->limits_only && !r.on_token) {
+                off_token++;
+                continue;
+            }
+            if (all_exp) {
+                for (k = 0; k < w.n && !adds; k++)
+                    adds = strcmp(r.prov[k], tokprov) == 0
+                           && !cover_has(&cover, &w, k);
+                if (!adds && cover_first_has(&cover, w.family, exp)) {
+                    (*covered)++;
+                    continue;
+                }
+            }
+            if ((r.ctx = ctx_for(cache, &r, module, t)) == NULL) {
+                printf("  %-14s %-24s FAIL (no context for its slots)\n",
+                       cfg->name, w.name);
+                failed++;
+                continue;
+            }
+            if (run_row(&r, srv, cap) && !cfg->limits_only
+                    && !cover_add(&cover, &r, exp)) {
+                printf("FAIL: more than %d covered components "
+                       "(raise COVER_MAX)\n", COVER_MAX);
+                failed++;
+            }
+        }
+    }
+    return off_token;
 }
 
 /* ------------------------------------------------------------------------ */
@@ -1365,8 +1781,8 @@ int main(void)
     const char *kind_name = getenv("HYBRID_TEST_PKCS11_TOKEN");
     const char *module = getenv("HYBRID_TEST_PKCS11_TOKEN_MODULE");
     const TOKEN_KIND *kind;
-    HYBRID_TEST_LIST lists[2];
-    OSSL_LIB_CTX *srv = NULL;
+    HYBRID_TEST_LIST lists[NKIND];
+    OSSL_LIB_CTX *srv = NULL, *probe = NULL;
     static CAPTURE cap;
     int token_passed = 0;
     TOKEN tok;
@@ -1401,18 +1817,55 @@ int main(void)
         failed++;
         goto end;
     }
+    /* Every experimental-PQ provider, for exp_provider's probe. */
+    probe = OSSL_LIB_CTX_new();
+    if (probe == NULL) {
+        printf("FAIL: probe context\n");
+        failed++;
+        goto end;
+    }
+    OSSL_PROVIDER_set_default_search_path(probe, hybrid_test_modules_dir());
+    hybrid_test_roles_load(probe, HYBRID_TEST_EXP);
     for (i = 0; i < NSLOTCONF; i++) {
-        RUN r;
-        int before = passed;
+        const SLOTS *cfg = &slot_configs[i];
+        const char *kprov[NKIND];
+        static CTX_CACHE cache;
+        int before = passed, token_setup = 0;
+        size_t k, off_token, covered;
 
-        if (!run_open(&r, &slot_configs[i], tokprov, module, &tok, lists)) {
+        for (k = 0; k < NKIND; k++) {
+            if ((kprov[k] = slot_provider(cfg->role[k], &lists[k])) == NULL)
+                break;
+            token_setup |= strcmp(kprov[k], tokprov) == 0;
+        }
+        if (k < NKIND) {
+            printf("FAIL: %s: an empty role list\n", cfg->name);
             failed++;
             continue;
         }
+        /* The classical and standardized-PQ slots take their list's one
+         * provider, the token's (only the experimental-PQ list picks a
+         * provider per component, exp_provider): refuse a list that names
+         * more, rather than run only its first. */
+        for (k = 0; k < NKIND; k++) {
+            if (k == KIND_EXP || cfg->role[k] == 0 || lists[k].n == 1)
+                continue;
+            printf("FAIL: %s: the %s role list names %zu providers; this "
+                   "test takes one (the token's)\n", cfg->name,
+                   k == KIND_TRAD ? "classical" : "standardized-PQ",
+                   lists[k].n);
+            failed++;
+            break;
+        }
+        if (k < NKIND)
+            continue;
         if (i == 0) {
-            hybrid_test_print_versions(r.ctx);
-            printf("  slots: alg1 %s, alg2 %s\n", r.prov[0], r.prov[1]);
-            if (!r.on_token) {
+            printf("  slots: classical %s, standardized PQ %s, experimental "
+                   "PQ the first of", kprov[KIND_TRAD], kprov[KIND_STD]);
+            for (k = 0; k < lists[KIND_EXP].n; k++)
+                printf(" %s", lists[KIND_EXP].name[k]);
+            printf(" that offers it\n");
+            if (!token_setup) {
                 /* the roles must steer to the token, else nothing here is
                  * about the token (ctest sets them) */
                 printf("FAIL: the role lists do not name the token provider "
@@ -1420,15 +1873,26 @@ int main(void)
                 failed++;
             }
         }
-        run_rows(&r, srv, &cap);
-        if (r.on_token && passed == before) {
+        off_token = run_setup(cfg, kprov, probe, &lists[KIND_EXP], &cache,
+                              tokprov, module, &tok, srv, &cap, &covered);
+        if (i == 0 && cache.n > 0)
+            hybrid_test_print_versions(cache.e[0].ctx);
+        if (off_token > 0)
+            printf("  %-14s %zu rows have no component on the token under "
+                   "these slots: not run here\n", cfg->name, off_token);
+        if (covered > 0)
+            printf("  %-14s %zu rows with only experimental PQ put no "
+                   "classical component on the token that another row of "
+                   "their family has not run there: not run here\n",
+                   cfg->name, covered);
+        if (token_setup && passed == before) {
             /* every slot setup with the token must run something there */
-            printf("FAIL: no check passed under the slots %s\n", r.cfg->name);
+            printf("FAIL: no check passed under the slots %s\n", cfg->name);
             failed++;
         }
-        if (r.on_token)
+        if (token_setup)
             token_passed += passed - before;
-        OSSL_LIB_CTX_free(r.ctx);
+        ctx_cache_free(&cache);
     }
     if (token_passed == 0) {
         printf("FAIL: no check with a component on the token passed\n");
@@ -1448,6 +1912,7 @@ int main(void)
         result(gaps_unprobed(kind) == 0);
     }
 end:
+    hybrid_test_libctx_free(probe);
     hybrid_test_libctx_free(srv);
     token_remove(&tok);
     printf("Results: %d passed, %d failed, %d skipped\n", passed, failed,

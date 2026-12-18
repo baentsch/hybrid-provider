@@ -360,19 +360,41 @@ Each run makes a fresh token in a temporary directory and sets its user PIN
 through the module's own PKCS#11 interface (`C_InitToken` with an SO PIN on
 Kryoptic, the empty SO PIN of a new NSS database on softokn, then `C_InitPIN`),
 with random PINs that live only in the token directory and are never printed.
-Then it runs every hybrid KEM and signature row under four slot assignments
-(`alg1` / `alg2`):
+Then it runs every row of every family (hybrid KEMs and signatures, and the
+composite KEMs and signatures when built with `HYBRID_COMPOSITE`; two or three
+components) under four slot setups. A setup says which provider serves each
+kind of component, and each slot of a row (`alg1-propquery`,
+`alg2-propquery`, `alg3-propquery`) follows the kind of its component:
 
-| Slots | alg1 | alg2 | What runs |
-|---|---|---|---|
-| token | token | token | keygen and operations, cross vs default, TLS, private-key export refused |
-| mixed | token | default | the same |
-| mixed, swapped | default | token | the same |
-| control | default | default | only the limits (private-key export, encapsulation to the key pair), which must work there |
+| Setup | Classical | Standardized PQ | Experimental PQ | What runs |
+|---|---|---|---|---|
+| token | token | token | experimental-PQ provider | keygen and operations, cross vs default, TLS, private-key export refused |
+| mixed | token | default | experimental-PQ provider | the same |
+| mixed, swapped | default | token | experimental-PQ provider | the same |
+| control | default | default | experimental-PQ provider | only the limits (private-key export, encapsulation to the key pair), which must work there |
 
-The slot providers come from the role lists (classical for `alg1`,
-standardized PQ for `alg2`); ctest sets both to the token provider. For each
-row:
+The providers come from the role lists: classical, standardized PQ and
+experimental PQ. ctest sets the first two to the token provider; each must
+name exactly one provider, or the test fails. Each
+experimental-PQ component comes from the first provider of the third list that
+offers it, so every provider added to that list serves what it has. Today the
+list is oqsprovider, made PQ-only with `OQS_CEDE_HYBRIDS=1`: it serves the
+components no token has (FrodoKEM, BIKE, HQC, Falcon, MAYO, ...). A
+component's kind is probed: classical by the frozen list in `avail_util.h`,
+standardized PQ if the default provider serves it (ML-KEM, ML-DSA, SLH-DSA),
+experimental otherwise. A row with no component on the token in a setup (an
+ML-DSA + SLH-DSA signature under "mixed", say) runs only under control.
+
+A row whose PQ components are all experimental puts only its classical
+components on the token, and rows without experimental components mostly run
+the same ones there already. So under a setup with the token such a row runs
+only if it puts a classical component (with its curve or modulus) on the token
+that no other row of its family has run there, or if no row of its family has
+yet run with its experimental-PQ provider. The first row of each family from
+each experimental-PQ provider therefore still runs, and rows mixing token and
+experimental components (`HQCKEM192MLKEM768X25519`, `mldsa65_falcon1024`)
+always run. Every row still runs under control. The test prints how many rows
+each setup leaves to control for either reason. For each row:
 
 - **Operations:** a KEM keygen, encapsulation to a public-only copy and
   decapsulation; a signature keygen, sign, verify, and rejection of a changed
@@ -391,9 +413,11 @@ row:
   shows the refusal comes from the token provider.
 - **Encapsulation to the key pair** (KEM rows): encapsulating to the hybrid key
   pair itself, not to a public-only copy, fails when a key-exchange component
-  (X25519, X448, ECDH) is in the token provider, and works otherwise: with only
-  ML-KEM on the token, and under the control slots. pkcs11-provider takes only
-  a public-key object as the peer of a key exchange.
+  (X25519, X448, ECDH) or a composite's RSA-OAEP half is in the token provider,
+  and works otherwise: with only ML-KEM on the token, and under the control
+  slots. pkcs11-provider takes only a public-key object as the peer of a key
+  exchange, and encrypts with the key object it is given, for a key pair the
+  private one.
 
 After the rows, with every key and context freed, the test opens the token
 through its PKCS#11 module as the user and requires private-key objects on it
@@ -409,7 +433,7 @@ A row skips only when a slot's provider lacks a capability it needs:
   PKCS#11 key type covers several curves, so each token-side component is
   probed by generating a key. A component that does not generate skips only if
   it is one of the token's listed gaps (its entry in the test's token table:
-  brainpool on both tokens, X448 on softokn); any other generation failure
+  brainpool on both tokens, X448 and Ed448 on softokn); any other generation failure
   fails the row, and so does a listed gap that generates. A listed gap no row
   probes during the run fails the test, so the list holds nothing stale;
 - for a seed-keyed row (X-Wing and the CFRG framework rows): this provider
@@ -437,14 +461,17 @@ pins in `test/pkcs11_pins.env`:
   libcrypto, so a system NSS is never used.
 
 It links `pkcs11.so` into the build directory and prints the CMake options
-(`HYBRID_TEST_PKCS11_TOKENS`, a list of `<kind>=<module>`). Once enabled, a test
-fails if it cannot load its token module or the token provider, or if a slot
-setup with a component on the token passes no check. It needs OpenSSL 3.5 or
+(`HYBRID_TEST_PKCS11_TOKENS`, a list of `<kind>=<module>`). oqsprovider comes
+from `test/setup_oqs_interop.sh` (the pins in `test/oqs_pins.env`), which
+links `oqsprovider.so` there too. Once enabled, a test fails if it cannot load
+its token module, the token provider or oqsprovider, or if a slot setup with a
+component on the token passes no check. It needs OpenSSL 3.5 or
 later, because Kryoptic's ML-KEM / ML-DSA call OpenSSL's native ones. Run it
 locally:
 
 ```sh
 OPENSSL_PREFIX=/path/to/openssl ./test/setup_pkcs11_interop.sh   # prints the options
+OPENSSL_PREFIX=/path/to/openssl ./test/setup_oqs_interop.sh
 cmake -S . -B build -DOPENSSL_ROOT_DIR=/path/to/openssl \
       $(cat .interop/pkcs11/cmake-options)
 cmake --build build --target hybrid-provider hybrid_pkcs11_test
@@ -452,8 +479,8 @@ ctest --test-dir build -R hybrid_pkcs11_test_ -V
 ```
 
 It runs weekly and on dispatch in `.github/workflows/pkcs11-interop.yml`, which
-caches OpenSSL and the PKCS#11 stack and files a `pkcs11-interop` tracking issue
-on failure. It is not a push/PR job.
+caches OpenSSL, the PKCS#11 stack, liboqs and oqs-provider and files a
+`pkcs11-interop` tracking issue on failure. It is not a push/PR job.
 
 All composite tests run only when built with the composite family
 (`-DHYBRID_COMPOSITE`).

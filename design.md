@@ -1101,7 +1101,9 @@ have no paths filter — they always run in full.
   `pkcs11-interop` (`hybrid_pkcs11_test`), takes the components from PKCS#11
   tokens through pkcs11-provider, once over the Kryoptic soft token (crypto:
   OpenSSL) and once over NSS softokn (crypto: NSS's own), all built from
-  `test/pkcs11_pins.env`, and files and auto-closes a `pkcs11-interop` issue.
+  `test/pkcs11_pins.env`, with oqsprovider (PQ-only, `test/oqs_pins.env`) for
+  the components no token has, and files and auto-closes a `pkcs11-interop`
+  issue.
 
 The pinned tier caches its toolchain as **three independent `actions/cache`
 entries**, not one bundle, so a pin that did not change is never rebuilt: OpenSSL
