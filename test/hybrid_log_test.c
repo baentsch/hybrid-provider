@@ -106,27 +106,28 @@ done:
     return n;
 }
 
+/* Stop the test: stderr cannot be captured, so no log check here means
+ * anything (a row search would read every row as inoperable and skip). */
+static void capture_broken(const char *step)
+{
+    printf("FAIL: cannot capture stderr (%s)\n", step);
+    exit(EXIT_FAILURE);
+}
+
 /* Run fn(ctx, alg) with stderr captured into out (NUL-terminated). Returns
- * fn's result; 0 if stderr could not be redirected, out then holding a marker
- * that fails both the line and the silence checks. */
+ * fn's result. A failure to redirect or restore stderr ends the test
+ * (capture_broken). */
 static int capture(int (*fn)(OSSL_LIB_CTX *, const char *), OSSL_LIB_CTX *ctx,
                    const char *alg, char *out, size_t outsz)
 {
     int saved, tmpfd, ok;
     long n;
 
-    snprintf(out, outsz, "(stderr not captured)");
     fflush(stderr);
     saved = dup(fileno(stderr));
     tmpfd = open(CAP_FILE, O_RDWR | O_CREAT | O_TRUNC, 0600);
-    if (saved < 0 || tmpfd < 0) {
-        if (saved >= 0)
-            close(saved);
-        if (tmpfd >= 0)
-            close(tmpfd);
-        return 0;
-    }
-    dup2(tmpfd, fileno(stderr));
+    if (saved < 0 || tmpfd < 0 || dup2(tmpfd, fileno(stderr)) < 0)
+        capture_broken("redirect");
     ok = fn(ctx, alg);
     fflush(stderr);
     lseek(tmpfd, 0, SEEK_SET);
@@ -134,7 +135,8 @@ static int capture(int (*fn)(OSSL_LIB_CTX *, const char *), OSSL_LIB_CTX *ctx,
     if (n < 0)
         n = 0;
     out[n] = '\0';
-    dup2(saved, fileno(stderr));
+    if (dup2(saved, fileno(stderr)) < 0)
+        capture_broken("restore");
     close(saved);
     close(tmpfd);
     ERR_clear_error();
