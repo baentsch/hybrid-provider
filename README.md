@@ -23,7 +23,11 @@ the public EVP API.
   EVP, so ML-KEM can come from OpenSSL and HQC from oqsprovider. `openssl.cnf`
   can choose the provider for each component, and a KEM can have more than two
   components (the [3-provider demo](integrations/curl-nginx-3alg/THREE-PROVIDERS.md)
-  composes X25519 + ML-KEM-768 + HQC-192 from three providers).
+  composes X25519 + ML-KEM-768 + HQC-192 from three providers). A component
+  can also come from a PKCS#11 token (an HSM, a smart card, a soft token)
+  through pkcs11-provider, its private key staying on the token; tested with
+  two soft tokens, Kryoptic and NSS softokn
+  ([USAGE.md](USAGE.md#components-from-a-pkcs11-token), with the limits).
 - **Standards checked against outside sources.** Composite ML-DSA (RFC 10073)
   and composite ML-KEM are implemented for every standardized combination,
   checked against the specifications' test vectors and the multi-vendor
