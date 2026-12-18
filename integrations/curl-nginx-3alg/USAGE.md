@@ -132,7 +132,7 @@ It is a **demonstration/validation image**, not a production server.
 
 | variable | values | effect |
 |----------|--------|--------|
-| `HYP_STEERING` | `max` (default), `wolfprov`, `cede`, `strict` (default for `selftest`) | how the active config steers the components; see below |
+| `HYP_STEERING` | `max` (default), `wolfprov`, `cede`, `strict` (default for `selftest`), `softokn` | how the active config steers the components; see below |
 | `HYP_VERBOSE` | `1` | `interop.sh`: per-side accounts (same as `-v`) |
 | `HYP_MLKEM_PROVIDER` | `wolfprov` (default), `default` | `strict` only: the provider the ML-KEM slot is pinned to; falls back to `default` if wolfProvider is missing |
 | `HYP_SERVER_GROUPS` | group list (`:` or space separated) | server: offer exactly these instead of the derived list |
@@ -146,8 +146,13 @@ It is a **demonstration/validation image**, not a production server.
 |------|---------------|--------|
 | `max` | the shipped `openssl.cnf` unchanged; no pins, each component comes from whichever component provider has it | all whose components exist (44) |
 | `wolfprov` | adds wolfProvider to `component-providers` and prefers it for the second slot (`alg2-propquery = ?provider=wolfprov`): ML-KEM from wolfProvider instead of OpenSSL ([README.md](README.md#try-it), step 4) | same as `max` |
-| `cede` | `openssl-cede.cnf`: oqsprovider loaded next to hybrid-provider with `cede-hybrids = yes`; needs an image built with `OQSPROVIDER_CEDE=1` ([README.md](README.md#try-it), step 5) | same as `max` |
+| `cede` | `openssl-cede.cnf`: oqsprovider loaded next to hybrid-provider, every fetch preferring hybrid-provider (`default_properties = ?provider=hybrid`, essential; [README.md](README.md#try-it), step 5) | same as `max` |
 | `strict` | adds the ML-KEM provider and pins every slot (`alg1` default, `alg2` wolfProvider, `alg3` oqsprovider): the three-provider proof | only those the pinned providers can serve (10) |
+| `softokn` | `openssl-softokn.cnf`: pkcs11-provider over NSS softokn, a token created at container start, pins `alg1` and `alg2` to it and `alg3` to oqsprovider ([SOFTOKN.md](SOFTOKN.md)) | only those whose keys the token generates (5) |
+
+In every mode a group is offered only if the hybrid provider generates its key
+under the active config; one that it doesn't is left out with a `NOTE:` naming
+it.
 
 ## Changing the provider split
 
@@ -178,10 +183,12 @@ root.
 | path | what |
 |------|------|
 | `/opt/pq` | the shared OpenSSL install; `bin/openssl`, `bin/curl` |
-| `/opt/pq/lib64/ossl-modules` | provider modules: `hybrid.so`, `oqsprovider.so`, `wolfprov.so` (and `oqsprovider-cede.so` in a cede build) |
+| `/opt/pq/lib64/ossl-modules` | provider modules: `hybrid.so`, `oqsprovider.so`, `wolfprov.so`, `pkcs11.so` |
+| `/opt/pq/nss` | NSS: `lib/libsoftokn3.so` (the token) and its libraries, `bin/certutil` |
 | `/opt/pq/ssl/openssl.cnf` | the hybrid config as shipped (also `OPENSSL_CONF`) |
 | `/opt/pq/ssl/openssl-stock.cnf` | the stock baseline |
 | `/tmp/hyp/openssl-active.cnf` | the config in use, after `HYP_STEERING` |
+| `/tmp/hyp/nssdb` | `softokn` only: the token's database and its user PIN file (`user.pin`, mode 0600) |
 | `/tmp/hyp/server-groups`, `/tmp/hyp/nginx.conf` | offered groups and generated nginx config (hybrid server) |
 | `/tmp/hyp/oqs-server-groups`, `/tmp/hyp/nginx-oqs.conf` | the same for the oqsprovider server |
 | `/opt/pq/demo/` | demo CA + server cert/key (classical ECDSA P-256), `upstream.txt` |
@@ -213,7 +220,7 @@ do (exit 0 = every row behaved as listed):
 
 | tool | without the cnf | how / why |
 |------|-----------------|-----------|
-| `openssl` (`s_client`, `s_server`, `list`, …) | **yes**, full `HQCKEM192MLKEM768X25519` | `-provider-path /opt/pq/lib64/ossl-modules -provider default -provider oqsprovider -provider wolfprov -provider hybrid`; works on both ends of a handshake |
+| `openssl` (`s_client`, `s_server`, `list`, …) | **yes**, full `HQCKEM192MLKEM768X25519` | `-provider-path /opt/pq/lib64/ossl-modules -provider default -provider oqsprovider -provider wolfprov -provider hybrid -propquery ?provider=hybrid`; works on both ends of a handshake. `-propquery` plays the part of `default_properties` in a cnf: without it, which provider serves a group that oqsprovider also has is unspecified |
 | curl | **partial** | `curl --engine hybrid` loads that one provider plus `default` into curl's own library context; hybrid groups built from default components work (e.g. `SecP256r1MLKEM512`), but the HQC group does not: no oqsprovider is in curl's context to supply HQC-192 (`failed setting curves list`) |
 | nginx | **no** | no directive loads a provider (`ssl_engine` handles ENGINEs only, and `env OPENSSL_CONF` takes effect too late); it refuses to start: `[emerg] SSL_CTX_set1_curves_list("HQCKEM192MLKEM768X25519") failed`. A cnf is required, though `OPENSSL_CONF` can point at any path |
 

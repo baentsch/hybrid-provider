@@ -40,18 +40,17 @@ ${B}4. Second source for ML-KEM${N}: wolfProvider instead of OpenSSL's default p
      docker run -d --name hyp -e HYP_STEERING=wolfprov hyp-3alg
      docker run --rm -e HYP_STEERING=wolfprov hyp-3alg interop     (one-shot)
 
-EOF
-
-if [ -e "${MODULES}/oqsprovider-cede.so" ]; then cat <<EOF
-${B}5. Keep oqsprovider loaded${N} (its non-hybrid algorithms too; oqsprovider
-   withdraws its hybrids, set by a cede-hybrids config switch):
+${B}5. Keep oqsprovider loaded${N} (its non-hybrid algorithms too; both serve the
+   hybrids, and ?provider=hybrid makes every fetch prefer hybrid-provider's):
      diff -u /opt/pq/ssl/openssl-stock.cnf /opt/pq/ssl/openssl-cede.cnf
-     docker run --rm -e HYP_STEERING=cede <this image> interop     (one-shot)
+     docker run --rm -e HYP_STEERING=cede hyp-3alg interop     (one-shot)
 
-EOF
-fi
+${B}6. Components from a PKCS#11 token${N}: X25519 and ML-KEM-768 from NSS softokn
+   (via pkcs11-provider; NSS's own crypto, not OpenSSL's), HQC-192 from oqsprovider:
+     diff -u /opt/pq/ssl/openssl-stock.cnf /opt/pq/ssl/openssl-softokn.cnf
+     docker run -d --name hyp -e HYP_STEERING=softokn hyp-3alg
+     docker run --rm -e HYP_STEERING=softokn hyp-3alg selftest     (one-shot)
 
-cat <<EOF
 More:
      connect.sh [GROUP...]        hybrid server only: which provider served each component
      noconf.sh                    what works without openssl.cnf (needs a fresh container:

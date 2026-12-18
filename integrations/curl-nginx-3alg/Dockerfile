@@ -139,6 +139,46 @@ COPY integrations/curl-nginx-3alg/build-wolfprovider-lean.sh /tmp/build-wolfprov
 RUN WOLFPROVIDER_TAG="${WOLFPROVIDER_TAG}" INSTALLDIR="${INSTALLDIR}" MODULES="${MODULES}" \
         bash /tmp/build-wolfprovider-lean.sh
 
+### +++ ADDED: a PKCS#11 token as a component source (HYP_STEERING=softokn,
+### SOFTOKN.md): NSS softokn, whose crypto is NSS's own (freebl; libcrux for
+### ML-KEM), not OpenSSL, put behind the provider API by OpenSSL's
+### pkcs11-provider. Same pins as hybrid_pkcs11_test (test/pkcs11_pins.env):
+### the NSS release tarball (bundled with NSPR), checked against its SHA-256,
+### built with NSS's build.sh as test/setup_pkcs11_interop.sh does; certutil
+### creates the token's database at container start. pkcs11-provider links
+### the one shared OpenSSL; softokn links none. +++
+COPY test/pkcs11_pins.env /opt/pkcs11_pins.env
+WORKDIR /opt
+RUN apk --no-cache add gyp meson pkgconf python3 zlib-dev && \
+    . /opt/pkcs11_pins.env && \
+    NSS_DIR="${INSTALLDIR}/nss" && \
+    T="nss-${NSS_VERSION}-with-nspr-${NSPR_VERSION}.tar.gz" && \
+    wget -q "https://archive.mozilla.org/pub/security/nss/releases/NSS_$(echo "${NSS_VERSION}" | tr . _)_RTM/src/$T" && \
+    echo "${NSS_SHA256}  $T" | sha256sum -c - && \
+    tar -xzf "$T" && rm "$T" && \
+    ( cd "nss-${NSS_VERSION}/nss" && \
+      LDFLAGS="-Wl,-rpath,${NSS_DIR}/lib" ./build.sh --opt --disable-tests ) && \
+    mkdir -p "${NSS_DIR}/lib" "${NSS_DIR}/bin" && \
+    cp "nss-${NSS_VERSION}/dist/Release/lib/"*.so "${NSS_DIR}/lib/" && \
+    cp "nss-${NSS_VERSION}/dist/Release/bin/certutil" "${NSS_DIR}/bin/" && \
+    rm -rf "nss-${NSS_VERSION}" && \
+    git init -q pkcs11-provider && \
+    git -C pkcs11-provider fetch -q --depth 1 https://github.com/latchset/pkcs11-provider.git "${PKCS11_PROVIDER_REF}" && \
+    git -C pkcs11-provider checkout -q FETCH_HEAD && \
+    PKG_CONFIG_PATH="${INSTALLDIR}/lib64/pkgconfig" \
+        meson setup pkcs11-provider/_build pkcs11-provider --buildtype=release \
+        -Dc_link_args="-Wl,-rpath,${INSTALLDIR}/lib64" && \
+    meson compile -C pkcs11-provider/_build pkcs11 && \
+    cp pkcs11-provider/_build/src/pkcs11.so "${MODULES}/" && \
+    printf 'pkcs11-provider=%s (%s)\nnss=%s nspr=%s\n' "${PKCS11_PROVIDER_REF}" \
+        "$(git -C pkcs11-provider rev-parse --short HEAD)" "${NSS_VERSION}" "${NSPR_VERSION}" \
+        >>"${INSTALLDIR}/demo/upstream.txt" && \
+    crypto="$(ldd "${MODULES}/pkcs11.so" | awk '/libcrypto/ {print $3}')" && \
+    case "$crypto" in "${INSTALLDIR}"/*) ;; \
+        *) echo "pkcs11.so resolves libcrypto to '$crypto', not ${INSTALLDIR}" >&2; exit 1 ;; esac && \
+    if ldd "${NSS_DIR}/lib/libsoftokn3.so" | grep -q libcrypto; then \
+        echo "libsoftokn3.so links libcrypto" >&2; exit 1; fi
+
 ### +++ ADDED: hybrid-provider (the composer) built from this repo's sources +++
 COPY . /opt/hybrid-provider
 WORKDIR /opt/hybrid-provider
@@ -183,6 +223,7 @@ RUN OPENSSL_CONF=/dev/null openssl req -x509 -newkey ec -pkeyopt ec_paramgen_cur
 COPY integrations/curl-nginx-3alg/openssl.cnf        ${INSTALLDIR}/ssl/openssl.cnf
 COPY integrations/curl-nginx-3alg/openssl-stock.cnf  ${INSTALLDIR}/ssl/openssl-stock.cnf
 COPY integrations/curl-nginx-3alg/openssl-cede.cnf   ${INSTALLDIR}/ssl/openssl-cede.cnf
+COPY integrations/curl-nginx-3alg/openssl-softokn.cnf ${INSTALLDIR}/ssl/openssl-softokn.cnf
 COPY integrations/curl-nginx-3alg/nginx.conf         ${NGINX_PREFIX}/conf/nginx-demo.conf
 ### +++ ADDED: long-running server (entrypoint.sh) + client validator
 ### (connect.sh), sharing paths/config via hyp-env.sh +++
@@ -196,32 +237,6 @@ COPY integrations/curl-nginx-3alg/noconf.sh          ${INSTALLDIR}/bin/noconf.sh
 ### +++ ADDED: welcome/help for interactive shells +++
 COPY integrations/curl-nginx-3alg/demo-help          ${INSTALLDIR}/bin/demo-help
 RUN chmod +x ${INSTALLDIR}/bin/entrypoint.sh ${INSTALLDIR}/bin/connect.sh ${INSTALLDIR}/bin/interop.sh ${INSTALLDIR}/bin/noconf.sh ${INSTALLDIR}/bin/demo-help
-
-# -----------------------------------------------------------------------------
-### +++ ADDED (opt-in, OFF by default): a second oqsprovider module built with
-### a config switch for its hybrid withdrawal (OQS_CEDE_HYBRIDS), so
-### oqsprovider can stay loaded next to hybrid-provider
-### (HYP_STEERING=cede, openssl-cede.cnf). Preview only:
-###   patches/oqsprovider-cede-hybrids-config.patch         proposed addition:
-###                                                         "cede-hybrids = yes"
-###                                                         in oqsprovider's cnf
-###                                                         section
-### Installed as oqsprovider-cede.so; the stock oqsprovider.so (and so the
-### interop baseline on port 4434) is untouched. Pinned builds only: the
-### patch targets the pinned oqs-provider commit.
-### Enable with:  docker build --build-arg OQSPROVIDER_CEDE=1 ...  +++
-ARG OQSPROVIDER_CEDE=0
-RUN if [ "${OQSPROVIDER_CEDE}" = "1" ]; then \
-        [ "${UPSTREAM}" = "pinned" ] || { echo "OQSPROVIDER_CEDE=1 needs UPSTREAM=pinned (the patch targets the pinned oqs-provider commit)" >&2; exit 1; } ; \
-        git clone -q /opt/oqs-provider /opt/oqs-provider-cede && cd /opt/oqs-provider-cede && \
-        git apply /opt/hybrid-provider/integrations/curl-nginx-3alg/patches/oqsprovider-cede-hybrids-config.patch && \
-        cmake -DCMAKE_BUILD_TYPE=Release -DOPENSSL_ROOT_DIR="${INSTALLDIR}" \
-              -DCMAKE_PREFIX_PATH="${INSTALLDIR}" -S . -B build && \
-        cmake --build build && \
-        cp build/lib/oqsprovider.so "${MODULES}/oqsprovider-cede.so" && \
-        echo "oqsprovider-cede=$(git rev-parse --short HEAD) + cede-hybrids config switch patch" \
-            >>${INSTALLDIR}/demo/upstream.txt ; \
-    fi
 
 ### +++ ADDED: drop static libraries before the runtime stage copies the
 ### install tree; nothing links against them after this point:
@@ -241,6 +256,10 @@ RUN apk update && apk --no-cache add pcre2 bash
 
 COPY --from=builder ${INSTALLDIR}   ${INSTALLDIR}
 COPY --from=builder ${NGINX_PREFIX} ${NGINX_PREFIX}
+### +++ ADDED: the token's modules load in the runtime stage +++
+RUN missing="$(ldd ${INSTALLDIR}/nss/bin/certutil ${INSTALLDIR}/nss/lib/libsoftokn3.so \
+                   ${INSTALLDIR}/lib64/ossl-modules/pkcs11.so 2>&1 | grep 'not found')"; \
+    [ -z "$missing" ] || { echo "$missing" >&2; exit 1; }
 
 ENV INSTALLDIR=${INSTALLDIR}
 ENV NGINX_PREFIX=${NGINX_PREFIX}

@@ -56,7 +56,8 @@ also runs the servers; `docker exec -u root -it hyp bash` gives a root shell.
 (By default the hybrid server offers every group hybrid-provider can compose,
 including the Frodo, BIKE and HQC hybrids. `-e HYP_STEERING=strict` instead pins
 components to specific providers, for the three-provider proof, and offers
-fewer; see [THREE-PROVIDERS.md](THREE-PROVIDERS.md).)
+fewer; see [THREE-PROVIDERS.md](THREE-PROVIDERS.md). `-e HYP_STEERING=softokn`
+takes components from a PKCS#11 token; see [SOFTOKN.md](SOFTOKN.md).)
 
 ### Where the configs are, and who uses which
 
@@ -64,7 +65,7 @@ fewer; see [THREE-PROVIDERS.md](THREE-PROVIDERS.md).)
 |---|---|---|
 | `/opt/pq/ssl/openssl-stock.cnf` | **stock**: default + oqsprovider | `openssl-stock.cnf` |
 | `/opt/pq/ssl/openssl.cnf` | **hybrid**, as shipped; also the image's default `OPENSSL_CONF` | `openssl.cnf` |
-| `/tmp/hyp/openssl-active.cnf` | **hybrid, as in use**, written at container start: identical to `openssl.cnf` by default; with `HYP_STEERING=strict` it adds wolfProvider and the three-provider pins | (generated) |
+| `/tmp/hyp/openssl-active.cnf` | **hybrid, as in use**, written at container start: identical to `openssl.cnf` by default; with `HYP_STEERING=strict` it adds wolfProvider and the three-provider pins; with `HYP_STEERING=softokn` it is `openssl-softokn.cnf` | (generated) |
 
 | program | `OPENSSL_CONF` | serves / offers the hybrid groups via |
 |---|---|---|
@@ -185,38 +186,34 @@ this image, causes not yet determined:
   works for P-256/384/521, X25519 and X448, but makes the three brainpool
   hybrids fail.
 
-**5. Keeping oqsprovider loaded (with a config switch).** In the
-drop-in config, oqsprovider is only a component source, so applications lose
-its **non-hybrid** algorithms (e.g. `falcon512`, the `frodo640aes` TLS group).
-Loading both providers side by side needs oqsprovider to withdraw its own
-hybrids, since both serve the same names. oqsprovider does that when
-`OQS_CEDE_HYBRIDS` is set in the environment; this demo adds a proposed
-config-file switch for the same thing, `cede-hybrids = yes` in oqsprovider's
-section, which can't be forgotten per process the way an environment variable
-can. It's opt-in at build time:
+**5. Keeping oqsprovider loaded.** The drop-in config loads oqsprovider only
+into hybrid-provider's private component context (`component-providers`), out
+of the application's reach. That keeps its hybrids from colliding with
+hybrid-provider's, but it also hides its **non-hybrid** algorithms from
+applications (e.g. `falcon512`, the `frodo640aes` TLS group). To offer them,
+oqsprovider must load in the application context as well, next to
+hybrid-provider. Both then serve the hybrids under the same names, and a
+default property query that prefers hybrid-provider decides every such fetch:
 
 ```sh
-docker build --build-arg OQSPROVIDER_CEDE=1 -f integrations/curl-nginx-3alg/Dockerfile -t hyp-3alg-cede .
-docker run --rm -e HYP_STEERING=cede hyp-3alg-cede interop
+docker run --rm -e HYP_STEERING=cede hyp-3alg interop
 ```
 
-The image then also contains `oqsprovider-cede.so`, built from the pinned
-oqsprovider with `patches/oqsprovider-cede-hybrids-config.patch` (the config
-switch). The stock `oqsprovider.so`, and so the interop baseline on port
-4434, stays untouched. The change against the stock config
-(`/opt/pq/ssl/openssl-cede.cnf`):
+The change against the stock config (`/opt/pq/ssl/openssl-cede.cnf`):
 
 ```diff
+ [osslcfg]
+ providers = prov_sect
++alg_section = alg_sect
++
++[alg_sect]
++default_properties = ?provider=hybrid
+ ...
  [prov_sect]
  default     = default_sect
-+hybrid      = hyb_sect
  oqsprovider = pq_sect
++hybrid      = hyb_sect
  ...
- [pq_sect]
- module   = /opt/pq/lib64/ossl-modules/oqsprovider.so     # -cede.so in this image only
- activate = 1
-+cede-hybrids = yes
-+
 +[hyb_sect]
 +module   = /opt/pq/lib64/ossl-modules/hybrid.so
 +activate = 1
@@ -224,11 +221,40 @@ switch). The stock `oqsprovider.so`, and so the interop baseline on port
 
 Applications keep every algorithm oqsprovider offers (nothing lost in any
 category), the hybrids are served by hybrid-provider, and the composites come
-on top. List `hybrid` before `oqsprovider`: then a missing switch makes hybrid
-handshakes fail loudly instead of oqsprovider silently keeping its hybrids.
-Pinned builds only: the patch targets the pinned oqsprovider commit.
+on top. The `?` makes it a preference, not a requirement: whatever
+hybrid-provider does not serve still comes from the other providers.
 
-Leave the shell and stop the containers with `docker rm -f hyp hyp2`.
+The preference is essential. Without it, which of the two providers a fetch
+returns is unspecified
+([provider(7)](https://docs.openssl.org/master/man7/provider/#fetching-algorithms)),
+nothing fails, and oqsprovider may serve some or all of the hybrids instead. A
+fetch's own query on the same property still takes precedence: an application
+that asks for `provider=oqsprovider` gets oqsprovider's.
+
+oqsprovider also has its own switch: with `OQS_CEDE_HYBRIDS=1` in its
+environment it withdraws its hybrids altogether. With a config file, that is a
+safety net against a forgotten preference; it has to reach every process that
+loads the config, though (nginx, for one, clears its workers' environment unless
+told otherwise with `env OQS_CEDE_HYBRIDS;`), which is why the demo relies on
+the preference. Without a config file, it is the one setting that works for
+every program; only the `openssl` command line has an equivalent,
+`-propquery ?provider=hybrid` (`noconf.sh` checks it).
+
+**6. Components from a PKCS#11 token.** `HYP_STEERING=softokn` takes the
+classical and the ML-KEM component from NSS softokn, a software token with NSS's
+own cryptography, through OpenSSL's pkcs11-provider; HQC still comes from
+oqsprovider. The token is created in the container at start.
+
+```sh
+docker run -d --name hyp3 -e HYP_STEERING=softokn hyp-3alg
+docker exec hyp3 connect.sh HQCKEM192MLKEM768X25519 | grep comps
+#   comps: X25519@pkcs11 MLKEM768@pkcs11 hqc3@oqsprovider   (client keygen+decaps; server encaps: same)
+docker exec hyp3 interop.sh    # 12 OK, 0 FAIL: oqsprovider's hybrids vs the token's halves
+```
+
+The configuration, the token and the limits are in [SOFTOKN.md](SOFTOKN.md).
+
+Leave the shell and stop the containers with `docker rm -f hyp hyp2 hyp3`.
 
 Without a shell: `docker run --rm hyp-3alg interop` runs
 the same check one-shot and exits with its result.
@@ -237,9 +263,10 @@ the same check one-shot and exits with its result.
 
 | file | purpose |
 |------|---------|
-| `Dockerfile` | multi-stage build: one shared OpenSSL, liboqs, oqsprovider, wolfProvider, hybrid-provider, curl, nginx |
+| `Dockerfile` | multi-stage build: one shared OpenSSL, liboqs, oqsprovider, wolfProvider, NSS (softokn) and pkcs11-provider, hybrid-provider, curl, nginx |
 | `openssl.cnf` / `openssl-stock.cnf` | the hybrid config and the stock baseline; their `diff` is the whole functional change |
-| `openssl-cede.cnf`, `patches/` | keeping oqsprovider loaded next to hybrid-provider (step 5; image built with `OQSPROVIDER_CEDE=1`) |
+| `openssl-cede.cnf` | keeping oqsprovider loaded next to hybrid-provider (step 5, `HYP_STEERING=cede`) |
+| `openssl-softokn.cnf` | components from a PKCS#11 token (step 6, `HYP_STEERING=softokn`) |
 | `nginx.conf` | nginx template; the entrypoint fills in the offered groups and port per server, and the response names the negotiated group |
 | `entrypoint.sh` | container entrypoint: `server` (default, both nginx servers), `selftest` and `interop` (one-shot), or any other command |
 | `interop.sh` | the four-pairing interop check against oqsprovider's own hybrids |
@@ -251,6 +278,7 @@ the same check one-shot and exits with its result.
 | `build-wolfprovider-lean.sh` | build time only: lean wolfSSL + wolfProvider build and drift guard |
 | [USAGE.md](USAGE.md) | reference: environment variables, scripts, output, interactive use |
 | [THREE-PROVIDERS.md](THREE-PROVIDERS.md) | the three-provider group, wolfProvider build, version pins |
+| [SOFTOKN.md](SOFTOKN.md) | components from a PKCS#11 token: configuration, token, groups, limits |
 
 ## Build details
 
@@ -272,7 +300,8 @@ with `--build-arg`, e.g. `--build-arg NGINX_VERSION=1.29.0`.
 The `Dockerfile` is intentionally close to open-quantum-safe/oqs-demos' `nginx`
 and `curl` Dockerfiles. Blocks are marked `### === oqs-demos ===` (kept) or
 `### +++ ADDED: … +++` (the hybrid delta). The additions are one shared OpenSSL
-install (so nginx, curl and all providers share a libcrypto), the wolfProvider
-and hybrid-provider builds, and the demo configs and scripts. Static libraries
+install (so nginx, curl and all providers share a libcrypto), the wolfProvider,
+NSS, pkcs11-provider and hybrid-provider builds, and the demo configs and
+scripts. Static libraries
 are left out of the runtime image. Version pins and their reasons are in
 [THREE-PROVIDERS.md](THREE-PROVIDERS.md#version-pins).

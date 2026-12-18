@@ -1,0 +1,60 @@
+# curl/nginx demo. Two configs, kept line-for-line alike so that
+#     diff openssl-stock.cnf openssl.cnf
+# shows the whole change: openssl-stock.cnf has oqsprovider serve its own
+# hybrids, openssl.cnf has hybrid-provider serve them (see README.md).
+#
+# This one (HYP_STEERING=softokn, SOFTOKN.md) takes the classical and the
+# ML-KEM component from a PKCS#11 token, NSS softokn behind pkcs11-provider,
+# and the HQC component from oqsprovider. All providers load here, in the
+# application's context: pkcs11-provider needs its own section, which
+# component-providers cannot give it. oqsprovider then serves the hybrids'
+# names too; the default property query "?provider=hybrid" makes every fetch
+# prefer hybrid-provider's implementation. It is essential: without it, which
+# of the two a fetch returns is unspecified (provider(7)). entrypoint.sh
+# creates the token (database and user PIN file) under /tmp/hyp at container
+# start.
+
+openssl_conf = osslcfg
+
+[osslcfg]
+providers = prov_sect
+alg_section = alg_sect
+
+[alg_sect]
+# prefer, not require: everything hybrid-provider does not serve still comes
+# from the other providers
+default_properties = ?provider=hybrid
+
+[prov_sect]
+default     = default_sect
+pkcs11      = tok_sect
+oqsprovider = pq_sect
+hybrid      = hyb_sect
+
+[default_sect]
+activate = 1
+
+[tok_sect]
+module                        = /opt/pq/lib64/ossl-modules/pkcs11.so
+pkcs11-module-path            = /opt/pq/nss/lib/libsoftokn3.so
+pkcs11-module-init-args       = configDir=sql:/tmp/hyp/nssdb
+# NSS's key slot; the first slot, the default, holds no keys
+pkcs11-module-default-slot-id = 2
+pkcs11-module-token-pin       = file:/tmp/hyp/nssdb/user.pin
+# initialize the token at load: its mechanisms decide which algorithms
+# pkcs11-provider offers, which hybrid-provider probes when it starts
+pkcs11-module-load-behavior   = early
+activate = 1
+
+[pq_sect]
+module   = /opt/pq/lib64/ossl-modules/oqsprovider.so
+activate = 1
+
+[hyb_sect]
+module   = /opt/pq/lib64/ossl-modules/hybrid.so
+activate = 1
+# one provider per component slot; for HQCKEM192MLKEM768X25519 these are
+# alg1 = X25519, alg2 = ML-KEM-768, alg3 = HQC-192
+alg1-propquery = provider=pkcs11
+alg2-propquery = provider=pkcs11
+alg3-propquery = provider=oqsprovider

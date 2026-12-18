@@ -13,6 +13,8 @@ MODULES=${INSTALLDIR}/lib64/ossl-modules
 HYBRID_CNF=${INSTALLDIR}/ssl/openssl.cnf          # as shipped
 STOCK_CNF=${INSTALLDIR}/ssl/openssl-stock.cnf     # baseline without the plugin
 CEDE_CNF=${INSTALLDIR}/ssl/openssl-cede.cnf       # oqsprovider kept, hybrids ceded
+SOFTOKN_CNF=${INSTALLDIR}/ssl/openssl-softokn.cnf # components from a PKCS#11 token
+NSS_DIR=${INSTALLDIR}/nss                         # NSS softokn + certutil
 CA=${INSTALLDIR}/demo/CA.crt
 NGINX_TEMPLATE=${NGINX_PREFIX}/conf/nginx-demo.conf
 KEM_LOG=${NGINX_PREFIX}/logs/kem-access.log       # written by nginx.conf's access_log
@@ -22,6 +24,7 @@ ACTIVE_CNF=${HYP_STATE}/openssl-active.cnf
 GROUPS_FILE=${HYP_STATE}/server-groups
 NGINX_CONF=${HYP_STATE}/nginx.conf
 SERVER_LOG=${HYP_STATE}/server.log                # nginx stderr: HYBRID_LOG lines
+TOKEN_DIR=${HYP_STATE}/nssdb                      # softokn's database + user PIN file
 
 HYP_HOST=${HYP_HOST:-127.0.0.1}
 HYP_PORT=${HYP_PORT:-4433}
@@ -49,9 +52,9 @@ OQS_KEM_LOG=${NGINX_PREFIX}/logs/kem-access-oqs.log
 #                  to the other component providers. Same groups as max.
 #   cede           keep oqsprovider loaded for its non-hybrid algorithms and
 #                  add hybrid-provider for the hybrids: the active config is
-#                  openssl-cede.cnf, which loads a patched oqsprovider
-#                  (oqsprovider-cede.so, image built with OQSPROVIDER_CEDE=1)
-#                  with "cede-hybrids = yes", so it withdraws its own hybrids.
+#                  openssl-cede.cnf, which loads both and makes every fetch
+#                  prefer hybrid-provider (default_properties =
+#                  ?provider=hybrid); both serve the hybrids' names.
 #   strict         the three-provider proof (THREE-PROVIDERS.md; default for
 #                  `entrypoint.sh selftest`): adds the ML-KEM provider
 #                  (HYP_MLKEM_PROVIDER, default wolfProvider) to
@@ -63,7 +66,30 @@ OQS_KEM_LOG=${NGINX_PREFIX}/logs/kem-access-oqs.log
 #                  If the wolfProvider module is missing, ML-KEM comes from the
 #                  default provider instead (a listed provider that cannot load
 #                  keeps the hybrid provider from activating at all).
+#   softokn        components from a PKCS#11 token (SOFTOKN.md): the active
+#                  config is openssl-softokn.cnf, which loads pkcs11-provider
+#                  over NSS softokn and pins the first two component slots to
+#                  it (X25519 and ML-KEM-768 for the three-component group)
+#                  and the third to oqsprovider (HQC-192). The token is
+#                  created per container, with a random user PIN in a private
+#                  file that nothing prints.
 export HYP_STEERING="${HYP_STEERING:-max}"
+
+# The softokn token for HYP_STEERING=softokn: its database in TOKEN_DIR, with a
+# random user PIN (the database password) in TOKEN_DIR/user.pin, mode 0600.
+# Created once per container.
+hyp_softokn_token() {
+    local f
+    [ -s "${TOKEN_DIR}/user.pin" ] && return 0
+    for f in "${MODULES}/pkcs11.so" "${NSS_DIR}/lib/libsoftokn3.so" "${NSS_DIR}/bin/certutil"; do
+        [ -e "$f" ] || { echo "FAIL: HYP_STEERING=softokn, but $f is absent" >&2; return 1; }
+    done
+    rm -rf "$TOKEN_DIR" && mkdir -p -m 700 "$TOKEN_DIR" || return 1
+    ( umask 077 && { od -An -N16 -tx1 /dev/urandom | tr -d ' \n'; echo; } >"${TOKEN_DIR}/user.pin" ) \
+        && "${NSS_DIR}/bin/certutil" -N -d "sql:${TOKEN_DIR}" -f "${TOKEN_DIR}/user.pin" >/dev/null \
+        || { echo "FAIL: cannot create the softokn token in ${TOKEN_DIR}" >&2
+             rm -rf "$TOKEN_DIR"; return 1; }
+}
 
 hyp_prepare_cnf() {
     local prov
@@ -73,11 +99,11 @@ hyp_prepare_cnf() {
     case "${HYP_STEERING}" in
     max) ;;
     cede)
-        if [ ! -e "${MODULES}/oqsprovider-cede.so" ]; then
-            echo "FAIL: HYP_STEERING=cede needs ${MODULES}/oqsprovider-cede.so; build the image with --build-arg OQSPROVIDER_CEDE=1" >&2
-            rm -f "$ACTIVE_CNF.tmp"; return 1
-        fi
         cp "$CEDE_CNF" "$ACTIVE_CNF.tmp"
+        ;;
+    softokn)
+        hyp_softokn_token || { rm -f "$ACTIVE_CNF.tmp"; return 1; }
+        sed "s|/tmp/hyp/|${HYP_STATE}/|g" "$SOFTOKN_CNF" >"$ACTIVE_CNF.tmp"
         ;;
     wolfprov)
         if [ ! -e "${MODULES}/wolfprov.so" ]; then
@@ -107,7 +133,7 @@ alg2-propquery = provider=${prov}
 alg3-propquery = provider=oqsprovider
 EOF
         ;;
-    *)  echo "FAIL: HYP_STEERING must be 'max', 'wolfprov', 'strict' or 'cede' (got '${HYP_STEERING}')" >&2
+    *)  echo "FAIL: HYP_STEERING must be 'max', 'wolfprov', 'strict', 'cede' or 'softokn' (got '${HYP_STEERING}')" >&2
         rm -f "$ACTIVE_CNF.tmp"
         return 1 ;;
     esac
@@ -120,25 +146,45 @@ hyp_component_steering() {
         | sed -E 's/^(alg[0-9]+)-propquery *= *(\??)provider=([A-Za-z0-9_]+).*/\1 \2\3/'
 }
 
+# The groups on stdin whose key the hybrid provider generates under the active
+# cnf: its HYBRID_LOG=ops keygen line, written only when every component's key
+# generated. A provider can offer a key type on a curve its backend lacks
+# (pkcs11-provider over softokn offers X448 and the brainpool curves); such a
+# group is left out, with a note on stderr, instead of failing every handshake.
+hyp_keygen_ok() {
+    local g
+    while read -r g; do
+        [ -n "$g" ] || continue
+        if OPENSSL_CONF="$ACTIVE_CNF" HYBRID_LOG=ops "$OPENSSL" genpkey -algorithm "$g" \
+                -out /dev/null 2>&1 | grep -q "^hybrid: keygen $g:"; then
+            echo "$g"
+        else
+            echo "NOTE: $g not offered: the hybrid provider does not generate its key under the active config" >&2
+        fi
+    done
+}
+
 # Groups served by the hybrid provider: those offered under the active cnf
-# minus those still offered when the hybrid provider is removed from it (for
-# max/wolfprov/strict that leaves the default provider; for cede, default +
-# oqsprovider's non-hybrid algorithms). Derived, never hardcoded.
+# whose name is one of the hybrid provider's KEMs, and of those the ones whose
+# key it generates (hyp_keygen_ok). Another provider may serve the same names
+# (oqsprovider in cede mode); the keygen check shows whose implementation the
+# active config fetches. Derived, never hardcoded.
 hyp_hybrid_groups() {
-    local base="${HYP_STATE}/openssl-without-hybrid.cnf"
-    sed -E '/^hybrid[[:space:]]*=/d' "$ACTIVE_CNF" >"$base"
-    comm -23 \
+    comm -12 \
         <(OPENSSL_CONF="$ACTIVE_CNF" "$OPENSSL" list -tls-groups 2>/dev/null | tr ':' '\n' | sort -u) \
-        <(OPENSSL_CONF="$base" "$OPENSSL" list -tls-groups 2>/dev/null | tr ':' '\n' | sort -u) \
-        | grep -v '^$'
+        <(OPENSSL_CONF="$ACTIVE_CNF" "$OPENSSL" list -kem-algorithms 2>/dev/null \
+              | sed -n 's/ @ hybrid$//p' | tr -d '{} ' | tr ',' '\n' | sort -u) \
+        | grep -v '^$' | hyp_keygen_ok
 }
 
 # Groups for the interop check: hybrid groups the hybrid provider serves
 # under the active cnf AND oqsprovider serves under the stock cnf, i.e. the
-# same group name implemented twice, independently. Derived, never hardcoded.
+# same group name implemented twice, independently. Derived, never hardcoded:
+# the hybrid server's list (GROUPS_FILE) once it has one, so the derivation and
+# its notes run once per container.
 hyp_shared_groups() {
     comm -12 \
-        <(hyp_hybrid_groups | sort -u) \
+        <({ if [ -s "$GROUPS_FILE" ]; then cat "$GROUPS_FILE"; else hyp_hybrid_groups; fi; } | sort -u) \
         <(OPENSSL_CONF="$STOCK_CNF" "$OPENSSL" list -tls-groups 2>/dev/null | tr ':' '\n' | sort -u) \
         | grep -v '^$'
 }
