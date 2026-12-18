@@ -335,20 +335,33 @@ EVP_PKEY *hybrid_component_d2i_rsa_pub(OSSL_LIB_CTX *libctx, const char *propq,
                                        const unsigned char *der, size_t len,
                                        int bits)
 {
-    /* RSAPublicKey DER via the component libctx's own decoder (d2i_PublicKey
-     * would parse in the default libctx). The decoder advances data/left. */
-    EVP_PKEY *pk = NULL;
+    /* RSAPublicKey DER via the component libctx's own decoders (d2i_PublicKey
+     * would parse in the default libctx), any provider's: the one |propq|
+     * selects need not decode DER (a PKCS#11 provider, say). The key is then
+     * built from its parameters by the keymgmt |propq| selects. The decoder
+     * advances data/left. */
+    EVP_PKEY *dec = NULL, *pk = NULL;
+    EVP_PKEY_CTX *c = NULL;
+    OSSL_PARAM *params = NULL;
     OSSL_DECODER_CTX *dctx;
     const unsigned char *data = der;
     size_t left = len;
     int ok;
 
-    dctx = OSSL_DECODER_CTX_new_for_pkey(&pk, "DER", "type-specific", "RSA",
-                                         EVP_PKEY_PUBLIC_KEY, libctx, propq);
+    dctx = OSSL_DECODER_CTX_new_for_pkey(&dec, "DER", "type-specific", "RSA",
+                                         EVP_PKEY_PUBLIC_KEY, libctx, NULL);
     if (dctx == NULL)
         return NULL;
     ok = OSSL_DECODER_from_data(dctx, &data, &left);
     OSSL_DECODER_CTX_free(dctx);
+    if (ok && dec != NULL)
+        ok = EVP_PKEY_todata(dec, EVP_PKEY_PUBLIC_KEY, &params) > 0
+             && (c = EVP_PKEY_CTX_new_from_name(libctx, "RSA", propq)) != NULL
+             && EVP_PKEY_fromdata_init(c) > 0
+             && EVP_PKEY_fromdata(c, &pk, EVP_PKEY_PUBLIC_KEY, params) > 0;
+    EVP_PKEY_CTX_free(c);
+    OSSL_PARAM_free(params);
+    EVP_PKEY_free(dec);
     if (!ok || pk == NULL) {
         EVP_PKEY_free(pk);
         return NULL;

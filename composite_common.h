@@ -11,6 +11,7 @@
 #define HYBRID_COMPOSITE_COMMON_H
 
 #include <stddef.h>
+#include <string.h>
 #include <openssl/types.h>
 #include <openssl/core_dispatch.h>
 #include "hybrid_prov.h"   /* HYBRID_PROV_CTX, hybrid_log_op_comps */
@@ -147,6 +148,29 @@ typedef struct composite_key_st {
  * PQ sizes. On failure a half may be left set: the caller frees the key.
  */
 const COMPOSITE_INFO *composite_info_for_oid(const char *oid);
+
+/* Whether the classical half is a raw-key algorithm (EdDSA, X25519/X448). */
+static inline int composite_trad_is_raw(const COMPOSITE_INFO *info)
+{
+    static const char *const raw[] = { "ED25519", "ED448", "X25519", "X448" };
+    size_t i;
+
+    for (i = 0; i < sizeof(raw) / sizeof(raw[0]); i++)
+        if (strcmp(info->trad_alg, raw[i]) == 0)
+            return 1;
+    return 0;
+}
+
+/* The key type the classical half is generated as: EC (on trad_group), the
+ * raw-key algorithm itself, or RSA (of trad_rsa_bits) for every RSA padding,
+ * which is chosen at use (composite_sig.c trad_op, composite_kem.c
+ * rsa_oaep_ctx). */
+static inline const char *composite_trad_keytype(const COMPOSITE_INFO *info)
+{
+    if (strcmp(info->trad_alg, "EC") == 0 || composite_trad_is_raw(info))
+        return info->trad_alg;
+    return "RSA";
+}
 COMPOSITE_KEY *composite_key_new(void *provctx, const COMPOSITE_INFO *info);
 void composite_key_free(void *key);
 /*

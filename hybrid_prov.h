@@ -1832,12 +1832,57 @@ EVP_PKEY *hybrid_component_d2i_rsa_pub(OSSL_LIB_CTX *libctx, const char *propq,
 
 /*
  * A fresh component key of |alg_name| under |propq|, set up by name: the EC
- * curve |group_name|, else the RSA |modulus_bits| (> 0), else neither
- * (hybrid_keymgmt.c). NULL on failure.
+ * curve |group_name|, else the RSA |modulus_bits| (> 0), else neither. NULL on
+ * failure. Used by both families (static inline, as hybrid_log_op_comps:
+ * the composite combiner tests compile composite_kem.c on its own).
+ *
+ * Not EVP_PKEY_Q_keygen(): before OpenSSL 3.5 it accepts only a hardcoded
+ * list of names (RSA, EC, the EdDSA/ECDH curves, SM2), so a provider-only
+ * component such as oqsprovider's ML-KEM fails on 3.4; 3.5 drops the list.
+ * Even there it sets a modulus only for "RSA" and a curve only for "EC", so it
+ * cannot size an RSA-PSS key. EVP_PKEY_CTX_new_from_name() resolves any name
+ * by property query, on every version.
  */
-EVP_PKEY *hybrid_component_keygen(OSSL_LIB_CTX *libctx, const char *propq,
-                                  const char *alg_name, const char *group_name,
-                                  int modulus_bits);
+static inline EVP_PKEY *
+hybrid_component_keygen(OSSL_LIB_CTX *libctx, const char *propq,
+                        const char *alg_name, const char *group_name,
+                        int modulus_bits)
+{
+    EVP_PKEY_CTX *ctx = NULL;
+    EVP_PKEY *pkey = NULL;
+
+    ctx = EVP_PKEY_CTX_new_from_name(libctx, alg_name, propq);
+    if (ctx == NULL || EVP_PKEY_keygen_init(ctx) <= 0)
+        goto err;
+
+    if (group_name != NULL) {
+        OSSL_PARAM parr[2];
+
+        parr[0] = OSSL_PARAM_construct_utf8_string(OSSL_PKEY_PARAM_GROUP_NAME,
+                                                   (char *)group_name, 0);
+        parr[1] = OSSL_PARAM_construct_end();
+        if (EVP_PKEY_CTX_set_params(ctx, parr) <= 0)
+            goto err;
+    } else if (modulus_bits > 0) {
+        /* The size table's modulus (hybrid_key_comp_modulus_bits). */
+        size_t bits = (size_t)modulus_bits;
+        OSSL_PARAM parr[2];
+
+        parr[0] = OSSL_PARAM_construct_size_t(OSSL_PKEY_PARAM_RSA_BITS, &bits);
+        parr[1] = OSSL_PARAM_construct_end();
+        if (EVP_PKEY_CTX_set_params(ctx, parr) <= 0)
+            goto err;
+    }
+
+    if (EVP_PKEY_keygen(ctx, &pkey) <= 0) {
+        EVP_PKEY_free(pkey);
+        pkey = NULL;
+    }
+
+err:
+    EVP_PKEY_CTX_free(ctx);
+    return pkey;
+}
 
 /*
  * A CFRG nominal group's private key from seed[0..nseed): RandomScalar

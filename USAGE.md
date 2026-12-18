@@ -262,14 +262,6 @@ otherwise exposed) — no OpenSSL core change required. `hybrid_config_test`
 verifies, for every row and every key, that the key governs its component in key
 generation, key import and TLS advertising.
 
-**Limits.** One case is outside the keys' reach:
-
-- *RSA public keys below OpenSSL 3.5.* The provider decodes an RSA component's
-  public key from DER with a decoder fetched under the component's key. Before
-  3.5, libcrypto does not restrict decoders by property query, so an RSA public
-  key imports even when its key routes RSA to a provider that has none. Key
-  generation, private-key import and the operations still follow the key.
-
 Any provider that serves the component through the public EVP API works as the
 source — not just default or
 [oqsprovider](https://github.com/open-quantum-safe/oqs-provider). For example,

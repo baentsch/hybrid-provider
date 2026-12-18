@@ -1387,58 +1387,6 @@ static int hybrid_set_params_fn(void *vkey, const OSSL_PARAM params[])
 
 /* --- Key Generation --- */
 
-/*
- * Generate a component key via the generic EVP keygen path.
- *
- * We deliberately avoid EVP_PKEY_Q_keygen(): that convenience helper only
- * accepts algorithm names from a hardcoded allowlist in libcrypto (RSA, EC,
- * the EdDSA/ECDH curves, SM2). ML-KEM/ML-DSA were not added to that list until
- * OpenSSL 3.5, so relying on it would both break on 3.4.x and contradict the
- * provider's goal of composing arbitrary sub-algorithms from any provider.
- * EVP_PKEY_CTX_new_from_name() resolves the algorithm purely by name and
- * property query, with no such restriction.
- */
-EVP_PKEY *
-hybrid_component_keygen(OSSL_LIB_CTX *libctx, const char *propq,
-                        const char *alg_name, const char *group_name,
-                        int modulus_bits)
-{
-    EVP_PKEY_CTX *ctx = NULL;
-    EVP_PKEY *pkey = NULL;
-
-    ctx = EVP_PKEY_CTX_new_from_name(libctx, alg_name, propq);
-    if (ctx == NULL || EVP_PKEY_keygen_init(ctx) <= 0)
-        goto err;
-
-    if (group_name != NULL) {
-        OSSL_PARAM parr[2];
-
-        parr[0] = OSSL_PARAM_construct_utf8_string(OSSL_PKEY_PARAM_GROUP_NAME,
-                                                   (char *)group_name, 0);
-        parr[1] = OSSL_PARAM_construct_end();
-        if (EVP_PKEY_CTX_set_params(ctx, parr) <= 0)
-            goto err;
-    } else if (modulus_bits > 0) {
-        /* The size table's modulus (hybrid_key_comp_modulus_bits). */
-        size_t bits = (size_t)modulus_bits;
-        OSSL_PARAM parr[2];
-
-        parr[0] = OSSL_PARAM_construct_size_t(OSSL_PKEY_PARAM_RSA_BITS, &bits);
-        parr[1] = OSSL_PARAM_construct_end();
-        if (EVP_PKEY_CTX_set_params(ctx, parr) <= 0)
-            goto err;
-    }
-
-    if (EVP_PKEY_keygen(ctx, &pkey) <= 0) {
-        EVP_PKEY_free(pkey);
-        pkey = NULL;
-    }
-
-err:
-    EVP_PKEY_CTX_free(ctx);
-    return pkey;
-}
-
 typedef struct {
     OSSL_LIB_CTX *libctx;
     char *propq;

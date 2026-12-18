@@ -23,17 +23,6 @@
 
 /* Classical algorithms whose keys travel as raw octets (RFC 8410 / RFC 7748
  * forms) rather than DER. */
-static int trad_is_raw(const COMPOSITE_INFO *info)
-{
-    static const char *const raw[] = { "ED25519", "ED448", "X25519", "X448" };
-    size_t i;
-
-    for (i = 0; i < sizeof(raw) / sizeof(raw[0]); i++)
-        if (strcmp(info->trad_alg, raw[i]) == 0)
-            return 1;
-    return 0;
-}
-
 /* --- lifecycle --- */
 
 COMPOSITE_KEY *composite_key_new(void *provctx, const COMPOSITE_INFO *info)
@@ -203,14 +192,13 @@ typedef struct {
 static EVP_PKEY *gen_trad(OSSL_LIB_CTX *libctx, const COMPOSITE_INFO *info,
                           const char *p)
 {
-    if (strcmp(info->trad_alg, "EC") == 0)
+    const char *type = composite_trad_keytype(info);
+
+    if (strcmp(type, "EC") == 0)
         return EVP_PKEY_Q_keygen(libctx, p, "EC", info->trad_group);
-    if (trad_is_raw(info))
-        return EVP_PKEY_Q_keygen(libctx, p, info->trad_alg);
-    /* RSA: a plain RSA key of the combo's modulus size; the padding
-     * (PKCS#1 v1.5, PSS or OAEP) is chosen at use (composite_sig.c trad_op,
-     * composite_kem.c rsa_oaep_ctx). */
-    return EVP_PKEY_Q_keygen(libctx, p, "RSA", (size_t)info->trad_rsa_bits);
+    if (strcmp(type, "RSA") == 0)
+        return EVP_PKEY_Q_keygen(libctx, p, "RSA", (size_t)info->trad_rsa_bits);
+    return EVP_PKEY_Q_keygen(libctx, p, type);
 }
 
 static void *gen_init_info(void *provctx, const COMPOSITE_INFO *info)
@@ -345,7 +333,7 @@ static EVP_PKEY *load_trad_pub(OSSL_LIB_CTX *libctx, const char *propq,
 {
     if (strcmp(info->trad_alg, "EC") == 0)
         return load_ec_pub(libctx, propq, info->trad_group, pub, len);
-    if (trad_is_raw(info))
+    if (composite_trad_is_raw(info))
         return EVP_PKEY_new_raw_public_key_ex(libctx, info->trad_alg,
                                               propq, pub, len);
     /* RSA (any padding): raw form is i2d_PublicKey (RSAPublicKey) DER. */
@@ -384,7 +372,7 @@ static EVP_PKEY *load_trad_priv(OSSL_LIB_CTX *libctx, const char *propq,
                                 const COMPOSITE_INFO *info,
                                 const unsigned char *priv, size_t len)
 {
-    if (trad_is_raw(info))
+    if (composite_trad_is_raw(info))
         return EVP_PKEY_new_raw_private_key_ex(libctx, info->trad_alg,
                                                propq, priv, len);
     /* EC or RSA (any padding): pin the DER's key type to the row. */
