@@ -946,6 +946,107 @@ LD_LIBRARY_PATH=/path/to/openssl/lib64 OPENSSL_MODULES=$PWD ./provider_matrix 30
 Build and run instructions for the external providers, and a captured result
 set, are in [provider-interop-results.md](provider-interop-results.md).
 
+### `openssl speed` per provider setup (`test/hybrid_speed.py`)
+
+`test/hybrid_speed.py` (Python 3, standard library only) is a manual tool, not
+a ctest. It runs stock
+`openssl speed` for hybrid KEMs and signatures under several provider setups, and
+each result line says which providers ran it. The benches above measure with
+this project's own code. This one uses OpenSSL's own tool, so anyone can
+reproduce the numbers. It also compares against other providers' own hybrids,
+and pins each component to a provider. The
+[curl-nginx demo](integrations/curl-nginx-3alg/USAGE.md#measuring-speed)'s perf
+image ships it as `speed`.
+
+```sh
+test/hybrid_speed.py X25519MLKEM768 p384_mlkem768 -s default -s oqsprovider -s hybrid
+test/hybrid_speed.py -c p256_mldsa44 -s hybrid     # also each component alone
+test/hybrid_speed.py -h                             # every option
+```
+
+It takes the names `hybrid_scenarios.sh` uses: `OPENSSL_BIN` and
+`OPENSSL_LIBPATH` (default: this checkout's `.local`), and `MODULE_DIR` (default
+`build/`). `MODULE_DIR` holds `hybrid.so` and every other provider a setup names,
+for example a symlinked `oqsprovider.so`. `COMPONENT_PROVIDERS` sets the hybrid
+setups' private component context, as in `hybrid_scenarios.sh`.
+
+| setup (`-s`) | config | the hybrid comes from |
+|--------------|--------|-----------------------|
+| `default`, `oqsprovider`, … | the default provider plus that one | that provider (mandatory `-propquery provider=…`) |
+| `hybrid` | the default provider plus hybrid-provider | hybrid-provider |
+| `hybrid:C1,C2[,C3]` | as `hybrid`, with `alg<i>-propquery = provider=Ci` (`*`: no pin) | hybrid-provider, component *i* from *Ci* |
+| `@NAME` | `NAME.cnf` from `SPEED_CNF_DIR`, as is | whichever provider that config's fetch picks |
+
+Without `-s`, every module in `MODULE_DIR` that offers at least one of the
+algorithms is a setup. A pinned provider goes into hybrid-provider's private
+component context, next to `default` for the slots left unpinned. The `hybrid`
+setups turn `cede-to-default` off, so that hybrid-provider also serves the
+default provider's own hybrids (`X25519MLKEM768`, …) and the two can be
+compared.
+
+How it attributes each result: before measuring, a short run with
+`HYBRID_LOG=ops` (`openssl speed -testmode`) records which provider served each
+component. A `hybrid:` setup whose components did not come from the pinned
+providers is a FAIL. The measurement itself runs without the log. `n/a`, with
+the reason, means one of these:
+- the setup does not offer the name;
+- a pinned provider lacks the component, or does not generate its key;
+- the signature takes an input other than the fixed 32 bytes `openssl speed`
+  signs (the composites take a 64-byte SHA-512 prehash).
+
+A setup `openssl speed` refuses is a FAIL. Before it looks at the names asked
+for, it collects every KEM and signature the config loads into fixed-size
+tables (`MAX_KEM_NUM` in `apps/speed.c`, 111 KEMs; `MAX_SIG_NUM`, 111 or 256
+signatures depending on the release) and stops with "Too many KEMs registered"
+when they overflow, so the setup measures nothing. oqsprovider plus
+hybrid-provider in one context offer more than 111 KEMs. Same-named
+implementations of the setup's provider and another count twice; with
+`-propquery provider=hybrid`, hybrid-provider (composites on) fills 88 of the
+KEM slots and 77 of the signature slots (3.5.6).
+
+pkcs11-provider is refused, both as a setup and inside an `@NAME` config:
+`openssl speed` generates keys in a loop, and pkcs11-provider keeps every
+generated key pair on the token.
+
+`-c` adds, under each line hybrid-provider ran, each component timed alone from
+the provider that served it, in µs per operation, next to the hybrid's own time
+and their sum (local, `-t 1`, OpenSSL 3.5.6):
+
+```
+p384_mlkem768                               keygen/s          encaps/s          decaps/s
+  hybrid                                 1339 (1.00)        707 (1.00)       1397 (1.00)
+                                    ran as: hybrid-provider: EC:P-384@default MLKEM768@default
+    microseconds per op                 746.8            1414.4             715.8
+      EC:P-384@default                  681.2            1358.7             683.1       DHKEM ECP-384, incl. its KDF
+      MLKEM768@default                   30.2              16.9              26.5
+      sum of the components             711.4            1375.6             709.6
+```
+
+- **Post-quantum parts:** `openssl speed`'s KEM or signature timing, pinned with
+  `-propquery` to the provider the log names.
+- **X25519, X448 and the P-curves of a KEM:** `openssl speed`'s DHKEM of that
+  curve, pinned the same way. Encapsulation is a key generation plus a derive,
+  decapsulation a derive, each with DHKEM's small KDF on top. The hybrid itself
+  uses the plain key exchange, but `openssl speed`'s timing of that (`ecdh*`)
+  reports only the derive, not the key generation, and takes no `-propquery`;
+  DHKEM is the one timing with all three operations. Its KDF adds about 2 µs
+  (X25519: DHKEM decaps 29.4 µs, derive alone 27.0 µs; local, 3.5.6).
+- **ECDSA, EdDSA and RSA sign/verify, and the derive of a curve without a DHKEM
+  from that provider:** `openssl speed`'s own timing of them. It takes no
+  `-propquery`, so it runs under a config whose `default_properties` require
+  the provider (`default_properties = provider=wolfprov`), and every fetch it
+  makes comes from that provider or fails. A curve without a DHKEM is the
+  brainpool curves, or every curve of a provider that offers them as key
+  exchange only, as wolfProvider does. Only the derive (decapsulation) is
+  timed then.
+- **`-`:** a part `openssl speed` cannot time (for example, a classical key
+  generation without a DHKEM); that column then has no sum.
+- **Lines another provider ran** have no components to time: that is the
+  provider's own implementation.
+
+`openssl speed` measures CPU user time in one process. Compare numbers from one
+run on one machine.
+
 ## Environment variables
 
 Knobs read by the test and benchmark binaries (not by the provider itself — its

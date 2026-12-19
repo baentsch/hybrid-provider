@@ -227,15 +227,79 @@ do (exit 0 = every row behaved as listed):
 Without the cnf there is no `component-providers` / `alg<N>-propquery`, so
 every component is fetched from the application context with no steering.
 
+## Measuring speed
+
+Speed runs in the perf image: the demo image plus Python and the speed
+scripts, built on the demo image's layers (from the repo root; a build without
+`--target` is the demo image, as before):
+
+```sh
+docker build -f integrations/curl-nginx-3alg/Dockerfile --target perf -t hyp-3alg-perf .
+docker run --rm hyp-3alg-perf speed X25519MLKEM768 SecP384r1MLKEM1024 \
+    -s default -s wolfprov -s hybrid -s hybrid:wolfprov,wolfprov -s @strict
+```
+
+runs `openssl speed` for each algorithm under each setup and says which
+providers ran it. An excerpt (one local run, `-t 1`, OpenSSL 4.1.1,
+oqsprovider 4e35abd, liboqs 0.17.0):
+
+```
+X25519MLKEM768                        keygen/s          encaps/s          decaps/s
+  default                         17592 (1.00)      13969 (1.00)      18668 (1.00)
+                              ran as: default (mandatory -propquery provider=default)
+  wolfprov                        41351 (2.35)      21161 (1.51)      24547 (1.31)
+                              ran as: wolfprov (mandatory -propquery provider=wolfprov)
+  hybrid                          17178 (0.98)      13779 (0.99)      18704 (1.00)
+                              ran as: hybrid-provider: X25519@default MLKEM768@default
+  hybrid:wolfprov,wolfprov        24742 (1.41)      15804 (1.13)      20277 (1.09)
+                              ran as: hybrid-provider: X25519@wolfprov MLKEM768@wolfprov
+  @strict                         17254 (0.98)      13976 (1.00)      18576 (1.00)
+                              ran as: not hybrid-provider (another provider in this config)
+
+SecP384r1MLKEM1024                    keygen/s          encaps/s          decaps/s
+  default                          1376 (1.00)        739 (1.00)       1433 (1.00)
+                              ran as: default (mandatory -propquery provider=default)
+  wolfprov                        17752 (12.90)       9375 (12.68)      13742 (9.59)
+                              ran as: wolfprov (mandatory -propquery provider=wolfprov)
+  hybrid                           1444 (1.05)        749 (1.01)       1449 (1.01)
+                              ran as: hybrid-provider: EC:P-384@default MLKEM1024@default
+  hybrid:wolfprov,wolfprov        13101 (9.52)       4545 (6.15)       4181 (2.92)
+                              ran as: hybrid-provider: EC:P-384@wolfprov MLKEM1024@wolfprov
+  @strict                          1390 (1.01)        697 (0.94)       1401 (0.98)
+                              ran as: not hybrid-provider (another provider in this config)
+```
+
+The ratios compare each setup with the first one that measured the algorithm.
+`speed.sh` is the perf image's front end to the repository's
+[`test/hybrid_speed.py`](../../TESTING.md#openssl-speed-per-provider-setup-testhybrid_speedpy),
+which describes the setups, `-c` (each component timed alone), how each result
+is attributed and when a line shows `n/a`; `speed.sh -h` lists the options.
+The demo passes its own OpenSSL and provider modules, and the shipped
+`openssl.cnf`'s `component-providers` (`default oqsprovider`) for the `hybrid`
+setups. A pin adds its provider to those.
+
+| setup (`-s`) | config | the hybrid comes from |
+|--------------|--------|-----------------------|
+| `default`, `oqsprovider`, `wolfprov` | the default provider plus that one | that provider |
+| `hybrid`, `hybrid:C1,C2[,C3]` | the default provider plus hybrid-provider, components as shipped, `Ci` pinned | hybrid-provider |
+| `@max`, `@wolfprov`, `@strict` | the `HYP_STEERING` config, unchanged | whichever provider that config's fetch picks |
+| `@cede` | as above | `FAIL`: `openssl speed` refuses a config that loads more KEMs than it can collect, and oqsprovider plus hybrid-provider offer more |
+| `@softokn` | not available | `openssl speed` generates keys in a loop, and pkcs11-provider keeps every generated key pair on the token |
+
+The `hybrid` setups turn off `cede-to-default`, so that hybrid-provider serves
+the default provider's hybrids (`X25519MLKEM768`, …) too. The `@` configs keep
+it on, so there the default provider runs them, as in `@strict` above.
+
 ## The scripts
 
 | script | run as | what it does |
 |--------|--------|--------------|
-| `entrypoint.sh` | container entrypoint | `server` (default): builds the active config, derives the groups, runs both nginx servers. `selftest [GROUP...]`: hybrid server in the background plus `connect.sh`, exits with its result. `interop [-v] [GROUP...]`: both servers plus `interop.sh`, likewise. Anything else is run as given (`noconf.sh`, `bash`, `diff`, …). |
+| `entrypoint.sh` | container entrypoint | `server` (default): builds the active config, derives the groups, runs both nginx servers. `selftest [GROUP...]`: hybrid server in the background plus `connect.sh`, exits with its result. `interop [-v] [GROUP...]`: both servers plus `interop.sh`, likewise. `speed [ARGS]`: `speed.sh`, no servers (perf image). Anything else is run as given (`noconf.sh`, `bash`, `diff`, …). |
 | `interop.sh` | `docker exec <container> interop.sh [-v] [GROUP...]` | four-pairing interop check against oqsprovider's own hybrids |
 | `connect.sh` | `docker exec <container> connect.sh [GROUP...]` | hybrid server only: every group with curl and `openssl s_client`, with per-component provenance |
 | `hyp-env.sh` | sourced by the others | shared paths, the active config, the group derivation |
 | `noconf.sh` | `docker run --rm hyp-3alg noconf.sh` | what works without `openssl.cnf` |
+| `speed.sh` | `docker run --rm hyp-3alg-perf speed ALG... [-s SETUP]...` (perf image) | `openssl speed` per provider setup, with the providers that ran it ([Measuring speed](#measuring-speed)) |
 | `demo-help` | at shell start, or by hand | the in-container overview |
 | `build-wolfprovider-lean.sh` | build time only | compiles wolfSSL + wolfProvider against the shared OpenSSL |
 

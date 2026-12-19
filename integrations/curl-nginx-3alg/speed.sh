@@ -1,0 +1,40 @@
+#!/bin/bash
+# =============================================================================
+# speed.sh: the perf image's front end to hybrid_speed.py (test/hybrid_speed.py
+# in the repository): `openssl speed` per provider setup, with the demo's
+# OpenSSL, its provider modules and the shipped config's component providers.
+# It adds one kind of setup:
+#
+#   -s @MODE   a HYP_STEERING config as is: max, wolfprov, cede, strict
+#              (not softokn: openssl speed generates keys in a loop, and
+#              pkcs11-provider keeps each generated key pair on the token)
+#
+# Everything else: speed.sh -h.
+# =============================================================================
+set -u
+. "$(dirname "$0")/hyp-env.sh"
+
+# The @MODE configs, prepared as the servers' would be, for hybrid_speed.py's
+# @NAME (NAME.cnf in SPEED_CNF_DIR).
+MODES="${HYP_STATE}/speed-modes"
+prev=
+for a in "$@"; do
+    case "$a" in -h|--help) sed -n '3,10p' "$0" | sed 's/^# \{0,1\}//'; echo ;; esac
+    case "$prev:$a" in
+    -s:@softokn|--setup:@softokn)
+        echo "speed.sh: @softokn is not available here (generated keys stay on the token)" >&2; exit 1 ;;
+    -s:@*|--setup:@*)
+        mkdir -p "$MODES" || exit 1
+        ( export HYP_STATE="${MODES}/${a#@}" HYP_STEERING="${a#@}"
+          . "$(dirname "$0")/hyp-env.sh" && hyp_prepare_cnf >&2 && cp "$ACTIVE_CNF" "${MODES}/${a#@}.cnf" ) || exit 1 ;;
+    esac
+    prev="$a"
+done
+
+# Python runs without the demo's OPENSSL_CONF (Alpine's libcrypto cannot load
+# the demo's modules); hybrid_speed.py sets a config for each openssl run.
+HYB_MODULE=$(sed -n 's/^module *= *//p' "$HYBRID_CNF" | head -1)
+OPENSSL_BIN="$OPENSSL" MODULE_DIR="$MODULES" SOEXT="${HYB_MODULE##*.}" \
+COMPONENT_PROVIDERS="$(sed -n 's/^component-providers *= *//p' "$HYBRID_CNF")" \
+SPEED_CNF_DIR="$MODES" SPEED_LABEL="$(paste -sd' ' "${INSTALLDIR}/demo/upstream.txt" 2>/dev/null)" \
+    exec env -u OPENSSL_CONF "$(dirname "$0")/hybrid_speed.py" "$@"
