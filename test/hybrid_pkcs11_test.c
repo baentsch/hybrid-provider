@@ -44,6 +44,12 @@
  * component.
  * Rows the default provider also serves are crossed against it both ways (the
  * CLAUDE.md baseline) and handshaken over TLS 1.3 with a default-only server.
+ * Every row must bind each component: a KEM ciphertext with one component's
+ * part from another encapsulation must not decapsulate to the same secret
+ * (kem_self), and a signature with a byte changed in either component
+ * signature must not verify with a public-only copy. Signature rows are also
+ * crossed both ways with their platform twin (the token components from the
+ * platform instead; sig_row).
  * The limits: with a component in the token provider the hybrid key exports
  * no private key, raw or as PKCS#8 (pkcs11-provider never exports a private
  * key); encapsulating to the key pair itself fails with a key-exchange or
@@ -289,10 +295,13 @@ static const char *const kryoptic_gaps[] = {
     "EC:brainpoolP256r1", "EC:brainpoolP384r1", "EC:brainpoolP512r1", NULL
 };
 /* NSS's freebl implements the curves P-256, P-384, P-521 and curve25519
- * (lib/freebl/ecl): no brainpool, no X448, no Ed448. */
+ * (lib/freebl/ecl): no brainpool, no X448, no Ed448. An "imported:" entry is
+ * a component whose public key, made elsewhere and imported into the token
+ * provider, does not verify there (component_verifies_imported): on softokn
+ * an Ed25519 public key. */
 static const char *const softokn_gaps[] = {
     "X448", "ED448", "EC:brainpoolP256r1", "EC:brainpoolP384r1",
-    "EC:brainpoolP512r1", NULL
+    "EC:brainpoolP512r1", "imported:ED25519", NULL
 };
 
 static const TOKEN_KIND token_kinds[] = {
@@ -595,6 +604,8 @@ typedef struct {
     const char *comp[HYBRID_MAX_COMP], *keytype[HYBRID_MAX_COMP],
                *group[HYBRID_MAX_COMP];
     int bits[HYBRID_MAX_COMP], is_kem[HYBRID_MAX_COMP];
+    size_t ct[HYBRID_MAX_COMP];  /* KEM: each component's ciphertext part, in
+                                  * wire order (the size tables) */
     int seeded;              /* the private key is a seed (hybrid_kem_cfrg) */
     int tls_codepoint;       /* a hybrid KEM's TLS group, else 0 */
     const char *priv_param;  /* the private key's raw parameter */
@@ -615,6 +626,7 @@ static void row_kem(ROW *w, size_t i)
         w->bits[k] = hybrid_sizes_modulus_bits(w->comp[k], &hybrid_kem_sizes[i],
                                                (unsigned)k);
         w->is_kem[k] = t->component[k].is_kem;
+        w->ct[k] = hybrid_kem_sizes[i].comp[t->wire[k]].ct;
     }
     w->seeded = hybrid_kem_cfrg[i].t_nseed != 0;
     w->tls_codepoint = t->tls_codepoint;
@@ -657,6 +669,9 @@ static void row_composite(ROW *w, const COMPOSITE_INFO *t)
     w->is_kem[HYBRID_COMP_ALG1] = 0;
     w->comp[HYBRID_COMP_ALG2] = w->keytype[HYBRID_COMP_ALG2] = t->pq_alg;
     w->is_kem[HYBRID_COMP_ALG2] = 1;
+    /* the ciphertext is the PQ part, then the classical one */
+    w->ct[0] = t->sizes->pq_ct;
+    w->ct[1] = t->sizes->trad_ct;
     w->priv_param = OSSL_PKEY_PARAM_PRIV_KEY;
 }
 #endif
@@ -741,7 +756,11 @@ typedef struct {
     const char *prov[HYBRID_MAX_COMP];  /* each slot's provider */
     const char *token;    /* the token provider */
     int on_token;         /* some slot is the token provider */
-    const char *const *gaps;  /* the token's (TOKEN_KIND.gaps) */
+    const TOKEN_KIND *kind;   /* the token's kind (its name, its gaps) */
+    /* The platform twin: the same slots with every component the token
+     * serves taken from the platform instead (NULL under control). */
+    OSSL_LIB_CTX *twin_ctx;
+    const char *twin_prov[HYBRID_MAX_COMP];
 } RUN;
 
 /* The first provider of role `role` (0: the platform), from the role lists. */
@@ -906,7 +925,7 @@ static OSSL_LIB_CTX *ctx_open(const char *const prov[], size_t n,
  * rows (rows differ in the number and the kinds of their components), opened
  * on first use and freed with the setup.
  */
-#define CTX_CACHE_MAX 16
+#define CTX_CACHE_MAX 32
 
 typedef struct {
     size_t n;
@@ -1135,10 +1154,11 @@ static unsigned char gap_probed[GAPS_MAX];
 
 static int token_gap(const RUN *r, const char *label)
 {
+    const char *const *gaps = r->kind->gaps;
     size_t i;
 
-    for (i = 0; i < GAPS_MAX && r->gaps != NULL && r->gaps[i] != NULL; i++)
-        if (strcmp(r->gaps[i], label) == 0) {
+    for (i = 0; i < GAPS_MAX && gaps != NULL && gaps[i] != NULL; i++)
+        if (strcmp(gaps[i], label) == 0) {
             gap_probed[i] = 1;
             return 1;
         }
@@ -1159,9 +1179,9 @@ static int gaps_unprobed(const TOKEN_KIND *k)
             return n + 1;
         }
         if (!gap_probed[i]) {
-            printf("FAIL: %s's listed gap %s was never probed: no row puts it "
-                   "on the token, drop it from the token table\n", k->name,
-                   k->gaps[i]);
+            printf("FAIL: %s's listed gap %s was never probed: no check on "
+                   "the token needed it, drop it from the token table\n",
+                   k->name, k->gaps[i]);
             n++;
         }
     }
@@ -1210,7 +1230,7 @@ static const char *row_unavailable(const RUN *r, int *fail)
                                            "this token)"
                                          : "%s cannot generate %s, not a gap "
                                            "of this token",
-                 r->prov[i], label);
+                 r->kind->name, label);
         return why;
     }
     return NULL;
@@ -1276,14 +1296,89 @@ static EVP_PKEY *pub_into(OSSL_LIB_CTX *ctx, const char *alg, const char *prop,
     return pk;
 }
 
+/* r's slots, the platform twin's instead (for log_check). */
+static RUN twin_of(const RUN *r)
+{
+    RUN tw = *r;
+
+    memcpy(tw.prov, r->twin_prov, sizeof(tw.prov));
+    tw.ctx = r->twin_ctx;
+    return tw;
+}
+
+/*
+ * Encapsulation to `pub` and decapsulation with `k` (both in r's slots) agree,
+ * and with any one component's part of the ciphertext (w->ct, wire order)
+ * taken from a second encapsulation, decapsulation fails or yields another
+ * secret: a round trip alone also passes a combiner that drops a component's
+ * secret. A spliced part is a valid ciphertext of its own (an EC point stays
+ * on the curve), so the check holds for every kind of component. Where the
+ * combiner also hashes part of the ciphertext (X-Wing, CFRG, composite), the
+ * splice changes the secret through the hash too; the KATs pin those
+ * combiners. The parts must add up to the ciphertext. *why says which step
+ * failed.
+ */
+static int kem_self(const RUN *r, EVP_PKEY *pub, EVP_PKEY *k, const char **why)
+{
+    const ROW *w = r->row;
+    unsigned char *ct = NULL, *ct2 = NULL, *mix = NULL, *ss = NULL,
+                  *ss2 = NULL, *out = NULL;
+    size_t ctlen = 0, ct2len = 0, sslen = 0, ss2len = 0, l, off = 0, i;
+    int ok;
+
+    *why = "shared secrets differ or an operation failed";
+    ok = hybrid_test_encaps_from(r->ctx, pub, HYBRID_TEST_PROPQ, &ct, &ctlen,
+                                 &ss, &sslen)
+         && hybrid_test_encaps_from(r->ctx, pub, HYBRID_TEST_PROPQ, &ct2,
+                                    &ct2len, &ss2, &ss2len)
+         && ct2len == ctlen
+         && (mix = OPENSSL_malloc(ctlen)) != NULL
+         && (out = OPENSSL_malloc(sslen)) != NULL;
+    l = sslen;
+    ok = ok && hybrid_test_decaps_from(r->ctx, k, HYBRID_TEST_PROPQ, ct, ctlen,
+                                       out, &l)
+         && l == sslen && CRYPTO_memcmp(ss, out, sslen) == 0;
+    for (i = 0; ok && i < w->n; i++) {
+        if (w->ct[i] == 0 || off + w->ct[i] > ctlen) {
+            *why = "the ciphertext does not split as the size table says";
+            ok = 0;
+            break;
+        }
+        memcpy(mix, ct, ctlen);
+        memcpy(mix + off, ct2 + off, w->ct[i]);
+        l = sslen;
+        if (hybrid_test_decaps_from(r->ctx, k, HYBRID_TEST_PROPQ, mix, ctlen,
+                                    out, &l)
+                && l == sslen && CRYPTO_memcmp(ss, out, sslen) == 0) {
+            *why = "a ciphertext with one component's part from another "
+                   "encapsulation decapsulates to the same secret";
+            ok = 0;
+        }
+        ERR_clear_error();
+        off += w->ct[i];
+    }
+    if (ok && off != ctlen) {
+        *why = "the ciphertext does not split as the size table says";
+        ok = 0;
+    }
+    OPENSSL_free(ct);
+    OPENSSL_free(ct2);
+    OPENSSL_free(mix);
+    OPENSSL_clear_free(ss, sslen);
+    OPENSSL_clear_free(ss2, ss2len);
+    OPENSSL_clear_free(out, sslen);
+    return ok;
+}
+
 /*
  * A hybrid KEM row: keygen; encapsulation to a public-only copy and
- * decapsulation (the TLS shape); and, where the platform serves the hybrid,
- * the cross both ways with the public keys round-tripping byte for byte.
+ * decapsulation (the TLS shape), with each component's ciphertext part bound
+ * into the secret (kem_self); and, where the platform serves the hybrid, the
+ * cross both ways with the public keys round-tripping byte for byte.
  */
 static int kem_row(const RUN *r, const char *alg, CAPTURE *cap)
 {
-    const char *dname = platform_kem_name(r, alg);
+    const char *dname = platform_kem_name(r, alg), *why = NULL;
     EVP_PKEY *hk = NULL, *hpub = NULL, *dk = NULL, *dpub = NULL, *hpub_d = NULL;
     unsigned char *enc = NULL, *denc = NULL;
     size_t enclen = 0, denclen = 0;
@@ -1300,8 +1395,7 @@ static int kem_row(const RUN *r, const char *alg, CAPTURE *cap)
     enclen = hk != NULL ? pub_bytes(hk, &enc) : 0;
     hpub = enclen > 0 ? pub_into(r->ctx, alg, HYBRID_TEST_PROPQ, enc, enclen)
                       : NULL;
-    ok = hpub != NULL && hybrid_test_kem_agree(r->ctx, hpub, HYBRID_TEST_PROPQ,
-                                               hk, HYBRID_TEST_PROPQ);
+    ok = hpub != NULL && kem_self(r, hpub, hk, &why);
     if (ok && dname != NULL) {
         /* default encapsulates to the hybrid key, hybrid decapsulates */
         hpub_d = pub_into(r->ctx, dname, HYBRID_TEST_PLATFORM_PROPQ, enc, enclen);
@@ -1321,8 +1415,8 @@ static int kem_row(const RUN *r, const char *alg, CAPTURE *cap)
     capture_end(cap);
     if (!ok) {
         printf("FAIL: %s\n", hk == NULL ? "keygen" : hpub == NULL
-               ? "public key import / round trip" : "shared secrets differ or "
-               "an operation failed");
+               ? "public key import / round trip" : why != NULL ? why
+               : "shared secrets differ or an operation failed");
         ERR_print_errors_fp(stdout);
         capture_dump(cap);
     }
@@ -1341,32 +1435,246 @@ static int kem_row(const RUN *r, const char *alg, CAPTURE *cap)
     return ok;
 }
 
-/* A hybrid signature row: keygen, then the signature self-check (sign,
- * verify, refuse a changed message; key_util.h). */
-static int sig_row(const RUN *r, const char *alg, CAPTURE *cap)
+/*
+ * Whether the provider `prop` selects verifies, with a public key imported
+ * into it, a signature the platform made with a fresh key of component
+ * `comp` (curve `group`, RSA modulus `bits`, as the row has them).
+ */
+static int component_verifies_imported(OSSL_LIB_CTX *ctx, const char *prop,
+                                       const char *comp, const char *group,
+                                       int bits)
 {
-    EVP_PKEY *k = NULL;
+    static const unsigned char m[] = "imported public key probe";
+    EVP_PKEY *k = hybrid_test_component_keygen(ctx, comp,
+                                               HYBRID_TEST_PLATFORM_PROPQ,
+                                               group, bits);
+    EVP_PKEY *pub = NULL;
+    EVP_PKEY_CTX *c = NULL;
+    OSSL_PARAM *params = NULL;
+    unsigned char *sig = NULL;
+    size_t siglen = 0;
     int ok;
 
-    printf("  %-14s %-24s sig ... ", r->cfg->name, alg);
+    ok = k != NULL
+         && (sig = hybrid_test_sign_from(ctx, k, HYBRID_TEST_PLATFORM_PROPQ,
+                                         NULL, NULL, m, sizeof(m),
+                                         &siglen)) != NULL
+         && EVP_PKEY_todata(k, EVP_PKEY_PUBLIC_KEY, &params) > 0
+         && (c = EVP_PKEY_CTX_new_from_name(ctx, comp, prop)) != NULL
+         && EVP_PKEY_fromdata_init(c) > 0
+         && EVP_PKEY_fromdata(c, &pub, EVP_PKEY_PUBLIC_KEY, params) > 0
+         && hybrid_test_verify_from(ctx, pub, prop, NULL, NULL, sig, siglen, m,
+                                    sizeof(m));
+    ERR_clear_error();
+    OSSL_PARAM_free(params);
+    EVP_PKEY_CTX_free(c);
+    EVP_PKEY_free(pub);
+    EVP_PKEY_free(k);
+    OPENSSL_free(sig);
+    return ok;
+}
+
+/*
+ * After the platform twin's signature did not verify in r's slots: whether
+ * that is a listed gap of the token (an "imported:" entry,
+ * component_verifies_imported). Probes each token component; *fail is set
+ * when a probe contradicts the list. Returns the gap's description, or NULL
+ * if none explains the failure.
+ */
+static const char *imported_gap(const RUN *r, int *fail)
+{
+    static char why[2 * HYBRID_TEST_LABEL_MAX];
+    const ROW *w = r->row;
+    char prop[HYBRID_TEST_PROPQ_MAX], label[HYBRID_TEST_LABEL_MAX];
+    const char *found = NULL;
+    size_t i;
+    int gap, verifies;
+
+    *fail = 0;
+    for (i = 0; i < w->n; i++) {
+        if (strcmp(r->prov[i], r->token) != 0)
+            continue;
+        snprintf(label, sizeof(label), "imported:%s%s%s", w->keytype[i],
+                 w->group[i] != NULL ? ":" : "",
+                 w->group[i] != NULL ? w->group[i] : "");
+        gap = token_gap(r, label);
+        verifies = component_verifies_imported(r->ctx,
+                                               hybrid_test_propq(prop,
+                                                                 r->token, 0),
+                                               w->keytype[i], w->group[i],
+                                               w->bits[i]);
+        if (verifies == gap) {
+            *fail = 1;
+            snprintf(why, sizeof(why), verifies
+                     ? "%s verifies with %s, listed as a gap of this token: "
+                       "update its gaps"
+                     : "%s does not verify with %s, not a gap of this token",
+                     r->kind->name, label);
+            return why;
+        }
+        if (gap && found == NULL) {
+            snprintf(why, sizeof(why), "%s does not verify with an imported "
+                     "%s public key, a gap of this token", r->kind->name,
+                     label + strlen("imported:"));
+            found = why;
+        }
+    }
+    return found;
+}
+
+/*
+ * Whether verifying `sig` with `pub` in ctx fails once one byte is changed at
+ * `at`. The caller's buffer is restored.
+ */
+static int sig_refused_at(OSSL_LIB_CTX *ctx, EVP_PKEY *pub, unsigned char *sig,
+                          size_t siglen, size_t at, const unsigned char *msg,
+                          size_t msglen)
+{
+    int refused;
+
+    sig[at] ^= 0x01;
+    refused = hybrid_test_verify_rejects(ctx, pub, HYBRID_TEST_PROPQ, NULL, sig,
+                                         siglen, msg, msglen);
+    sig[at] ^= 0x01;
+    return refused;
+}
+
+/*
+ * A hybrid signature row, in three steps, each with its HYBRID_LOG=ops lines
+ * checked:
+ *   - the platform twin (r->twin_ctx: every token component from the
+ *     platform) generates a key and signs;
+ *   - r's slots generate a key and sign; that key and a public-only copy (in
+ *     the token provider a public-key object) verify it. The copy refuses it
+ *     over a changed message and with one byte changed in either component
+ *     signature: the first byte of the first (past a hybrid's UINT32 length
+ *     prefix) and the last byte, which lies in the second, so a verify that
+ *     ignores one component fails. A public-only copy of the twin's key
+ *     verifies the twin's signature here;
+ *   - a public-only copy of r's key in the twin verifies r's signature.
+ * The last two cross each token component with the platform's own (ML-DSA,
+ * ECDSA, EdDSA, RSA), both ways.
+ */
+static int sig_row(const RUN *r, const char *alg, CAPTURE *cap)
+{
+    static const unsigned char msg[] = "hybrid_pkcs11_test signature";
+    unsigned char bad[sizeof(msg)];
+    RUN tw = twin_of(r);
+    EVP_PKEY *k = NULL, *pub = NULL, *tk = NULL, *tpub = NULL, *xpub = NULL;
+    unsigned char *sig = NULL, *tsig = NULL;
+    size_t siglen = 0, tsiglen = 0;
+    size_t first = r->row->family == FAM_SIG ? HYBRID_TEST_SIG_PREFIX_LEN : 0;
+    const char *why = NULL, *gapped = NULL;
+    int ok, gap_fail = 0;
+
+    printf("  %-14s %-24s sig + halves + platform cross ... ", r->cfg->name,
+           alg);
     fflush(stdout);
+    memcpy(bad, msg, sizeof(msg));
+    bad[0] ^= 0x01;
+
+    /* 1. the twin signs */
     if (!capture_begin(cap)) {
         printf("FAIL: cannot capture stderr\n");
         return 0;
     }
-    k = hybrid_test_keygen(r->ctx, alg);
-    ok = k != NULL && hybrid_test_sig_selfcheck(r->ctx, k, HYBRID_TEST_PROPQ);
+    tk = hybrid_test_keygen(r->twin_ctx, alg);
+    tsig = tk != NULL ? hybrid_test_sign_from(r->twin_ctx, tk,
+                                              HYBRID_TEST_PROPQ, NULL, NULL,
+                                              msg, sizeof(msg), &tsiglen)
+                      : NULL;
     capture_end(cap);
-    if (!ok) {
-        printf("FAIL: %s\n", k == NULL ? "keygen" : "sign / verify");
+    ok = tsig != NULL;
+    if (!ok)
+        why = "platform twin keygen / sign";
+    ok = ok && log_check(&tw, cap->text, alg, "keygen", 1)
+         && log_check(&tw, cap->text, alg, "sign", 1);
+
+    /* 2. r's slots: sign, verify, refuse each changed half, verify the twin */
+    if (ok && !capture_begin(cap)) {
+        printf("FAIL: cannot capture stderr\n");
+        ok = 0;
+    }
+    if (ok) {
+        k = hybrid_test_keygen(r->ctx, alg);
+        sig = k != NULL ? hybrid_test_sign_from(r->ctx, k, HYBRID_TEST_PROPQ,
+                                                NULL, NULL, msg, sizeof(msg),
+                                                &siglen)
+                        : NULL;
+        pub = sig != NULL ? hybrid_test_reimport(r->ctx, alg, k,
+                                                 EVP_PKEY_PUBLIC_KEY) : NULL;
+        tpub = pub != NULL ? hybrid_test_reimport(r->ctx, alg, tk,
+                                                  EVP_PKEY_PUBLIC_KEY) : NULL;
+        if (k == NULL || sig == NULL)
+            why = k == NULL ? "keygen" : "sign";
+        else if (pub == NULL || tpub == NULL)
+            why = "public-only copy";
+        else if (siglen <= first + 1)
+            why = "signature too short to have two components";
+        else if (!hybrid_test_verify_from(r->ctx, k, HYBRID_TEST_PROPQ, NULL,
+                                          NULL, sig, siglen, msg, sizeof(msg))
+                 || !hybrid_test_verify_from(r->ctx, pub, HYBRID_TEST_PROPQ,
+                                             NULL, NULL, sig, siglen, msg,
+                                             sizeof(msg)))
+            why = "verify (key / public-only copy)";
+        else if (!hybrid_test_verify_rejects(r->ctx, pub, HYBRID_TEST_PROPQ,
+                                             NULL, sig, siglen, bad,
+                                             sizeof(bad)))
+            why = "a changed message verifies";
+        else if (!sig_refused_at(r->ctx, pub, sig, siglen, first, msg,
+                                 sizeof(msg)))
+            why = "a changed first component signature verifies";
+        else if (!sig_refused_at(r->ctx, pub, sig, siglen, siglen - 1, msg,
+                                 sizeof(msg)))
+            why = "a changed last component signature verifies";
+        else if (!hybrid_test_verify_from(r->ctx, tpub, HYBRID_TEST_PROPQ, NULL,
+                                          NULL, tsig, tsiglen, msg,
+                                          sizeof(msg))
+                 && ((gapped = imported_gap(r, &gap_fail)) == NULL
+                     || gap_fail))
+            why = gapped != NULL ? gapped
+                  : "the platform twin's signature does not verify here";
+        capture_end(cap);
+        ok = why == NULL;
+        /* key, public-only copy, and the twin's key unless a gap */
+        ok = ok && log_check(r, cap->text, alg, "keygen", 1)
+             && log_check(r, cap->text, alg, "sign", 1)
+             && log_check(r, cap->text, alg, "verify", gapped != NULL ? 2 : 3);
+    }
+
+    /* 3. the twin verifies r's signature */
+    if (ok && !capture_begin(cap)) {
+        printf("FAIL: cannot capture stderr\n");
+        ok = 0;
+    }
+    if (ok) {
+        xpub = hybrid_test_reimport(r->twin_ctx, alg, k, EVP_PKEY_PUBLIC_KEY);
+        if (xpub == NULL)
+            why = "public-only copy in the platform twin";
+        else if (!hybrid_test_verify_from(r->twin_ctx, xpub, HYBRID_TEST_PROPQ,
+                                          NULL, NULL, sig, siglen, msg,
+                                          sizeof(msg)))
+            why = "the platform twin does not verify the signature";
+        capture_end(cap);
+        ok = why == NULL && log_check(&tw, cap->text, alg, "verify", 1);
+    }
+    if (why != NULL) {
+        printf("FAIL: %s\n", why);
         ERR_print_errors_fp(stdout);
         capture_dump(cap);
+    } else if (ok && gapped != NULL) {
+        /* the twin-to-token direction did not run */
+        printf("(platform signature not verified here: %s) ", gapped);
+        skipped++;
     }
-    ok = ok && log_check(r, cap->text, alg, "keygen", 1)
-         && log_check(r, cap->text, alg, "sign", 1)
-         && log_check(r, cap->text, alg, "verify", 1);
     ERR_clear_error();
     EVP_PKEY_free(k);
+    EVP_PKEY_free(pub);
+    EVP_PKEY_free(tk);
+    EVP_PKEY_free(tpub);
+    EVP_PKEY_free(xpub);
+    OPENSSL_free(sig);
+    OPENSSL_free(tsig);
     return ok;
 }
 
@@ -1726,7 +2034,7 @@ static size_t run_setup(const SLOTS *cfg, const char *const kprov[NKIND],
             r.cfg = cfg;
             r.row = &w;
             r.token = tokprov;
-            r.gaps = t->kind->gaps;
+            r.kind = t->kind;
             for (k = 0; k < w.n; k++) {
                 kind = component_kind(srv, w.keytype[k]);
                 if (kind == KIND_EXP && cfg->role[KIND_EXP] != 0) {
@@ -1761,6 +2069,20 @@ static size_t run_setup(const SLOTS *cfg, const char *const kprov[NKIND],
                        cfg->name, w.name);
                 failed++;
                 continue;
+            }
+            if (!cfg->limits_only) {
+                RUN tw = r;
+
+                for (k = 0; k < w.n; k++)
+                    if (strcmp(r.prov[k], tokprov) == 0)
+                        tw.prov[k] = HYBRID_TEST_PLATFORM;
+                if ((r.twin_ctx = ctx_for(cache, &tw, module, t)) == NULL) {
+                    printf("  %-14s %-24s FAIL (no context for its platform "
+                           "twin)\n", cfg->name, w.name);
+                    failed++;
+                    continue;
+                }
+                memcpy(r.twin_prov, tw.prov, sizeof(r.twin_prov));
             }
             if (run_row(&r, srv, cap) && !cfg->limits_only
                     && !cover_add(&cover, &r, exp)) {

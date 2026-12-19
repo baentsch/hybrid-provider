@@ -75,9 +75,6 @@
 #define VERIFIES(k, sig, len) \
     hybrid_test_verify(ctx, (k), (sig), (len), msg, sizeof(msg), NULL)
 
-/* The hybrid signature's UINT32 big-endian component-1 length prefix. */
-#define PREFIX_LEN sizeof(uint32_t)
-
 static int tests, passed, failed, skipped;
 
 static void put_be32(unsigned char *p, uint32_t v)
@@ -284,7 +281,7 @@ static void check_sig(OSSL_LIB_CTX *ctx, const char *alg, SIG_FAMILY fam)
     /* S3: malformed signatures. */
     EXPECT((bad = OPENSSL_malloc(siglen)) != NULL, "alloc");
     EXPECT(!VERIFIES(pub, sig, 0), "empty signature");
-    EXPECT(!VERIFIES(pub, sig, PREFIX_LEN - 1),
+    EXPECT(!VERIFIES(pub, sig, HYBRID_TEST_SIG_PREFIX_LEN - 1),
            "signature shorter than a prefix");
     EXPECT(!VERIFIES(pub, sig, siglen - 1), "truncated signature");
     memcpy(bad, sig, siglen);
@@ -294,7 +291,7 @@ static void check_sig(OSSL_LIB_CTX *ctx, const char *alg, SIG_FAMILY fam)
      * lies in the second, so flip one in the first too, or a verify that
      * ignores one component passes. (Hybrid: past the length prefix.) */
     memcpy(bad, sig, siglen);
-    bad[fam == SIG_FAMILY_HYBRID ? PREFIX_LEN : 0] ^= 0x01;
+    bad[fam == SIG_FAMILY_HYBRID ? HYBRID_TEST_SIG_PREFIX_LEN : 0] ^= 0x01;
     EXPECT(!VERIFIES(pub, bad, siglen), "bit-flipped signature (first half)");
     memcpy(bad, sig, siglen);
     if (fam == SIG_FAMILY_HYBRID) {
@@ -303,7 +300,7 @@ static void check_sig(OSSL_LIB_CTX *ctx, const char *alg, SIG_FAMILY fam)
         put_be32(bad, 0xFFFFFFFFu);
         EXPECT(!VERIFIES(pub, bad, siglen),
                "len1 past the end");
-        put_be32(bad, (uint32_t)(siglen - PREFIX_LEN));
+        put_be32(bad, (uint32_t)(siglen - HYBRID_TEST_SIG_PREFIX_LEN));
         EXPECT(!VERIFIES(pub, bad, siglen),
                "empty component 2");
         put_be32(bad, 0);

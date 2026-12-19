@@ -397,8 +397,27 @@ always run. Every row still runs under control. The test prints how many rows
 each setup leaves to control for either reason. For each row:
 
 - **Operations:** a KEM keygen, encapsulation to a public-only copy and
-  decapsulation; a signature keygen, sign, verify, and rejection of a changed
-  message. `HYBRID_LOG=ops` must name each slot's provider for every component.
+  decapsulation; a signature keygen, sign, and verify with the key and with a
+  public-only copy (in the token provider a public-key object).
+  `HYBRID_LOG=ops` must name each slot's provider for every component.
+- **Both components bound:** a round trip also passes when one component is
+  ignored, so each component is changed on its own. For a KEM row, each
+  component's part of the ciphertext (split as the size tables say) is
+  replaced by that part of a second encapsulation, and decapsulation must fail
+  or give another secret. A spliced part is valid by itself, an EC point
+  included. Where the combiner also hashes part of the ciphertext (X-Wing, the
+  CFRG frameworks, composite ML-KEM), a spliced part changes the secret through
+  the hash as well, so there the splice shows that the part is used, not that
+  its component's secret is; the KATs pin those combiners. For a signature
+  row, the public-only copy must refuse the signature over a changed message
+  and with one byte changed in either component signature: the first byte of
+  the first (past a hybrid's length prefix) and the last byte.
+- **Platform twin** (signature rows): the same slots with every token
+  component taken from the default provider instead. The twin verifies the
+  token's signature, and a public-only copy of the twin's key verifies the
+  twin's signature on the token. That crosses each token component with
+  OpenSSL's own ML-DSA, ECDSA, EdDSA or RSA, both ways, which is an
+  independent check on softokn.
 - **Cross vs default:** where the default provider serves the same hybrid (the
   CLAUDE.md baseline), it encapsulates to our key and we decapsulate, then the
   reverse. The shared secrets match byte for byte, and each side's public key
@@ -433,9 +452,15 @@ A row skips only when a slot's provider lacks a capability it needs:
   PKCS#11 key type covers several curves, so each token-side component is
   probed by generating a key. A component that does not generate skips only if
   it is one of the token's listed gaps (its entry in the test's token table:
-  brainpool on both tokens, X448 and Ed448 on softokn); any other generation failure
-  fails the row, and so does a listed gap that generates. A listed gap no row
-  probes during the run fails the test, so the list holds nothing stale;
+  brainpool on both tokens, X448 and Ed448 on softokn); any other generation
+  failure fails the row, and so does a listed gap that generates. A listed gap
+  no row probes during the run fails the test, so the list holds nothing
+  stale;
+- the twin-to-token direction of the platform twin, when the token does not
+  verify with a public key imported from elsewhere: each token component is
+  then probed with a platform-made key and signature, and the direction skips
+  only for a listed `imported:` gap (Ed25519 on softokn); a probe that verifies
+  a listed gap, or fails an unlisted component, fails the row;
 - for a seed-keyed row (X-Wing and the CFRG framework rows): this provider
   holds the seed and imports the component keys it expands from it, so the
   token-side provider must build a usable key from an imported private value.
