@@ -249,7 +249,7 @@ RUN for l in liboqs.a libcrypto.a libssl.a libcurl.a; do \
     done
 
 ### === oqs-demos: slim runtime stage ===
-FROM alpine:${ALPINE_VERSION}
+FROM alpine:${ALPINE_VERSION} AS demo
 ARG INSTALLDIR
 ARG NGINX_PREFIX
 RUN apk update && apk --no-cache add pcre2 bash
@@ -287,3 +287,19 @@ EXPOSE 4433 4434
 # any other command (noconf.sh, bash, ...) is run as given.
 ENTRYPOINT ["entrypoint.sh"]
 CMD ["server"]
+
+### +++ ADDED: the perf image (`docker build --target perf -t hyp-3alg-perf`):
+### the demo image plus what performance evaluation needs, on its layers.
+### `docker run --rm hyp-3alg-perf speed ALG... [-s SETUP]...` +++
+FROM demo AS perf
+USER root
+# Alpine's own libcrypto must not load the demo's config (hybrid.so is built
+# for the demo's OpenSSL): apk runs without it.
+RUN env -u OPENSSL_CONF -u LD_LIBRARY_PATH apk --no-cache add python3
+COPY test/hybrid_speed.py                            ${INSTALLDIR}/bin/hybrid_speed.py
+COPY integrations/curl-nginx-3alg/speed.sh           ${INSTALLDIR}/bin/speed.sh
+RUN chmod +x ${INSTALLDIR}/bin/hybrid_speed.py ${INSTALLDIR}/bin/speed.sh
+USER demo
+
+### +++ ADDED: a build without --target is the demo image +++
+FROM demo

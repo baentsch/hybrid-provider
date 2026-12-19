@@ -33,6 +33,14 @@ docker build -f integrations/curl-nginx-3alg/Dockerfile -t hyp-3alg .
 docker build --build-arg UPSTREAM=main -f integrations/curl-nginx-3alg/Dockerfile -t hyp-3alg-main .
 ```
 
+`--target perf` builds the perf image instead: the demo image plus Python and
+`speed.sh` (`openssl speed` per provider setup), on the demo image's layers;
+see [Measuring speed](USAGE.md#measuring-speed).
+
+```sh
+docker build -f integrations/curl-nginx-3alg/Dockerfile --target perf -t hyp-3alg-perf .
+```
+
 The build needs Docker with BuildKit, network access, about 15 GB of free disk
 for the build cache and roughly 10 minutes of CPU time: it compiles OpenSSL,
 liboqs, wolfSSL, three providers, curl and nginx from source. The resulting
@@ -273,6 +281,7 @@ the same check one-shot and exits with its result.
 | `connect.sh` | per-group check against the hybrid server: negotiated group from four sources, plus which provider served each component on both ends |
 | `hyp-env.sh` | shared paths, active config and group derivation for the scripts |
 | `noconf.sh` | opt-in test: what still works with `openssl.cnf` removed (command-line activation only) |
+| `speed.sh` | `openssl speed` for hybrid KEMs and signatures per provider setup, with the providers that ran each measurement; perf image only, the front end to [`test/hybrid_speed.py`](../../test/hybrid_speed.py) |
 | `demo-help` | the overview an interactive shell opens with: ports, the config diff command, how to run the checks, doc links |
 | `shell-welcome.sh`, `profile-path.sh` | installed as `/etc/bash/hyp-welcome.sh` (prints `demo-help` once per interactive shell) and `/etc/profile.d/hyp-path.sh` (keeps the demo's `PATH` in login shells) |
 | `build-wolfprovider-lean.sh` | build time only: lean wolfSSL + wolfProvider build and drift guard |

@@ -55,6 +55,9 @@ More:
      connect.sh [GROUP...]        hybrid server only: which provider served each component
      noconf.sh                    what works without openssl.cnf (needs a fresh container:
                                   docker run --rm hyp-3alg noconf.sh)
+     speed.sh ALG... -s SETUP...  openssl speed per provider setup (perf image), e.g.
+                                  speed.sh X25519MLKEM768 -s default -s hybrid -s hybrid:wolfprov,wolfprov
+                                  (-c: each component alone too)
      demo-help                    show this again
 
 Docs:

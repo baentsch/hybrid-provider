@@ -13,6 +13,8 @@
 #   interop   start both servers in the background, run interop.sh (every
 #             shared group, every client/server stack pairing), exit with its
 #             result (one-shot).
+#   speed     run speed.sh: openssl speed per provider setup (no servers; the
+#             perf image only).
 #   <cmd>     run any other command unchanged (noconf.sh, bash, ...).
 # =============================================================================
 set -u
@@ -136,6 +138,14 @@ interop)
     RC=$?
     kill "$NGINX_PID" "$OQS_PID" 2>/dev/null
     exit "$RC"
+    ;;
+speed)
+    shift
+    [ -x "$(dirname "$0")/speed.sh" ] || {
+        echo "speed runs in the perf image: docker build --target perf -t hyp-3alg-perf ... (USAGE.md, Measuring speed)" >&2
+        exit 1
+    }
+    exec "$(dirname "$0")/speed.sh" "$@"
     ;;
 *)
     exec "$@"
