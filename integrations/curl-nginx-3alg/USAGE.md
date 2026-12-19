@@ -229,9 +229,9 @@ every component is fetched from the application context with no steering.
 
 ## Measuring speed
 
-Speed runs in the perf image: the demo image plus Python and the speed
-scripts, built on the demo image's layers (from the repo root; a build without
-`--target` is the demo image, as before):
+Speed runs in the perf image: the demo image plus Python, the speed scripts
+and the profiling tools ([below](#profiling)), built on the demo image's layers
+(from the repo root; a build without `--target` is the demo image, as before):
 
 ```sh
 docker build -f integrations/curl-nginx-3alg/Dockerfile --target perf -t hyp-3alg-perf .
@@ -289,6 +289,100 @@ setups. A pin adds its provider to those.
 The `hybrid` setups turn off `cede-to-default`, so that hybrid-provider serves
 the default provider's hybrids (`X25519MLKEM768`, …) too. The `@` configs keep
 it on, so there the default provider runs them, as in `@strict` above.
+
+### Profiling
+
+The perf image also has `perf`, `gdb` and `strace`, and the primitives' own
+benchmarks, built against the demo's libraries:
+
+| tool | what it times |
+|------|---------------|
+| `speed_kem`, `speed_sig` | liboqs (the library oqsprovider wraps): `speed_kem -d 1 ML-KEM-768`, `--algs` for the names |
+| `wolfcrypt-benchmark` | wolfCrypt (the library wolfProvider wraps): `wolfcrypt-benchmark -ecc -p384`, `-?` for the options |
+
+`speed --wrap CMD` runs every timed `openssl speed` command under `CMD`. In
+`CMD`, `{run}` becomes `ALG.CONFIG.N`, so that a tool writing to a file it is
+given (`perf -o`, `strace -o`) writes one file per run: `CONFIG` is `setup-0`
+for the first `-s`, `setup-1` for the second, …, or `comp-PROVIDER` for a
+component timed alone (`-c`); `N` counts the runs of `-r`. `CMD` runs in one
+new directory per invocation, `--wrap-dir DIR` (default
+`hybrid_speed-wrap-DATE-TIME`), so those files land there, next to
+`{run}.out`, each wrapped run's full output (for a tool that only prints); the
+end of the run says how many files it holds. `--print-cmd` prints each command
+with the config it runs under, to run it by hand. Wrapped rates are not
+comparable with unwrapped ones.
+
+The examples write to `out/` (from the repo root or anywhere else):
+
+```sh
+mkdir -p out && chmod 777 out
+```
+
+Where the time goes, wolfProvider's own hybrid (`setup-0`) next to
+hybrid-provider's with wolfProvider's components (`setup-1`). `perf` needs root
+and the `PERFMON` capability; read the profiles in the image:
+
+```sh
+docker run --rm --user root --cap-add PERFMON -v "$PWD/out:/out" -w /out hyp-3alg-perf \
+    speed SecP384r1MLKEM1024 -s wolfprov -s hybrid:wolfprov,wolfprov \
+    --wrap 'perf record -o {run}.perf' --wrap-dir p384
+for n in 0 1; do
+    docker run --rm --user root -v "$PWD/out:/out" -w /out hyp-3alg-perf \
+        perf report -i p384/SecP384r1MLKEM1024.setup-$n.1.perf --stdio --sort dso,sym --percent-limit 1
+done
+```
+
+Call graphs (`perf record -g` or `--call-graph dwarf`) stop in the libraries'
+assembly, which has no unwind information, so the callers' shares come out too
+small; compare flat profiles instead. A flat profile takes about 1.5 MB per run
+(the default `-t 3`).
+
+Hardware counters, the default provider's hybrid next to hybrid-provider's
+(`perf stat` prints them, so they land in `{run}.out`):
+
+```sh
+docker run --rm --user root --cap-add PERFMON -v "$PWD/out:/out" -w /out hyp-3alg-perf \
+    speed X25519MLKEM768 -s default -s hybrid \
+    --wrap 'perf stat -e cycles,instructions,cache-misses' --wrap-dir counters
+grep -E 'cycles|instructions|misses' out/counters/*.out
+```
+
+System calls, as the demo user (no root, no `PERFMON`): a count per call, and
+every file a run opens (its config, the OpenSSL libraries and provider modules
+it loads):
+
+```sh
+docker run --rm -v "$PWD/out:/out" -w /out hyp-3alg-perf \
+    speed X25519MLKEM768 -s hybrid --wrap 'strace -f -c -o {run}.strace' --wrap-dir syscalls
+docker run --rm -v "$PWD/out:/out" -w /out hyp-3alg-perf \
+    speed X25519MLKEM768 -s hybrid -t 1 --wrap 'strace -f -e trace=%file -o {run}.files' --wrap-dir files
+grep -v ENOENT out/files/X25519MLKEM768.setup-0.1.files
+```
+
+A debugger, in a shell in the container (the configs `--print-cmd` names live
+in the container's `/tmp`): keep the printed command, then run it under `gdb`,
+here stopping where hybrid-provider decapsulates a key-exchange component:
+
+```sh
+docker run --rm -it hyp-3alg-perf bash
+cmd=$(speed.sh SecP384r1MLKEM1024 -s hybrid:wolfprov,wolfprov -t 1 --print-cmd 2>&1 >/dev/null \
+      | sed -n 's/^hybrid_speed.py: \(env .*\)/\1/p' | head -1)
+echo "$cmd"
+gdb -ex 'set breakpoint pending on' -ex 'break decap_keyexchange' -ex run --args $cmd
+cat /tmp/hybrid_speed.*/setup-0.cnf     # the setup's config
+```
+
+A primitive alone, in its library and through its provider: HQC at level 3 in
+liboqs (`HQC-3`) and in oqsprovider (`hqc3`; the demo's oqsprovider leaves
+ML-KEM to the default provider), ML-KEM-768 in the default provider and wolfProvider, and P-384 in
+wolfCrypt (key agreement, ECDSA):
+
+```sh
+docker run --rm hyp-3alg-perf speed_kem -d 1 HQC-3                # liboqs; --algs for the names
+docker run --rm hyp-3alg-perf speed hqc3 -s oqsprovider
+docker run --rm hyp-3alg-perf speed ML-KEM-768 -s default -s wolfprov
+docker run --rm hyp-3alg-perf wolfcrypt-benchmark -ecc -p384
+```
 
 ## The scripts
 

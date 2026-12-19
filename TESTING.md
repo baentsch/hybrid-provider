@@ -1047,6 +1047,24 @@ p384_mlkem768                               keygen/s          encaps/s          
 `openssl speed` measures CPU user time in one process. Compare numbers from one
 run on one machine.
 
+For profiling and debugging, `--print-cmd` prints each timed `openssl speed`
+command with the config and library path it runs under (and keeps the work
+directory with those configs), to run by hand under `gdb` or `valgrind`.
+`--wrap CMD` runs each timed command under `CMD`, `{run}` naming algorithm,
+config and run, so that a tool writes one file per run:
+`--wrap 'perf record -o {run}.perf'`, `--wrap 'strace -f -c -o {run}.strace'`.
+`CMD` runs in one new directory per invocation (`--wrap-dir DIR`, default
+`hybrid_speed-wrap-DATE-TIME`), which also gets each wrapped run's full output
+as `{run}.out`, for tools that only print (`--wrap 'perf stat'`); the end of
+the run says how many files it holds. Each `openssl` run gets `OPENSSL_CONF`
+and `LD_LIBRARY_PATH` on its own command line (`env VAR=… openssl …`), so `CMD`
+runs without them and a tool linked against another libcrypto does not load
+the setup's providers; the rest of the environment (`OQS_CEDE_HYBRIDS`,
+`HYBRID_CEDE_TO_DEFAULT`, …) passes through unchanged. The probe runs are not
+wrapped, and wrapped rates are not comparable with unwrapped ones. The demo's
+perf image has `perf`, `gdb` and `strace` for this
+([Profiling](integrations/curl-nginx-3alg/USAGE.md#profiling)).
+
 ## Environment variables
 
 Knobs read by the test and benchmark binaries (not by the provider itself — its
