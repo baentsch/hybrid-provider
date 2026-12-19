@@ -296,11 +296,29 @@ static EVP_PKEY *ec_key_from_scalar(OSSL_LIB_CTX *libctx, const char *propq,
     return pk;
 }
 
+/* 1 iff the big-endian candidate k is in [1, order), both len bytes. k is the
+ * secret scalar: every byte is read the same way whatever its value
+ * (CONTRIBUTING.md, "Compare secrets in constant time"); only the verdict,
+ * which the rejection makes public anyway, is returned. borrow ends as 1 iff
+ * k - order borrows, i.e. k < order (each byte difference is in [-256, 255],
+ * so bit 8 of its unsigned wrap is the borrow). */
+static int scalar_in_range(const unsigned char *k, const unsigned char *order,
+                           size_t len)
+{
+    unsigned int borrow = 0, nonzero = 0;
+    size_t i = len;
+
+    while (i-- > 0) {
+        borrow = (((unsigned int)k[i] - order[i] - borrow) >> 8) & 1;
+        nonzero |= k[i];
+    }
+    return (int)(borrow & ((nonzero + 0xff) >> 8));
+}
+
 EVP_PKEY *hybrid_group_key_from_seed(OSSL_LIB_CTX *libctx, const char *propq,
                                      const char *alg, const char *group,
                                      const unsigned char *seed, size_t nseed)
 {
-    static const unsigned char zero[sizeof(p384_order)] = { 0 };
     size_t i, off, n = sizeof(cfrg_ec_groups) / sizeof(cfrg_ec_groups[0]);
 
     if (group == NULL)          /* X25519 / X448: the identity (§3.1.2) */
@@ -322,8 +340,7 @@ EVP_PKEY *hybrid_group_key_from_seed(OSSL_LIB_CTX *libctx, const char *propq,
         const unsigned char *k = seed + off;
         size_t len = cfrg_ec_groups[i].nscalar;
 
-        if (memcmp(k, zero, len) != 0
-                && memcmp(k, cfrg_ec_groups[i].order, len) < 0)
+        if (scalar_in_range(k, cfrg_ec_groups[i].order, len))
             return ec_key_from_scalar(libctx, propq, alg, group, k, len);
     }
     ERR_raise_data(ERR_LIB_PROV, ERR_R_PASSED_INVALID_ARGUMENT,

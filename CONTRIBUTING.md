@@ -115,6 +115,9 @@ The guide is the reference; the concrete expectations that already hold here are
   DER/SPKI/PKCS#8 blob or copying from it; never trust a length field blindly.
 - **Wipe secrets.** Zero private-key and shared-secret buffers on *every* exit
   path (`OPENSSL_cleanse` / `OPENSSL_clear_free` / `OPENSSL_secure_clear_free`).
+- **Compare secrets in constant time.** A check on secret bytes reads all of
+  them whatever their values: `CRYPTO_memcmp` for equality, a full-length loop
+  for an ordering (`scalar_in_range` in `hybrid_prov.c`), never `memcmp`.
 - **Guard every entry point.** A dispatch function checks its own pointer
   arguments and state (`HYBRID_ARG` / `HYBRID_BUF` / `HYBRID_INITED` in
   `hybrid_prov.h`) instead of relying on libcrypto's calling conventions, which
