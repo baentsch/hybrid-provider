@@ -31,10 +31,12 @@ for a in "$@"; do
     prev="$a"
 done
 
-# Python runs without the demo's OPENSSL_CONF (Alpine's libcrypto cannot load
-# the demo's modules); hybrid_speed.py sets a config for each openssl run.
+# Python runs on Alpine's own libraries, without the demo's OPENSSL_CONF and
+# library path (Alpine's libcrypto cannot load the demo's modules);
+# hybrid_speed.py sets both for each openssl run.
 HYB_MODULE=$(sed -n 's/^module *= *//p' "$HYBRID_CNF" | head -1)
-OPENSSL_BIN="$OPENSSL" MODULE_DIR="$MODULES" SOEXT="${HYB_MODULE##*.}" \
+OPENSSL_BIN="$OPENSSL" OPENSSL_LIBPATH="$(dirname "$MODULES")" \
+MODULE_DIR="$MODULES" SOEXT="${HYB_MODULE##*.}" \
 COMPONENT_PROVIDERS="$(sed -n 's/^component-providers *= *//p' "$HYBRID_CNF")" \
 SPEED_CNF_DIR="$MODES" SPEED_LABEL="$(paste -sd' ' "${INSTALLDIR}/demo/upstream.txt" 2>/dev/null)" \
-    exec env -u OPENSSL_CONF "$(dirname "$0")/hybrid_speed.py" "$@"
+    exec env -u OPENSSL_CONF -u LD_LIBRARY_PATH "$(dirname "$0")/hybrid_speed.py" "$@"

@@ -57,7 +57,9 @@ More:
                                   docker run --rm hyp-3alg noconf.sh)
      speed.sh ALG... -s SETUP...  openssl speed per provider setup (perf image), e.g.
                                   speed.sh X25519MLKEM768 -s default -s hybrid -s hybrid:wolfprov,wolfprov
-                                  (-c: each component alone too)
+                                  (-c: each component alone too; profiling: --wrap 'perf record
+                                  -o {run}.perf' --wrap-dir DIR, --print-cmd; USAGE.md "Profiling")
+     speed_kem, speed_sig, wolfcrypt-benchmark   liboqs's and wolfCrypt's own benchmarks (perf image)
      demo-help                    show this again
 
 Docs:

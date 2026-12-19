@@ -295,10 +295,19 @@ FROM demo AS perf
 USER root
 # Alpine's own libcrypto must not load the demo's config (hybrid.so is built
 # for the demo's OpenSSL): apk runs without it.
-RUN env -u OPENSSL_CONF -u LD_LIBRARY_PATH apk --no-cache add python3
+RUN env -u OPENSSL_CONF -u LD_LIBRARY_PATH apk --no-cache add python3 perf gdb strace
+# The primitives' own benchmarks, built in the builder stage against the
+# demo's libraries: liboqs (speed_kem, speed_sig) and wolfCrypt, under
+# wolfProvider (wolfcrypt-benchmark).
+COPY --from=builder /opt/liboqs/build/tests/speed_kem  ${INSTALLDIR}/bin/speed_kem
+COPY --from=builder /opt/liboqs/build/tests/speed_sig  ${INSTALLDIR}/bin/speed_sig
+COPY --from=builder /opt/wolfssl/wolfcrypt/benchmark/.libs/benchmark ${INSTALLDIR}/bin/wolfcrypt-benchmark
 COPY test/hybrid_speed.py                            ${INSTALLDIR}/bin/hybrid_speed.py
 COPY integrations/curl-nginx-3alg/speed.sh           ${INSTALLDIR}/bin/speed.sh
-RUN chmod +x ${INSTALLDIR}/bin/hybrid_speed.py ${INSTALLDIR}/bin/speed.sh
+RUN chmod +x ${INSTALLDIR}/bin/hybrid_speed.py ${INSTALLDIR}/bin/speed.sh && \
+    missing="$(ldd ${INSTALLDIR}/bin/speed_kem ${INSTALLDIR}/bin/speed_sig \
+                   ${INSTALLDIR}/bin/wolfcrypt-benchmark 2>&1 | grep 'not found')"; \
+    [ -z "$missing" ] || { echo "$missing" >&2; exit 1; }
 USER demo
 
 ### +++ ADDED: a build without --target is the demo image +++

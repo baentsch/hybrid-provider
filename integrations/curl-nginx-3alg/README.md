@@ -33,9 +33,10 @@ docker build -f integrations/curl-nginx-3alg/Dockerfile -t hyp-3alg .
 docker build --build-arg UPSTREAM=main -f integrations/curl-nginx-3alg/Dockerfile -t hyp-3alg-main .
 ```
 
-`--target perf` builds the perf image instead: the demo image plus Python and
-`speed.sh` (`openssl speed` per provider setup), on the demo image's layers;
-see [Measuring speed](USAGE.md#measuring-speed).
+`--target perf` builds the perf image instead: the demo image plus Python,
+`speed.sh` (`openssl speed` per provider setup), `perf`, `gdb`, `strace` and
+liboqs's and wolfCrypt's own benchmarks, on the demo image's layers; see
+[Measuring speed](USAGE.md#measuring-speed).
 
 ```sh
 docker build -f integrations/curl-nginx-3alg/Dockerfile --target perf -t hyp-3alg-perf .

@@ -64,6 +64,28 @@ algorithm's name (rsa3072). A part speed cannot time is "-", and its column
 has no sum. Lines another provider ran have no
 components to time: its own implementation.
 
+Profiling and debugging: --print-cmd prints every timed openssl speed command
+to stderr, with the OPENSSL_CONF and LD_LIBRARY_PATH it runs under, ready to
+run on its own (under gdb, valgrind, ...); it keeps the work directory, where
+those configs are. --keep keeps the work directory without printing.
+--wrap CMD runs every timed command under CMD, split as a shell would, with
+{run} replaced by ALG.CONFIG.N (the config of a setup, setup-0 for the first,
+or of a component's provider, comp-wolfprov; N counts -r), so that a tool
+writes one file per run, e.g.
+  --wrap 'perf record -o {run}.perf'   --wrap 'strace -f -c -o {run}.strace'
+CMD runs in one new directory per invocation, --wrap-dir DIR (default
+hybrid_speed-wrap-DATE-TIME), so its relative file names land there, next to
+{run}.out: each wrapped run's full output, CMD's and openssl speed's, for a
+tool that only prints (perf stat, strace -c without -o). The end of the run
+says how many files it holds. Wrapped rates are not comparable with unwrapped
+ones. The short probe runs are never wrapped.
+Every openssl run gets OPENSSL_CONF and LD_LIBRARY_PATH on its own command
+line (env VAR=... openssl ...), so CMD runs without them, and a tool linked
+against another libcrypto does not load the setup's providers. The rest of
+the environment (OQS_CEDE_HYBRIDS, HYBRID_CEDE_TO_DEFAULT, ...) passes
+through to CMD and openssl unchanged; HYBRID_LOG is set for the probe runs
+only.
+
 Not available: pkcs11-provider, as a setup or in an @NAME config. openssl speed
 generates keys in a loop, and pkcs11-provider keeps each generated key pair on
 the token.
@@ -75,20 +97,24 @@ least one measured something; 1 otherwise.
 import argparse
 import os
 import re
+import shlex
 import shutil
 import statistics
 import subprocess
 import sys
 import tempfile
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
 ME = Path(sys.argv[0]).name
 PROJECT_DIR = Path(__file__).resolve().parent.parent
 
-OPENSSL_BIN = os.environ.get("OPENSSL_BIN") or str(PROJECT_DIR / ".local/bin/openssl")
-OPENSSL_LIBPATH = os.environ.get("OPENSSL_LIBPATH", str(PROJECT_DIR / ".local/lib64"))
-MODULE_DIR = os.environ.get("MODULE_DIR") or str(PROJECT_DIR / "build")
+# Absolute, as wrapped runs (--wrap) run in their own directory.
+OPENSSL_BIN = os.path.abspath(os.environ.get("OPENSSL_BIN") or PROJECT_DIR / ".local/bin/openssl")
+OPENSSL_LIBPATH = ":".join(os.path.abspath(d) for d in os.environ.get(
+    "OPENSSL_LIBPATH", str(PROJECT_DIR / ".local/lib64")).split(":") if d)
+MODULE_DIR = os.path.abspath(os.environ.get("MODULE_DIR") or PROJECT_DIR / "build")
 SOEXT = os.environ.get("SOEXT") or ("dll" if os.name == "nt" or sys.platform == "cygwin" else "so")
 COMPONENT_PROVIDERS = os.environ.get("COMPONENT_PROVIDERS", "").split()
 SPEED_CNF_DIR = Path(os.environ.get("SPEED_CNF_DIR") or ".")
@@ -112,19 +138,26 @@ class SetupError(Exception):
     pass
 
 
-def openssl(args, cnf, log=False):
-    """Run openssl ARGS under config CNF, with HYBRID_LOG=ops if LOG; return its
-    stdout and stderr together (openssl speed writes its lines to either,
-    depending on the OpenSSL version)."""
-    env = dict(os.environ, OPENSSL_CONF=str(cnf))
-    env.pop("HYBRID_LOG", None)
+def openssl_cmd(args, cnf, log=False, wrap=()):
+    """The command line for openssl ARGS: under config CNF, OPENSSL_LIBPATH
+    first in the library path, HYBRID_LOG=ops if LOG, all set through env, so
+    a WRAP command before it runs without them."""
+    own = [f"OPENSSL_CONF={cnf}"]
     if log:
-        env["HYBRID_LOG"] = "ops"
+        own.append("HYBRID_LOG=ops")
     if OPENSSL_LIBPATH:
-        env["LD_LIBRARY_PATH"] = OPENSSL_LIBPATH + (":" + env["LD_LIBRARY_PATH"]
-                                                    if env.get("LD_LIBRARY_PATH") else "")
-    return subprocess.run([OPENSSL_BIN, *args], env=env, stdout=subprocess.PIPE,
-                          stderr=subprocess.STDOUT, text=True).stdout
+        rest = os.environ.get("LD_LIBRARY_PATH")
+        own.append(f"LD_LIBRARY_PATH={OPENSSL_LIBPATH}" + (f":{rest}" if rest else ""))
+    return [*wrap, "env", *own, OPENSSL_BIN, *args]
+
+
+def openssl(args, cnf, log=False, wrap=(), cwd=None):
+    """Run openssl_cmd() (in directory CWD); return its stdout and stderr
+    together (openssl speed writes its lines to either, depending on the
+    OpenSSL version)."""
+    env = {k: v for k, v in os.environ.items() if k not in ("OPENSSL_CONF", "HYBRID_LOG")}
+    return subprocess.run(openssl_cmd(args, cnf, log, wrap), env=env, cwd=cwd,
+                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True).stdout
 
 
 def provider_ok(name):
@@ -235,11 +268,23 @@ class Speed:
     seconds: int
     repeat: int
     work: Path
+    wrap: list = ()            # --wrap, split
+    wrap_dir: Path = None      # where wrapped runs run and write
+    print_cmd: bool = False    # --print-cmd
     comp_cnfs: dict = field(default_factory=dict)   # provider: (pinned, steered)
 
-    def run(self, cnf, prov, alg):
+    def run(self, cnf, prov, alg, n=1):
+        """One timed openssl speed run (the N-th of -r) of ALG under CNF."""
         args = ["speed", "-mr", "-seconds", str(self.seconds), *propquery(prov), alg]
-        return openssl(args, cnf)
+        run = f"{re.sub(r'[^A-Za-z0-9_-]', '_', alg)}.{Path(cnf).stem}.{n}"
+        wrap = [w.replace("{run}", run) for w in self.wrap]
+        if self.print_cmd and n == 1:
+            sys.stdout.flush()
+            print(f"{ME}: {shlex.join(openssl_cmd(args, cnf, wrap=wrap))}", file=sys.stderr)
+        out = openssl(args, cnf, wrap=wrap, cwd=self.wrap_dir if wrap else None)
+        if wrap:
+            (self.wrap_dir / f"{run}.out").write_text(out)
+        return out
 
     def rates(self, cnf, prov, alg, skip=1):
         """The medians of the rates in openssl speed's first "+F<n>:" line,
@@ -247,8 +292,8 @@ class Speed:
         and a size for the others) and any name in it. The line numbers and
         the name differ between OpenSSL versions. None if a run gave none."""
         runs = []
-        for _ in range(self.repeat):
-            m = RATES.search(self.run(cnf, prov, alg))
+        for n in range(1, self.repeat + 1):
+            m = RATES.search(self.run(cnf, prov, alg, n))
             if not m:
                 return None
             runs.append([float(f) for f in m.group(1).split(":")[skip:]
@@ -457,16 +502,51 @@ def main():
     p.add_argument("--csv", action="store_true",
                    help="one line per operation: alg,setup,part,ran_as,op,per_s,ratio "
                         "(part: whole, a component, or sum)")
+    p.add_argument("--print-cmd", action="store_true",
+                   help="print each timed openssl speed command to stderr (keeps the work directory)")
+    p.add_argument("--keep", action="store_true",
+                   help="keep the work directory (the configs) and print where it is")
+    p.add_argument("--wrap", metavar="CMD",
+                   help="run each timed openssl speed command under CMD; {run} becomes ALG.CONFIG.N; "
+                        "each run's output goes to {run}.out")
+    p.add_argument("--wrap-dir", metavar="DIR",
+                   help="where --wrap runs CMD and its files go (default: a new "
+                        "hybrid_speed-wrap-DATE-TIME)")
     a = p.parse_intermixed_args()
     if not os.access(OPENSSL_BIN, os.X_OK):
         sys.exit(f"{ME}: no openssl at {OPENSSL_BIN} (set OPENSSL_BIN)")
-
-    with tempfile.TemporaryDirectory() as tmp:
-        work = Path(tmp)
+    if a.wrap is not None:
         try:
-            return run(a, p, work)
-        except SetupError as e:
-            sys.exit(f"{ME}: {e}")
+            a.wrap = shlex.split(a.wrap)
+        except ValueError as e:
+            p.error(f"--wrap: {e}")
+        if not a.wrap or not shutil.which(a.wrap[0]):
+            p.error(f"--wrap: no command {a.wrap[0] if a.wrap else '(empty)'}")
+        a.wrap_dir = Path(a.wrap_dir or time.strftime("hybrid_speed-wrap-%Y%m%d-%H%M%S")).absolute()
+        try:
+            a.wrap_dir.mkdir(parents=True, exist_ok=True)
+        except OSError as e:
+            p.error(f"--wrap-dir: {e}")
+    elif a.wrap_dir:
+        p.error("--wrap-dir goes with --wrap")
+
+    work = Path(tempfile.mkdtemp(prefix="hybrid_speed."))
+    try:
+        return run(a, p, work)
+    except SetupError as e:
+        sys.exit(f"{ME}: {e}")
+    finally:
+        sys.stdout.flush()
+        if a.keep or a.print_cmd:
+            print(f"{ME}: work directory kept: {work}", file=sys.stderr)
+        else:
+            shutil.rmtree(work, ignore_errors=True)
+        if a.wrap:
+            files = sum(1 for _ in a.wrap_dir.iterdir())
+            if files:
+                print(f"{ME}: {files} file(s) from --wrap in {a.wrap_dir}", file=sys.stderr)
+            else:
+                a.wrap_dir.rmdir()
 
 
 def run(a, p, work):
@@ -510,7 +590,7 @@ def run(a, p, work):
         print(f"about {minutes} min for {len(algs)} algorithm(s) x {len(setups)} setup(s)")
 
     report = Report(setups, a.components, a.csv)
-    speed = Speed(a.seconds, a.repeat, work)
+    speed = Speed(a.seconds, a.repeat, work, a.wrap or (), a.wrap_dir, a.print_cmd)
     for alg in algs:
         base, ops = None, []
         for setup, cnf, prov in zip(setups, cnfs, provs):
