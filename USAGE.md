@@ -411,8 +411,11 @@ activate = 1
 ```
 
 softokn serves ML-KEM-512/768/1024, ML-DSA-44/65/87, ECDH and ECDSA on
-P-256/P-384/P-521, X25519 and RSA, but not X448 or brainpool, so the rows with
-those need another provider for that slot.
+P-256/P-384/P-521, X25519, Ed25519 and RSA, but not X448, Ed448 or brainpool,
+so the rows with those need another provider for that slot. With softokn, an
+Ed25519 public key imported from elsewhere (a peer's certificate, say) does not
+verify, so verify received signatures with an Ed25519 half with another
+provider for that slot.
 
 Limits:
 

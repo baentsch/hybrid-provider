@@ -20,6 +20,7 @@
  */
 #include <stdio.h>
 #include <stdlib.h>
+#include <stdint.h>
 #include <string.h>
 #include <openssl/evp.h>
 #include <openssl/err.h>
@@ -213,6 +214,10 @@ static inline int hybrid_test_verify_status(OSSL_LIB_CTX *ctx, EVP_PKEY *k,
     return r;
 }
 
+/* A hybrid signature's UINT32 big-endian length prefix (of the first component
+ * signature): UINT32(len1) || sig1 || sig2 (hybrid_sig.c). */
+#define HYBRID_TEST_SIG_PREFIX_LEN sizeof(uint32_t)
+
 /* 1 iff `sig` is a valid signature over msg[0..msglen). A refusal leaves its
  * reason on the error queue. */
 static inline int hybrid_test_verify_from(OSSL_LIB_CTX *ctx, EVP_PKEY *k,
@@ -366,30 +371,6 @@ static inline int hybrid_test_kem_agree(OSSL_LIB_CTX *ctx, EVP_PKEY *pub,
     OPENSSL_free(ct);
     OPENSSL_clear_free(s1, l1);
     OPENSSL_clear_free(s2, l1);
-    return r;
-}
-
-/* The signature self-check of `k` under `propq`: it signs a message, verifies
- * that signature and refuses it over a changed message. 1 iff all three hold;
- * a failure leaves its reason on the error queue. */
-static inline int hybrid_test_sig_selfcheck(OSSL_LIB_CTX *ctx, EVP_PKEY *k,
-                                            const char *propq)
-{
-    static const unsigned char msg[] = "hybrid signature self-check";
-    unsigned char bad[sizeof(msg)];
-    size_t siglen = 0;
-    unsigned char *sig = hybrid_test_sign_from(ctx, k, propq, NULL, NULL, msg,
-                                               sizeof(msg), &siglen);
-    int r;
-
-    memcpy(bad, msg, sizeof(msg));
-    bad[0] ^= 1;
-    r = sig != NULL
-        && hybrid_test_verify_from(ctx, k, propq, NULL, NULL, sig, siglen, msg,
-                                   sizeof(msg))
-        && hybrid_test_verify_rejects(ctx, k, propq, NULL, sig, siglen, bad,
-                                      sizeof(bad));
-    OPENSSL_free(sig);
     return r;
 }
 
