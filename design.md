@@ -1179,7 +1179,9 @@ mislabelled peer artifact, also peer-side: our tables are not at fault. A
 peer artifact that breaks a spec rule we enforce is reported as **peer
 non-conformance**, not FAIL, and does not open the issue; a new one is recorded
 in docs/pqc-corpus-interop.md. A FAIL is a failure the tool cannot explain. A
-**newer round** is a prompt to evaluate bumping `ROUND` / `VER`.
+**newer round** is a prompt to evaluate bumping `ROUND` / `VER`. A **peer list
+out of date** names a producer that now ships our OIDs in a kind: add it to that
+kind's list, or to `PEERS_EXCLUDED` with the reason it stays out.
 
 Rule of thumb: the committed tables and size constants track the **pinned
 release**, never `main`. The weekly tier is the signal that a future pin bump has

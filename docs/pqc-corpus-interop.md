@@ -84,6 +84,8 @@ the gate); `--peers` overrides all three at once.
 # read peers (default), generate ours, or both:
 python3 ./test/pqc_corpus_interop.py --openssl <ossl> --libpath <libdir> \
     --module-dir <build> [verify|generate|all]
+# check the curated peer lists against every corpus producer:
+python3 ./test/pqc_corpus_interop.py ... --producers "<name> ..." peers
 ```
 
 - **`verify`** (*they generate, we read*): download each peer's zip and classify
@@ -111,6 +113,12 @@ python3 ./test/pqc_corpus_interop.py --openssl <ossl> --libpath <libdir> \
   two zips are what a submission puts under `providers/hybrid-provider/`,
   after which the corpus CI verifies *us*.
 - **`all`** — both.
+- **`peers`**: the per-kind peer lists (`SIG_PEERS`, `KEM_PEERS`, `CMS_PEERS`)
+  are curated, so a mislabelled artifact in a kind a producer does not really
+  publish cannot redden the gate. This mode keeps them current: it reads the
+  zips of every `--producers` name and FAILs each producer that ships our OIDs
+  in a kind whose list leaves it out, unless `PEERS_EXCLUDED` names it with a
+  reason.
 
 Beyond verifying the cert / decapsulating / decrypting, the tool also checks
 **every shipped private-key form** (`_priv`, and ML-DSA/ML-KEM's `_seed` /
@@ -225,8 +233,8 @@ would be opt-in.
 [`scripts/check-pqc-certs-drift.sh`](../scripts/check-pqc-certs-drift.sh)
 (`.github/workflows/pqc-certs-interop.yml`, weekly) drives the tool's `generate`
 (for the composite OIDs our encoder emits) and `--strict verify`, then diffs our
-OIDs against the corpus's canonical `docs/oid_mapping.md` and flags a newer
-artifact round. It exits 0 in sync, 1 on drift (opens a tracking issue), 2 on a
+OIDs against the corpus's canonical `docs/oid_mapping.md`, flags a newer
+artifact round, and runs `peers` over every producer in the corpus. It exits 0 in sync, 1 on drift (opens a tracking issue), 2 on a
 tooling error. Run it locally with the same `OPENSSL_BIN` / `OPENSSL_LIBPATH` /
 `MODULE_DIR` the tool takes.
 
