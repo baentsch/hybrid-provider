@@ -14,6 +14,22 @@ client/server pairings, and shows that the two implementations are
 interchangeable on the wire. The same image also composes one hybrid group from
 three providers at once; see [THREE-PROVIDERS.md](THREE-PROVIDERS.md).
 
+## Prebuilt image
+
+Every change to `main` that can affect the image is published for amd64 and
+arm64 (`.github/workflows/demo-images.yml`); tagged as `hyp-3alg`, it runs every
+command in these docs as printed:
+
+```sh
+docker pull ghcr.io/baentsch/hybrid-provider
+docker tag ghcr.io/baentsch/hybrid-provider hyp-3alg
+```
+
+`:latest` is the newest `main`, `:sha-<commit>` a given one and `:<version>`
+a release. It is the default build below (`UPSTREAM=pinned`); its amd64 variant
+needs a CPU with AVX2 (`MLDSA_NATIVE_BACKEND`, under
+[Build details](#build-details)). To build it yourself instead:
+
 ## Build
 
 From the **repo root** (the image compiles hybrid-provider from the working tree):
@@ -324,9 +340,12 @@ with `--build-arg`, e.g. `--build-arg NGINX_VERSION=1.29.0`.
   [`test/oqs_pins.env`](../../test/oqs_pins.env), `main` both main branches.
   The refs actually built, with their commits, are recorded in the image at
   `/opt/pq/demo/upstream.txt`, and `interop.sh` prints them.
+- **`WOLFPROVIDER_REF`**: the
+  [wolfProvider](https://github.com/wolfSSL/wolfProvider) commit (or tag or
+  branch) to build; the default is a pinned commit.
 - **`MLDSA_NATIVE_PROVIDER_REF`**, **`MLDSA_NATIVE_BACKEND`**: the
   [mldsa-native-provider](https://github.com/baentsch/mldsa-native-provider)
-  ref (default `main`) and its backend: `AUTO` (default) uses mldsa-native's
+  ref (default: a pinned commit) and its backend: `AUTO` (default) uses mldsa-native's
   assembly on x86_64, which then needs a CPU with AVX2 where the image runs,
   and on AArch64; `PORTABLE` builds plain C.
 - **`ENABLE_TRACE=1`** builds OpenSSL with tracing (`OPENSSL_TRACE=…`). Not

@@ -1,0 +1,180 @@
+name: Demo images
+
+# Builds the curl-nginx demo image (integrations/curl-nginx-3alg) for
+# linux/amd64 and linux/arm64, each on a native runner (no emulation), runs
+# the image's own checks on each (selftest: the three-provider group;
+# interop: every group against oqsprovider), and publishes one multi-arch
+# image to GHCR only if both pass:
+#   push to main (a change the image may contain) -> :latest, :sha-<short>
+#   tag v<version>                                -> :<version>
+#   tag docker-test-<anything>, manual dispatch   -> build + check, no publish
+# Never on pull requests or other branch pushes: a build takes well over the
+# 2-minute push/PR budget (ci.yml), so a change to anything the image builds is
+# checked locally or with a docker-test-* tag before merging (CONTRIBUTING.md,
+# "Docker code").
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*', 'docker-test-*']
+    # Applies to the main push only; GitHub ignores path filters for tags.
+    # The image builds the whole tree (COPY .), so only documentation and
+    # licence files cannot change it.
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - 'LICENSE*'
+      - '.gitignore'
+  workflow_dispatch:
+
+concurrency:
+  group: demo-images-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PUBLISH: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) }}
+  DOCKERFILE: integrations/curl-nginx-3alg/Dockerfile
+  IMAGE_NAME: hybrid-provider   # ghcr.io/<owner>/<this>; the cache is <this>-buildcache
+  OCI_LABELS: |
+    org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+    org.opencontainers.image.revision=${{ github.sha }}
+
+jobs:
+  build:
+    name: build + check (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      packages: write   # the build cache, and the image when publishing
+    outputs:
+      publish: ${{ steps.names.outputs.publish }}
+    steps:
+      # Build times differ by architecture; record what they ran on.
+      - name: Runner CPU
+        run: lscpu | grep -E '^(Architecture|CPU\(s\)|Model name|Thread\(s\) per core|Core\(s\) per socket):'
+
+      - uses: actions/checkout@v4
+
+      - id: names
+        run: |
+          owner="${GITHUB_REPOSITORY_OWNER,,}"   # GHCR names are lowercase
+          echo "image=ghcr.io/${owner}/${IMAGE_NAME}" >> "$GITHUB_OUTPUT"
+          echo "cache=ghcr.io/${owner}/${IMAGE_NAME}-buildcache:${{ matrix.arch }}" >> "$GITHUB_OUTPUT"
+          echo "publish=${PUBLISH}" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ${{ env.DOCKERFILE }}
+          platforms: linux/${{ matrix.arch }}
+          labels: ${{ env.OCI_LABELS }}
+          load: true
+          tags: hyp-3alg:check
+          cache-from: type=registry,ref=${{ steps.names.outputs.cache }}
+          cache-to: type=registry,ref=${{ steps.names.outputs.cache }},mode=max,image-manifest=true,oci-mediatypes=true
+
+      - name: Versions built
+        run: docker run --rm --entrypoint cat hyp-3alg:check /opt/pq/demo/upstream.txt
+
+      - name: Check (selftest)
+        run: docker run --rm hyp-3alg:check selftest
+
+      - name: Check (interop)
+        run: docker run --rm hyp-3alg:check interop
+
+      # Same build, all layers cached from the step above, plus provenance
+      # and SBOM attestations; pushed by digest only: the publish job tags the
+      # multi-arch index. (It runs only if every build leg passed.)
+      - name: Push by digest
+        id: push
+        if: steps.names.outputs.publish == 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ${{ env.DOCKERFILE }}
+          platforms: linux/${{ matrix.arch }}
+          labels: ${{ env.OCI_LABELS }}
+          outputs: type=image,name=${{ steps.names.outputs.image }},push-by-digest=true,name-canonical=true,push=true
+          provenance: mode=max
+          sbom: true
+
+      - name: Record digest
+        if: steps.names.outputs.publish == 'true'
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          mkdir -p digests
+          touch "digests/${DIGEST#sha256:}"
+
+      - uses: actions/upload-artifact@v4
+        if: steps.names.outputs.publish == 'true'
+        with:
+          name: digests-${{ matrix.arch }}
+          path: digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    name: publish multi-arch image
+    needs: build
+    if: needs.build.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: digests-*
+          merge-multiple: true
+          path: digests
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/${{ env.IMAGE_NAME }}
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=sha,prefix=sha-,enable={{is_default_branch}}
+            type=semver,pattern={{version}}
+
+      - name: Create and push the multi-arch index
+        working-directory: digests
+        env:
+          IMAGE: ${{ fromJSON(steps.meta.outputs.json).tags[0] }}
+        run: |
+          set -euo pipefail
+          repo="${IMAGE%%:*}"
+          tags=$(jq -r '.tags[] | "-t " + .' <<< "$DOCKER_METADATA_OUTPUT_JSON")
+          docker buildx imagetools create $tags \
+            --annotation "index:org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}" \
+            --annotation "index:org.opencontainers.image.description=hybrid-provider curl-nginx demo (integrations/curl-nginx-3alg)" \
+            $(printf "${repo}@sha256:%s " *)
+          docker buildx imagetools inspect "$IMAGE"

@@ -48,13 +48,16 @@ ARG OPENSSL_TAG=openssl-4.1.1
 ARG UPSTREAM=pinned
 ARG NGINX_VERSION=1.30.9
 ARG CURL_VERSION=8.24.0
-### +++ ADDED: wolfProvider (supplies the ML-KEM-768 component; also ML-DSA) +++
-ARG WOLFPROVIDER_TAG=master
-### +++ ADDED: mldsa-native-provider (a further ML-DSA source) +++
+### +++ ADDED: wolfProvider (supplies the ML-KEM-768 component; also ML-DSA) and
+### mldsa-native-provider (a further ML-DSA source), each pinned to a commit so
+### that the published image (.github/workflows/demo-images.yml) is
+### reproducible (a tag or branch also works with --build-arg). Bump by hand,
+### then build and check the image (CONTRIBUTING.md, "Docker code"). +++
+ARG WOLFPROVIDER_REF=9d4e0b86ee0d3bf3b2143ea76585e75f5901b6e7
+ARG MLDSA_NATIVE_PROVIDER_REF=eab91b6270a3136ea4c9f9997f166c551c8229dc
 #   MLDSA_NATIVE_BACKEND=AUTO (its default) uses mldsa-native's assembly on
 #   x86_64 (AVX2, needed on the host that runs the image) and AArch64;
 #   PORTABLE builds plain C that runs anywhere.
-ARG MLDSA_NATIVE_PROVIDER_REF=main
 ARG MLDSA_NATIVE_BACKEND=AUTO
 
 ### +++ ADDED (opt-in, OFF by default): build OpenSSL with OSSL_TRACE support so
@@ -71,7 +74,7 @@ ARG OPENSSL_TAG
 ARG UPSTREAM
 ARG NGINX_VERSION
 ARG CURL_VERSION
-ARG WOLFPROVIDER_TAG
+ARG WOLFPROVIDER_REF
 ARG ENABLE_TRACE
 ARG INSTALLDIR
 ARG NGINX_PREFIX
@@ -142,7 +145,7 @@ RUN cmake -DCMAKE_BUILD_TYPE=Release \
 ### (fails the build on upstream drift). The provider registers under the name
 ### "wolfprov"; OSSL_PROVIDER_load looks for "wolfprov.so", so we symlink it. +++
 COPY integrations/curl-nginx-3alg/build-wolfprovider-lean.sh /tmp/build-wolfprovider-lean.sh
-RUN WOLFPROVIDER_TAG="${WOLFPROVIDER_TAG}" INSTALLDIR="${INSTALLDIR}" MODULES="${MODULES}" \
+RUN WOLFPROVIDER_REF="${WOLFPROVIDER_REF}" INSTALLDIR="${INSTALLDIR}" MODULES="${MODULES}" \
         bash /tmp/build-wolfprovider-lean.sh
 
 ### +++ ADDED: a PKCS#11 token as a component source (HYP_STEERING=softokn,
@@ -215,14 +218,10 @@ RUN git init -q mldsa-native-provider && \
         *) echo "mldsanative.so resolves libcrypto to '$crypto', not ${INSTALLDIR}" >&2; exit 1 ;; esac && \
     rm -rf mldsa-native-provider
 
-### +++ ADDED: hybrid-provider (the composer) built from this repo's sources +++
-COPY . /opt/hybrid-provider
-WORKDIR /opt/hybrid-provider
-RUN cmake -S . -B build-docker -DOPENSSL_ROOT_DIR="${INSTALLDIR}" && \
-    cmake --build build-docker --target hybrid-provider -j"$(nproc)" && \
-    cp build-docker/hybrid.so "${MODULES}/"
-
 ### === oqs-demos (curl Dockerfile): build curl against the shared OpenSSL ===
+# (ADDED: curl and nginx come before the hybrid-provider build, which copies
+# the whole tree: neither depends on it, so a change to the tree does not
+# rebuild them.)
 WORKDIR /opt/curl-${CURL_VERSION}
 RUN env LDFLAGS="-Wl,-rpath,${INSTALLDIR}/lib64" \
         ./configure --prefix="${INSTALLDIR}" \
@@ -239,6 +238,13 @@ RUN ./configure --prefix="${NGINX_PREFIX}" \
         --with-cc-opt="-I${INSTALLDIR}/include" \
         --with-ld-opt="-L${INSTALLDIR}/lib64 -Wl,-rpath,${INSTALLDIR}/lib64" && \
     make -j"$(nproc)" && make install
+
+### +++ ADDED: hybrid-provider (the composer) built from this repo's sources +++
+COPY . /opt/hybrid-provider
+WORKDIR /opt/hybrid-provider
+RUN cmake -S . -B build-docker -DOPENSSL_ROOT_DIR="${INSTALLDIR}" && \
+    cmake --build build-docker --target hybrid-provider -j"$(nproc)" && \
+    cp build-docker/hybrid.so "${MODULES}/"
 
 ### +++ ADDED: classical ECDSA P-256 CA + server cert (KEM group is independent
 ### of the cert signature algorithm, so no PQ-sig wiring is needed) +++

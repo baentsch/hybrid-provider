@@ -392,6 +392,37 @@ enforced two ways (both described in [TESTING.md](TESTING.md)):
 If you are resolving such a drift issue, adding the missing hybrid to the tables
 above is the fix.
 
+## Docker code
+
+The demo images under `integrations/` (Dockerfiles and the scripts and
+configuration they copy in) are not built on pull requests: one build takes
+far longer than the push/PR CI budget. `.github/workflows/demo-images.yml`
+builds the curl-nginx image for amd64 and arm64, runs its checks and publishes
+it to GHCR, but only after a merge to `main` (or on a release tag). A change
+that can affect an image, including a pin bump in the `Dockerfile` or in
+`test/oqs_pins.env` / `test/pkcs11_pins.env`, is therefore checked before the
+PR is merged, in one of two ways:
+
+- **Locally**, from the repo root (disk and time needed: the demo's
+  [README](integrations/curl-nginx-3alg/README.md#build)):
+
+  ```sh
+  docker build -f integrations/curl-nginx-3alg/Dockerfile -t hyp-3alg .
+  docker run --rm hyp-3alg selftest
+  docker run --rm hyp-3alg interop
+  ```
+
+- **In CI**, with push access to the repository: a `docker-test-*` tag on the
+  PR's head commit runs the same workflow on both architectures without
+  publishing; delete the tag afterwards.
+
+  ```sh
+  git tag docker-test-<topic> && git push origin docker-test-<topic>
+  git push origin :refs/tags/docker-test-<topic>   # once the run is done
+  ```
+
+The PR description says which of the two was run, and for which architecture.
+
 ## Submitting changes
 
 Open a pull request against

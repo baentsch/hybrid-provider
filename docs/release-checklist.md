@@ -60,6 +60,8 @@ issue left untriaged.
 - [ ] Dispatch the drift and interop workflows and confirm they pass:
       `oqs-hybrid-drift.yml`, `spec-drift.yml`, `pqc-certs-interop.yml`,
       `xwing-interop.yml`, `pkcs11-interop.yml`, `deprecation-tripwire.yml`.
+- [ ] After tagging: the tag's `demo-images.yml` run passed and published
+      `ghcr.io/baentsch/hybrid-provider:<version>` (amd64 and arm64).
 
 ### Open issues
 
