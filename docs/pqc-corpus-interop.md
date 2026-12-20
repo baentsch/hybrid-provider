@@ -135,7 +135,10 @@ Useful flags: `--providers "name[=/path] …"` (what to load), `--propquery` (pi
 contested algorithm to a provider), `--provider-param NAME:KEY=VAL`, `--csv PATH`
 (flat per-OID coverage table), `--compat-csv DIR` / `--csv-consumer NAME` (write
 the corpus's own `compatMatrices` submission CSVs, `<peer>_<consumer>.csv`; the
-consumer defaults to `hybrid-provider`, the name of our corpus folder; rows
+consumer defaults to `hybrid-provider`, the name of our corpus folder; each row
+ends in `zip_sha256`, the SHA-256 of the peer zip it was verified on, which
+the corpus requires and uses to drop results once the peer updates its zip;
+rows
 only for the OIDs this provider serves, each the result of a composition it
 performs: a plain algorithm a component provider serves directly is that
 provider's result, not ours; a missing row means the check did not apply, `N`

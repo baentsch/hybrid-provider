@@ -56,6 +56,7 @@
 
 import argparse
 import glob
+import hashlib
 import os
 import re
 import shutil
@@ -124,6 +125,13 @@ GEN_KEMRI = {
     SUF_KEMRI_AUTH_KDF: ('-aes-256-gcm',) + _KDF,
 }
 
+# compatMatrices headers, per docs/compat_matrix_instructions.md in the corpus:
+# R5 certs carry a type column, CMS v3 does not; both end in zip_sha256, the
+# SHA-256 of the producer's zip that was verified (results count only while it
+# matches the producer's current zip; the corpus CI rejects files without it).
+COMPAT_HEADER = {'certs': 'key_algorithm_oid,type,test_result,zip_sha256',
+                 'cms': 'key_algorithm_oid,test_result,zip_sha256'}
+
 _ARC_RE = re.compile(ARC + r'$')
 _OUR_ARCS_RE = re.compile(OUR_ARCS + r'$')
 
@@ -168,6 +176,7 @@ class Corpus:
         #           'nonconf':set(peers)}
         self._oidstat = {}
         self._fetch_cache = {}
+        self._zip_sha256 = {}       # (peer, zip_tag) -> SHA-256 of its zip
         self._compat_files = {}     # csv path -> set of rows already written
         self._component_cache = None  # lazily-built oid -> [component names]
         self._our_key = {}          # oid -> a key file the hybrid provider made
@@ -355,18 +364,20 @@ class Corpus:
 
         <compat-dir>/artifacts_<zip_tag>/<peer>_<consumer>.csv; certs carry a
         type column (cert/priv/seed/expandedkey/both/consistent), cms does not.
+        Every row ends in the SHA-256 of the peer zip the result came from.
         """
         f = os.path.join(self.compat_dir, f'artifacts_{zip_tag}',
                          f'{peer}_{self.csv_consumer}.csv')
         yn = 'Y' if ok else 'N'
-        row = f'{oid},{yn}' if fam == 'cms' else f'{oid},{typ},{yn}'
+        sha = self._zip_sha256[(peer, zip_tag)]
+        kind = 'cms' if fam == 'cms' else 'certs'
+        row = (f'{oid},{yn},{sha}' if kind == 'cms'
+               else f'{oid},{typ},{yn},{sha}')
         seen = self._compat_files.get(f)
         if seen is None:
             os.makedirs(os.path.dirname(f), exist_ok=True)
-            header = ('key_algorithm_oid,test_result' if fam == 'cms'
-                      else 'key_algorithm_oid,type,test_result')
             with open(f, 'w') as fh:
-                fh.write(header + '\n')
+                fh.write(COMPAT_HEADER[kind] + '\n')
             seen = self._compat_files[f] = set()
         if row not in seen:
             seen.add(row)
@@ -452,7 +463,8 @@ class Corpus:
         """Download + unzip a peer's artifact zip (cached per peer/prefix/tag).
 
         Returns the unpacked dir, or None if the zip is absent/unreachable.  sig
-        and kem share the one 'certs' zip, so the cache fetches it once.
+        and kem share the one 'certs' zip, so the cache fetches it once.  The
+        zip's SHA-256 is kept for the compatMatrices rows (zip_sha256).
         """
         key = (peer, zip_prefix, tag)
         if key in self._fetch_cache:
@@ -468,6 +480,9 @@ class Corpus:
                     and os.path.getsize(zf) > 0:
                 os.makedirs(d, exist_ok=True)
                 subprocess.run(['unzip', '-qo', zf, '-d', d], capture_output=True)
+                with open(zf, 'rb') as fh:
+                    self._zip_sha256[(peer, f'{zip_prefix}_{tag}')] = \
+                        hashlib.sha256(fh.read()).hexdigest()
                 result = d
         except (OSError, subprocess.TimeoutExpired):
             result = None
