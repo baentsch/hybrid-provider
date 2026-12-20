@@ -21,6 +21,15 @@
 # Exit code 0 == every row behaved as documented.
 # =============================================================================
 set -u
+. "$(dirname "$0")/hyp-env.sh"
+hyp_help "$@" <<EOF && exit 0
+noconf.sh
+  Checks what works without openssl.cnf: openssl with -provider flags (yes),
+  curl --engine hybrid (partly), nginx (no). It moves the config away while
+  it runs, so run it in a fresh container.
+Try (from the host):
+  docker run --rm hyp-3alg noconf.sh
+EOF
 
 GROUP=HQCKEM192MLKEM768X25519
 INSTALLDIR=${INSTALLDIR:-/opt/pq}

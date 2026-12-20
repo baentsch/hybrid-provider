@@ -48,8 +48,14 @@ ARG OPENSSL_TAG=openssl-4.1.1
 ARG UPSTREAM=pinned
 ARG NGINX_VERSION=1.30.9
 ARG CURL_VERSION=8.24.0
-### +++ ADDED: wolfProvider (supplies the ML-KEM-768 component) +++
+### +++ ADDED: wolfProvider (supplies the ML-KEM-768 component; also ML-DSA) +++
 ARG WOLFPROVIDER_TAG=master
+### +++ ADDED: mldsa-native-provider (a further ML-DSA source) +++
+#   MLDSA_NATIVE_BACKEND=AUTO (its default) uses mldsa-native's assembly on
+#   x86_64 (AVX2, needed on the host that runs the image) and AArch64;
+#   PORTABLE builds plain C that runs anywhere.
+ARG MLDSA_NATIVE_PROVIDER_REF=main
+ARG MLDSA_NATIVE_BACKEND=AUTO
 
 ### +++ ADDED (opt-in, OFF by default): build OpenSSL with OSSL_TRACE support so
 ### a handshake can be traced down to each per-component EVP fetch/provider.
@@ -179,6 +185,36 @@ RUN apk --no-cache add gyp meson pkgconf python3 zlib-dev && \
     if ldd "${NSS_DIR}/lib/libsoftokn3.so" | grep -q libcrypto; then \
         echo "libsoftokn3.so links libcrypto" >&2; exit 1; fi
 
+### +++ ADDED: mldsa-native-provider, a further ML-DSA source: ML-DSA-44/65/87
+### from the pq-code-package mldsa-native implementation (a git submodule of
+### the provider), no KEM. Built against the one shared OpenSSL; the module
+### mldsanative.so is also its load and query name (provider=mldsanative).
+### Its ARGs come in here, not at the stage top: an ARG in scope is part of
+### every later RUN's cache key. +++
+ARG MLDSA_NATIVE_PROVIDER_REF
+ARG MLDSA_NATIVE_BACKEND
+WORKDIR /opt
+RUN git init -q mldsa-native-provider && \
+    git -C mldsa-native-provider fetch -q --depth 1 \
+        https://github.com/baentsch/mldsa-native-provider.git "${MLDSA_NATIVE_PROVIDER_REF}" && \
+    git -C mldsa-native-provider checkout -q FETCH_HEAD && \
+    git -C mldsa-native-provider submodule update -q --init --recursive --depth 1 && \
+    cmake -S mldsa-native-provider -B mldsa-native-provider/build \
+          -DCMAKE_BUILD_TYPE=Release \
+          -DOPENSSL_ROOT_DIR="${INSTALLDIR}" \
+          -DMLDSA_NATIVE_BACKEND="${MLDSA_NATIVE_BACKEND}" \
+          -DCMAKE_MODULE_LINKER_FLAGS="-Wl,-rpath,${INSTALLDIR}/lib64" && \
+    cmake --build mldsa-native-provider/build --target mldsanative -j"$(nproc)" && \
+    cp mldsa-native-provider/build/mldsanative.so "${MODULES}/" && \
+    printf 'mldsa-native-provider=%s (%s, mldsa-native %s, backend %s)\n' "${MLDSA_NATIVE_PROVIDER_REF}" \
+        "$(git -C mldsa-native-provider rev-parse --short HEAD)" \
+        "$(git -C mldsa-native-provider/third_party/mldsa-native rev-parse --short HEAD)" \
+        "${MLDSA_NATIVE_BACKEND}" >>"${INSTALLDIR}/demo/upstream.txt" && \
+    crypto="$(ldd "${MODULES}/mldsanative.so" | awk '/libcrypto/ {print $3}')" && \
+    case "$crypto" in "${INSTALLDIR}"/*) ;; \
+        *) echo "mldsanative.so resolves libcrypto to '$crypto', not ${INSTALLDIR}" >&2; exit 1 ;; esac && \
+    rm -rf mldsa-native-provider
+
 ### +++ ADDED: hybrid-provider (the composer) built from this repo's sources +++
 COPY . /opt/hybrid-provider
 WORKDIR /opt/hybrid-provider
@@ -234,9 +270,11 @@ COPY integrations/curl-nginx-3alg/connect.sh         ${INSTALLDIR}/bin/connect.s
 COPY integrations/curl-nginx-3alg/interop.sh         ${INSTALLDIR}/bin/interop.sh
 ### +++ ADDED (opt-in): what works WITHOUT openssl.cnf (`docker run … noconf.sh`) +++
 COPY integrations/curl-nginx-3alg/noconf.sh          ${INSTALLDIR}/bin/noconf.sh
+### +++ ADDED: openssl speed for one algorithm per provider +++
+COPY integrations/curl-nginx-3alg/provider-speed.sh  ${INSTALLDIR}/bin/provider-speed.sh
 ### +++ ADDED: welcome/help for interactive shells +++
 COPY integrations/curl-nginx-3alg/demo-help          ${INSTALLDIR}/bin/demo-help
-RUN chmod +x ${INSTALLDIR}/bin/entrypoint.sh ${INSTALLDIR}/bin/connect.sh ${INSTALLDIR}/bin/interop.sh ${INSTALLDIR}/bin/noconf.sh ${INSTALLDIR}/bin/demo-help
+RUN chmod +x ${INSTALLDIR}/bin/entrypoint.sh ${INSTALLDIR}/bin/connect.sh ${INSTALLDIR}/bin/interop.sh ${INSTALLDIR}/bin/noconf.sh ${INSTALLDIR}/bin/provider-speed.sh ${INSTALLDIR}/bin/demo-help
 
 ### +++ ADDED: drop static libraries before the runtime stage copies the
 ### install tree; nothing links against them after this point:
@@ -256,9 +294,10 @@ RUN apk update && apk --no-cache add pcre2 bash
 
 COPY --from=builder ${INSTALLDIR}   ${INSTALLDIR}
 COPY --from=builder ${NGINX_PREFIX} ${NGINX_PREFIX}
-### +++ ADDED: the token's modules load in the runtime stage +++
+### +++ ADDED: the token's modules and mldsanative.so load in the runtime stage +++
 RUN missing="$(ldd ${INSTALLDIR}/nss/bin/certutil ${INSTALLDIR}/nss/lib/libsoftokn3.so \
-                   ${INSTALLDIR}/lib64/ossl-modules/pkcs11.so 2>&1 | grep 'not found')"; \
+                   ${INSTALLDIR}/lib64/ossl-modules/pkcs11.so \
+                   ${INSTALLDIR}/lib64/ossl-modules/mldsanative.so 2>&1 | grep 'not found')"; \
     [ -z "$missing" ] || { echo "$missing" >&2; exit 1; }
 
 ENV INSTALLDIR=${INSTALLDIR}
@@ -274,7 +313,7 @@ ENV OPENSSL_CONF=${INSTALLDIR}/ssl/openssl.cnf
 ### moves openssl.cnf away. Root stays available: docker exec -u root ... +++
 RUN adduser -D -u 1000 -h /home/demo -s /bin/bash demo && \
     chown -R demo:demo ${NGINX_PREFIX} ${INSTALLDIR}/ssl ${INSTALLDIR}/demo
-### +++ ADDED: interactive shells print demo-help once; login shells keep
+### +++ ADDED: interactive shells open with a line pointing to demo-help; login shells keep
 ### the demo's PATH (/etc/profile resets it) +++
 COPY integrations/curl-nginx-3alg/shell-welcome.sh   /etc/bash/hyp-welcome.sh
 COPY integrations/curl-nginx-3alg/profile-path.sh    /etc/profile.d/hyp-path.sh

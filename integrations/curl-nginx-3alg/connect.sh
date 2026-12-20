@@ -29,6 +29,15 @@
 # =============================================================================
 set -u
 . "$(dirname "$0")/hyp-env.sh"
+hyp_help "$@" <<EOF && exit 0
+connect.sh [GROUP...]
+  Connects to the hybrid-provider server (port ${HYP_PORT}) with curl and with
+  openssl s_client, one TLS group at a time, and shows the group negotiated
+  and the provider that served each component. Default: every group the
+  server offers. Needs the servers running (demo-help says whether they are).
+Try:
+  connect.sh p384_hqc3
+EOF
 
 hyp_prepare_cnf || exit 1
 export OPENSSL_CONF="$ACTIVE_CNF"
@@ -46,7 +55,7 @@ fi
 
 hyp_wait_port "$HYP_HOST" "$HYP_PORT" 25 || {
     echo "FAIL: no server at ${HYP_HOST}:${HYP_PORT}" >&2
-    echo "      start one with:  docker run -d --name hyp -p 4433:4433 hyp-3alg" >&2
+    [ "$HYP_HOST" != 127.0.0.1 ] || hyp_start_hint >&2
     exit 1
 }
 
@@ -146,7 +155,20 @@ for g in $GROUPS_LIST; do
 done
 
 echo
-echo "steering: HYP_STEERING=${STEERING_MODE}; active cnf: ${STEERING:-<none>}"
-[ "$noted" = 0 ] || echo "OK* = served as negotiated, but a preferred provider (?provider=) was not the one used"
-echo "RESULT: ${pass} OK (${noted} of them OK*), ${fail} FAIL of $((pass + fail)) groups at ${HYP_HOST}:${HYP_PORT}"
+# STEERING is "alg<N> PROVIDER" pairs, "?PROVIDER" for a preference.
+read -ra steer <<<"${STEERING:-}"
+desc=
+for ((i = 0; i + 1 < ${#steer[@]}; i += 2)); do
+    case "${steer[i+1]}" in
+    \?*) desc+="${desc:+, }${steer[i]} preferably from ${steer[i+1]#\?}" ;;
+    *)   desc+="${desc:+, }${steer[i]} from ${steer[i+1]}" ;;
+    esac
+done
+echo "steering: HYP_STEERING=${STEERING_MODE}: ${desc:-each component from whichever provider has it}"
+star=
+if [ "$noted" != 0 ]; then
+    echo "OK* = served as negotiated; a component's preferred provider lacks it, so another served it"
+    star=" (${noted} of them OK*)"
+fi
+echo "RESULT: ${pass} OK${star}, ${fail} FAIL of $((pass + fail)) groups at ${HYP_HOST}:${HYP_PORT}"
 [ "$fail" = 0 ] && [ "$pass" -gt 0 ]

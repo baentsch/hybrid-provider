@@ -6,6 +6,14 @@
 
 INSTALLDIR=${INSTALLDIR:-/opt/pq}
 NGINX_PREFIX=${NGINX_PREFIX:-/opt/nginx}
+
+# A script's -help:  hyp_help "$@" <<EOF ... EOF && exit 0
+# prints the text on stdin when the first argument is -h, -help or --help.
+hyp_help() {
+    case "${1:-}" in -h|-help|--help) cat; return 0 ;; esac
+    return 1
+}
+
 OPENSSL=${INSTALLDIR}/bin/openssl
 CURL=${INSTALLDIR}/bin/curl
 NGINX=${NGINX_PREFIX}/sbin/nginx
@@ -189,10 +197,27 @@ hyp_shared_groups() {
         | grep -v '^$'
 }
 
-hyp_wait_port() {   # hyp_wait_port <host> <port> [tries]: plain TCP probe
+# What demo-help, connect.sh and interop.sh say when the servers are down.
+hyp_start_hint() {
+    echo "The servers are currently not running. Start them with:"
+    echo "  entrypoint.sh server >/tmp/hyp-server.log 2>&1 &"
+}
+
+# hyp_listening PORT: a local socket listens on PORT. Read from /proc, so,
+# unlike a test connection, it leaves no line in the server's log.
+hyp_listening() {
+    grep -qE "^ *[0-9]+: [0-9A-F]+:$(printf '%04X' "$1") [0-9A-F]+:0000 0A" \
+        /proc/net/tcp /proc/net/tcp6 2>/dev/null
+}
+
+hyp_wait_port() {   # hyp_wait_port <host> <port> [tries]: wait until it listens
     local i
     for i in $(seq 1 "${3:-50}"); do
-        (exec 3<>"/dev/tcp/$1/$2") 2>/dev/null && return 0
+        if [ "$1" = 127.0.0.1 ]; then   # local: no trace in the server's log
+            hyp_listening "$2" && return 0
+        else
+            (exec 3<>"/dev/tcp/$1/$2") 2>/dev/null && return 0
+        fi
         sleep 0.2
     done
     return 1

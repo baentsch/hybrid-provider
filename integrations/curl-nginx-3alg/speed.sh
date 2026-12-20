@@ -9,17 +9,29 @@
 #              (not softokn: openssl speed generates keys in a loop, and
 #              pkcs11-provider keeps each generated key pair on the token)
 #
-# Everything else: speed.sh -h.
+# Everything else: speed.sh -help.
 # =============================================================================
 set -u
 . "$(dirname "$0")/hyp-env.sh"
+if hyp_help "$@" <<EOF
+speed.sh ALG... [-s SETUP]...   (perf image)
+  openssl speed per provider setup, with ratios between the setups and a
+  check that the intended providers ran each part. SETUP: a provider, or
+  hybrid:C1,C2[,C3] (hybrid-provider, component i from Ci), or @MODE (a
+  HYP_STEERING config). hybrid_speed.py's full option list follows.
+Try:
+  speed.sh X25519MLKEM768 -s default -s hybrid -s hybrid:wolfprov,wolfprov
+
+EOF
+then
+    set -- --help
+fi
 
 # The @MODE configs, prepared as the servers' would be, for hybrid_speed.py's
 # @NAME (NAME.cnf in SPEED_CNF_DIR).
 MODES="${HYP_STATE}/speed-modes"
 prev=
 for a in "$@"; do
-    case "$a" in -h|--help) sed -n '3,10p' "$0" | sed 's/^# \{0,1\}//'; echo ;; esac
     case "$prev:$a" in
     -s:@softokn|--setup:@softokn)
         echo "speed.sh: @softokn is not available here (generated keys stay on the token)" >&2; exit 1 ;;

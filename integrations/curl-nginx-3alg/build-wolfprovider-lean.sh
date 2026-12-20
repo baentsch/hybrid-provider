@@ -34,6 +34,7 @@ PIN_TAG='v5.9.4-stable'
 PIN_OPTS='--enable-all-crypto --with-eccminsz=192 --with-max-ecc-bits=1024 --enable-opensslcoexist --enable-sha'
 PIN_CFLAGS='-I${OPENSSL_INSTALL_DIR}/include -DWC_RSA_NO_PADDING -DWOLFSSL_PUBLIC_MP -DHAVE_PUBLIC_FFDHE -DHAVE_FFDHE_6144 -DHAVE_FFDHE_8192 -DWOLFSSL_PSS_LONG_SALT -DWOLFSSL_PSS_SALT_LEN_DISCOVER -DRSA_MIN_SIZE=1024 -DWOLFSSL_OLD_OID_SUM '
 PIN_MLKEM='--enable-mlkem'
+PIN_MLDSA='--enable-mldsa'   # off by default upstream (WOLFPROV_MLDSA)
 
 apk --no-cache add patchelf pkgconf >/dev/null
 
@@ -57,14 +58,17 @@ chk() { # name pinned upstream
 }
 chk "WOLFSSL_CONFIG_OPTS"   "$PIN_OPTS"   "$up_opts"
 chk "WOLFSSL_CONFIG_CFLAGS" "$PIN_CFLAGS" "$up_cflags"
-if ! grep -q 'WOLFPROV_MLKEM' "$UTIL" || ! grep -q -- "$PIN_MLKEM" "$UTIL"; then
-    echo "DRIFT: WOLFPROV_MLKEM/${PIN_MLKEM} mapping no longer in $UTIL"; fail=1
-fi
+for m in "WOLFPROV_MLKEM $PIN_MLKEM" "WOLFPROV_MLDSA $PIN_MLDSA"; do
+    read -r var opt <<<"$m"
+    if ! grep -q "$var" "$UTIL" || ! grep -q -- "$opt" "$UTIL"; then
+        echo "DRIFT: $var/$opt mapping no longer in $UTIL"; fail=1
+    fi
+done
 if [ "$fail" != 0 ]; then
     echo "wolfSSL build flags drifted from wolfProvider upstream; update the PIN_* in $0." >&2
     exit 1
 fi
-echo "wolfSSL pin drift-check OK (opts + cflags + mlkem match upstream; tag pinned locally to ${PIN_TAG})"
+echo "wolfSSL pin drift-check OK (opts + cflags + mlkem + mldsa match upstream; tag pinned locally to ${PIN_TAG})"
 
 # --- build wolfSSL once, against the shared OpenSSL ---------------------------
 real_cflags=$(printf '%s' "$PIN_CFLAGS" | sed "s|\${OPENSSL_INSTALL_DIR}|${INSTALLDIR}|g")
@@ -72,15 +76,16 @@ git clone --depth 1 --branch "${PIN_TAG}" https://github.com/wolfSSL/wolfssl.git
 cd /opt/wolfssl
 ./autogen.sh
 # shellcheck disable=SC2086
-./configure --prefix="${INSTALLDIR}" ${PIN_OPTS} ${PIN_MLKEM} CFLAGS="${real_cflags}"
+./configure --prefix="${INSTALLDIR}" ${PIN_OPTS} ${PIN_MLKEM} ${PIN_MLDSA} CFLAGS="${real_cflags}"
 make -j"$(nproc)"
 make install
 
 # --- build wolfProvider against the shared OpenSSL + that wolfSSL -------------
 cd /opt/wolfProvider
 ./autogen.sh
-./configure --with-openssl="${INSTALLDIR}" --with-wolfssl="${INSTALLDIR}" ${PIN_MLKEM}
-make -j"$(nproc)"
+./configure --with-openssl="${INSTALLDIR}" --with-wolfssl="${INSTALLDIR}" ${PIN_MLKEM} ${PIN_MLDSA}
+# The module only: the demo runs no wolfProvider unit tests.
+make -j"$(nproc)" libwolfprov.la
 
 # --- install the module (registers as "wolfprov"; loader wants wolfprov.so) ---
 cp .libs/libwolfprov.so "${MODULES}/"
