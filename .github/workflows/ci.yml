@@ -63,9 +63,16 @@ jobs:
   # tip. When the branch already contains the base tip, the push built this exact
   # tree, so the PR run is a duplicate and is skipped. Fork PRs are the exception: a
   # fork push never triggers this repo's push workflow, so their PR run must proceed.
+  # A branch push is skipped too when a successful push run already tested its
+  # exact tree (git tree id): a squash, or an amend/rebase that changed only
+  # commit metadata, has nothing new to test. Pushes to main are exempt (they
+  # also run the main-only jobs), and a failed lookup runs (fails open).
   gate:
-    name: gate (skip duplicate PR runs)
+    name: gate (skip duplicate runs)
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read   # earlier runs of this workflow, for the tree check
     outputs:
       run: ${{ steps.decide.outputs.run }}
     steps:
@@ -79,8 +86,24 @@ jobs:
           IS_FORK: ${{ github.event.pull_request.head.repo.full_name != github.repository }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          IS_MAIN: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+          TREE: ${{ github.event.head_commit.tree_id }}   # push events only
+          WORKFLOW_REF: ${{ github.workflow_ref }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          if [ "$EVENT" = push ] && [ "$IS_MAIN" != true ] && [ -n "$TREE" ]; then
+            wf="${WORKFLOW_REF%@*}"; wf="${wf##*/}"   # this workflow's file name
+            if prior=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/${wf}/runs?event=push&status=success&exclude_pull_requests=true&per_page=100" \
+                         --jq "[.workflow_runs[] | select(.head_commit.tree_id == \"${TREE}\")][0].html_url // empty"); then
+              if [ -n "$prior" ]; then
+                echo "run=false" >> "$GITHUB_OUTPUT"
+                echo "tree ${TREE} already passed in ${prior} -> skipping"; exit 0
+              fi
+            else
+              echo "::warning::could not list earlier runs; running"
+            fi
+          fi
           if [ "$EVENT" != pull_request ]; then
             echo "run=true" >> "$GITHUB_OUTPUT"; echo "non-PR event ($EVENT) -> run"; exit 0
           fi
