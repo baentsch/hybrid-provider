@@ -1057,7 +1057,10 @@ anything `paths-ignore` does not cover, a
 `[skip ci]` / `[ci skip]` token in the HEAD commit message skips the run (GitHub
 honours those natively for push/PR). `main` is unprotected, so a skipped run never
 leaves a required check pending. `workflow_dispatch` and the weekly `schedule`
-have no paths filter — they always run in full.
+have no paths filter — they always run in full. A branch push whose exact
+tree (git tree id) a successful push run already tested is skipped as well, so
+squashing a branch or amending only a commit message does not re-run CI; pushes
+to `main` always run.
 
 - **regular** (push / PR / manual) — a minimal *pinned* matrix (one pre-3.5 and
   one ≥3.5 OpenSSL release, fixed liboqs / oqs-provider refs). It deliberately
