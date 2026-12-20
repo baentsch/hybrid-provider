@@ -49,7 +49,9 @@ issue left untriaged.
 - [ ] Dispatch the CI workflow on the release commit
       (`gh workflow run ci.yml --ref <commit>`). This runs the weekly matrix
       (every OpenSSL leg against liboqs main and oqsprovider main) and the fuzz
-      job. All legs pass.
+      job. All legs pass. The latest-OpenSSL ASan/UBSan/LSan and
+      ThreadSanitizer jobs run only on pushes to main, not in this dispatch:
+      check them in the release commit's push run.
 - [ ] No open issue with any of these labels, or each one is triaged as
       upstream churn that does not affect the release:
       `gh issue list --state open --label <label>` for `weekly-ci`, `fuzz`,
