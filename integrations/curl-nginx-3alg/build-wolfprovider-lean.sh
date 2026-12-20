@@ -13,13 +13,13 @@
 # wolfSSL *version* is pinned by us for reproducibility; upstream floats it — see
 # PIN_TAG below.)
 #
-# Env in:  INSTALLDIR  MODULES  WOLFPROVIDER_TAG
+# Env in:  INSTALLDIR  MODULES  WOLFPROVIDER_REF (a commit, tag or branch)
 # =============================================================================
 set -euo pipefail
 
 INSTALLDIR="${INSTALLDIR:?}"
 MODULES="${MODULES:?}"
-WOLFPROVIDER_TAG="${WOLFPROVIDER_TAG:-master}"
+WOLFPROVIDER_REF="${WOLFPROVIDER_REF:?}"
 
 # --- PINNED, kept in sync with wolfProvider scripts/utils-wolfssl.sh ---------
 # (${OPENSSL_INSTALL_DIR} is kept as a literal token so the drift check matches
@@ -28,7 +28,7 @@ WOLFPROVIDER_TAG="${WOLFPROVIDER_TAG:-master}"
 # wolfSSL tag: wolfProvider's script does NOT pin this — it auto-resolves the
 # latest wolfSSL release at build time (v5.9.1-stable is only its API-unreachable
 # fallback). We pin our own reproducible, ML-KEM-capable release instead (must be
-# >= v5.9.2-stable for ML-KEM with wolfProvider master). The tag is therefore NOT
+# >= v5.9.2-stable for ML-KEM with the pinned wolfProvider). The tag is therefore NOT
 # part of the drift check below — only the configure flags are.
 PIN_TAG='v5.9.4-stable'
 PIN_OPTS='--enable-all-crypto --with-eccminsz=192 --with-max-ecc-bits=1024 --enable-opensslcoexist --enable-sha'
@@ -38,7 +38,11 @@ PIN_MLDSA='--enable-mldsa'   # off by default upstream (WOLFPROV_MLDSA)
 
 apk --no-cache add patchelf pkgconf >/dev/null
 
-git clone --depth 1 --branch "${WOLFPROVIDER_TAG}" https://github.com/wolfSSL/wolfProvider.git /opt/wolfProvider
+git init -q /opt/wolfProvider
+git -C /opt/wolfProvider fetch -q --depth 1 https://github.com/wolfSSL/wolfProvider.git "${WOLFPROVIDER_REF}"
+git -C /opt/wolfProvider checkout -q FETCH_HEAD
+printf 'wolfProvider=%s (%s, wolfSSL %s)\n' "${WOLFPROVIDER_REF}" \
+    "$(git -C /opt/wolfProvider rev-parse --short HEAD)" "${PIN_TAG}" >>"${INSTALLDIR}/demo/upstream.txt"
 
 # --- drift guard: our pins vs wolfProvider's utils-wolfssl.sh -----------------
 UTIL=/opt/wolfProvider/scripts/utils-wolfssl.sh

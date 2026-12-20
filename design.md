@@ -1048,8 +1048,12 @@ The fast tier also runs *only when it can catch something*. A push or PR that
 touches only documentation or other non-build files (`**.md`, `docs/**`,
 `integrations/**`, `LICENSE*`, `.gitignore`) is skipped via `paths-ignore` on
 the push/PR triggers; a mixed docs+code change still runs. The `integrations/`
-demos count as non-build: no CI job builds or runs them (they are Docker images
-run by hand). For anything `paths-ignore` does not cover, a
+demos count as non-build here: their Docker images take far longer than this
+tier allows. `demo-images` builds the curl-nginx image for amd64 and arm64 on
+native runners, checks it (`selftest`, `interop`) and publishes it to GHCR, on
+every push to `main` that can change it and on release tags; never on PRs, so
+a change to it is checked by hand first (CONTRIBUTING.md, "Docker code"). For
+anything `paths-ignore` does not cover, a
 `[skip ci]` / `[ci skip]` token in the HEAD commit message skips the run (GitHub
 honours those natively for push/PR). `main` is unprotected, so a skipped run never
 leaves a required check pending. `workflow_dispatch` and the weekly `schedule`

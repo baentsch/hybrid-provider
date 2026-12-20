@@ -73,7 +73,7 @@ flags/CFLAGS and then **asserts at build time** that those pins still equal the
 values in wolfProvider's `scripts/utils-wolfssl.sh`; any upstream change fails
 the build with a diff. (The wolfSSL *version* is pinned for reproducibility,
 since upstream floats it to "latest release", and must be ≥ `v5.9.2-stable` for
-ML-KEM with wolfProvider `master`.)
+ML-KEM with the pinned wolfProvider.)
 
 ## Version pins
 
@@ -82,8 +82,8 @@ ML-KEM with wolfProvider `master`.)
 | OpenSSL      | `openssl-4.1.1` | the latest release, one build for all providers; wolfProvider needs ≥ 3.6.0 for ML-KEM |
 | liboqs       | `UPSTREAM`: the pin in `test/oqs_pins.env`, or `main`; with `-DOQS_ENABLE_KEM_HQC=ON` | HQC under the level name `hqc3` |
 | oqsprovider  | `UPSTREAM`: the pin in `test/oqs_pins.env`, or `main` | registers the **standalone** `hqc3` KEM (`enable_kem`) |
-| wolfProvider | `master` (+ wolfSSL `v5.9.4-stable`), `--enable-mlkem --enable-mldsa` | supplies ML-KEM-768 as `MLKEM768` (and ML-DSA, for the signature components); wolfSSL flags pinned + drift-checked against upstream |
-| mldsa-native-provider | `MLDSA_NATIVE_PROVIDER_REF`, default `main`; backend `MLDSA_NATIVE_BACKEND`, default `AUTO` | a further ML-DSA source (`mldsanative.so`); compare it with `provider-speed.sh` ([USAGE.md](USAGE.md#timing-an-algorithm-per-provider)) |
+| wolfProvider | `WOLFPROVIDER_REF`, default a pinned commit (+ wolfSSL `v5.9.4-stable`), `--enable-mlkem --enable-mldsa` | supplies ML-KEM-768 as `MLKEM768` (and ML-DSA, for the signature components); wolfSSL flags pinned + drift-checked against upstream |
+| mldsa-native-provider | `MLDSA_NATIVE_PROVIDER_REF`, default a pinned commit; backend `MLDSA_NATIVE_BACKEND`, default `AUTO` | a further ML-DSA source (`mldsanative.so`); compare it with `provider-speed.sh` ([USAGE.md](USAGE.md#timing-an-algorithm-per-provider)) |
 | nginx / curl | released | unchanged downstream software |
 
 The `UPSTREAM` choice is explained in [README.md](README.md#build).
