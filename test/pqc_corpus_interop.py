@@ -104,14 +104,14 @@ GEN_TA_EXT = ('-addext', 'basicConstraints=critical,CA:TRUE',
 GEN_EE_EXT = ('basicConstraints=critical,CA:FALSE\n'
               'keyUsage=critical,keyEncipherment\n'
               'subjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid\n')
-# A KEM's end-entity certificate is signed by "the ML-DSA TA of the equivalent
-# security level" (readme, R5): by the PQ parameter set's NIST category,
-# ML-KEM-768 / FrodoKEM-976 are category 3, ML-KEM-1024 / FrodoKEM-1344
-# category 5. (name, OID): FIPS 204 parameter sets, NIST CSOR OIDs.
-_MLDSA65 = ('ML-DSA-65', '2.16.840.1.101.3.4.3.18')
-_MLDSA87 = ('ML-DSA-87', '2.16.840.1.101.3.4.3.19')
-GEN_KEM_TA = {'768': _MLDSA65, '976': _MLDSA65,
-              '1024': _MLDSA87, '1344': _MLDSA87}
+# A KEM's end-entity certificate is issued by one of our own composite
+# signature trust anchors (the ones _gen_sig writes), so every artifact in the
+# zip is a composition this provider performs. The readme's rule for plain
+# ML-KEM, "the ML-DSA TA of the equivalent security level", picks its ML-DSA
+# level by the PQ parameter set's NIST category: ML-KEM-768 / FrodoKEM-976 are
+# category 3 (ML-DSA-65), ML-KEM-1024 / FrodoKEM-1344 category 5 (ML-DSA-87).
+GEN_KEM_TA = {'768': 'mldsa65_ecdsa_p256', '976': 'mldsa65_ecdsa_p256',
+              '1024': 'mldsa87_ecdsa_p384', '1344': 'mldsa87_ecdsa_p384'}
 GEN_CMS_TA = 'ML-DSA-44'          # the CMS v3 ta.der ("We're using ML-DSA-44")
 # The CMS v3 recipient messages, each HKDF-SHA256 + AES-256 key wrap; content
 # AES-256-CBC, or AES-256-GCM in AuthEnvelopedData (readme: "Use aes-<size>-gcm
@@ -182,6 +182,7 @@ class Corpus:
         self._our_key = {}          # oid -> a key file the hybrid provider made
         self._our_parts = {}        # oid -> [(label, bytes)] of its public key
         self._anchors_pem = {}      # dir -> PEM bundle of its trust anchors
+        self._sig_tas = {}          # generate: alg -> (key, PEM) of its TA
 
     # ---- CLI ---------------------------------------------------------------
 
@@ -1180,35 +1181,28 @@ class Corpus:
                     and self.oss_ok('pkey', '-in', ta[0], '-outform', 'DER',
                                     '-out', base + SUF_PRIV)):
                 p += 1
+                self._sig_tas[alg] = ta
             else:
                 self.no(f'{alg} ({oid}) generated trust anchor')
         self._gen_report('signature', n, p)
 
-    def _kem_anchor(self, d, alg, anchors):
-        """The ML-DSA trust anchor that signs `alg`'s KEM certificate, created
-        (and written to d) on first use; None if there is none."""
+    def _kem_anchor(self, alg):
+        """Our composite signature trust anchor that issues `alg`'s KEM
+        certificate (GEN_KEM_TA), as (key, PEM); None if there is none."""
         m = re.match(r'(?:mlkem|e?frodo)(\d+)', alg)
-        level = GEN_KEM_TA.get(m.group(1)) if m else None
-        if level is None:
-            self.no(f'{alg}: no ML-DSA trust anchor level for its PQ '
-                    f'parameter set (add it to GEN_KEM_TA)')
+        issuer = GEN_KEM_TA.get(m.group(1)) if m else None
+        if issuer is None:
+            self.no(f'{alg}: no issuing trust anchor for its PQ parameter set '
+                    f'(add it to GEN_KEM_TA)')
             return None
-        if level not in anchors:
-            name, oid = level
-            ta = self._gen_ta(name, name, f'/CN={OUR_PROJECT} {name} TA')
-            if ta is not None and not self.oss_ok(
-                    'x509', '-in', ta[1], '-outform', 'DER', '-out',
-                    os.path.join(d, f'{name.lower()}-{oid}{SUF_TA}')):
-                ta = None
-            if ta is None:
-                self.no(f'cannot create the {name} trust anchor for the KEM '
-                        f'certificates')
-            anchors[level] = ta
-        return anchors[level]
+        ta = self._sig_tas.get(issuer)
+        if ta is None:
+            self.no(f'{alg}: its issuing trust anchor {issuer} was not '
+                    f'generated')
+        return ta
 
     def _gen_kem(self, d):
         n = p = 0
-        anchors = {}
         for alg in self._hybrid_algs('-kem-algorithms'):
             kp = self._gen_keypair(alg, 'kem')
             if kp is None:
@@ -1216,7 +1210,7 @@ class Corpus:
             key, pub, oid = kp
             n += 1
             base = os.path.join(d, f'id-{alg}-{oid}')
-            ta = self._kem_anchor(d, alg, anchors)
+            ta = self._kem_anchor(alg)
             chk = os.path.join(self.workdir, f'{alg}.chk')
             if (ta is not None
                     and self.oss_ok('pkey', '-in', key, '-outform', 'DER',
