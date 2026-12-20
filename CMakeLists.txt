@@ -148,9 +148,15 @@ endif()
 
 # Allow pointing to a local OpenSSL build:
 #   cmake .. -DOPENSSL_ROOT_DIR=../.local
+# OpenSSL's own install puts its libraries in <prefix>/lib64 on x86_64, a
+# directory CMake does not search on Debian-family hosts
+# (FIND_LIBRARY_USE_LIB64_PATHS is off there), so it is named explicitly;
+# otherwise the system libcrypto is linked against this prefix's headers.
 if(DEFINED OPENSSL_ROOT_DIR)
     set(OPENSSL_USE_STATIC_LIBS FALSE)
     list(INSERT CMAKE_PREFIX_PATH 0 "${OPENSSL_ROOT_DIR}")
+    list(INSERT CMAKE_LIBRARY_PATH 0 "${OPENSSL_ROOT_DIR}/lib64"
+                                     "${OPENSSL_ROOT_DIR}/lib")
 endif()
 
 # 3.0 is the real floor: the provider uses only 3.0-era EVP (EVP_PKEY_encapsulate,
@@ -158,6 +164,23 @@ endif()
 # and composite needs 3.5+ (gated below), but neither raises the compile floor.
 find_package(OpenSSL 3.0 REQUIRED)
 message(STATUS "Using OpenSSL ${OPENSSL_VERSION} from ${OPENSSL_INCLUDE_DIR}")
+
+# With OPENSSL_ROOT_DIR given, headers and both libraries must come from it: a
+# library found elsewhere (a system OpenSSL) links against these headers and
+# fails at link or run time, far from the cause.
+if(DEFINED OPENSSL_ROOT_DIR)
+    get_filename_component(_hp_ossl_root "${OPENSSL_ROOT_DIR}" REALPATH)
+    foreach(_hp_var OPENSSL_INCLUDE_DIR OPENSSL_CRYPTO_LIBRARY OPENSSL_SSL_LIBRARY)
+        get_filename_component(_hp_path "${${_hp_var}}" REALPATH)
+        string(FIND "${_hp_path}/" "${_hp_ossl_root}/" _hp_at)
+        if(NOT _hp_at EQUAL 0)
+            message(FATAL_ERROR
+                "${_hp_var} is ${${_hp_var}}, outside OPENSSL_ROOT_DIR "
+                "(${OPENSSL_ROOT_DIR}). Set it to the file under that prefix "
+                "(-D${_hp_var}=...), and start from an empty build directory.")
+        endif()
+    endforeach()
+endif()
 
 # OpenSSL 4.1 deprecated the int-typed ASN1_STRING_set()/ASN1_STRING_length() in
 # favour of the size_t ASN1_STRING_set1_data()/ASN1_STRING_get_length(). Detect the
