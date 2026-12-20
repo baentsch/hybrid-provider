@@ -1046,8 +1046,10 @@ expensive or dependent on upstream drift runs weekly.**
 
 The fast tier also runs *only when it can catch something*. A push or PR that
 touches only documentation or other non-build files (`**.md`, `docs/**`,
-`LICENSE*`, `.gitignore`) is skipped via `paths-ignore` on the push/PR triggers; a
-mixed docs+code change still runs. For anything `paths-ignore` does not cover, a
+`integrations/**`, `LICENSE*`, `.gitignore`) is skipped via `paths-ignore` on
+the push/PR triggers; a mixed docs+code change still runs. The `integrations/`
+demos count as non-build: no CI job builds or runs them (they are Docker images
+run by hand). For anything `paths-ignore` does not cover, a
 `[skip ci]` / `[ci skip]` token in the HEAD commit message skips the run (GitHub
 honours those natively for push/PR). `main` is unprotected, so a skipped run never
 leaves a required check pending. `workflow_dispatch` and the weekly `schedule`

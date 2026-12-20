@@ -17,6 +17,8 @@ on:
   #   - paths-ignore (below): a push / PR that touches ONLY documentation or other
   #     non-build files does not trigger CI at all (GitHub skips the run when every
   #     changed path matches). A mixed change (docs + code) still runs normally.
+  #     integrations/ counts as non-build: no job builds or runs the demos there
+  #     (they are Docker images run by hand).
   #   - [skip ci] / [ci skip] in the HEAD commit message: GitHub honours these
   #     tokens natively for push and pull_request and skips the whole run — a
   #     manual override for anything paths-ignore does not cover (e.g. a trivial
@@ -27,12 +29,14 @@ on:
     paths-ignore:
       - '**.md'
       - 'docs/**'
+      - 'integrations/**'
       - 'LICENSE*'
       - '.gitignore'
   pull_request:       # deduplicated by the `gate` job (skipped when the push already covered the tree)
     paths-ignore:
       - '**.md'
       - 'docs/**'
+      - 'integrations/**'
       - 'LICENSE*'
       - '.gitignore'
   workflow_dispatch:
