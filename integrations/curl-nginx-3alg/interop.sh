@@ -32,6 +32,16 @@
 # =============================================================================
 set -u
 . "$(dirname "$0")/hyp-env.sh"
+hyp_help "$@" <<EOF && exit 0
+interop.sh [-v] [GROUP...]
+  Connects curl to both servers, hybrid-provider (port ${HYP_PORT}) and
+  oqsprovider (port ${HYP_OQS_PORT}), with both stacks as client: all four
+  pairings per group show that the two implementations interoperate.
+  -v: per side, the stack, the group negotiated and the provider that served
+  it. Default: every group both serve. Needs the servers running.
+Try:
+  interop.sh -v p384_hqc3
+EOF
 
 hyp_prepare_cnf || exit 1
 TMP=$(mktemp -d)
@@ -52,7 +62,7 @@ fi
 for p in "$HYP_PORT" "$HYP_OQS_PORT"; do
     hyp_wait_port "$HYP_HOST" "$p" 25 || {
         echo "FAIL: no server at ${HYP_HOST}:${p}" >&2
-        echo "      start both with:  docker run -d --name hyp -p 4433:4433 -p 4434:4434 hyp-3alg" >&2
+        [ "$HYP_HOST" != 127.0.0.1 ] || hyp_start_hint >&2
         exit 1
     }
 done
@@ -195,7 +205,9 @@ done
 echo
 echo "hyb = hybrid cnf (hybrid provider serves the group); oqs = stock cnf (oqsprovider serves it)"
 echo "client>server; hyb>hyb and oqs>oqs are baselines, the other two are cross-implementation"
-echo "RESULT: ${ok} OK, ${fail} FAIL (${xfail} of them cross-implementation), ${na} n/a of $((ok + fail + na)) handshakes"
+xf=; [ "$xfail" = 0 ] || xf=" (${xfail} of them cross-implementation)"
+nas=; [ "$na" = 0 ] || nas=", ${na} n/a (oqsprovider fails even against itself)"
+echo "RESULT: ${ok} OK, ${fail} FAIL${xf}${nas} of $((ok + fail + na)) handshakes"
 [ -z "$na_groups" ] || echo "not negotiable by oqsprovider here (n/a):${na_groups}"
 [ -z "$failed_groups" ] || echo "failing groups:${failed_groups}"
 [ "$fail" = 0 ]

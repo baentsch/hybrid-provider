@@ -22,8 +22,28 @@ set -u
 # the three-provider provenance proof, so it defaults to strict instead.
 [ "${1:-server}" = selftest ] && export HYP_STEERING="${HYP_STEERING:-strict}"
 . "$(dirname "$0")/hyp-env.sh"
+hyp_help "$@" <<EOF && exit 0
+entrypoint.sh [server|selftest|interop|speed|COMMAND...]
+  The image's entrypoint; what docker run IMAGE [ARG...] runs.
+  server    (default) both servers: hybrid-provider on port ${HYP_PORT},
+            oqsprovider on port ${HYP_OQS_PORT}
+  selftest  the hybrid-provider server plus connect.sh; exits with its result
+  interop   both servers plus interop.sh; exits with its result
+  speed     speed.sh (perf image)
+  COMMAND   run as given: bash, noconf.sh, ...
+  HYP_STEERING sets where the components come from: max (default), wolfprov,
+  cede, strict, softokn (USAGE.md, "Environment variables"). HYP_VERBOSE=1
+  lists the groups and the config change at start.
+Try (from the host):
+  docker run --rm hyp-3alg selftest
+  docker run --rm -e HYP_STEERING=wolfprov hyp-3alg interop
+In a shell in a container without servers, start them in the background:
+  entrypoint.sh server >/tmp/hyp-server.log 2>&1 &
+EOF
 
 hr() { printf '\n========== %s ==========\n' "$1"; }
+# The start lists the groups and the config change only with HYP_VERBOSE=1.
+verbose() { [ "${HYP_VERBOSE:-0}" != 0 ]; }
 
 prepare_server() {
     local groups
@@ -31,11 +51,12 @@ prepare_server() {
     hyp_prepare_cnf || return 1
     export OPENSSL_CONF="$ACTIVE_CNF"
 
-    hr "component steering: HYP_STEERING=${HYP_STEERING} (active openssl.cnf)"
-    grep -E '^(component-providers|alg[0-9]+-propquery)' "$ACTIVE_CNF" | sed 's/^/    /'
-
-    hr "config-only change: diff stock vs active hybrid openssl.cnf"
-    diff -u "$STOCK_CNF" "$ACTIVE_CNF" | sed 's/^/    /'
+    if verbose; then
+        hr "component steering: HYP_STEERING=${HYP_STEERING} (active openssl.cnf)"
+        grep -E '^(component-providers|alg[0-9]+-propquery)' "$ACTIVE_CNF" | sed 's/^/    /'
+        hr "config-only change: diff stock vs active hybrid openssl.cnf"
+        diff -u "$STOCK_CNF" "$ACTIVE_CNF" | sed 's/^/    /'
+    fi
 
     if [ -n "${HYP_SERVER_GROUPS:-}" ]; then
         groups=$(echo "$HYP_SERVER_GROUPS" | tr ': ' '\n\n' | grep -v '^$')
@@ -53,10 +74,12 @@ prepare_server() {
     # own hybrids: here they are served by the hybrid provider instead.
     OPENSSL_CONF="$STOCK_CNF" "$OPENSSL" list -tls-groups 2>/dev/null | tr ':' '\n' \
         >"${HYP_STATE}/stock-groups"
-    hr "hybrid groups offered ($(wc -l <"$GROUPS_FILE")); * = name also offered by the stock cnf"
-    while read -r g; do
-        grep -qxF "$g" "${HYP_STATE}/stock-groups" && echo "    * $g" || echo "      $g"
-    done <"$GROUPS_FILE"
+    if verbose; then
+        hr "hybrid groups offered ($(wc -l <"$GROUPS_FILE")); * = name also offered by the stock cnf"
+        while read -r g; do
+            grep -qxF "$g" "${HYP_STATE}/stock-groups" && echo "    * $g" || echo "      $g"
+        done <"$GROUPS_FILE"
+    fi
 
     # The template is a valid single-group config; offer the full list here.
     sed -e "s|^\( *ssl_ecdh_curve \).*;|\1$(paste -sd: "$GROUPS_FILE");|" \
@@ -75,14 +98,30 @@ prepare_oqs_server() {
         HYP_OQS_PORT=0
         return 0
     fi
-    hr "interop server: oqsprovider's own hybrids on port ${HYP_OQS_PORT} ($(wc -l <"$OQS_GROUPS_FILE") groups also served by the hybrid provider)"
-    sed 's/^/      /' "$OQS_GROUPS_FILE"
+    if verbose; then
+        hr "interop server: oqsprovider's own hybrids on port ${HYP_OQS_PORT} ($(wc -l <"$OQS_GROUPS_FILE") groups also served by the hybrid provider)"
+        sed 's/^/      /' "$OQS_GROUPS_FILE"
+    fi
     sed -e "s|^\( *ssl_ecdh_curve \).*;|\1$(paste -sd: "$OQS_GROUPS_FILE");|" \
         -e "s|^\( *listen \+\)[0-9]\+|\1${HYP_OQS_PORT}|" \
         -e "s|logs/nginx\.pid|logs/nginx-oqs.pid|" \
         -e "s|${KEM_LOG}|${OQS_KEM_LOG}|" \
         "$NGINX_TEMPLATE" >"$OQS_NGINX_CONF"
     OPENSSL_CONF="$STOCK_CNF" "$NGINX" -p "$NGINX_PREFIX" -c "$OQS_NGINX_CONF" -t -q || return 1
+}
+
+# Printed once the hybrid server listens: what runs, how to use it, how to stop.
+ready() {
+    local id
+    id=$(hostname)
+    hr "READY"
+    echo "port ${HYP_PORT}: hybrid-provider, $(wc -l <"$GROUPS_FILE") hybrid groups (HYP_STEERING=${HYP_STEERING})"
+    [ "${HYP_OQS_PORT}" = 0 ] ||
+        echo "port ${HYP_OQS_PORT}: oqsprovider, its own $(wc -l <"$OQS_GROUPS_FILE") of them, for the interop check"
+    echo "Next, in another terminal:"
+    echo "  docker exec -it ${id} bash        (then: demo-help)"
+    echo "Stop: Ctrl-C, or: docker stop ${id}"
+    echo "Log lines for each TLS handshake follow."
 }
 
 start_oqs_server() {   # background; quiet on stdout, stderr to OQS_SERVER_LOG
@@ -102,14 +141,14 @@ server)
     prepare_server || exit 1
     prepare_oqs_server || exit 1
     start_oqs_server
-    hr "serving on port ${HYP_PORT}"
-    echo "    validate with:  docker exec <container> connect.sh [GROUP...]"
-    [ "${HYP_OQS_PORT}" = 0 ] || \
-    echo "    interop with oqsprovider (port ${HYP_OQS_PORT}):  docker exec <container> interop.sh [GROUP...]"
-    echo "    per-handshake log (also below): ${KEM_LOG}"
-    echo "    hybrid provider operations (HYBRID_LOG=${HYBRID_LOG}): ${SERVER_LOG}"
     : >"$SERVER_LOG"
-    exec "$NGINX" -p "$NGINX_PREFIX" -c "$NGINX_CONF" 2> >(tee -a "$SERVER_LOG" >&2)
+    "$NGINX" -p "$NGINX_PREFIX" -c "$NGINX_CONF" 2> >(tee -a "$SERVER_LOG" >&2) &
+    nginx_pid=$!
+    # This shell stays PID 1: it passes Ctrl-C and docker stop on to nginx.
+    trap 'kill -TERM "$nginx_pid" 2>/dev/null' INT TERM
+    for i in $(seq 1 150); do hyp_listening "$HYP_PORT" && break; sleep 0.2; done
+    ready
+    while kill -0 "$nginx_pid" 2>/dev/null; do wait "$nginx_pid"; done
     ;;
 selftest)
     prepare_server || exit 1
@@ -148,6 +187,14 @@ speed)
     exec "$(dirname "$0")/speed.sh" "$@"
     ;;
 *)
+    # A shell given no input (docker run without -i: stdin is /dev/null)
+    # would exit at once, silently.
+    if [ $# -eq 1 ] && [ ! -t 0 ] && [ -c /dev/stdin ]; then
+        case "$1" in bash|sh|ash)
+            echo "$1 needs a terminal; add -it: docker run --rm -it <image> $1" >&2
+            exit 1 ;;
+        esac
+    fi
     exec "$@"
     ;;
 esac

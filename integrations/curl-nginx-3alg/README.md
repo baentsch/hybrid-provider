@@ -50,42 +50,27 @@ image is about 70 MB (pinned) or 85 MB (main). More build options are under
 
 ## Try it
 
-Start the container; it runs two nginx servers, one per configuration:
+```sh
+docker run --rm --name hyp hyp-3alg
+```
+
+This starts two TLS servers (nginx) in the container, one per configuration:
+port 4433 with hybrid-provider, port 4434 with oqsprovider, each offering the
+hybrid post-quantum groups it serves. Once both are up, it prints READY and
+what to do next; Ctrl-C stops them (`-d` runs them in the background instead).
+
+Then open a shell in the container from a second terminal:
 
 ```sh
-docker run -d --name hyp hyp-3alg
 docker exec -it hyp bash
 ```
 
-The shell opens with a short overview: which server runs on which port, the
-command to see the config change, how to run the interop check, and links to
-the docs. `demo-help` shows it again. You're the unprivileged user `demo`, who
-also runs the servers; `docker exec -u root -it hyp bash` gives a root shell.
+The shell suggests `demo-help`, a one-screen overview of the commands; each
+takes `-help`, which ends with an example to try. You're the unprivileged user
+`demo`, who also runs the servers; `docker exec -u root -it hyp bash` gives a
+root shell.
 
-(By default the hybrid server offers every group hybrid-provider can compose,
-including the Frodo, BIKE and HQC hybrids. `-e HYP_STEERING=strict` instead pins
-components to specific providers, for the three-provider proof, and offers
-fewer; see [THREE-PROVIDERS.md](THREE-PROVIDERS.md). `-e HYP_STEERING=softokn`
-takes components from a PKCS#11 token; see [SOFTOKN.md](SOFTOKN.md).)
-
-### Where the configs are, and who uses which
-
-| file in the image | config | source in this directory |
-|---|---|---|
-| `/opt/pq/ssl/openssl-stock.cnf` | **stock**: default + oqsprovider | `openssl-stock.cnf` |
-| `/opt/pq/ssl/openssl.cnf` | **hybrid**, as shipped; also the image's default `OPENSSL_CONF` | `openssl.cnf` |
-| `/tmp/hyp/openssl-active.cnf` | **hybrid, as in use**, written at container start: identical to `openssl.cnf` by default; with `HYP_STEERING=strict` it adds wolfProvider and the three-provider pins; with `HYP_STEERING=softokn` it is `openssl-softokn.cnf` | (generated) |
-
-| program | `OPENSSL_CONF` | serves / offers the hybrid groups via |
-|---|---|---|
-| nginx on port **4433** | `/tmp/hyp/openssl-active.cnf` | hybrid-provider |
-| nginx on port **4434** | `/opt/pq/ssl/openssl-stock.cnf` | oqsprovider |
-| curl in `interop.sh` | `openssl-active.cnf` for `hyb`, `openssl-stock.cnf` for `oqs`, per pairing | either |
-| curl and `openssl s_client` in `connect.sh` | `/tmp/hyp/openssl-active.cnf` | hybrid-provider |
-| curl, `openssl` typed in your shell | `/opt/pq/ssl/openssl.cnf`, unless you set it | hybrid-provider (same as the 4433 server, by default) |
-
-The nginx configs the entrypoint generates are next to the active one:
-`/tmp/hyp/nginx.conf` (4433) and `/tmp/hyp/nginx-oqs.conf` (4434).
+Steps 1 to 3 show the drop-in; [More to try](#more-to-try) goes further.
 
 **1. See the configuration difference.** It's the whole change:
 
@@ -131,7 +116,7 @@ group                    hyb>hyb   hyb>oqs   oqs>hyb   oqs>oqs
 p384_hqc3                OK        OK        OK        OK
 x448_mlkem768            OK        OK        OK        OK
 ...
-RESULT: 148 OK, 0 FAIL (0 of them cross-implementation), 0 n/a of 148 handshakes
+RESULT: 148 OK, 0 FAIL of 148 handshakes
 ```
 
 Columns are client>server: `hyb>hyb` and `oqs>oqs` are the baselines, the other
@@ -165,6 +150,33 @@ OPENSSL_CONF=/opt/pq/ssl/openssl-stock.cnf curl --curves p384_hqc3 \
 Each server answers with the group it negotiated, e.g.
 `negotiated=p384_hqc3 protocol=TLSv1.3 cipher=TLS_AES_256_GCM_SHA384`.
 
+### Where the configs are, and who uses which
+
+| file in the image | config | source in this directory |
+|---|---|---|
+| `/opt/pq/ssl/openssl-stock.cnf` | **stock**: default + oqsprovider | `openssl-stock.cnf` |
+| `/opt/pq/ssl/openssl.cnf` | **hybrid**, as shipped; also the image's default `OPENSSL_CONF` | `openssl.cnf` |
+| `/tmp/hyp/openssl-active.cnf` | **hybrid, as in use**, written at container start: identical to `openssl.cnf` by default; with `HYP_STEERING=strict` it adds wolfProvider and the three-provider pins; with `HYP_STEERING=softokn` it is `openssl-softokn.cnf` | (generated) |
+
+| program | `OPENSSL_CONF` | serves / offers the hybrid groups via |
+|---|---|---|
+| nginx on port **4433** | `/tmp/hyp/openssl-active.cnf` | hybrid-provider |
+| nginx on port **4434** | `/opt/pq/ssl/openssl-stock.cnf` | oqsprovider |
+| curl in `interop.sh` | `openssl-active.cnf` for `hyb`, `openssl-stock.cnf` for `oqs`, per pairing | either |
+| curl and `openssl s_client` in `connect.sh` | `/tmp/hyp/openssl-active.cnf` | hybrid-provider |
+| curl, `openssl` typed in your shell | `/opt/pq/ssl/openssl.cnf`, unless you set it | hybrid-provider (same as the 4433 server, by default) |
+
+The nginx configs the entrypoint generates are next to the active one:
+`/tmp/hyp/nginx.conf` (4433) and `/tmp/hyp/nginx-oqs.conf` (4434).
+
+### More to try
+
+By default the hybrid server offers every group hybrid-provider can compose,
+with components from the default provider and oqsprovider. `HYP_STEERING`, set
+with `docker run -e`, takes them from elsewhere; `-e HYP_STEERING=strict` pins
+one provider per component for the three-provider group (see
+[THREE-PROVIDERS.md](THREE-PROVIDERS.md)).
+
 **4. Second source for ML-KEM: wolfProvider.** hybrid-provider takes each
 component from whichever provider the config names, so the ML-KEM half doesn't
 have to come from OpenSSL's default provider. `HYP_STEERING=wolfprov` adds two
@@ -184,8 +196,7 @@ docker run --rm -e HYP_STEERING=wolfprov hyp-3alg interop    # one-shot: 148 OK,
 ```
 
 Every ML-KEM half is then served by wolfProvider, and the result against
-oqsprovider is the same as by default (148 OK, 0 FAIL, 0 n/a with the pinned
-pair). `?provider=` is a preference: groups whose second component isn't
+oqsprovider is the same as by default (148 OK, 0 FAIL with the pinned pair). `?provider=` is a preference: groups whose second component isn't
 ML-KEM (Frodo, BIKE, HQC) take it from oqsprovider as before. Two limits in
 this image, causes not yet determined:
 
@@ -263,7 +274,20 @@ docker exec hyp3 interop.sh    # 12 OK, 0 FAIL: oqsprovider's hybrids vs the tok
 
 The configuration, the token and the limits are in [SOFTOKN.md](SOFTOKN.md).
 
-Leave the shell and stop the containers with `docker rm -f hyp hyp2 hyp3`.
+**7. Time an algorithm per provider.** Three providers in the image implement
+ML-DSA (the default provider, wolfProvider and mldsa-native-provider), two
+ML-KEM (the default provider and wolfProvider). `provider-speed.sh` compares
+them with `openssl speed`, on their own or as hybrid-provider's components:
+
+```sh
+provider-speed.sh ML-DSA-65 default wolfprov mldsanative
+provider-speed.sh p256_mldsa44 hybrid hybrid:mldsanative
+```
+
+More in [USAGE.md](USAGE.md#timing-an-algorithm-per-provider).
+
+Stop the servers with Ctrl-C (or `docker rm -f hyp` if started with `-d`), and
+the containers of steps 4 and 6 with `docker rm -f hyp2 hyp3`.
 
 Without a shell: `docker run --rm hyp-3alg interop` runs
 the same check one-shot and exits with its result.
@@ -272,7 +296,7 @@ the same check one-shot and exits with its result.
 
 | file | purpose |
 |------|---------|
-| `Dockerfile` | multi-stage build: one shared OpenSSL, liboqs, oqsprovider, wolfProvider, NSS (softokn) and pkcs11-provider, hybrid-provider, curl, nginx |
+| `Dockerfile` | multi-stage build: one shared OpenSSL, liboqs, oqsprovider, wolfProvider, NSS (softokn) and pkcs11-provider, mldsa-native-provider, hybrid-provider, curl, nginx |
 | `openssl.cnf` / `openssl-stock.cnf` | the hybrid config and the stock baseline; their `diff` is the whole functional change |
 | `openssl-cede.cnf` | keeping oqsprovider loaded next to hybrid-provider (step 5, `HYP_STEERING=cede`) |
 | `openssl-softokn.cnf` | components from a PKCS#11 token (step 6, `HYP_STEERING=softokn`) |
@@ -282,9 +306,10 @@ the same check one-shot and exits with its result.
 | `connect.sh` | per-group check against the hybrid server: negotiated group from four sources, plus which provider served each component on both ends |
 | `hyp-env.sh` | shared paths, active config and group derivation for the scripts |
 | `noconf.sh` | opt-in test: what still works with `openssl.cnf` removed (command-line activation only) |
+| `provider-speed.sh` | `openssl speed` for one algorithm per provider, or with hybrid-provider's components from that provider ([USAGE.md](USAGE.md#timing-an-algorithm-per-provider)) |
 | `speed.sh` | `openssl speed` for hybrid KEMs and signatures per provider setup, with the providers that ran each measurement; perf image only, the front end to [`test/hybrid_speed.py`](../../test/hybrid_speed.py) |
-| `demo-help` | the overview an interactive shell opens with: ports, the config diff command, how to run the checks, doc links |
-| `shell-welcome.sh`, `profile-path.sh` | installed as `/etc/bash/hyp-welcome.sh` (prints `demo-help` once per interactive shell) and `/etc/profile.d/hyp-path.sh` (keeps the demo's `PATH` in login shells) |
+| `demo-help` | the in-container overview the shell's first line points to: the servers, one line per command, doc links |
+| `shell-welcome.sh`, `profile-path.sh` | installed as `/etc/bash/hyp-welcome.sh` (one line per interactive shell pointing to `demo-help`) and `/etc/profile.d/hyp-path.sh` (keeps the demo's `PATH` in login shells) |
 | `build-wolfprovider-lean.sh` | build time only: lean wolfSSL + wolfProvider build and drift guard |
 | [USAGE.md](USAGE.md) | reference: environment variables, scripts, output, interactive use |
 | [THREE-PROVIDERS.md](THREE-PROVIDERS.md) | the three-provider group, wolfProvider build, version pins |
@@ -299,6 +324,11 @@ with `--build-arg`, e.g. `--build-arg NGINX_VERSION=1.29.0`.
   [`test/oqs_pins.env`](../../test/oqs_pins.env), `main` both main branches.
   The refs actually built, with their commits, are recorded in the image at
   `/opt/pq/demo/upstream.txt`, and `interop.sh` prints them.
+- **`MLDSA_NATIVE_PROVIDER_REF`**, **`MLDSA_NATIVE_BACKEND`**: the
+  [mldsa-native-provider](https://github.com/baentsch/mldsa-native-provider)
+  ref (default `main`) and its backend: `AUTO` (default) uses mldsa-native's
+  assembly on x86_64, which then needs a CPU with AVX2 where the image runs,
+  and on AArch64; `PORTABLE` builds plain C.
 - **`ENABLE_TRACE=1`** builds OpenSSL with tracing (`OPENSSL_TRACE=…`). Not
   needed to see which provider served a component: hybrid-provider logs that
   itself (`HYBRID_LOG=ops`).
@@ -311,7 +341,7 @@ The `Dockerfile` is intentionally close to open-quantum-safe/oqs-demos' `nginx`
 and `curl` Dockerfiles. Blocks are marked `### === oqs-demos ===` (kept) or
 `### +++ ADDED: … +++` (the hybrid delta). The additions are one shared OpenSSL
 install (so nginx, curl and all providers share a libcrypto), the wolfProvider,
-NSS, pkcs11-provider and hybrid-provider builds, and the demo configs and
+NSS, pkcs11-provider, mldsa-native-provider and hybrid-provider builds, and the demo configs and
 scripts. Static libraries
 are left out of the runtime image. Version pins and their reasons are in
 [THREE-PROVIDERS.md](THREE-PROVIDERS.md#version-pins).

@@ -20,7 +20,7 @@ group                    hyb>hyb   hyb>oqs   oqs>hyb   oqs>oqs
 p384_hqc3                OK        OK        OK        OK
 x25519_mlkem512          OK        OK        OK        OK
 ...
-RESULT: 148 OK, 0 FAIL (0 of them cross-implementation), 0 n/a of 148 handshakes
+RESULT: 148 OK, 0 FAIL of 148 handshakes
 ```
 
 `hyb` = hybrid-provider, `oqs` = oqsprovider, columns are client>server. The two
@@ -105,10 +105,12 @@ pinning allows. How the config does it: [THREE-PROVIDERS.md](THREE-PROVIDERS.md)
 
 ```sh
 docker run -d --name hyp -p 4433:4433 -p 4434:4434 hyp-3alg
+# or in the foreground: it ends its start with READY and the next steps; Ctrl-C stops it
+docker run --rm -p 4433:4433 -p 4434:4434 hyp-3alg
 
 docker exec hyp interop.sh [-v] [GROUP...]   # = step 1/2, against the running servers
 docker exec hyp connect.sh [GROUP...]        # hybrid server only, with per-component provenance
-docker exec -it hyp bash                     # explore; starts with an overview (demo-help)
+docker exec -it hyp bash                     # explore; demo-help gives an overview
 
 docker logs -f hyp      # one line per request with the negotiated group
 docker stop hyp && docker rm hyp
@@ -133,7 +135,7 @@ It is a **demonstration/validation image**, not a production server.
 | variable | values | effect |
 |----------|--------|--------|
 | `HYP_STEERING` | `max` (default), `wolfprov`, `cede`, `strict` (default for `selftest`), `softokn` | how the active config steers the components; see below |
-| `HYP_VERBOSE` | `1` | `interop.sh`: per-side accounts (same as `-v`) |
+| `HYP_VERBOSE` | `1` | at server start: the config change and every group offered; `interop.sh`: per-side accounts (same as `-v`) |
 | `HYP_MLKEM_PROVIDER` | `wolfprov` (default), `default` | `strict` only: the provider the ML-KEM slot is pinned to; falls back to `default` if wolfProvider is missing |
 | `HYP_SERVER_GROUPS` | group list (`:` or space separated) | server: offer exactly these instead of the derived list |
 | `HYP_PORT` / `HYP_OQS_PORT` | ports (default `4433` / `4434`; `HYP_OQS_PORT=0` = off) | the hybrid-provider and the oqsprovider server |
@@ -169,6 +171,56 @@ needed.
 
 See [THREE-PROVIDERS.md](THREE-PROVIDERS.md#how-the-config-does-it).
 
+## Timing an algorithm per provider
+
+`provider-speed.sh ALG SETUP...` runs `openssl speed` for ALG once per setup
+and prints one result line each. The algorithm names are those
+`openssl list -kem-algorithms -signature-algorithms` prints; each ends with
+`@` and the provider that offers it. A provider the shipped config doesn't load
+shows its own names with `-provider-path /opt/pq/lib64/ossl-modules -provider
+NAME` added.
+
+| setup | ALG comes from |
+|-------|----------------|
+| `NAME` | the provider NAME (`default`, `wolfprov`, `mldsanative`, `oqsprovider`, `hybrid`, ...), loaded next to the default provider and fetched with `-propquery provider=NAME` |
+| `hybrid:NAME` | hybrid-provider, each component from NAME where NAME has it, else from the shipped `component-providers`; a `components:` line names the provider that served each |
+
+For `hybrid:NAME` the script writes `/tmp/hyp/speed-hybrid-NAME.cnf`: the
+shipped `openssl.cnf` with NAME added to `component-providers` and every
+component slot preferring it (`alg1-propquery = ?provider=NAME`, likewise
+`alg2` to `alg4`). Three providers in the image implement ML-DSA (`default`,
+`wolfprov`, `mldsanative`), so for example (one local run):
+
+```
+$ docker run --rm hyp-3alg provider-speed.sh ML-DSA-65 default wolfprov mldsanative
+setup                                                keygen     signs    verify keygens/s    sign/s  verify/s
+default                                 ML-DSA-65 0.000094s 0.000219s 0.000063s   10631.2    4576.5   15876.5
+wolfprov                                ML-DSA-65 0.000036s 0.000089s 0.000041s   27660.3   11264.8   24567.7
+mldsanative                             ML-DSA-65 0.000033s 0.000088s 0.000030s   30685.1   11362.2   33671.0
+
+$ docker run --rm hyp-3alg provider-speed.sh p256_mldsa44 hybrid hybrid:wolfprov hybrid:mldsanative
+setup                                                keygen     signs    verify keygens/s    sign/s  verify/s
+hybrid                               p256_mldsa44 0.000068s 0.000165s 0.000100s   14694.6    6058.0   10001.2
+                        components: EC:P-256@default MLDSA44@default
+hybrid:wolfprov                      p256_mldsa44 0.000058s 0.000097s 0.000066s   17209.6   10264.5   15126.7
+                        components: EC:P-256@wolfprov MLDSA44@wolfprov
+hybrid:mldsanative                   p256_mldsa44 0.000039s 0.000079s 0.000075s   25487.8   12654.7   13310.2
+                        components: EC:P-256@default MLDSA44@mldsanative
+```
+
+KEMs work the same way (`provider-speed.sh X25519MLKEM768 default wolfprov
+hybrid hybrid:wolfprov`). The script turns `cede-to-default` off, so that
+hybrid-provider serves the default provider's hybrids too.
+`SPEED_SECONDS` (default 1) sets the time per operation.
+
+Composite signatures (`mldsa65_ecdsa_p256`, ...) cannot be timed this way:
+`openssl speed` signs a fixed 32-byte input through the API where a composite
+takes its 64-byte prehash. The script says so and exits 1.
+
+The perf image's [`speed.sh`](#measuring-speed) does the same with more
+checks: it pins components (`hybrid:C1,C2`), verifies that the pinned
+providers served them, and compares setups.
+
 ## Exploring interactively
 
 ```sh
@@ -176,14 +228,15 @@ docker exec -it hyp bash            # into the running server container
 docker run --rm -it hyp-3alg bash   # or a fresh one without servers
 ```
 
-The shell starts with `demo-help`'s overview (run it again any time). Shells
+The shell opens with one line pointing to `demo-help`, the overview; every
+command takes `-help`, with an example to try. Shells
 and servers run as the unprivileged user `demo`; use `docker exec -u root` for
 root.
 
 | path | what |
 |------|------|
 | `/opt/pq` | the shared OpenSSL install; `bin/openssl`, `bin/curl` |
-| `/opt/pq/lib64/ossl-modules` | provider modules: `hybrid.so`, `oqsprovider.so`, `wolfprov.so`, `pkcs11.so` |
+| `/opt/pq/lib64/ossl-modules` | provider modules: `hybrid.so`, `oqsprovider.so`, `wolfprov.so`, `pkcs11.so`, `mldsanative.so` |
 | `/opt/pq/nss` | NSS: `lib/libsoftokn3.so` (the token) and its libraries, `bin/certutil` |
 | `/opt/pq/ssl/openssl.cnf` | the hybrid config as shipped (also `OPENSSL_CONF`) |
 | `/opt/pq/ssl/openssl-stock.cnf` | the stock baseline |
@@ -280,8 +333,8 @@ setups. A pin adds its provider to those.
 
 | setup (`-s`) | config | the hybrid comes from |
 |--------------|--------|-----------------------|
-| `default`, `oqsprovider`, `wolfprov` | the default provider plus that one | that provider |
-| `hybrid`, `hybrid:C1,C2[,C3]` | the default provider plus hybrid-provider, components as shipped, `Ci` pinned | hybrid-provider |
+| `default`, `oqsprovider`, `wolfprov`, `mldsanative` | the default provider and the named one, loaded together | the named provider |
+| `hybrid`, `hybrid:C1,C2[,C3]` | the default provider and hybrid-provider, components as shipped, `Ci` pinned | hybrid-provider |
 | `@max`, `@wolfprov`, `@strict` | the `HYP_STEERING` config, unchanged | whichever provider that config's fetch picks |
 | `@cede` | as above | `FAIL`: `openssl speed` refuses a config that loads more KEMs than it can collect, and oqsprovider plus hybrid-provider offer more |
 | `@softokn` | not available | `openssl speed` generates keys in a loop, and pkcs11-provider keeps every generated key pair on the token |
@@ -374,17 +427,22 @@ cat /tmp/hybrid_speed.*/setup-0.cnf     # the setup's config
 
 A primitive alone, in its library and through its provider: HQC at level 3 in
 liboqs (`HQC-3`) and in oqsprovider (`hqc3`; the demo's oqsprovider leaves
-ML-KEM to the default provider), ML-KEM-768 in the default provider and wolfProvider, and P-384 in
-wolfCrypt (key agreement, ECDSA):
+ML-KEM to the default provider), ML-KEM-768 in the default provider and wolfProvider, ML-DSA-65
+in the default provider, wolfProvider and mldsa-native-provider, and P-384 in wolfCrypt (key
+agreement, ECDSA):
 
 ```sh
 docker run --rm hyp-3alg-perf speed_kem -d 1 HQC-3                # liboqs; --algs for the names
 docker run --rm hyp-3alg-perf speed hqc3 -s oqsprovider
 docker run --rm hyp-3alg-perf speed ML-KEM-768 -s default -s wolfprov
+docker run --rm hyp-3alg-perf speed ML-DSA-65 -s default -s wolfprov -s mldsanative
+docker run --rm hyp-3alg-perf speed p256_mldsa44 -s hybrid -s hybrid:default,wolfprov -s hybrid:default,mldsanative   # ML-DSA half per provider
 docker run --rm hyp-3alg-perf wolfcrypt-benchmark -ecc -p384
 ```
 
 ## The scripts
+
+Each takes `-help` (also `-h`, `--help`): what it does and an example to try.
 
 | script | run as | what it does |
 |--------|--------|--------------|
@@ -393,8 +451,9 @@ docker run --rm hyp-3alg-perf wolfcrypt-benchmark -ecc -p384
 | `connect.sh` | `docker exec <container> connect.sh [GROUP...]` | hybrid server only: every group with curl and `openssl s_client`, with per-component provenance |
 | `hyp-env.sh` | sourced by the others | shared paths, the active config, the group derivation |
 | `noconf.sh` | `docker run --rm hyp-3alg noconf.sh` | what works without `openssl.cnf` |
-| `speed.sh` | `docker run --rm hyp-3alg-perf speed ALG... [-s SETUP]...` (perf image) | `openssl speed` per provider setup, with the providers that ran it ([Measuring speed](#measuring-speed)) |
-| `demo-help` | at shell start, or by hand | the in-container overview |
+| `provider-speed.sh` | `docker run --rm hyp-3alg provider-speed.sh ALG SETUP...` | the simple one: `openssl speed` for one algorithm under each provider setup you name ([Timing an algorithm per provider](#timing-an-algorithm-per-provider)) |
+| `speed.sh` | `docker run --rm hyp-3alg-perf speed ALG... [-s SETUP]...` (perf image) | the thorough one: several algorithms under several provider setups, with ratios and a check of which provider ran each part ([Measuring speed](#measuring-speed)) |
+| `demo-help` | by hand | the in-container overview |
 | `build-wolfprovider-lean.sh` | build time only | compiles wolfSSL + wolfProvider against the shared OpenSSL |
 
 ---
@@ -410,13 +469,15 @@ nothing is hardcoded. The hybrid server offers every TLS group available under
 its config that hybrid-provider contributes: those that disappear when the
 `hybrid` line is removed from the config. Groups OpenSSL's default provider
 serves natively are left to it (cede-to-default) and not part of the demo. The
-oqsprovider server offers the subset oqsprovider also serves (38 with the
-pinned pair).
+oqsprovider server offers the subset oqsprovider also serves.
 
-The startup output (`docker logs hyp`) shows the steering, the `diff` between
-the stock and the active config, and the offered groups; a `*` marks names the
-stock config also offers, i.e. oqsprovider's own hybrids that hybrid-provider
-serves here instead.
+The startup output (`docker logs hyp`) ends with a READY block: each port with
+its number of groups, the `docker exec` command into the container, and how to
+stop it. The group lists are in `/tmp/hyp/server-groups` and
+`/tmp/hyp/oqs-server-groups`. With `HYP_VERBOSE=1` the start also prints the
+steering, the `diff` between the stock and the active config, and the offered
+groups; a `*` marks names the stock config also offers, i.e. oqsprovider's own
+hybrids that hybrid-provider serves here instead.
 
 Every handshake is logged in nginx's `kem` access-log format, to stdout and to
 `/opt/nginx/logs/kem-access.log`:
@@ -491,8 +552,8 @@ the group itself. Components are listed in slot order and compared with the
 
 - **pin** (`provider=<name>`, as `strict` writes): a component from any other
   provider is a FAIL.
-- **preference** (`?provider=<name>`): not honoured is noted, and the group is
-  reported as `OK*`.
+- **preference** (`?provider=<name>`): a component that preferred provider
+  lacks comes from another one; the group is reported as `OK*`, with a note.
 - **none** (`max`): the components are only reported.
 
 A group is OK when every available source reports exactly the offered group
