@@ -9,7 +9,7 @@
 # the multi-vendor X.509/CMS interop set. Run weekly by
 # .github/workflows/pqc-certs-interop.yml; also runnable locally.
 #
-# Four checks, each against the corpus's live `master`, plus a coverage report:
+# Five checks, each against the corpus's live `master`, plus a coverage report:
 #   1. OUR OIDs      -- the composite-arc OIDs our encoder actually emits, taken
 #                       from the generate mode of the unified corpus tool (a real
 #                       SPKI/cert/KEMRI per algorithm, so no OID list is
@@ -25,6 +25,9 @@
 #                       its filename (test/pqc_corpus_common.py).
 #   4. ROUND         -- a newer artifact round (certs rN / cms vN) than the one the
 #                       scripts read is a prompt to evaluate a bump.
+#   5. PEER LISTS    -- the tool's peers mode over every corpus producer: one that
+#                       ships our OIDs in an artifact kind whose curated peer list
+#                       leaves it out (and that PEERS_EXCLUDED does not name).
 #   COVERAGE (informational, never drift) -- per peer and family, how many of our
 #                       OIDs it ships and which it does not. A peer that ships an
 #                       OID we do not serve already FAILs check 3. The reverse is
@@ -131,6 +134,15 @@ newer=""
 [ -n "$latest_cms" ] && [ "$(printf '%s\n' "$VER" "$latest_cms" | sort -V | tail -1)" != "$VER" ] \
     && newer="${newer}  - cms: $latest_cms published (we read $VER)"$'\n'
 
+# ---- 5. peer lists vs the corpus producers ------------------------------------
+# Every providers/<name>/ with a zip of the rounds we read.
+producers="$(grep -oE "providers/[^/\"]+/artifacts_(certs_$ROUND|cms_$VER)\.zip" "$tmp/tree.json" \
+    | cut -d/ -f2 | sort -u | tr '\n' ' ')"
+[ -n "$producers" ] || die "no producer zips found in the $CORPUS listing (layout changed?)"
+python3 "$REPO_ROOT/test/$TOOL" --producers "$producers" peers > "$tmp/peers.log" 2>&1
+peers_rc=$?
+cat "$tmp/peers.log" >&2
+
 # ---- report ------------------------------------------------------------------
 echo "pqc-certificates drift check — $CORPUS@master (certs $ROUND, cms $VER)"
 echo "openssl: $("${OPENSSL_BIN:-openssl}" version 2>/dev/null)"
@@ -161,6 +173,12 @@ if [ -n "$newer" ]; then
     drift=1
     echo "## Newer artifact round in the corpus:"
     printf '%s' "$newer"; echo
+fi
+if [ "$peers_rc" != 0 ]; then
+    drift=1
+    echo "## Peer lists out of date (add to the kind's list in test/$TOOL, or to PEERS_EXCLUDED with the reason):"
+    grep -E '^ *FAIL' "$tmp/peers.log" | sed -E 's/^ *FAIL +/  - /'
+    echo
 fi
 
 # Informational: peer artifacts the tool explains as peer non-conformance (a
@@ -199,7 +217,7 @@ done
 echo
 
 if [ "$drift" -eq 0 ]; then
-    echo "IN SYNC — OID table matches, every default peer read, no newer round."
+    echo "IN SYNC — OID table matches, every default peer read, no newer round, peer lists complete."
     exit 0
 fi
 echo "DRIFT DETECTED — see design.md \"Triaging a weekly failure (runbook)\"."

@@ -6,8 +6,9 @@ name: PQC certs interop drift
 # scripts/check-pqc-certs-drift.sh, which (1) diffs the OIDs our encoder emits
 # against the corpus's canonical docs/oid_mapping.md, (2) reads every default
 # peer's composite sig certs, KEM decaps vectors and CMS KEMRI blobs in --strict
-# mode, each artifact's embedded OID checked against its filename, and (3) flags
-# a newer artifact round. The report also lists per-peer OID coverage (info only). On drift it opens a tracking issue
+# mode, each artifact's embedded OID checked against its filename, (3) flags
+# a newer artifact round, and (4) flags a producer that ships our OIDs in a kind
+# its curated peer list leaves out. The report also lists per-peer OID coverage (info only). On drift it opens a tracking issue
 # in this repo; it auto-closes that issue once back in sync. Composite FrodoKEM
 # (draft-song-lamps-pq-composite-frodokem) takes its PQ half from oqsprovider,
 # built at the pins in test/oqs_pins.env, so this job loads it too.

@@ -48,6 +48,9 @@
 #             corpus r5/cms layout and self-verify -- the submission set, and the
 #             source of "our OIDs" for scripts/check-pqc-certs-drift.sh.
 #   all       verify, then generate.
+#   peers     check the curated peer lists against the corpus: FAIL for each
+#             producer (--producers) that ships our OIDs in an artifact kind
+#             whose list leaves it out, unless PEERS_EXCLUDED names it.
 #
 # Providers to load are chosen with --providers (default "default hybrid").  CMS
 # KEMRI artifacts need OpenSSL 3.6.0+; on older OpenSSL that artifact type is
@@ -85,9 +88,15 @@ SIG_PEERS = ('bc carl-redhound cht composite-crypto composite-sigs-ref-impl '
              'crypto4a cryptonext entrust entrust-pkihub leancrypto '
              'openssl-composite-preliminary-impl qubip-aurora safelogic '
              'sanctum-secops-llc seventhsense.ai')
-KEM_PEERS = ('composite-kem-ref-impl bc cht crypto4a cryptonext entrust '
-             'composite-frodokem-ref-impl')
+KEM_PEERS = ('composite-kem-ref-impl bc cht composite-crypto crypto4a '
+             'cryptonext entrust composite-frodokem-ref-impl')
 CMS_PEERS = 'composite-crypto bc composite-frodokem-ref-impl cryptonext'
+# Producers that ship our OIDs in a kind but stay off its list on purpose:
+# (kind, producer) -> why.  The `peers` mode flags any other such producer, so
+# the lists above cannot fall behind the corpus unnoticed.
+PEERS_EXCLUDED = {
+    ('cms', 'carl-redhound'): 'its KEMRI blobs for one OID embed another OID',
+}
 
 # Our generated CMS EnvelopedData payload.
 PLAINTEXT = os.environ.get('PLAINTEXT', 'Hello, World!')
@@ -144,6 +153,7 @@ class Corpus:
         self.openssl_libpath = ''
         self.module_dir = ''
         self.peers = ''             # '' = per-kind lists; non-empty overrides
+        self.producers = ''         # peers mode: every corpus producer
         self.round = 'r5'           # certs zip round
         self.cms_ver = 'v3'         # cms zip version
         self.providers = f'default {OUR_PROVIDER}'
@@ -197,6 +207,9 @@ class Corpus:
                                               os.path.join(repo, 'build')))
         p.add_argument('--peers', default=os.environ.get('PEERS', ''),
                        help='override the per-kind peer lists (space-separated)')
+        p.add_argument('--producers', default=os.environ.get('PQC_PRODUCERS', ''),
+                       help='peers mode: every producer in the corpus '
+                            '(space-separated providers/<name> directories)')
         p.add_argument('--round', default=os.environ.get('ROUND', 'r5'),
                        help='certs artifact round (default: %(default)s)')
         p.add_argument('--cms-version', default=os.environ.get('VER', 'v3'),
@@ -248,12 +261,15 @@ class Corpus:
                        help='unreachable peer, or an OID we serve / a composite '
                             'OID we cannot read, is FAIL not SKIP')
         p.add_argument('mode', nargs='?', default='verify',
-                       choices=['verify', 'generate', 'all'])
+                       choices=['verify', 'generate', 'all', 'peers'])
         a = p.parse_args(argv)
         self.openssl_bin = a.openssl
         self.openssl_libpath = a.libpath
         self.module_dir = a.module_dir
         self.peers = a.peers
+        self.producers = a.producers
+        if a.mode == 'peers' and not a.producers.split():
+            sys.exit('peers mode needs --producers (or $PQC_PRODUCERS)')
         self.round = a.round
         self.cms_ver = a.cms_version
         self.providers = a.providers
@@ -993,6 +1009,38 @@ class Corpus:
 
         self._coverage()
 
+    def check_peer_lists(self):
+        """FAIL each producer that ships our OIDs in a kind its list omits.
+
+        Reads every --producers zip of each kind (by file name only: the corpus
+        names each artifact for its OID) and compares with the curated list;
+        PEERS_EXCLUDED entries are printed with their reason instead.
+        """
+        self.hdr('Peer lists vs the corpus producers')
+        for name, prefix, tag, pattern, _probe, defpeers, _minver in self._kinds():
+            listed = set(defpeers.split())
+            for peer in self.producers.split():
+                if peer in listed or peer == OUR_PROJECT:
+                    continue
+                d = self.fetch_peer(peer, prefix, tag)
+                if d is None:
+                    continue            # ships no zip of this kind
+                ours = {o for o in (file_oid(a) for a in glob.glob(
+                            os.path.join(d, '**', pattern), recursive=True))
+                        if _OUR_ARCS_RE.fullmatch(o)}
+                if not ours:
+                    continue
+                why = PEERS_EXCLUDED.get((name, peer))
+                if why:
+                    print(f'  excluded  {name} {peer}: {why}')
+                else:
+                    self.no(f'{name} {peer}: ships {len(ours)} of our OIDs in '
+                            f'{prefix}_{tag} but is not in the {name} peer list')
+        for (name, peer), why in sorted(PEERS_EXCLUDED.items()):
+            if peer not in self.producers.split():
+                self.no(f'{name} {peer}: excluded ({why}) but no longer in the '
+                        f'corpus; drop it from PEERS_EXCLUDED')
+
     @staticmethod
     def _coherence_files(fam, art):
         """The DER file(s) that must embed the artifact's filename OID."""
@@ -1299,6 +1347,8 @@ class Corpus:
                 self.verify()
             if self.mode in ('generate', 'all'):
                 self.generate()
+            if self.mode == 'peers':
+                self.check_peer_lists()
             self.hdr(f'Summary ({self.mode})')
             print(f'  passed: {self.pass_count}   failed: {self.fail_count}'
                   f'   skipped: {self.skip_count}'
