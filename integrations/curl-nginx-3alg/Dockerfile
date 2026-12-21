@@ -54,7 +54,7 @@ ARG CURL_VERSION=8.24.0
 ### reproducible (a tag or branch also works with --build-arg). Bump by hand,
 ### then build and check the image (CONTRIBUTING.md, "Docker code"). +++
 ARG WOLFPROVIDER_REF=9d4e0b86ee0d3bf3b2143ea76585e75f5901b6e7
-ARG MLDSA_NATIVE_PROVIDER_REF=eab91b6270a3136ea4c9f9997f166c551c8229dc
+ARG MLDSA_NATIVE_PROVIDER_REF=e06123fb235534f4b9f89154d783ba29be1a4e60
 #   MLDSA_NATIVE_BACKEND=AUTO (its default) uses mldsa-native's assembly on
 #   x86_64 (AVX2, needed on the host that runs the image) and AArch64;
 #   PORTABLE builds plain C that runs anywhere.
@@ -193,7 +193,9 @@ RUN apk --no-cache add gyp meson pkgconf python3 zlib-dev && \
 ### the provider), no KEM. Built against the one shared OpenSSL; the module
 ### mldsanative.so is also its load and query name (provider=mldsanative).
 ### Its ARGs come in here, not at the stage top: an ARG in scope is part of
-### every later RUN's cache key. +++
+### every later RUN's cache key. upstream.txt records the version the built
+### module reports: <provider>[-dev]-<mldsa-native release>, or the
+### mldsa-native commit when that is not at a release. +++
 ARG MLDSA_NATIVE_PROVIDER_REF
 ARG MLDSA_NATIVE_BACKEND
 WORKDIR /opt
@@ -209,9 +211,11 @@ RUN git init -q mldsa-native-provider && \
           -DCMAKE_MODULE_LINKER_FLAGS="-Wl,-rpath,${INSTALLDIR}/lib64" && \
     cmake --build mldsa-native-provider/build --target mldsanative -j"$(nproc)" && \
     cp mldsa-native-provider/build/mldsanative.so "${MODULES}/" && \
-    printf 'mldsa-native-provider=%s (%s, mldsa-native %s, backend %s)\n' "${MLDSA_NATIVE_PROVIDER_REF}" \
-        "$(git -C mldsa-native-provider rev-parse --short HEAD)" \
-        "$(git -C mldsa-native-provider/third_party/mldsa-native rev-parse --short HEAD)" \
+    ver="$(openssl list -providers -provider-path "${MODULES}" -provider mldsanative \
+           | awk '$1 == "version:" { print $2; exit }')" && \
+    case "$ver" in ""|unknown) echo "mldsanative.so reports no version ('$ver')" >&2; exit 1 ;; esac && \
+    printf 'mldsa-native-provider=%s (%s, version %s, backend %s)\n' "${MLDSA_NATIVE_PROVIDER_REF}" \
+        "$(git -C mldsa-native-provider rev-parse --short HEAD)" "$ver" \
         "${MLDSA_NATIVE_BACKEND}" >>"${INSTALLDIR}/demo/upstream.txt" && \
     crypto="$(ldd "${MODULES}/mldsanative.so" | awk '/libcrypto/ {print $3}')" && \
     case "$crypto" in "${INSTALLDIR}"/*) ;; \
