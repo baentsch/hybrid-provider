@@ -98,9 +98,12 @@ python3 ./test/pqc_corpus_interop.py ... --producers "<name> ..." peers
   LAMPS composite arc and, with oqsprovider loaded, composite FrodoKEM's
   prototype OIDs (`OUR_ARCS` in `test/pqc_corpus_common.py`).
   - certs: per signature a self-signed `_ta.der` and its `_priv.der`; per KEM
-    an `_ee.der` signed by the ML-DSA trust anchor of the KEM's NIST category
-    (ML-DSA-65 or -87, shipped as `ml-dsa-NN-<OID>_ta.der`), its `_priv.der`,
-    `_ciphertext.bin` and `_ss.bin`.
+    an `_ee.der` issued by one of those composite trust anchors, at the ML-DSA
+    level of the KEM's NIST category (`GEN_KEM_TA`: MLDSA65-ECDSA-P256 for
+    ML-KEM-768 and FrodoKEM-976, MLDSA87-ECDSA-P384 for ML-KEM-1024 and
+    FrodoKEM-1344), its `_priv.der`, `_ciphertext.bin` and `_ss.bin`. Every
+    artifact in the zip is thus a composition this provider performs; the
+    readme's ML-DSA issuer rule is written for plain ML-KEM.
   - cms: an ML-DSA-44 `ta.der`, `expected_plaintext.txt`, and per KEM an
     `_ee.der` signed by it, its own `_priv.der` (not the certs zip's key), and
     four messages: `_kemri_id-alg-hkdf-with-sha256`, `_kemri_ukm`,
