@@ -127,32 +127,32 @@ speed-up vs the default provider.
 
 | Variant | Provider | keygen | sign | verify |
 |---|---|---:|---:|---:|
-| ML-DSA-44 | default | 0.125 | 0.177 | 0.097 |
-| | wolfProvider | 0.030 | 0.048 (3.7×) | 0.041 |
-| | mldsa-native | 0.024 | 0.032 (5.6×) | 0.021 |
-| | oqsprovider † | 0.025 | 0.033 | 0.025 |
-| ML-DSA-65 | default | 0.224 | 0.274 | 0.156 |
-| | wolfProvider | 0.046 | 0.066 (4.1×) | 0.058 |
-| | mldsa-native | 0.038 | 0.044 (6.2×) | 0.035 |
-| | oqsprovider † | 0.042 | 0.051 | 0.041 |
-| ML-DSA-87 | default | 0.305 | 0.422 | 0.254 |
-| | wolfProvider | 0.067 | 0.093 (4.5×) | 0.082 |
-| | mldsa-native | 0.053 | 0.067 (6.3×) | 0.051 |
-| | oqsprovider † | 0.067 | 0.078 | 0.064 |
+| ML-DSA-44 | default | 0.113 | 0.161 | 0.089 |
+| | wolfProvider | 0.029 | 0.047 (3.5×) | 0.039 |
+| | mldsa-native | 0.022 | 0.029 (5.6×) | 0.021 |
+| | oqsprovider † | 0.023 | 0.030 | 0.023 |
+| ML-DSA-65 | default | 0.204 | 0.247 | 0.142 |
+| | wolfProvider | 0.042 | 0.062 (4.0×) | 0.053 |
+| | mldsa-native | 0.035 | 0.042 (5.9×) | 0.032 |
+| | oqsprovider † | 0.040 | 0.047 | 0.039 |
+| ML-DSA-87 | default | 0.282 | 0.376 | 0.233 |
+| | wolfProvider | 0.061 | 0.087 (4.3×) | 0.075 |
+| | mldsa-native | 0.051 | 0.060 (6.3×) | 0.048 |
+| | oqsprovider † | 0.062 | 0.071 | 0.059 |
 
 ### ML-KEM — keygen / encaps / decaps
 
 | Variant | Provider | keygen | encaps | decaps |
 |---|---|---:|---:|---:|
-| ML-KEM-512 | default | 0.095 | 0.106 | 0.165 |
-| | wolfProvider | 0.018 | 0.012 (8.9×) | 0.019 (8.8×) |
-| | oqsprovider † | 0.007 | 0.009 | 0.006 |
-| ML-KEM-768 | default | 0.147 | 0.152 | 0.223 |
-| | wolfProvider | 0.023 | 0.023 (6.5×) | 0.023 (9.8×) |
-| | oqsprovider † | 0.014 | 0.007 | 0.013 |
-| ML-KEM-1024 | default | 0.222 | 0.216 | 0.315 |
-| | wolfProvider | 0.035 | 0.029 (7.4×) | 0.033 (9.6×) |
-| | oqsprovider † | 0.018 | 0.016 | 0.022 |
+| ML-KEM-512 | default | 0.088 | 0.098 | 0.150 |
+| | wolfProvider | 0.017 | 0.016 (6.2×) | 0.017 (8.8×) |
+| | oqsprovider † | 0.008 | 0.008 | 0.010 |
+| ML-KEM-768 | default | 0.140 | 0.145 | 0.216 |
+| | wolfProvider | 0.023 | 0.022 (6.7×) | 0.024 (8.9×) |
+| | oqsprovider † | 0.012 | 0.012 | 0.015 |
+| ML-KEM-1024 | default | 0.205 | 0.199 | 0.289 |
+| | wolfProvider | 0.030 | 0.029 (6.8×) | 0.032 (9.0×) |
+| | oqsprovider † | 0.017 | 0.017 | 0.020 |
 
 **† oqsprovider rows are measured on OpenSSL 3.4.2** (liboqs 0.17.0, static); on
 ≥3.5 oqsprovider cedes the standardized ML-KEM/ML-DSA to the default provider,
@@ -162,8 +162,8 @@ speed-up-vs-default ratios are omitted for these rows as they would cross OpenSS
 versions.
 
 **Takeaway.** On this machine, for the bare FIPS-203/204 primitives,
-wolfProvider is ~4–5× and mldsa-native-provider ~6× faster than
-OpenSSL master's default provider at ML-DSA sign; wolfProvider is ~7–10×
+wolfProvider is ~3–4× and mldsa-native-provider ~6× faster than
+OpenSSL master's default provider at ML-DSA sign; wolfProvider is ~6–9×
 faster at ML-KEM encaps/decaps. (These are implementation differences in the
 independent FIPS-203/204 cores, not anything the hybrid provider does.)
 
@@ -182,13 +182,13 @@ the meaningful signal.
 
 | Algorithm | default | wolfProvider |
 |---|---|---|
-| X25519MLKEM768 | 0.259 / 0.295 / 0.263 | 0.134 / 0.167 / 0.061 |
-| SecP256r1MLKEM768 | 0.176 / 0.245 / 0.286 | 0.050 / 0.108 / 0.082 |
-| SecP256r1MLKEM512 | 0.119 / 0.188 / 0.215 | 0.044 / 0.102 / 0.075 |
-| x25519_mlkem512 | 0.206 / 0.251 / 0.199 | 0.128 / 0.162 / 0.054 |
-| MLKEM1024X448 | 2.165 / 2.983 / 1.097 | 1.982 / 2.781 / 0.821 |
-| SecP384r1MLKEM1024 | 1.476 / 2.685 / 1.539 | 1.275 / 2.520 / 1.266 |
-| p521_mlkem1024 | 2.747 / 5.238 / 2.804 | 2.513 / 5.002 / 2.490 |
+| X25519MLKEM768 | 0.245 / 0.282 / 0.252 | 0.126 / 0.157 / 0.058 |
+| SecP256r1MLKEM768 | 0.166 / 0.220 / 0.270 | 0.046 / 0.100 / 0.078 |
+| SecP256r1MLKEM512 | 0.110 / 0.173 / 0.202 | 0.040 / 0.093 / 0.070 |
+| x25519_mlkem512 | 0.191 / 0.233 / 0.186 | 0.120 / 0.151 / 0.051 |
+| MLKEM1024X448 | 2.034 / 2.818 / 1.046 | 1.829 / 2.618 / 0.785 |
+| SecP384r1MLKEM1024 | 1.383 / 2.534 / 1.450 | 1.221 / 2.346 / 1.191 |
+| p521_mlkem1024 | 2.534 / 4.834 / 2.609 | 2.355 / 4.679 / 2.342 |
 
 The PQ speed-up shows most where the classical half is cheap (X25519/P-256:
 decaps drops ~3–4×); where the classical half is an expensive curve (X448,
@@ -199,10 +199,10 @@ expected.
 
 | Algorithm | default | wolfProvider | mldsa-native |
 |---|---|---|---|
-| p256_mldsa44 | 0.150 / 0.209 / 0.160 | 0.059 / 0.082 / 0.108 | 0.047 / 0.059 / 0.085 |
-| p384_mldsa65 | 1.454 / 1.542 / 1.184 | 1.274 / 1.323 / 1.102 | 1.258 / 1.291 / 1.057 |
-| p521_mldsa87 | 2.770 / 2.977 / 2.234 | 2.535 / 2.659 / 2.076 | 2.532 / 2.645 / 2.005 |
-| rsa3072_mldsa44 | *rsa-keygen* / 1.782 / 0.139 | *rsa-keygen* / 1.667 / 0.083 | *rsa-keygen* / 1.613 / 0.062 |
+| p256_mldsa44 | 0.140 / 0.193 / 0.149 | 0.053 / 0.072 / 0.099 | 0.044 / 0.054 / 0.078 |
+| p384_mldsa65 | 1.383 / 1.440 / 1.112 | 1.213 / 1.250 / 1.024 | 1.202 / 1.220 / 1.001 |
+| p521_mldsa87 | 2.618 / 2.774 / 2.123 | 2.385 / 2.480 / 1.933 | 2.366 / 2.440 / 1.900 |
+| rsa3072_mldsa44 | *rsa-keygen* / 1.649 / 0.129 | *rsa-keygen* / 1.526 / 0.077 | *rsa-keygen* / 1.508 / 0.059 |
 
 ### Composite signatures (sign / verify, ms) — PQ from default / wolfProvider / mldsa-native
 
@@ -210,13 +210,13 @@ expected.
 
 | Algorithm | default | wolfProvider | mldsa-native |
 |---|---|---|---|
-| mldsa44_ecdsa_p256 (kg/s/v) | 0.152 / 0.216 / 0.169 | 0.057 / 0.091 / 0.114 | 0.049 / 0.068 / 0.092 |
-| mldsa44_ed25519 (kg/s/v) | 0.235 / 0.301 / 0.345 | 0.144 / 0.172 / 0.288 | 0.138 / 0.150 / 0.267 |
-| mldsa65_ecdsa_p256 (kg/s/v) | 0.270 / 0.314 / 0.225 | 0.074 / 0.107 / 0.130 | 0.062 / 0.083 / 0.105 |
-| mldsa87_ecdsa_p521 (kg/s/v) | 2.803 / 2.991 / 2.249 | 2.553 / 2.662 / 2.066 | 2.536 / 2.622 / 2.028 |
-| mldsa44_rsa2048_pss (s/v) | 0.731 / 0.128 | 0.585 / 0.076 | 0.568 / 0.053 |
-| mldsa65_rsa3072_pss (s/v) | 1.911 / 0.207 | 1.706 / 0.112 | 1.669 / 0.090 |
-| mldsa87_rsa4096_pss (s/v) | 4.089 / 0.334 | 3.747 / 0.160 | 3.747 / 0.129 |
+| mldsa44_ecdsa_p256 (kg/s/v) | 0.140 / 0.199 / 0.155 | 0.053 / 0.080 / 0.105 | 0.044 / 0.061 / 0.084 |
+| mldsa44_ed25519 (kg/s/v) | 0.218 / 0.276 / 0.318 | 0.133 / 0.153 / 0.272 | 0.125 / 0.136 / 0.249 |
+| mldsa65_ecdsa_p256 (kg/s/v) | 0.226 / 0.284 / 0.206 | 0.067 / 0.096 / 0.120 | 0.057 / 0.074 / 0.096 |
+| mldsa87_ecdsa_p521 (kg/s/v) | 2.616 / 2.773 / 2.083 | 2.369 / 2.485 / 1.975 | 2.380 / 2.470 / 1.882 |
+| mldsa44_rsa2048_pss (s/v) | 0.676 / 0.121 | 0.546 / 0.070 | 0.523 / 0.049 |
+| mldsa65_rsa3072_pss (s/v) | 1.761 / 0.192 | 1.552 / 0.103 | 1.527 / 0.082 |
+| mldsa87_rsa4096_pss (s/v) | 3.688 / 0.305 | 3.426 / 0.149 | 3.407 / 0.118 |
 
 Composite **verify** tracks the PQ provider closely (the ML-DSA verify is the
 bulk of the work after the cheap classical check): mldsa-native and wolfProvider
@@ -226,11 +226,11 @@ roughly halve the default provider's composite verify time.
 
 | Algorithm | default | wolfProvider |
 |---|---|---|
-| mlkem768_x25519 | 0.256 / 0.300 / 0.275 | 0.133 / 0.171 / 0.063 |
-| mlkem768_p256 | 0.176 / 0.245 / 0.291 | 0.051 / 0.116 / 0.090 |
-| mlkem1024_p384 | 1.455 / 2.682 / 1.552 | 1.276 / 2.511 / 1.263 |
-| mlkem768_rsa2048 (enc/dec) | 1.016 / 1.590 | 0.873 / 1.402 |
-| mlkem1024_rsa3072 (enc/dec) | 1.101 / 2.770 | 0.898 / 2.502 |
+| mlkem768_x25519 | 0.243 / 0.283 / 0.253 | 0.125 / 0.158 / 0.059 |
+| mlkem768_p256 | 0.164 / 0.228 / 0.273 | 0.047 / 0.108 / 0.084 |
+| mlkem1024_p384 | 1.374 / 2.520 / 1.444 | 1.196 / 2.345 / 1.181 |
+| mlkem768_rsa2048 (enc/dec) | 0.995 / 1.599 | 0.793 / 1.298 |
+| mlkem1024_rsa3072 (enc/dec) | 1.000 / 2.554 | 0.825 / 2.291 |
 
 ### C3. Composition vs oqsprovider native (same hybrid name)
 
@@ -243,14 +243,14 @@ BIKE, MAYO, SNOVA) come from oqsprovider on both.
 
 | Algorithm | master: hybrid-provider | master: oqsprovider | 3.4: hybrid-provider | 3.4: oqsprovider |
 |---|---|---|---|---|
-| p384_mlkem768 (kg/en/de) | 1.45 / 2.92 / 1.70 | 2.04 / 2.69 / 2.47 | 0.69 / 1.35 / 0.69 | 0.96 / 1.36 / 1.22 |
-| bp384_mlkem768 (kg/en/de) | 1.53 / 2.94 / 1.59 | 2.21 / 2.71 / 2.50 | 0.69 / 1.37 / 0.68 | 0.97 / 1.37 / 1.25 |
-| p256_frodo640aes (kg/en/de) | 0.31 / 0.49 / 0.43 | 1.05 / 0.46 / 1.45 | 0.30 / 0.45 / 0.43 | 0.61 / 0.49 / 1.02 |
-| p256_bikel1 (kg/en/de) | 0.22 / 0.12 / 0.64 | 0.94 / 0.11 / 1.58 | 0.20 / 0.10 / 0.57 | 0.48 / 0.10 / 1.09 |
-| p256_mldsa44 (kg/s/v) | 0.15 / 0.21 / 0.16 | 1.60 / 0.06 / 0.09 | 0.03 / 0.05 / 0.08 | 0.88 / 0.06 / 0.08 |
-| p384_mldsa65 (kg/s/v) | 1.47 / 1.57 / 1.12 | 2.91 / 1.31 / 1.04 | 0.71 / 0.75 / 0.60 | 1.56 / 0.76 / 0.62 |
-| p256_mayo1 (kg/s/v) | 0.06 / 0.12 / 0.11 | 1.57 / 0.11 / 0.10 | 0.05 / 0.11 / 0.10 | 0.92 / 0.10 / 0.09 |
-| p521_snova5k (kg/s/v) | 3.00 / 3.62 / 2.21 | 4.64 / 3.84 / 2.25 | 2.07 / 2.86 / 1.60 | 2.94 / 2.84 / 1.60 |
+| p384_mlkem768 (kg/en/de) | 1.31 / 2.44 / 1.35 | 1.91 / 2.33 / 2.10 | 0.64 / 1.28 / 0.64 | 0.91 / 1.27 / 1.14 |
+| bp384_mlkem768 (kg/en/de) | 1.33 / 2.47 / 1.37 | 1.86 / 2.30 / 2.12 | 0.65 / 1.29 / 0.64 | 0.91 / 1.28 / 1.14 |
+| p256_frodo640aes (kg/en/de) | 0.26 / 0.40 / 0.35 | 0.93 / 0.39 / 1.21 | 0.25 / 0.38 / 0.35 | 0.52 / 0.38 / 0.82 |
+| p256_bikel1 (kg/en/de) | 0.20 / 0.11 / 0.59 | 0.86 / 0.10 / 1.44 | 0.18 / 0.09 / 0.51 | 0.45 / 0.09 / 0.99 |
+| p256_mldsa44 (kg/s/v) | 0.14 / 0.19 / 0.15 | 1.44 / 0.06 / 0.08 | 0.03 / 0.05 / 0.07 | 0.82 / 0.05 / 0.08 |
+| p384_mldsa65 (kg/s/v) | 1.38 / 1.42 / 1.12 | 2.70 / 1.23 / 1.02 | 0.66 / 0.70 / 0.57 | 1.45 / 0.70 / 0.58 |
+| p256_mayo1 (kg/s/v) | 0.06 / 0.11 / 0.10 | 1.48 / 0.10 / 0.09 | 0.04 / 0.10 / 0.09 | 0.82 / 0.10 / 0.09 |
+| p521_snova5k (kg/s/v) | 2.78 / 3.50 / 2.14 | 4.43 / 3.50 / 2.10 | 1.85 / 2.59 / 1.49 | 2.67 / 2.59 / 1.46 |
 
 **Takeaway.** Where both sides run the same PQ code, the composed operations
 (encaps, sign, verify) are at **parity**: every row on 3.4, and the research
@@ -263,11 +263,11 @@ On master the ML-KEM and ML-DSA hybrids differ for a different reason:
 oqsprovider uses liboqs's ML-KEM and ML-DSA, while the hybrid-provider rows
 compose the default provider's, the slowest in section B. For the ML-KEM rows
 the classical half dominates and the gap stays small (p384_mlkem768 encaps
-2.92 vs 2.69 ms); for ML-DSA it shows (p256_mldsa44 sign
-0.210 vs 0.063 ms). With a fast PQ source the
+2.44 vs 2.33 ms); for ML-DSA it shows (p256_mldsa44 sign
+0.194 vs 0.057 ms). With a fast PQ source the
 composition catches up: PQ from mldsa-native (section C) signs and verifies
-p256_mldsa44 in 0.059 / 0.085 ms, against oqsprovider's
-0.063 / 0.093. The composition itself adds no measurable cost; the
+p256_mldsa44 in 0.054 / 0.078 ms, against oqsprovider's
+0.057 / 0.082. The composition itself adds no measurable cost; the
 PQ core it is given decides the speed.
 
 SNOVA rows use liboqs 0.17's parameter-set names (`p521_snova5k`).
@@ -283,24 +283,23 @@ native ML-KEM/ML-DSA (those landed in 3.5) and **wolfProvider's PQC needs
 standalone ML-KEM/ML-DSA below 3.5) and **mldsa-native-provider**. Interop is
 clean on both versions (all cross-provider checks pass); on 3.4 the hybrid-KEM
 wire-compat matrix (B3) is empty because there is no native-MLX peer to compare
-against. (The tool labels the default provider "OpenSSL master" on both runs;
-on the 3.4 leg that row is 3.4.2's default provider.)
+against.
 
 ### ML-DSA sign (ms), per version × provider
 
 | Variant | 3.4: oqs | 3.4: mldsa-native | 3.4: default | master: default | master: wolfProvider | master: mldsa-native |
 |---|---|---|---|---|---|---|
-| ML-DSA-44 | 0.033 | 0.029 | — | 0.177 | 0.048 | 0.032 |
-| ML-DSA-65 | 0.051 | 0.042 | — | 0.274 | 0.066 | 0.044 |
-| ML-DSA-87 | 0.078 | 0.064 | — | 0.422 | 0.093 | 0.067 |
+| ML-DSA-44 | 0.030 | 0.026 | — | 0.161 | 0.047 | 0.029 |
+| ML-DSA-65 | 0.047 | 0.039 | — | 0.247 | 0.062 | 0.042 |
+| ML-DSA-87 | 0.071 | 0.058 | — | 0.376 | 0.087 | 0.060 |
 
 ### ML-KEM encaps / decaps (ms), per version × provider
 
 | Variant | 3.4: oqs | 3.4: default | master: default | master: wolfProvider | master: oqs |
 |---|---|---|---|---|---|
-| ML-KEM-512 | 0.009 / 0.006 | — | 0.106 / 0.165 | 0.012 / 0.019 | — (ceded) |
-| ML-KEM-768 | 0.007 / 0.013 | — | 0.152 / 0.223 | 0.023 / 0.023 | — (ceded) |
-| ML-KEM-1024 | 0.016 / 0.022 | — | 0.216 / 0.315 | 0.029 / 0.033 | — (ceded) |
+| ML-KEM-512 | 0.008 / 0.010 | — | 0.098 / 0.150 | 0.016 / 0.017 | — (ceded) |
+| ML-KEM-768 | 0.012 / 0.015 | — | 0.145 / 0.216 | 0.022 / 0.024 | — (ceded) |
+| ML-KEM-1024 | 0.017 / 0.020 | — | 0.199 / 0.289 | 0.029 / 0.032 | — (ceded) |
 
 (wolfProvider has no PQC on 3.4; mldsa-native has no KEM.)
 
@@ -308,10 +307,10 @@ on the 3.4 leg that row is 3.4.2's default provider.)
 1. **Self-contained PQ cores are version-independent.** mldsa-native and
    oqsprovider carry their own FIPS-203/204 implementation, so their numbers
    barely move between 3.4 and master (mldsa-native sign within
-   +5…+12 %).
+   +2…+9 %).
 2. **Native PQ exists only from 3.5 and is the slowest.** The default provider
    serves no PQ on 3.4; on master its native ML-DSA sign is
-   4–6× slower than the external cores and its ML-KEM ~7–10× slower than
+   3–6× slower than the external cores and its ML-KEM ~6–9× slower than
    wolfProvider.
 3. **The fastest standalone ML-KEM in the whole matrix is oqsprovider/liboqs on
    3.4** — but only reachable standalone below 3.5, since oqs cedes the
@@ -320,7 +319,7 @@ on the 3.4 leg that row is 3.4.2's default provider.)
    (C3): at parity with oqsprovider's own hybrids wherever both use the same PQ
    code, faster at keygen/decaps.
 5. **The classical halves are slower on this master build than on 3.4.2**
-   (e.g. p384_mlkem768 keygen 1.45 vs 0.69 ms for the same
+   (e.g. p384_mlkem768 keygen 1.31 vs 0.64 ms for the same
    composition). This document does not establish why; compare rows within one
    version.
 
@@ -354,10 +353,11 @@ liboqs it was configured with.
   interop and the relative speed of the PQ cores.
 
 - **Run-to-run drift.** Against this document's previous run (October 2026,
-  same machine, same OpenSSL and wolfProvider builds), ML-DSA sign is 10–14 %
-  slower for the default provider and 12–15 % for wolfProvider, neither of
-  which changed. mldsa-native's 10–18 % (v2.0.0 then, v2.1.0 now) is in the
-  same range, so this run shows no change attributable to mldsa-native 2.1.0.
+  same machine, same OpenSSL and wolfProvider builds), ML-DSA sign moved
+  +0 to +1 % for the default provider and +5 to +9 % for wolfProvider, neither of
+  which changed. mldsa-native moved +3 to +6 % (v2.0.0 then, v2.1.0 now),
+  within that spread, so this run shows no change attributable to
+  mldsa-native 2.1.0.
 
 ## Appendix — raw `provider_matrix 300` output
 
@@ -371,11 +371,11 @@ Cross-provider interop + performance matrix
 OpenSSL OpenSSL 4.2.0-dev+wolfProvider-nonfips 13 Oct 2026
 Module path: .../build-wolf
 Providers:
-  default (OpenSSL master)   loaded  [ML-DSA ML-KEM]
-  wolfProvider               loaded  [ML-DSA ML-KEM]
-  mldsa-native-provider      loaded  [ML-DSA ]
-  oqsprovider                loaded  [no standalone ML-KEM/ML-DSA; composed-only (see C3)]
-  hybrid-provider            loaded
+  default (OpenSSL 4.2.0-dev)  loaded  [ML-DSA ML-KEM]
+  wolfProvider                 loaded  [ML-DSA ML-KEM]
+  mldsa-native-provider        loaded  [ML-DSA ]
+  oqsprovider                  loaded  [no standalone ML-KEM/ML-DSA; composed-only (see C3)]
+  hybrid-provider              loaded
 
 [B1] ML-DSA cross-provider sign x verify (key+signature from the row provider, verified by the column)
   ML-DSA-44
@@ -418,335 +418,335 @@ Providers:
 [C1] Naked PQ primitives, per provider (min per-op latency, ms; budget 300 ms)
   -- ML-DSA (keygen / sign / verify) --
   ML-DSA-44
-    default (OpenSSL master)   keygen   0.1247  sign   0.1773  verify   0.0969
-    wolfProvider               keygen   0.0300  sign   0.0481  verify   0.0413
-    mldsa-native-provider      keygen   0.0240  sign   0.0319  verify   0.0207
+    default (OpenSSL 4.2.0-dev)  keygen   0.1131  sign   0.1613  verify   0.0892
+    wolfProvider                 keygen   0.0291  sign   0.0467  verify   0.0391
+    mldsa-native-provider        keygen   0.0219  sign   0.0286  verify   0.0209
   ML-DSA-65
-    default (OpenSSL master)   keygen   0.2238  sign   0.2739  verify   0.1560
-    wolfProvider               keygen   0.0460  sign   0.0664  verify   0.0581
-    mldsa-native-provider      keygen   0.0378  sign   0.0439  verify   0.0352
+    default (OpenSSL 4.2.0-dev)  keygen   0.2037  sign   0.2471  verify   0.1425
+    wolfProvider                 keygen   0.0420  sign   0.0619  verify   0.0533
+    mldsa-native-provider        keygen   0.0348  sign   0.0418  verify   0.0318
   ML-DSA-87
-    default (OpenSSL master)   keygen   0.3054  sign   0.4223  verify   0.2541
-    wolfProvider               keygen   0.0668  sign   0.0930  verify   0.0821
-    mldsa-native-provider      keygen   0.0534  sign   0.0671  verify   0.0508
+    default (OpenSSL 4.2.0-dev)  keygen   0.2822  sign   0.3759  verify   0.2329
+    wolfProvider                 keygen   0.0609  sign   0.0872  verify   0.0747
+    mldsa-native-provider        keygen   0.0511  sign   0.0596  verify   0.0476
   -- ML-KEM (keygen / encaps / decaps) --
   ML-KEM-512
-    default (OpenSSL master)   keygen   0.0948  encaps   0.1064  decaps   0.1645
-    wolfProvider               keygen   0.0182  encaps   0.0120  decaps   0.0187
+    default (OpenSSL 4.2.0-dev)  keygen   0.0877  encaps   0.0983  decaps   0.1504
+    wolfProvider                 keygen   0.0170  encaps   0.0158  decaps   0.0171
   ML-KEM-768
-    default (OpenSSL master)   keygen   0.1471  encaps   0.1518  decaps   0.2233
-    wolfProvider               keygen   0.0228  encaps   0.0232  decaps   0.0229
+    default (OpenSSL 4.2.0-dev)  keygen   0.1404  encaps   0.1450  decaps   0.2161
+    wolfProvider                 keygen   0.0230  encaps   0.0216  decaps   0.0242
   ML-KEM-1024
-    default (OpenSSL master)   keygen   0.2219  encaps   0.2162  decaps   0.3149
-    wolfProvider               keygen   0.0346  encaps   0.0291  decaps   0.0329
+    default (OpenSSL 4.2.0-dev)  keygen   0.2046  encaps   0.1989  decaps   0.2891
+    wolfProvider                 keygen   0.0303  encaps   0.0291  decaps   0.0323
 
 [C3] Composed algorithm: hybrid-provider composition vs native peer providers (min per-op latency, ms; budget 300 ms)
   -- hybrid KEMs --
-    X25519MLKEM768                     hybrid-provider            keygen   0.2572  encaps   0.3077  decaps   0.2729
-    X25519MLKEM768                     default (OpenSSL master)   keygen   0.2666  encaps   0.3034  decaps   0.2731
-    X25519MLKEM768                     wolfProvider               keygen   0.0333  encaps   0.0572  decaps   0.0481
-    SecP256r1MLKEM768                  hybrid-provider            keygen   0.1719  encaps   0.2441  decaps   0.2909
-    SecP256r1MLKEM768                  default (OpenSSL master)   keygen   0.1783  encaps   0.2257  decaps   0.2783
-    SecP256r1MLKEM768                  wolfProvider               keygen   0.0363  encaps   0.0521  decaps   0.0386
-    SecP384r1MLKEM1024                 hybrid-provider            keygen   1.4936  encaps   2.6965  decaps   1.5324
-    SecP384r1MLKEM1024                 default (OpenSSL master)   keygen   1.4287  encaps   2.5780  decaps   1.5378
-    SecP384r1MLKEM1024                 wolfProvider               keygen   0.0668  encaps   0.1171  decaps   0.0828
-    curveSM2MLKEM768                   hybrid-provider            keygen   0.7329  encaps   1.3225  decaps   0.8306
-    curveSM2MLKEM768                   default (OpenSSL master)   keygen   0.7539  encaps   1.3353  decaps   0.8239
-    x25519_mlkem512                    hybrid-provider            keygen   0.2018  encaps   0.2535  decaps   0.2032
-    x25519_mlkem512                    oqsprovider                keygen   0.1215  encaps   0.1551  decaps   0.1561
-    SecP256r1MLKEM512                  hybrid-provider            keygen   0.1215  encaps   0.1928  decaps   0.2212
-    SecP256r1MLKEM512                  default (OpenSSL master)   keygen   0.1236  encaps   0.1808  decaps   0.2192
-    bp256_mlkem512                     hybrid-provider            keygen   0.7144  encaps   1.3202  decaps   0.7535
-    bp256_mlkem512                     oqsprovider                keygen   1.3437  encaps   1.3929  decaps   1.6563
-    p384_mlkem768                      hybrid-provider            keygen   1.4536  encaps   2.9233  decaps   1.7049
-    p384_mlkem768                      oqsprovider                keygen   2.0428  encaps   2.6921  decaps   2.4737
-    x448_mlkem768                      hybrid-provider            keygen   2.2020  encaps   3.2690  decaps   1.1465
-    x448_mlkem768                      oqsprovider                keygen   2.1355  encaps   3.0503  decaps   3.0720
-    bp384_mlkem768                     hybrid-provider            keygen   1.5305  encaps   2.9395  decaps   1.5887
-    bp384_mlkem768                     oqsprovider                keygen   2.2098  encaps   2.7056  decaps   2.5009
-    p521_mlkem1024                     hybrid-provider            keygen   3.0007  encaps   5.7070  decaps   3.0645
-    p521_mlkem1024                     oqsprovider                keygen   3.2901  encaps   5.3272  decaps   4.0036
-    bp512_mlkem1024                    hybrid-provider            keygen   2.2074  encaps   4.2346  decaps   2.3592
-    bp512_mlkem1024                    oqsprovider                keygen   2.8437  encaps   4.0084  decaps   3.2867
-    p256_frodo640aes                   hybrid-provider            keygen   0.3100  encaps   0.4883  decaps   0.4267
-    p256_frodo640aes                   oqsprovider                keygen   1.0532  encaps   0.4649  decaps   1.4453
-    x25519_frodo640aes                 hybrid-provider            keygen   0.3985  encaps   0.5880  decaps   0.3913
-    x25519_frodo640aes                 oqsprovider                keygen   0.3978  encaps   0.5183  decaps   0.4883
-    p256_frodo640shake                 hybrid-provider            keygen   0.9805  encaps   1.1342  decaps   1.1188
-    p256_frodo640shake                 oqsprovider                keygen   1.8205  encaps   1.0990  decaps   2.6905
-    x25519_frodo640shake               hybrid-provider            keygen   1.0925  encaps   1.1977  decaps   1.0865
-    x25519_frodo640shake               oqsprovider                keygen   1.1066  encaps   1.1580  decaps   1.1437
-    p384_frodo976aes                   hybrid-provider            keygen   1.8674  encaps   3.4176  decaps   1.9779
-    p384_frodo976aes                   oqsprovider                keygen   2.7384  encaps   3.4820  decaps   3.1465
-    x448_frodo976aes                   hybrid-provider            keygen   2.6736  encaps   3.6398  decaps   1.4650
-    x448_frodo976aes                   oqsprovider                keygen   2.5329  encaps   3.5343  decaps   3.5097
-    p384_frodo976shake                 hybrid-provider            keygen   3.4705  encaps   4.9905  decaps   3.4996
-    p384_frodo976shake                 oqsprovider                keygen   4.2480  encaps   5.0241  decaps   4.7409
-    x448_frodo976shake                 hybrid-provider            keygen   4.1904  encaps   5.4453  decaps   3.0712
-    x448_frodo976shake                 oqsprovider                keygen   4.1569  encaps   5.2406  decaps   5.2519
-    p521_frodo1344aes                  hybrid-provider            keygen   3.6361  encaps   6.8252  decaps   3.8807
-    p521_frodo1344aes                  oqsprovider                keygen   4.5208  encaps   6.7445  decaps   5.0583
-    p521_frodo1344shake                hybrid-provider            keygen   6.4991  encaps   9.6052  decaps   6.5674
-    p521_frodo1344shake                oqsprovider                keygen   7.1989  encaps   9.7175  decaps   7.6973
-    p256_efrodo640aes                  hybrid-provider            keygen   0.3141  encaps   0.4969  decaps   0.4318
-    p256_efrodo640aes                  oqsprovider                keygen   1.0918  encaps   0.4698  decaps   1.3960
-    x25519_efrodo640aes                hybrid-provider            keygen   0.4044  encaps   0.5529  decaps   0.3708
-    x25519_efrodo640aes                oqsprovider                keygen   0.3669  encaps   0.4869  decaps   0.4462
-    p256_efrodo640shake                hybrid-provider            keygen   0.8875  encaps   1.0374  decaps   0.9906
-    p256_efrodo640shake                oqsprovider                keygen   1.6144  encaps   1.0371  decaps   1.9246
-    x25519_efrodo640shake              hybrid-provider            keygen   0.9872  encaps   1.0832  decaps   0.9351
-    x25519_efrodo640shake              oqsprovider                keygen   0.9670  encaps   1.0913  decaps   1.0822
-    p384_efrodo976aes                  hybrid-provider            keygen   1.7361  encaps   3.1908  decaps   1.7991
-    p384_efrodo976aes                  oqsprovider                keygen   2.3692  encaps   3.1112  decaps   2.7681
-    x448_efrodo976aes                  hybrid-provider            keygen   2.4312  encaps   3.4189  decaps   1.3967
-    x448_efrodo976aes                  oqsprovider                keygen   2.4331  encaps   3.4639  decaps   3.2769
-    p384_efrodo976shake                hybrid-provider            keygen   3.0083  encaps   4.5449  decaps   3.1915
-    p384_efrodo976shake                oqsprovider                keygen   3.7284  encaps   4.3712  decaps   4.1926
-    x448_efrodo976shake                hybrid-provider            keygen   3.8266  encaps   4.8048  decaps   2.6204
-    x448_efrodo976shake                oqsprovider                keygen   3.8272  encaps   4.7725  decaps   4.7019
-    p521_efrodo1344aes                 hybrid-provider            keygen   3.2733  encaps   6.0665  decaps   3.5191
-    p521_efrodo1344aes                 oqsprovider                keygen   4.0622  encaps   6.0929  decaps   4.5595
-    p521_efrodo1344shake               hybrid-provider            keygen   5.7587  encaps   9.1255  decaps   5.8064
-    p521_efrodo1344shake               oqsprovider                keygen   6.4543  encaps   8.5818  decaps   6.9155
-    p256_bikel1                        hybrid-provider            keygen   0.2183  encaps   0.1219  decaps   0.6382
-    p256_bikel1                        oqsprovider                keygen   0.9437  encaps   0.1124  decaps   1.5783
-    x25519_bikel1                      hybrid-provider            keygen   0.3034  encaps   0.1877  decaps   0.6232
-    x25519_bikel1                      oqsprovider                keygen   0.2901  encaps   0.1743  decaps   0.7113
-    p384_bikel3                        hybrid-provider            keygen   1.7115  encaps   2.5866  decaps   3.1179
-    p384_bikel3                        oqsprovider                keygen   2.5105  encaps   2.5894  decaps   4.1513
-    x448_bikel3                        hybrid-provider            keygen   2.5167  encaps   2.9029  decaps   2.6633
-    x448_bikel3                        oqsprovider                keygen   2.4538  encaps   2.8322  decaps   4.6021
-    p521_bikel5                        hybrid-provider            keygen   3.6355  encaps   4.9008  decaps   6.2800
-    p521_bikel5                        oqsprovider                keygen   4.4036  encaps   4.8704  decaps   7.4743
-    p256_hqc1                          hybrid-provider            keygen   0.0514  encaps   0.1293  decaps   0.1560
-    p256_hqc1                          oqsprovider                keygen   0.7357  encaps   0.1212  decaps   1.1459
-    x25519_hqc1                        hybrid-provider            keygen   0.1421  encaps   0.1914  decaps   0.1400
-    x25519_hqc1                        oqsprovider                keygen   0.1312  encaps   0.1873  decaps   0.2459
-    p384_hqc3                          hybrid-provider            keygen   1.3183  encaps   2.6136  decaps   1.4897
-    p384_hqc3                          oqsprovider                keygen   2.0530  encaps   2.5930  decaps   2.4978
-    x448_hqc3                          hybrid-provider            keygen   2.0442  encaps   2.8714  decaps   1.0339
-    x448_hqc3                          oqsprovider                keygen   2.0163  encaps   2.8915  decaps   3.0197
-    p521_hqc5                          hybrid-provider            keygen   2.6288  encaps   5.1469  decaps   2.9175
-    p521_hqc5                          oqsprovider                keygen   3.3470  encaps   5.1907  decaps   3.9795
+    X25519MLKEM768                     hybrid-provider              keygen   0.2440  encaps   0.2815  decaps   0.2532
+    X25519MLKEM768                     default (OpenSSL 4.2.0-dev)  keygen   0.2437  encaps   0.2806  decaps   0.2533
+    X25519MLKEM768                     wolfProvider                 keygen   0.0315  encaps   0.0544  decaps   0.0477
+    SecP256r1MLKEM768                  hybrid-provider              keygen   0.1650  encaps   0.2248  decaps   0.2699
+    SecP256r1MLKEM768                  default (OpenSSL 4.2.0-dev)  keygen   0.1655  encaps   0.2160  decaps   0.2704
+    SecP256r1MLKEM768                  wolfProvider                 keygen   0.0343  encaps   0.0486  decaps   0.0382
+    SecP384r1MLKEM1024                 hybrid-provider              keygen   1.3697  encaps   2.4767  decaps   1.4277
+    SecP384r1MLKEM1024                 default (OpenSSL 4.2.0-dev)  keygen   1.3494  encaps   2.4963  decaps   1.4193
+    SecP384r1MLKEM1024                 wolfProvider                 keygen   0.0637  encaps   0.1100  decaps   0.0800
+    curveSM2MLKEM768                   hybrid-provider              keygen   0.7039  encaps   1.2616  decaps   0.7632
+    curveSM2MLKEM768                   default (OpenSSL 4.2.0-dev)  keygen   0.7080  encaps   1.2368  decaps   0.7595
+    x25519_mlkem512                    hybrid-provider              keygen   0.1909  encaps   0.2344  decaps   0.1892
+    x25519_mlkem512                    oqsprovider                  keygen   0.1145  encaps   0.1431  decaps   0.1430
+    SecP256r1MLKEM512                  hybrid-provider              keygen   0.1122  encaps   0.1764  decaps   0.2039
+    SecP256r1MLKEM512                  default (OpenSSL 4.2.0-dev)  keygen   0.1129  encaps   0.1685  decaps   0.2032
+    bp256_mlkem512                     hybrid-provider              keygen   0.6470  encaps   1.2127  decaps   0.6998
+    bp256_mlkem512                     oqsprovider                  keygen   1.3260  encaps   1.1031  decaps   1.5050
+    p384_mlkem768                      hybrid-provider              keygen   1.3092  encaps   2.4436  decaps   1.3517
+    p384_mlkem768                      oqsprovider                  keygen   1.9130  encaps   2.3332  decaps   2.1025
+    x448_mlkem768                      hybrid-provider              keygen   1.9794  encaps   2.7686  decaps   0.9716
+    x448_mlkem768                      oqsprovider                  keygen   1.8660  encaps   2.6048  decaps   2.5930
+    bp384_mlkem768                     hybrid-provider              keygen   1.3254  encaps   2.4737  decaps   1.3659
+    bp384_mlkem768                     oqsprovider                  keygen   1.8601  encaps   2.2995  decaps   2.1220
+    p521_mlkem1024                     hybrid-provider              keygen   2.5374  encaps   4.8628  decaps   2.6023
+    p521_mlkem1024                     oqsprovider                  keygen   3.0278  encaps   4.6465  decaps   3.2686
+    bp512_mlkem1024                    hybrid-provider              keygen   1.9246  encaps   3.6231  decaps   1.9697
+    bp512_mlkem1024                    oqsprovider                  keygen   2.3954  encaps   3.3804  decaps   2.6723
+    p256_frodo640aes                   hybrid-provider              keygen   0.2610  encaps   0.3984  decaps   0.3535
+    p256_frodo640aes                   oqsprovider                  keygen   0.9272  encaps   0.3885  decaps   1.2118
+    x25519_frodo640aes                 hybrid-provider              keygen   0.3378  encaps   0.4552  decaps   0.3352
+    x25519_frodo640aes                 oqsprovider                  keygen   0.3324  encaps   0.4504  decaps   0.4297
+    p256_frodo640shake                 hybrid-provider              keygen   0.8165  encaps   0.9569  decaps   0.8952
+    p256_frodo640shake                 oqsprovider                  keygen   1.4810  encaps   0.9448  decaps   1.7684
+    x25519_frodo640shake               hybrid-provider              keygen   0.8931  encaps   0.9993  decaps   0.8755
+    x25519_frodo640shake               oqsprovider                  keygen   0.8880  encaps   0.9958  decaps   0.9820
+    p384_frodo976aes                   hybrid-provider              keygen   1.5696  encaps   2.9164  decaps   1.6875
+    p384_frodo976aes                   oqsprovider                  keygen   2.2690  encaps   2.8823  decaps   2.6099
+    x448_frodo976aes                   hybrid-provider              keygen   2.2574  encaps   3.1671  decaps   1.2829
+    x448_frodo976aes                   oqsprovider                  keygen   2.2343  encaps   3.1525  decaps   3.0997
+    p384_frodo976shake                 hybrid-provider              keygen   2.8486  encaps   4.1319  decaps   2.8789
+    p384_frodo976shake                 oqsprovider                  keygen   3.5230  encaps   4.0940  decaps   3.8262
+    x448_frodo976shake                 hybrid-provider              keygen   3.4778  encaps   4.3848  decaps   2.4680
+    x448_frodo976shake                 oqsprovider                  keygen   3.4761  encaps   4.3624  decaps   4.3194
+    p521_frodo1344aes                  hybrid-provider              keygen   3.0518  encaps   5.6336  decaps   3.2297
+    p521_frodo1344aes                  oqsprovider                  keygen   3.7112  encaps   5.5868  decaps   4.1790
+    p521_frodo1344shake                hybrid-provider              keygen   5.3021  encaps   7.8480  decaps   5.4481
+    p521_frodo1344shake                oqsprovider                  keygen   5.9840  encaps   7.8223  decaps   6.3385
+    p256_efrodo640aes                  hybrid-provider              keygen   0.2642  encaps   0.4030  decaps   0.3582
+    p256_efrodo640aes                  oqsprovider                  keygen   0.9325  encaps   0.3937  decaps   1.2289
+    x25519_efrodo640aes                hybrid-provider              keygen   0.3426  encaps   0.4592  decaps   0.3400
+    x25519_efrodo640aes                oqsprovider                  keygen   0.3368  encaps   0.4552  decaps   0.4346
+    p256_efrodo640shake                hybrid-provider              keygen   0.8190  encaps   0.9370  decaps   0.8924
+    p256_efrodo640shake                oqsprovider                  keygen   1.4776  encaps   0.9238  decaps   1.7462
+    x25519_efrodo640shake              hybrid-provider              keygen   0.8933  encaps   0.9987  decaps   0.8683
+    x25519_efrodo640shake              oqsprovider                  keygen   0.8866  encaps   0.9911  decaps   0.9754
+    p384_efrodo976aes                  hybrid-provider              keygen   1.5645  encaps   2.8693  decaps   1.6648
+    p384_efrodo976aes                  oqsprovider                  keygen   2.2066  encaps   2.8220  decaps   2.5835
+    x448_efrodo976aes                  hybrid-provider              keygen   2.1977  encaps   3.1014  decaps   1.2593
+    x448_efrodo976aes                  oqsprovider                  keygen   2.2025  encaps   3.1012  decaps   3.0646
+    p384_efrodo976shake                hybrid-provider              keygen   2.8346  encaps   4.0909  decaps   2.8780
+    p384_efrodo976shake                oqsprovider                  keygen   3.4624  encaps   4.0320  decaps   3.7929
+    x448_efrodo976shake                hybrid-provider              keygen   3.4300  encaps   4.3082  decaps   2.4661
+    x448_efrodo976shake                oqsprovider                  keygen   3.4228  encaps   4.2932  decaps   4.2711
+    p521_efrodo1344aes                 hybrid-provider              keygen   3.0172  encaps   5.5659  decaps   3.1986
+    p521_efrodo1344aes                 oqsprovider                  keygen   3.6986  encaps   5.5826  decaps   4.1405
+    p521_efrodo1344shake               hybrid-provider              keygen   5.2868  encaps   7.8091  decaps   5.4232
+    p521_efrodo1344shake               oqsprovider                  keygen   5.9665  encaps   7.7739  decaps   6.3666
+    p256_bikel1                        hybrid-provider              keygen   0.1975  encaps   0.1134  decaps   0.5889
+    p256_bikel1                        oqsprovider                  keygen   0.8556  encaps   0.1036  decaps   1.4432
+    x25519_bikel1                      hybrid-provider              keygen   0.2767  encaps   0.1702  decaps   0.5605
+    x25519_bikel1                      oqsprovider                  keygen   0.2728  encaps   0.1661  decaps   0.6579
+    p384_bikel3                        hybrid-provider              keygen   1.6210  encaps   2.3860  decaps   2.7854
+    p384_bikel3                        oqsprovider                  keygen   2.2746  encaps   2.5266  decaps   3.7040
+    x448_bikel3                        hybrid-provider              keygen   2.2683  encaps   2.6298  decaps   2.5631
+    x448_bikel3                        oqsprovider                  keygen   2.2656  encaps   2.6127  decaps   4.2195
+    p521_bikel5                        hybrid-provider              keygen   3.4780  encaps   4.7750  decaps   5.8031
+    p521_bikel5                        oqsprovider                  keygen   4.1863  encaps   4.7390  decaps   6.7489
+    p256_hqc1                          hybrid-provider              keygen   0.0474  encaps   0.1188  decaps   0.1469
+    p256_hqc1                          oqsprovider                  keygen   0.7049  encaps   0.1094  decaps   1.0043
+    x25519_hqc1                        hybrid-provider              keygen   0.1256  encaps   0.1755  decaps   0.1286
+    x25519_hqc1                        oqsprovider                  keygen   0.1221  encaps   0.1714  decaps   0.2231
+    p384_hqc3                          hybrid-provider              keygen   1.2090  encaps   2.4002  decaps   1.3561
+    p384_hqc3                          oqsprovider                  keygen   1.8880  encaps   2.3850  decaps   2.2743
+    x448_hqc3                          hybrid-provider              keygen   1.8471  encaps   2.6377  decaps   0.9445
+    x448_hqc3                          oqsprovider                  keygen   1.8707  encaps   2.6132  decaps   2.7453
+    p521_hqc5                          hybrid-provider              keygen   2.4076  encaps   4.8130  decaps   2.6883
+    p521_hqc5                          oqsprovider                  keygen   3.0894  encaps   4.7681  decaps   3.6284
   -- hybrid signatures --
-    p256_mldsa44                       hybrid-provider            keygen   0.1542  sign     0.2098  verify   0.1619
-    p256_mldsa44                       oqsprovider                keygen   1.5997  sign     0.0634  verify   0.0930
-    rsa3072_mldsa44                    hybrid-provider            keygen  96.1146  sign     1.9791  verify   0.1365
-    rsa3072_mldsa44                    oqsprovider                keygen  33.7087  sign     1.6311  verify   0.0662
-    p384_mldsa65                       hybrid-provider            keygen   1.4688  sign     1.5666  verify   1.1228
-    p384_mldsa65                       oqsprovider                keygen   2.9061  sign     1.3112  verify   1.0402
-    p521_mldsa87                       hybrid-provider            keygen   2.6882  sign     3.0567  verify   2.2466
-    p521_mldsa87                       oqsprovider                keygen   4.4143  sign     2.6644  verify   2.0327
-    p256_falcon512                     hybrid-provider            keygen   4.2555  sign     0.2197  verify   0.1006
-    p256_falcon512                     oqsprovider                keygen   5.7121  sign     0.2177  verify   0.0967
-    rsa3072_falcon512                  hybrid-provider            keygen 111.3958  sign     1.7905  verify   0.0782
-    rsa3072_falcon512                  oqsprovider                keygen  74.6727  sign     1.7938  verify   0.0772
-    p521_falcon1024                    hybrid-provider            keygen  16.5966  sign     2.9516  verify   2.0355
-    p521_falcon1024                    oqsprovider                keygen  18.4412  sign     2.9353  verify   2.0449
-    p256_falconpadded512               hybrid-provider            keygen   4.2841  sign     0.2199  verify   0.1020
-    p256_falconpadded512               oqsprovider                keygen   5.9816  sign     0.2110  verify   0.0969
-    rsa3072_falconpadded512            hybrid-provider            keygen 122.0431  sign     1.7607  verify   0.0765
-    rsa3072_falconpadded512            oqsprovider                keygen  58.0879  sign     1.7717  verify   0.0758
-    p521_falconpadded1024              hybrid-provider            keygen  15.6188  sign     2.9426  verify   2.0348
-    p521_falconpadded1024              oqsprovider                keygen  18.1995  sign     2.9013  verify   2.0290
-    p256_mayo1                         hybrid-provider            keygen   0.0596  sign     0.1199  verify   0.1090
-    p256_mayo1                         oqsprovider                keygen   1.5750  sign     0.1115  verify   0.1036
-    p256_mayo2                         hybrid-provider            keygen   0.0567  sign     0.0782  verify   0.0884
-    p256_mayo2                         oqsprovider                keygen   1.5705  sign     0.0687  verify   0.0827
-    p384_mayo3                         hybrid-provider            keygen   1.3487  sign     1.4548  verify   1.1412
-    p384_mayo3                         oqsprovider                keygen   3.1480  sign     1.4739  verify   1.1303
-    p521_mayo5                         hybrid-provider            keygen   2.7360  sign     3.0382  verify   2.1940
-    p521_mayo5                         oqsprovider                keygen   4.4826  sign     2.9887  verify   2.2126
-    p256_ov_is_pkc                     hybrid-provider            keygen   0.8123  sign     0.0572  verify   0.1216
-    p256_ov_is_pkc                     oqsprovider                keygen   2.4193  sign     0.0510  verify   0.1130
-    p256_ov_ip_pkc                     hybrid-provider            keygen   0.6848  sign     0.0587  verify   0.1182
-    p256_ov_ip_pkc                     oqsprovider                keygen   2.2229  sign     0.0511  verify   0.1109
-    p256_ov_is_pkc_skc                 hybrid-provider            keygen   0.8611  sign     0.1293  verify   0.1207
-    p256_ov_is_pkc_skc                 oqsprovider                keygen   2.3733  sign     0.1218  verify   0.1138
-    p256_ov_ip_pkc_skc                 hybrid-provider            keygen   0.6875  sign     0.1355  verify   0.1180
-    p256_ov_ip_pkc_skc                 oqsprovider                keygen   2.2160  sign     0.1252  verify   0.1101
-    p256_snova1k                       hybrid-provider            keygen   0.1073  sign     0.2590  verify   0.1502
-    p256_snova1k                       oqsprovider                keygen   1.6542  sign     0.2536  verify   0.1425
-    p256_snova1b                       hybrid-provider            keygen   0.1100  sign     0.2588  verify   0.1468
-    p256_snova1b                       oqsprovider                keygen   1.6384  sign     0.2505  verify   0.1389
-    p256_snova1s                       hybrid-provider            keygen   0.1235  sign     0.2126  verify   0.1429
-    p256_snova1s                       oqsprovider                keygen   1.6398  sign     0.1988  verify   0.1417
-    p384_snova3k                       hybrid-provider            keygen   1.4636  sign     1.7581  verify   1.2286
-    p384_snova3k                       oqsprovider                keygen   3.0650  sign     1.7413  verify   1.1767
-    p384_snova3b                       hybrid-provider            keygen   1.4978  sign     1.7848  verify   1.2244
-    p384_snova3b                       oqsprovider                keygen   3.1132  sign     1.7654  verify   1.1968
-    p384_snova3s                       hybrid-provider            keygen   1.5073  sign     1.7409  verify   1.1988
-    p384_snova3s                       oqsprovider                keygen   3.1419  sign     1.7755  verify   1.1699
-    p521_snova5k                       hybrid-provider            keygen   3.0031  sign     3.6163  verify   2.2051
-    p521_snova5k                       oqsprovider                keygen   4.6429  sign     3.8373  verify   2.2502
-    p521_snova5b                       hybrid-provider            keygen   2.9819  sign     3.7012  verify   2.3016
-    p521_snova5b                       oqsprovider                keygen   4.8066  sign     3.7056  verify   2.2819
-    p521_snova5s                       hybrid-provider            keygen   3.1690  sign     3.8793  verify   2.2757
-    p521_snova5s                       oqsprovider                keygen   4.8543  sign     3.8275  verify   2.3063
-    p256_mqom3cat1gf16fastct           hybrid-provider            keygen   0.0655  sign     0.4898  verify   0.4927
-    p256_mqom3cat1gf16fastct           oqsprovider                keygen   1.6029  sign     0.4897  verify   0.4816
-    p384_mqom3cat3gf16fastct           hybrid-provider            keygen   1.4780  sign     3.4925  verify   3.0921
-    p384_mqom3cat3gf16fastct           oqsprovider                keygen   3.1295  sign     3.4115  verify   2.9325
-    p521_mqom3cat5gf16fastct           hybrid-provider            keygen   2.8762  sign     7.7838  verify   5.8723
-    p521_mqom3cat5gf16fastct           oqsprovider                keygen   4.6829  sign     7.7332  verify   5.9233
-    p256_faest128f                     hybrid-provider            keygen   0.0319  sign    10.4330  verify   5.9205
-    p256_faest128f                     oqsprovider                keygen   1.5391  sign    10.3250  verify   5.9328
-    p384_faest192f                     hybrid-provider            keygen   1.2569  sign    38.5134  verify  22.6951
-    p384_faest192f                     oqsprovider                keygen   2.8455  sign    38.5324  verify  22.6923
-    p521_faest256f                     hybrid-provider            keygen   2.4870  sign    76.0514  verify  44.6558
-    p521_faest256f                     oqsprovider                keygen   4.3098  sign    77.2321  verify  44.8955
-    p256_sdith3l1gf2fast               hybrid-provider            keygen   0.0499  sign     0.6563  verify   0.6273
-    p256_sdith3l1gf2fast               oqsprovider                keygen   1.5668  sign     0.6477  verify   0.6210
-    p384_sdith3l3gf2fast               hybrid-provider            keygen   1.2899  sign     3.6311  verify   3.2466
-    p384_sdith3l3gf2fast               oqsprovider                keygen   2.9116  sign     3.6014  verify   3.2281
-    p521_sdith3l5gf2fast               hybrid-provider            keygen   2.5011  sign     6.1568  verify   5.3349
-    p521_sdith3l5gf2fast               oqsprovider                keygen   4.2896  sign     6.2390  verify   5.3506
-    p256_sqisignp3243                  hybrid-provider            keygen   8.9709  sign    27.6876  verify   3.5942
-    p256_sqisignp3243                  oqsprovider                keygen  11.1692  sign    27.3784  verify   3.5712
-    p384_sqisignp50027                 hybrid-provider            keygen  26.6817  sign    73.0285  verify  10.2744
-    p384_sqisignp50027                 oqsprovider                keygen  27.5301  sign    81.5934  verify   9.8097
-    p521_sqisignp66417                 hybrid-provider            keygen  60.3193  sign   179.0018  verify  24.8157
-    p521_sqisignp66417                 oqsprovider                keygen  63.3871  sign   214.8138  verify  24.3890
-    p256_qruov1q31l10shake             hybrid-provider            keygen   4.7766  sign     3.8233  verify   3.2297
-    p256_qruov1q31l10shake             oqsprovider                keygen   6.3224  sign     3.9238  verify   3.2145
-    p384_qruov3q31l10shake             hybrid-provider            keygen  16.7794  sign    13.4082  verify  11.0623
-    p384_qruov3q31l10shake             oqsprovider                keygen  19.0281  sign    13.4706  verify  10.8827
-    p521_qruov5q31l10shake             hybrid-provider            keygen  30.7657  sign    25.1828  verify  20.7703
-    p521_qruov5q31l10shake             oqsprovider                keygen  33.0366  sign    25.1931  verify  20.8575
+    p256_mldsa44                       hybrid-provider              keygen   0.1411  sign     0.1942  verify   0.1492
+    p256_mldsa44                       oqsprovider                  keygen   1.4436  sign     0.0574  verify   0.0816
+    rsa3072_mldsa44                    hybrid-provider              keygen  70.5780  sign     1.6383  verify   0.1279
+    rsa3072_mldsa44                    oqsprovider                  keygen 120.5392  sign     1.5022  verify   0.0610
+    p384_mldsa65                       hybrid-provider              keygen   1.3781  sign     1.4185  verify   1.1190
+    p384_mldsa65                       oqsprovider                  keygen   2.6980  sign     1.2273  verify   1.0211
+    p521_mldsa87                       hybrid-provider              keygen   2.6187  sign     2.7621  verify   2.0877
+    p521_mldsa87                       oqsprovider                  keygen   3.9950  sign     2.4673  verify   1.9175
+    p256_falcon512                     hybrid-provider              keygen   4.0056  sign     0.2040  verify   0.0937
+    p256_falcon512                     oqsprovider                  keygen   5.2858  sign     0.2014  verify   0.0915
+    rsa3072_falcon512                  hybrid-provider              keygen 249.2304  sign     1.6550  verify   0.0719
+    rsa3072_falcon512                  oqsprovider                  keygen 229.6174  sign     1.6645  verify   0.0718
+    p521_falcon1024                    hybrid-provider              keygen  15.0894  sign     2.7503  verify   1.9281
+    p521_falcon1024                    oqsprovider                  keygen  16.5842  sign     2.7296  verify   1.9210
+    p256_falconpadded512               hybrid-provider              keygen   3.8834  sign     0.2052  verify   0.0944
+    p256_falconpadded512               oqsprovider                  keygen   5.3443  sign     0.1970  verify   0.0908
+    rsa3072_falconpadded512            hybrid-provider              keygen 137.0059  sign     1.6490  verify   0.0721
+    rsa3072_falconpadded512            oqsprovider                  keygen  59.3921  sign     1.6382  verify   0.0706
+    p521_falconpadded1024              hybrid-provider              keygen  14.6912  sign     2.7794  verify   1.9411
+    p521_falconpadded1024              oqsprovider                  keygen  16.3911  sign     2.7401  verify   1.9348
+    p256_mayo1                         hybrid-provider              keygen   0.0566  sign     0.1082  verify   0.0989
+    p256_mayo1                         oqsprovider                  keygen   1.4790  sign     0.1034  verify   0.0948
+    p256_mayo2                         hybrid-provider              keygen   0.0515  sign     0.0710  verify   0.0809
+    p256_mayo2                         oqsprovider                  keygen   1.4781  sign     0.0643  verify   0.0761
+    p384_mayo3                         hybrid-provider              keygen   1.2637  sign     1.3649  verify   1.0723
+    p384_mayo3                         oqsprovider                  keygen   2.7873  sign     1.3546  verify   1.0585
+    p521_mayo5                         hybrid-provider              keygen   2.5307  sign     2.8013  verify   2.0491
+    p521_mayo5                         oqsprovider                  keygen   4.1801  sign     2.8008  verify   2.0872
+    p256_ov_is_pkc                     hybrid-provider              keygen   0.7354  sign     0.0511  verify   0.1106
+    p256_ov_is_pkc                     oqsprovider                  keygen   2.2620  sign     0.0455  verify   0.1042
+    p256_ov_ip_pkc                     hybrid-provider              keygen   0.6050  sign     0.0534  verify   0.1071
+    p256_ov_ip_pkc                     oqsprovider                  keygen   2.0407  sign     0.0462  verify   0.1006
+    p256_ov_is_pkc_skc                 hybrid-provider              keygen   0.7220  sign     0.1175  verify   0.1112
+    p256_ov_is_pkc_skc                 oqsprovider                  keygen   2.1553  sign     0.1119  verify   0.1042
+    p256_ov_ip_pkc_skc                 hybrid-provider              keygen   0.6148  sign     0.1241  verify   0.1083
+    p256_ov_ip_pkc_skc                 oqsprovider                  keygen   2.0369  sign     0.1169  verify   0.1010
+    p256_snova1k                       hybrid-provider              keygen   0.0965  sign     0.2347  verify   0.1361
+    p256_snova1k                       oqsprovider                  keygen   1.5275  sign     0.2257  verify   0.1300
+    p256_snova1b                       hybrid-provider              keygen   0.1011  sign     0.2343  verify   0.1324
+    p256_snova1b                       oqsprovider                  keygen   1.5012  sign     0.2254  verify   0.1259
+    p256_snova1s                       hybrid-provider              keygen   0.1132  sign     0.1913  verify   0.1297
+    p256_snova1s                       oqsprovider                  keygen   1.4969  sign     0.1835  verify   0.1232
+    p384_snova3k                       hybrid-provider              keygen   1.3578  sign     1.6380  verify   1.1394
+    p384_snova3k                       oqsprovider                  keygen   2.8828  sign     1.6248  verify   1.1309
+    p384_snova3b                       hybrid-provider              keygen   1.3928  sign     1.6429  verify   1.1476
+    p384_snova3b                       oqsprovider                  keygen   2.9208  sign     1.6354  verify   1.1208
+    p384_snova3s                       hybrid-provider              keygen   1.4115  sign     1.6713  verify   1.1472
+    p384_snova3s                       oqsprovider                  keygen   2.9455  sign     1.6661  verify   1.1323
+    p521_snova5k                       hybrid-provider              keygen   2.7845  sign     3.4978  verify   2.1407
+    p521_snova5k                       oqsprovider                  keygen   4.4271  sign     3.4974  verify   2.1024
+    p521_snova5b                       hybrid-provider              keygen   2.9431  sign     3.4950  verify   2.1296
+    p521_snova5b                       oqsprovider                  keygen   4.4541  sign     3.4484  verify   2.1230
+    p521_snova5s                       hybrid-provider              keygen   2.9104  sign     3.5701  verify   2.1502
+    p521_snova5s                       oqsprovider                  keygen   4.5820  sign     3.5694  verify   2.1379
+    p256_mqom3cat1gf16fastct           hybrid-provider              keygen   0.0614  sign     0.4509  verify   0.4436
+    p256_mqom3cat1gf16fastct           oqsprovider                  keygen   1.4594  sign     0.4394  verify   0.4388
+    p384_mqom3cat3gf16fastct           hybrid-provider              keygen   1.4036  sign     3.1312  verify   2.8171
+    p384_mqom3cat3gf16fastct           oqsprovider                  keygen   2.9298  sign     3.1236  verify   2.7972
+    p521_mqom3cat5gf16fastct           hybrid-provider              keygen   2.7231  sign     6.6689  verify   5.3343
+    p521_mqom3cat5gf16fastct           oqsprovider                  keygen   4.3591  sign     6.9088  verify   5.3390
+    p256_faest128f                     hybrid-provider              keygen   0.0288  sign     9.4496  verify   5.3880
+    p256_faest128f                     oqsprovider                  keygen   1.4465  sign     9.4288  verify   5.3897
+    p384_faest192f                     hybrid-provider              keygen   1.1828  sign    34.8837  verify  20.6586
+    p384_faest192f                     oqsprovider                  keygen   2.6847  sign    35.1230  verify  20.6176
+    p521_faest256f                     hybrid-provider              keygen   2.3487  sign    70.0025  verify  40.7371
+    p521_faest256f                     oqsprovider                  keygen   3.9828  sign    69.5898  verify  40.3403
+    p256_sdith3l1gf2fast               hybrid-provider              keygen   0.0462  sign     0.5929  verify   0.5747
+    p256_sdith3l1gf2fast               oqsprovider                  keygen   1.4487  sign     0.5865  verify   0.5657
+    p384_sdith3l3gf2fast               hybrid-provider              keygen   1.1854  sign     3.3020  verify   2.9724
+    p384_sdith3l3gf2fast               oqsprovider                  keygen   2.7288  sign     3.2988  verify   2.9941
+    p521_sdith3l5gf2fast               hybrid-provider              keygen   2.4035  sign     5.6689  verify   4.8931
+    p521_sdith3l5gf2fast               oqsprovider                  keygen   4.0576  sign     5.6340  verify   4.8647
+    p256_sqisignp3243                  hybrid-provider              keygen   8.3102  sign    24.4429  verify   3.3416
+    p256_sqisignp3243                  oqsprovider                  keygen   9.9175  sign    24.1927  verify   3.3373
+    p384_sqisignp50027                 hybrid-provider              keygen  22.7997  sign    67.9719  verify   9.1247
+    p384_sqisignp50027                 oqsprovider                  keygen  26.5398  sign    91.0929  verify   9.1104
+    p521_sqisignp66417                 hybrid-provider              keygen  58.5454  sign   183.6458  verify  22.2068
+    p521_sqisignp66417                 oqsprovider                  keygen  57.9456  sign   188.2502  verify  22.1598
+    p256_qruov1q31l10shake             hybrid-provider              keygen   4.2813  sign     3.5159  verify   2.9797
+    p256_qruov1q31l10shake             oqsprovider                  keygen   5.7259  sign     3.5103  verify   2.9709
+    p384_qruov3q31l10shake             hybrid-provider              keygen  15.1389  sign    11.9833  verify   9.9389
+    p384_qruov3q31l10shake             oqsprovider                  keygen  16.7540  sign    11.9942  verify   9.9164
+    p521_qruov5q31l10shake             hybrid-provider              keygen  27.4984  sign    22.6236  verify  18.7940
+    p521_qruov5q31l10shake             oqsprovider                  keygen  29.3041  sign    22.5341  verify  18.7694
 
 [C2] Hybrid & composite performance, PQ component per provider (min per-op latency, ms; budget 300 ms)
   -- hybrid KEMs --
-    X25519MLKEM768                     PQ=default (OpenSSL master) keygen   0.2586  encaps   0.2954  decaps   0.2626
-    X25519MLKEM768                     PQ=wolfProvider             keygen   0.1339  encaps   0.1671  decaps   0.0615
-    MLKEM1024X448                      PQ=default (OpenSSL master) keygen   2.1651  encaps   2.9826  decaps   1.0967
-    MLKEM1024X448                      PQ=wolfProvider             keygen   1.9815  encaps   2.7806  decaps   0.8213
-    SecP256r1MLKEM768                  PQ=default (OpenSSL master) keygen   0.1761  encaps   0.2454  decaps   0.2858
-    SecP256r1MLKEM768                  PQ=wolfProvider             keygen   0.0499  encaps   0.1080  decaps   0.0817
-    SecP384r1MLKEM1024                 PQ=default (OpenSSL master) keygen   1.4761  encaps   2.6852  decaps   1.5391
-    SecP384r1MLKEM1024                 PQ=wolfProvider             keygen   1.2747  encaps   2.5203  decaps   1.2659
-    curveSM2MLKEM768                   PQ=default (OpenSSL master) keygen   0.7454  encaps   1.3401  decaps   0.8251
-    curveSM2MLKEM768                   PQ=wolfProvider             keygen   0.6248  encaps   1.2153  decaps   0.6185
-    x25519_mlkem512                    PQ=default (OpenSSL master) keygen   0.2057  encaps   0.2505  decaps   0.1989
-    x25519_mlkem512                    PQ=wolfProvider             keygen   0.1279  encaps   0.1618  decaps   0.0543
-    SecP256r1MLKEM512                  PQ=default (OpenSSL master) keygen   0.1187  encaps   0.1879  decaps   0.2150
-    SecP256r1MLKEM512                  PQ=wolfProvider             keygen   0.0438  encaps   0.1017  decaps   0.0754
-    bp256_mlkem512                     PQ=default (OpenSSL master) keygen   0.6986  encaps   1.2666  decaps   0.7410
-    bp256_mlkem512                     PQ=wolfProvider             keygen   0.6113  encaps   1.2028  decaps   0.6224
-    p384_mlkem768                      PQ=default (OpenSSL master) keygen   1.3915  encaps   2.5871  decaps   1.4459
-    p384_mlkem768                      PQ=wolfProvider             keygen   1.2860  encaps   2.4898  decaps   1.2617
-    x448_mlkem768                      PQ=default (OpenSSL master) keygen   2.1045  encaps   2.8872  decaps   1.0415
-    x448_mlkem768                      PQ=wolfProvider             keygen   1.9954  encaps   2.8327  decaps   0.8313
-    bp384_mlkem768                     PQ=default (OpenSSL master) keygen   1.4031  encaps   2.6359  decaps   1.4724
-    bp384_mlkem768                     PQ=wolfProvider             keygen   1.2760  encaps   2.5127  decaps   1.2736
-    p521_mlkem1024                     PQ=default (OpenSSL master) keygen   2.7468  encaps   5.2383  decaps   2.8040
-    p521_mlkem1024                     PQ=wolfProvider             keygen   2.5126  encaps   5.0022  decaps   2.4898
-    bp512_mlkem1024                    PQ=default (OpenSSL master) keygen   2.0196  encaps   3.7815  decaps   2.0863
-    bp512_mlkem1024                    PQ=wolfProvider             keygen   1.8258  encaps   3.6350  decaps   1.8111
-    X-Wing                             PQ=default (OpenSSL master) keygen   0.6496  encaps   0.2997  decaps   0.2715
-    mlkem1024_x25519_cfrgxwing         PQ=default (OpenSSL master) keygen   0.8479  encaps   0.3614  decaps   0.3464
-    mlkem1024_x448_cfrgxwing           PQ=default (OpenSSL master) keygen   2.7326  encaps   2.9973  decaps   1.1108
-    MLKEM768-P256                      PQ=default (OpenSSL master) keygen   0.7090  encaps   0.2436  decaps   0.2924
-    MLKEM1024-P384                     PQ=default (OpenSSL master) keygen   3.4356  encaps   2.7086  decaps   1.5388
-    HQCKEM192MLKEM768X25519            PQ=default (OpenSSL master) keygen   0.3158  encaps   0.3998  decaps   0.4902
-    HQCKEM192MLKEM768X25519            PQ=wolfProvider             keygen   0.1859  encaps   0.2634  decaps   0.2799
-    HQCKEM256MLKEM1024X448             PQ=default (OpenSSL master) keygen   2.2409  encaps   3.1695  decaps   1.5449
-    HQCKEM256MLKEM1024X448             PQ=wolfProvider             keygen   2.0940  encaps   3.0446  decaps   1.2884
+    X25519MLKEM768                     PQ=default (OpenSSL 4.2.0-dev)  keygen   0.2447  encaps   0.2819  decaps   0.2519
+    X25519MLKEM768                     PQ=wolfProvider                 keygen   0.1259  encaps   0.1572  decaps   0.0577
+    MLKEM1024X448                      PQ=default (OpenSSL 4.2.0-dev)  keygen   2.0344  encaps   2.8176  decaps   1.0460
+    MLKEM1024X448                      PQ=wolfProvider                 keygen   1.8295  encaps   2.6180  decaps   0.7850
+    SecP256r1MLKEM768                  PQ=default (OpenSSL 4.2.0-dev)  keygen   0.1656  encaps   0.2199  decaps   0.2695
+    SecP256r1MLKEM768                  PQ=wolfProvider                 keygen   0.0462  encaps   0.0997  decaps   0.0776
+    SecP384r1MLKEM1024                 PQ=default (OpenSSL 4.2.0-dev)  keygen   1.3833  encaps   2.5341  decaps   1.4501
+    SecP384r1MLKEM1024                 PQ=wolfProvider                 keygen   1.2210  encaps   2.3462  decaps   1.1906
+    curveSM2MLKEM768                   PQ=default (OpenSSL 4.2.0-dev)  keygen   0.7090  encaps   1.2836  decaps   0.7699
+    curveSM2MLKEM768                   PQ=wolfProvider                 keygen   0.5929  encaps   1.1548  decaps   0.5789
+    x25519_mlkem512                    PQ=default (OpenSSL 4.2.0-dev)  keygen   0.1911  encaps   0.2326  decaps   0.1862
+    x25519_mlkem512                    PQ=wolfProvider                 keygen   0.1201  encaps   0.1512  decaps   0.0511
+    SecP256r1MLKEM512                  PQ=default (OpenSSL 4.2.0-dev)  keygen   0.1101  encaps   0.1731  decaps   0.2018
+    SecP256r1MLKEM512                  PQ=wolfProvider                 keygen   0.0399  encaps   0.0935  decaps   0.0700
+    bp256_mlkem512                     PQ=default (OpenSSL 4.2.0-dev)  keygen   0.6529  encaps   1.2138  decaps   0.6995
+    bp256_mlkem512                     PQ=wolfProvider                 keygen   0.5859  encaps   1.1534  decaps   0.5711
+    p384_mlkem768                      PQ=default (OpenSSL 4.2.0-dev)  keygen   1.3081  encaps   2.4693  decaps   1.3756
+    p384_mlkem768                      PQ=wolfProvider                 keygen   1.1860  encaps   2.3646  decaps   1.1795
+    x448_mlkem768                      PQ=default (OpenSSL 4.2.0-dev)  keygen   1.9594  encaps   2.7376  decaps   0.9688
+    x448_mlkem768                      PQ=wolfProvider                 keygen   1.7838  encaps   2.5972  decaps   0.7707
+    bp384_mlkem768                     PQ=default (OpenSSL 4.2.0-dev)  keygen   1.2975  encaps   2.4641  decaps   1.3669
+    bp384_mlkem768                     PQ=wolfProvider                 keygen   1.1969  encaps   2.3632  decaps   1.1732
+    p521_mlkem1024                     PQ=default (OpenSSL 4.2.0-dev)  keygen   2.5338  encaps   4.8338  decaps   2.6090
+    p521_mlkem1024                     PQ=wolfProvider                 keygen   2.3550  encaps   4.6789  decaps   2.3419
+    bp512_mlkem1024                    PQ=default (OpenSSL 4.2.0-dev)  keygen   1.9024  encaps   3.5782  decaps   1.9753
+    bp512_mlkem1024                    PQ=wolfProvider                 keygen   1.7347  encaps   3.4140  decaps   1.7173
+    X-Wing                             PQ=default (OpenSSL 4.2.0-dev)  keygen   0.6073  encaps   0.2809  decaps   0.2540
+    mlkem1024_x25519_cfrgxwing         PQ=default (OpenSSL 4.2.0-dev)  keygen   0.7996  encaps   0.3337  decaps   0.3273
+    mlkem1024_x448_cfrgxwing           PQ=default (OpenSSL 4.2.0-dev)  keygen   2.5415  encaps   2.9048  decaps   1.0457
+    MLKEM768-P256                      PQ=default (OpenSSL 4.2.0-dev)  keygen   0.6563  encaps   0.2252  decaps   0.2740
+    MLKEM1024-P384                     PQ=default (OpenSSL 4.2.0-dev)  keygen   3.1803  encaps   2.5407  decaps   1.4587
+    HQCKEM192MLKEM768X25519            PQ=default (OpenSSL 4.2.0-dev)  keygen   0.2888  encaps   0.3621  decaps   0.4478
+    HQCKEM192MLKEM768X25519            PQ=wolfProvider                 keygen   0.1722  encaps   0.2417  decaps   0.2562
+    HQCKEM256MLKEM1024X448             PQ=default (OpenSSL 4.2.0-dev)  keygen   2.1134  encaps   2.9705  decaps   1.4238
+    HQCKEM256MLKEM1024X448             PQ=wolfProvider                 keygen   1.9402  encaps   2.7834  decaps   1.1685
   -- hybrid signatures --
-    p256_mldsa44                       PQ=default (OpenSSL master) keygen   0.1504  sign     0.2090  verify   0.1601
-    p256_mldsa44                       PQ=wolfProvider             keygen   0.0585  sign     0.0819  verify   0.1076
-    p256_mldsa44                       PQ=mldsa-native-provider    keygen   0.0469  sign     0.0591  verify   0.0853
-    rsa3072_mldsa44                    PQ=default (OpenSSL master) keygen 215.1209  sign     1.7816  verify   0.1393
-    rsa3072_mldsa44                    PQ=wolfProvider             keygen  69.0924  sign     1.6666  verify   0.0826
-    rsa3072_mldsa44                    PQ=mldsa-native-provider    keygen 102.5207  sign     1.6134  verify   0.0620
-    p384_mldsa65                       PQ=default (OpenSSL master) keygen   1.4539  sign     1.5424  verify   1.1843
-    p384_mldsa65                       PQ=wolfProvider             keygen   1.2740  sign     1.3231  verify   1.1018
-    p384_mldsa65                       PQ=mldsa-native-provider    keygen   1.2583  sign     1.2906  verify   1.0574
-    p521_mldsa87                       PQ=default (OpenSSL master) keygen   2.7697  sign     2.9765  verify   2.2337
-    p521_mldsa87                       PQ=wolfProvider             keygen   2.5353  sign     2.6595  verify   2.0762
-    p521_mldsa87                       PQ=mldsa-native-provider    keygen   2.5317  sign     2.6447  verify   2.0049
-    mldsa65_p256                       PQ=default (OpenSSL master) keygen   0.2492  sign     0.3007  verify   0.2176
-    mldsa65_p256                       PQ=wolfProvider             keygen   0.2440  sign     0.2961  verify   0.1777
+    p256_mldsa44                       PQ=default (OpenSSL 4.2.0-dev)  keygen   0.1398  sign     0.1926  verify   0.1493
+    p256_mldsa44                       PQ=wolfProvider                 keygen   0.0531  sign     0.0722  verify   0.0985
+    p256_mldsa44                       PQ=mldsa-native-provider        keygen   0.0437  sign     0.0538  verify   0.0784
+    rsa3072_mldsa44                    PQ=default (OpenSSL 4.2.0-dev)  keygen  42.1065  sign     1.6486  verify   0.1285
+    rsa3072_mldsa44                    PQ=wolfProvider                 keygen 103.4716  sign     1.5261  verify   0.0772
+    rsa3072_mldsa44                    PQ=mldsa-native-provider        keygen  85.7485  sign     1.5084  verify   0.0585
+    p384_mldsa65                       PQ=default (OpenSSL 4.2.0-dev)  keygen   1.3829  sign     1.4404  verify   1.1119
+    p384_mldsa65                       PQ=wolfProvider                 keygen   1.2129  sign     1.2502  verify   1.0240
+    p384_mldsa65                       PQ=mldsa-native-provider        keygen   1.2025  sign     1.2197  verify   1.0012
+    p521_mldsa87                       PQ=default (OpenSSL 4.2.0-dev)  keygen   2.6178  sign     2.7740  verify   2.1235
+    p521_mldsa87                       PQ=wolfProvider                 keygen   2.3848  sign     2.4802  verify   1.9335
+    p521_mldsa87                       PQ=mldsa-native-provider        keygen   2.3664  sign     2.4401  verify   1.8997
+    mldsa65_p256                       PQ=default (OpenSSL 4.2.0-dev)  keygen   0.2317  sign     0.2800  verify   0.2032
+    mldsa65_p256                       PQ=wolfProvider                 keygen   0.2308  sign     0.2742  verify   0.1659
   -- composite signatures --
-    mldsa44_rsa2048_pss                PQ=default (OpenSSL master) keygen  22.4838  sign     0.7307  verify   0.1284
-    mldsa44_rsa2048_pss                PQ=wolfProvider             keygen  16.6921  sign     0.5845  verify   0.0762
-    mldsa44_rsa2048_pss                PQ=mldsa-native-provider    keygen  23.4742  sign     0.5679  verify   0.0534
-    mldsa44_rsa2048_pkcs15             PQ=default (OpenSSL master) keygen  32.5892  sign     0.7130  verify   0.1254
-    mldsa44_rsa2048_pkcs15             PQ=wolfProvider             keygen  28.3175  sign     0.5884  verify   0.0696
-    mldsa44_rsa2048_pkcs15             PQ=mldsa-native-provider    keygen  27.9010  sign     0.5707  verify   0.0461
-    mldsa44_ed25519                    PQ=default (OpenSSL master) keygen   0.2349  sign     0.3009  verify   0.3450
-    mldsa44_ed25519                    PQ=wolfProvider             keygen   0.1439  sign     0.1721  verify   0.2877
-    mldsa44_ed25519                    PQ=mldsa-native-provider    keygen   0.1379  sign     0.1497  verify   0.2669
-    mldsa44_ecdsa_p256                 PQ=default (OpenSSL master) keygen   0.1522  sign     0.2163  verify   0.1691
-    mldsa44_ecdsa_p256                 PQ=wolfProvider             keygen   0.0567  sign     0.0909  verify   0.1136
-    mldsa44_ecdsa_p256                 PQ=mldsa-native-provider    keygen   0.0488  sign     0.0678  verify   0.0923
-    mldsa65_rsa3072_pss                PQ=default (OpenSSL master) keygen  80.4236  sign     1.9112  verify   0.2066
-    mldsa65_rsa3072_pss                PQ=wolfProvider             keygen 144.3016  sign     1.7064  verify   0.1118
-    mldsa65_rsa3072_pss                PQ=mldsa-native-provider    keygen  73.4365  sign     1.6688  verify   0.0896
-    mldsa65_rsa3072_pkcs15             PQ=default (OpenSSL master) keygen  33.4396  sign     1.8911  verify   0.2017
-    mldsa65_rsa3072_pkcs15             PQ=wolfProvider             keygen  30.5405  sign     1.6660  verify   0.1060
-    mldsa65_rsa3072_pkcs15             PQ=mldsa-native-provider    keygen 157.0829  sign     1.6503  verify   0.0808
-    mldsa65_rsa4096_pss                PQ=default (OpenSSL master) keygen 564.3962  sign     3.9050  verify   0.2309
-    mldsa65_rsa4096_pss                PQ=wolfProvider             keygen 253.2015  sign     3.7424  verify   0.1353
-    mldsa65_rsa4096_pss                PQ=mldsa-native-provider    keygen 938.1846  sign     3.7001  verify   0.1129
-    mldsa65_rsa4096_pkcs15             PQ=default (OpenSSL master) keygen 388.3824  sign     3.8960  verify   0.2257
-    mldsa65_rsa4096_pkcs15             PQ=wolfProvider             keygen 193.7368  sign     3.6781  verify   0.1294
-    mldsa65_rsa4096_pkcs15             PQ=mldsa-native-provider    keygen 624.2570  sign     3.7486  verify   0.1034
-    mldsa65_ecdsa_p256                 PQ=default (OpenSSL master) keygen   0.2695  sign     0.3144  verify   0.2248
-    mldsa65_ecdsa_p256                 PQ=wolfProvider             keygen   0.0742  sign     0.1073  verify   0.1300
-    mldsa65_ecdsa_p256                 PQ=mldsa-native-provider    keygen   0.0620  sign     0.0830  verify   0.1055
-    mldsa65_ecdsa_p384                 PQ=default (OpenSSL master) keygen   1.4420  sign     1.5888  verify   1.1992
-    mldsa65_ecdsa_p384                 PQ=wolfProvider             keygen   1.2855  sign     1.3566  verify   1.0980
-    mldsa65_ecdsa_p384                 PQ=mldsa-native-provider    keygen   1.2400  sign     1.3290  verify   1.0868
-    mldsa65_ecdsa_bp256                PQ=default (OpenSSL master) keygen   0.8294  sign     0.9019  verify   0.7550
-    mldsa65_ecdsa_bp256                PQ=wolfProvider             keygen   0.6534  sign     0.7090  verify   0.6743
-    mldsa65_ecdsa_bp256                PQ=mldsa-native-provider    keygen   0.6449  sign     0.6725  verify   0.6299
-    mldsa65_ed25519                    PQ=default (OpenSSL master) keygen   0.3363  sign     0.3954  verify   0.3991
-    mldsa65_ed25519                    PQ=wolfProvider             keygen   0.1597  sign     0.1889  verify   0.3081
-    mldsa65_ed25519                    PQ=mldsa-native-provider    keygen   0.1509  sign     0.1647  verify   0.2857
-    mldsa87_ecdsa_p384                 PQ=default (OpenSSL master) keygen   1.5682  sign     1.6939  verify   1.3033
-    mldsa87_ecdsa_p384                 PQ=wolfProvider             keygen   1.3091  sign     1.3945  verify   1.1382
-    mldsa87_ecdsa_p384                 PQ=mldsa-native-provider    keygen   1.3171  sign     1.3447  verify   1.0893
-    mldsa87_ecdsa_bp384                PQ=default (OpenSSL master) keygen   1.5620  sign     1.6932  verify   1.3185
-    mldsa87_ecdsa_bp384                PQ=wolfProvider             keygen   1.3122  sign     1.3665  verify   1.1414
-    mldsa87_ecdsa_bp384                PQ=mldsa-native-provider    keygen   1.3086  sign     1.3488  verify   1.1187
-    mldsa87_ed448                      PQ=default (OpenSSL master) keygen   2.3113  sign     2.4557  verify   1.1099
-    mldsa87_ed448                      PQ=wolfProvider             keygen   2.0401  sign     2.0914  verify   0.9240
-    mldsa87_ed448                      PQ=mldsa-native-provider    keygen   1.9856  sign     2.0682  verify   0.8787
-    mldsa87_rsa3072_pss                PQ=default (OpenSSL master) keygen 101.2658  sign     2.1086  verify   0.3065
-    mldsa87_rsa3072_pss                PQ=wolfProvider             keygen 147.5046  sign     1.7628  verify   0.1349
-    mldsa87_rsa3072_pss                PQ=mldsa-native-provider    keygen  39.3539  sign     1.6905  verify   0.1041
-    mldsa87_rsa4096_pss                PQ=default (OpenSSL master) keygen 411.1891  sign     4.0893  verify   0.3338
-    mldsa87_rsa4096_pss                PQ=wolfProvider             keygen 113.7942  sign     3.7474  verify   0.1599
-    mldsa87_rsa4096_pss                PQ=mldsa-native-provider    keygen 1107.2782  sign     3.7469  verify   0.1291
-    mldsa87_ecdsa_p521                 PQ=default (OpenSSL master) keygen   2.8026  sign     2.9915  verify   2.2491
-    mldsa87_ecdsa_p521                 PQ=wolfProvider             keygen   2.5527  sign     2.6624  verify   2.0664
-    mldsa87_ecdsa_p521                 PQ=mldsa-native-provider    keygen   2.5362  sign     2.6221  verify   2.0280
+    mldsa44_rsa2048_pss                PQ=default (OpenSSL 4.2.0-dev)  keygen  19.8179  sign     0.6759  verify   0.1206
+    mldsa44_rsa2048_pss                PQ=wolfProvider                 keygen  16.6654  sign     0.5464  verify   0.0696
+    mldsa44_rsa2048_pss                PQ=mldsa-native-provider        keygen  13.2093  sign     0.5233  verify   0.0487
+    mldsa44_rsa2048_pkcs15             PQ=default (OpenSSL 4.2.0-dev)  keygen  22.2536  sign     0.6636  verify   0.1163
+    mldsa44_rsa2048_pkcs15             PQ=wolfProvider                 keygen  13.3509  sign     0.5388  verify   0.0648
+    mldsa44_rsa2048_pkcs15             PQ=mldsa-native-provider        keygen  12.3176  sign     0.5182  verify   0.0464
+    mldsa44_ed25519                    PQ=default (OpenSSL 4.2.0-dev)  keygen   0.2180  sign     0.2759  verify   0.3182
+    mldsa44_ed25519                    PQ=wolfProvider                 keygen   0.1325  sign     0.1533  verify   0.2715
+    mldsa44_ed25519                    PQ=mldsa-native-provider        keygen   0.1254  sign     0.1363  verify   0.2495
+    mldsa44_ecdsa_p256                 PQ=default (OpenSSL 4.2.0-dev)  keygen   0.1397  sign     0.1989  verify   0.1551
+    mldsa44_ecdsa_p256                 PQ=wolfProvider                 keygen   0.0534  sign     0.0800  verify   0.1051
+    mldsa44_ecdsa_p256                 PQ=mldsa-native-provider        keygen   0.0442  sign     0.0610  verify   0.0840
+    mldsa65_rsa3072_pss                PQ=default (OpenSSL 4.2.0-dev)  keygen 163.5449  sign     1.7614  verify   0.1918
+    mldsa65_rsa3072_pss                PQ=wolfProvider                 keygen  78.1831  sign     1.5525  verify   0.1026
+    mldsa65_rsa3072_pss                PQ=mldsa-native-provider        keygen  96.8322  sign     1.5271  verify   0.0824
+    mldsa65_rsa3072_pkcs15             PQ=default (OpenSSL 4.2.0-dev)  keygen 117.8923  sign     1.7491  verify   0.1876
+    mldsa65_rsa3072_pkcs15             PQ=wolfProvider                 keygen  85.8014  sign     1.5429  verify   0.0967
+    mldsa65_rsa3072_pkcs15             PQ=mldsa-native-provider        keygen  48.4512  sign     1.5295  verify   0.0744
+    mldsa65_rsa4096_pss                PQ=default (OpenSSL 4.2.0-dev)  keygen 241.2580  sign     3.6138  verify   0.2153
+    mldsa65_rsa4096_pss                PQ=wolfProvider                 keygen 188.9102  sign     3.3952  verify   0.1260
+    mldsa65_rsa4096_pss                PQ=mldsa-native-provider        keygen 175.8230  sign     3.3790  verify   0.1031
+    mldsa65_rsa4096_pkcs15             PQ=default (OpenSSL 4.2.0-dev)  keygen 360.3195  sign     3.6052  verify   0.2062
+    mldsa65_rsa4096_pkcs15             PQ=wolfProvider                 keygen  46.8602  sign     3.4578  verify   0.1197
+    mldsa65_rsa4096_pkcs15             PQ=mldsa-native-provider        keygen 633.4485  sign     3.3754  verify   0.0963
+    mldsa65_ecdsa_p256                 PQ=default (OpenSSL 4.2.0-dev)  keygen   0.2257  sign     0.2839  verify   0.2060
+    mldsa65_ecdsa_p256                 PQ=wolfProvider                 keygen   0.0670  sign     0.0959  verify   0.1201
+    mldsa65_ecdsa_p256                 PQ=mldsa-native-provider        keygen   0.0571  sign     0.0742  verify   0.0961
+    mldsa65_ecdsa_p384                 PQ=default (OpenSSL 4.2.0-dev)  keygen   1.3580  sign     1.4251  verify   1.1213
+    mldsa65_ecdsa_p384                 PQ=wolfProvider                 keygen   1.1955  sign     1.2469  verify   1.0196
+    mldsa65_ecdsa_p384                 PQ=mldsa-native-provider        keygen   1.1904  sign     1.2128  verify   0.9973
+    mldsa65_ecdsa_bp256                PQ=default (OpenSSL 4.2.0-dev)  keygen   0.7624  sign     0.8292  verify   0.6970
+    mldsa65_ecdsa_bp256                PQ=wolfProvider                 keygen   0.6052  sign     0.6572  verify   0.6215
+    mldsa65_ecdsa_bp256                PQ=mldsa-native-provider        keygen   0.6032  sign     0.6243  verify   0.5919
+    mldsa65_ed25519                    PQ=default (OpenSSL 4.2.0-dev)  keygen   0.3072  sign     0.3554  verify   0.3680
+    mldsa65_ed25519                    PQ=wolfProvider                 keygen   0.1456  sign     0.1690  verify   0.2780
+    mldsa65_ed25519                    PQ=mldsa-native-provider        keygen   0.1375  sign     0.1500  verify   0.2529
+    mldsa87_ecdsa_p384                 PQ=default (OpenSSL 4.2.0-dev)  keygen   1.4480  sign     1.5679  verify   1.2256
+    mldsa87_ecdsa_p384                 PQ=wolfProvider                 keygen   1.2154  sign     1.2593  verify   1.0527
+    mldsa87_ecdsa_p384                 PQ=mldsa-native-provider        keygen   1.1972  sign     1.2319  verify   1.0139
+    mldsa87_ecdsa_bp384                PQ=default (OpenSSL 4.2.0-dev)  keygen   1.4442  sign     1.5596  verify   1.2366
+    mldsa87_ecdsa_bp384                PQ=wolfProvider                 keygen   1.2153  sign     1.2571  verify   1.0651
+    mldsa87_ecdsa_bp384                PQ=mldsa-native-provider        keygen   1.2125  sign     1.2276  verify   1.0421
+    mldsa87_ed448                      PQ=default (OpenSSL 4.2.0-dev)  keygen   2.0836  sign     2.2147  verify   0.9993
+    mldsa87_ed448                      PQ=wolfProvider                 keygen   1.8533  sign     1.8984  verify   0.8286
+    mldsa87_ed448                      PQ=mldsa-native-provider        keygen   1.8311  sign     1.8679  verify   0.8022
+    mldsa87_rsa3072_pss                PQ=default (OpenSSL 4.2.0-dev)  keygen  55.8761  sign     1.8724  verify   0.2836
+    mldsa87_rsa3072_pss                PQ=wolfProvider                 keygen 116.7363  sign     1.5666  verify   0.1232
+    mldsa87_rsa3072_pss                PQ=mldsa-native-provider        keygen 171.8761  sign     1.5480  verify   0.0943
+    mldsa87_rsa4096_pss                PQ=default (OpenSSL 4.2.0-dev)  keygen 495.7674  sign     3.6876  verify   0.3051
+    mldsa87_rsa4096_pss                PQ=wolfProvider                 keygen 1442.2965  sign     3.4257  verify   0.1490
+    mldsa87_rsa4096_pss                PQ=mldsa-native-provider        keygen 837.9979  sign     3.4072  verify   0.1178
+    mldsa87_ecdsa_p521                 PQ=default (OpenSSL 4.2.0-dev)  keygen   2.6162  sign     2.7732  verify   2.0834
+    mldsa87_ecdsa_p521                 PQ=wolfProvider                 keygen   2.3687  sign     2.4850  verify   1.9746
+    mldsa87_ecdsa_p521                 PQ=mldsa-native-provider        keygen   2.3803  sign     2.4695  verify   1.8817
   -- composite KEMs --
-    mlkem768_rsa2048                   PQ=default (OpenSSL master) keygen  21.1801  encaps   1.0159  decaps   1.5902
-    mlkem768_rsa2048                   PQ=wolfProvider             keygen  19.9591  encaps   0.8731  decaps   1.4016
-    mlkem768_rsa3072                   PQ=default (OpenSSL master) keygen  52.6590  encaps   1.0427  decaps   2.7151
-    mlkem768_rsa3072                   PQ=wolfProvider             keygen  96.6154  encaps   0.9017  decaps   2.5319
-    mlkem768_rsa4096                   PQ=default (OpenSSL master) keygen 600.3167  encaps   1.0599  decaps   4.7033
-    mlkem768_rsa4096                   PQ=wolfProvider             keygen 706.4636  encaps   0.9311  decaps   4.5245
-    mlkem768_x25519                    PQ=default (OpenSSL master) keygen   0.2562  encaps   0.2998  decaps   0.2745
-    mlkem768_x25519                    PQ=wolfProvider             keygen   0.1333  encaps   0.1708  decaps   0.0629
-    mlkem768_p256                      PQ=default (OpenSSL master) keygen   0.1757  encaps   0.2451  decaps   0.2915
-    mlkem768_p256                      PQ=wolfProvider             keygen   0.0511  encaps   0.1159  decaps   0.0897
-    mlkem768_p384                      PQ=default (OpenSSL master) keygen   1.3848  encaps   2.6185  decaps   1.4471
-    mlkem768_p384                      PQ=wolfProvider             keygen   1.2543  encaps   2.5011  decaps   1.2736
-    mlkem768_bp256                     PQ=default (OpenSSL master) keygen   0.7646  encaps   1.3355  decaps   0.8246
-    mlkem768_bp256                     PQ=wolfProvider             keygen   0.6291  encaps   1.2235  decaps   0.6155
-    mlkem1024_rsa3072                  PQ=default (OpenSSL master) keygen  77.8382  encaps   1.1006  decaps   2.7696
-    mlkem1024_rsa3072                  PQ=wolfProvider             keygen 233.5029  encaps   0.8977  decaps   2.5020
-    mlkem1024_p384                     PQ=default (OpenSSL master) keygen   1.4554  encaps   2.6816  decaps   1.5525
-    mlkem1024_p384                     PQ=wolfProvider             keygen   1.2763  encaps   2.5113  decaps   1.2628
-    mlkem1024_bp384                    PQ=default (OpenSSL master) keygen   1.4497  encaps   2.6902  decaps   1.5164
-    mlkem1024_bp384                    PQ=wolfProvider             keygen   1.2709  encaps   2.5072  decaps   1.2680
-    mlkem1024_x448                     PQ=default (OpenSSL master) keygen   2.1530  encaps   2.9672  decaps   1.1090
-    mlkem1024_x448                     PQ=wolfProvider             keygen   1.9578  encaps   2.8260  decaps   0.8283
-    mlkem1024_p521                     PQ=default (OpenSSL master) keygen   2.6840  encaps   5.2108  decaps   2.7425
-    mlkem1024_p521                     PQ=wolfProvider             keygen   2.5011  encaps   4.9144  decaps   2.4995
+    mlkem768_rsa2048                   PQ=default (OpenSSL 4.2.0-dev)  keygen  42.7957  encaps   0.9947  decaps   1.5987
+    mlkem768_rsa2048                   PQ=wolfProvider                 keygen  13.9837  encaps   0.7935  decaps   1.2984
+    mlkem768_rsa3072                   PQ=default (OpenSSL 4.2.0-dev)  keygen  92.2337  encaps   0.9500  decaps   2.4961
+    mlkem768_rsa3072                   PQ=wolfProvider                 keygen  37.3243  encaps   0.8171  decaps   2.2942
+    mlkem768_rsa4096                   PQ=default (OpenSSL 4.2.0-dev)  keygen 387.3975  encaps   0.9719  decaps   4.4052
+    mlkem768_rsa4096                   PQ=wolfProvider                 keygen 400.1306  encaps   0.8503  decaps   4.1983
+    mlkem768_x25519                    PQ=default (OpenSSL 4.2.0-dev)  keygen   0.2430  encaps   0.2827  decaps   0.2529
+    mlkem768_x25519                    PQ=wolfProvider                 keygen   0.1252  encaps   0.1584  decaps   0.0585
+    mlkem768_p256                      PQ=default (OpenSSL 4.2.0-dev)  keygen   0.1637  encaps   0.2276  decaps   0.2729
+    mlkem768_p256                      PQ=wolfProvider                 keygen   0.0472  encaps   0.1080  decaps   0.0840
+    mlkem768_p384                      PQ=default (OpenSSL 4.2.0-dev)  keygen   1.3012  encaps   2.4650  decaps   1.3792
+    mlkem768_p384                      PQ=wolfProvider                 keygen   1.1897  encaps   2.3424  decaps   1.1876
+    mlkem768_bp256                     PQ=default (OpenSSL 4.2.0-dev)  keygen   0.7085  encaps   1.2722  decaps   0.7719
+    mlkem768_bp256                     PQ=wolfProvider                 keygen   0.5910  encaps   1.1448  decaps   0.5816
+    mlkem1024_rsa3072                  PQ=default (OpenSSL 4.2.0-dev)  keygen  76.8519  encaps   1.0003  decaps   2.5543
+    mlkem1024_rsa3072                  PQ=wolfProvider                 keygen 150.9073  encaps   0.8247  decaps   2.2905
+    mlkem1024_p384                     PQ=default (OpenSSL 4.2.0-dev)  keygen   1.3740  encaps   2.5199  decaps   1.4436
+    mlkem1024_p384                     PQ=wolfProvider                 keygen   1.1958  encaps   2.3449  decaps   1.1808
+    mlkem1024_bp384                    PQ=default (OpenSSL 4.2.0-dev)  keygen   1.3769  encaps   2.5086  decaps   1.4352
+    mlkem1024_bp384                    PQ=wolfProvider                 keygen   1.1904  encaps   2.3425  decaps   1.1791
+    mlkem1024_x448                     PQ=default (OpenSSL 4.2.0-dev)  keygen   1.9790  encaps   2.7922  decaps   1.0390
+    mlkem1024_x448                     PQ=wolfProvider                 keygen   1.7977  encaps   2.5992  decaps   0.7746
+    mlkem1024_p521                     PQ=default (OpenSSL 4.2.0-dev)  keygen   2.5265  encaps   4.8408  decaps   2.6059
+    mlkem1024_p521                     PQ=wolfProvider                 keygen   2.3442  encaps   4.6642  decaps   2.3379
 
 ===========================================================
 INTEROP: all cross-provider checks passed.
@@ -762,10 +762,10 @@ Cross-provider interop + performance matrix
 OpenSSL OpenSSL 3.4.2 1 Jul 2025
 Module path: .../build-34
 Providers:
-  default (OpenSSL master)   loaded  [no standalone ML-KEM/ML-DSA; composed-only (see C3)]
-  mldsa-native-provider      loaded  [ML-DSA ]
-  oqsprovider                loaded  [ML-DSA ML-KEM]
-  hybrid-provider            loaded
+  default (OpenSSL 3.4.2)      loaded  [no standalone ML-KEM/ML-DSA; composed-only (see C3)]
+  mldsa-native-provider        loaded  [ML-DSA ]
+  oqsprovider                  loaded  [ML-DSA ML-KEM]
+  hybrid-provider              loaded
 
 [B1] ML-DSA cross-provider sign x verify (key+signature from the row provider, verified by the column)
   ML-DSA-44
@@ -797,21 +797,21 @@ Providers:
 [C1] Naked PQ primitives, per provider (min per-op latency, ms; budget 300 ms)
   -- ML-DSA (keygen / sign / verify) --
   ML-DSA-44
-    mldsa-native-provider      keygen   0.0191  sign   0.0286  verify   0.0194
-    oqsprovider                keygen   0.0251  sign   0.0328  verify   0.0245
+    mldsa-native-provider        keygen   0.0190  sign   0.0262  verify   0.0198
+    oqsprovider                  keygen   0.0234  sign   0.0305  verify   0.0233
   ML-DSA-65
-    mldsa-native-provider      keygen   0.0343  sign   0.0419  verify   0.0334
-    oqsprovider                keygen   0.0419  sign   0.0507  verify   0.0409
+    mldsa-native-provider        keygen   0.0320  sign   0.0390  verify   0.0305
+    oqsprovider                  keygen   0.0402  sign   0.0471  verify   0.0387
   ML-DSA-87
-    mldsa-native-provider      keygen   0.0529  sign   0.0640  verify   0.0486
-    oqsprovider                keygen   0.0667  sign   0.0776  verify   0.0639
+    mldsa-native-provider        keygen   0.0483  sign   0.0582  verify   0.0464
+    oqsprovider                  keygen   0.0620  sign   0.0713  verify   0.0591
   -- ML-KEM (keygen / encaps / decaps) --
   ML-KEM-512
-    oqsprovider                keygen   0.0071  encaps   0.0089  decaps   0.0057
+    oqsprovider                  keygen   0.0080  encaps   0.0080  decaps   0.0098
   ML-KEM-768
-    oqsprovider                keygen   0.0138  encaps   0.0075  decaps   0.0131
+    oqsprovider                  keygen   0.0124  encaps   0.0122  decaps   0.0147
   ML-KEM-1024
-    oqsprovider                keygen   0.0175  encaps   0.0161  decaps   0.0220
+    oqsprovider                  keygen   0.0165  encaps   0.0166  decaps   0.0199
 ```
 
 </details>

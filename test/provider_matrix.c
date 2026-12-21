@@ -81,12 +81,16 @@ typedef struct {
  * known providers, and each row carries facts a role list cannot (the query
  * name, whether it ships native MLX groups). */
 static PROV provs[] = {
-    { "default",     "default",     "default (OpenSSL master)", 1, 0, 0, 0 },
+    /* the default provider's label names the running OpenSSL (set in main) */
+    { "default",     "default",     "default",                  1, 0, 0, 0 },
     { "libwolfprov", "wolfprov",    "wolfProvider",             1, 0, 0, 0 },
     { "mldsanative", "mldsanative", "mldsa-native-provider",    0, 0, 0, 0 },
     { "oqsprovider", "oqsprovider", "oqsprovider",              0, 0, 0, 0 },
 };
 #define NPROV (sizeof(provs) / sizeof(provs[0]))
+
+/* Width of the provider-label column in the result rows. */
+#define DISP_W 28
 
 /* 1 iff provider `name` loads from the module path. OpenSSL finds the module
  * under its name there and adds the platform's suffix, as for the cnf below. */
@@ -642,7 +646,7 @@ static void perf_naked(OSSL_LIB_CTX *libctx)
                 sg = bench_time_sign(libctx, key, NULL, propq);
                 vf = bench_time_verify(libctx, key, NULL, propq, sig, siglen);
             }
-            printf("    %-26s keygen %8.4f  sign %8.4f  verify %8.4f\n",
+            printf("    %-*s keygen %8.4f  sign %8.4f  verify %8.4f\n", DISP_W,
                    provs[p].disp, kg, sg, vf);
             OPENSSL_free(sig);
             EVP_PKEY_free(key);
@@ -665,7 +669,7 @@ static void perf_naked(OSSL_LIB_CTX *libctx)
             key = bench_gen_key(libctx, fn, propq);
             en = key ? bench_time_kem_encaps(libctx, key, propq) : -1.0;
             de = key ? bench_time_kem_decaps(libctx, key, propq) : -1.0;
-            printf("    %-26s keygen %8.4f  encaps %8.4f  decaps %8.4f\n",
+            printf("    %-*s keygen %8.4f  encaps %8.4f  decaps %8.4f\n", DISP_W,
                    provs[p].disp, kg, en, de);
             EVP_PKEY_free(key);
         }
@@ -690,8 +694,8 @@ static void perf_kem_row(OSSL_LIB_CTX *libctx, const char *name,
     }
     en = bench_time_kem_encaps(libctx, key, propq);
     de = bench_time_kem_decaps(libctx, key, propq);
-    printf("    %-34s %-26s keygen %8.4f  encaps %8.4f  decaps %8.4f\n",
-           name, label, kg, en, de);
+    printf("    %-34s %-*s keygen %8.4f  encaps %8.4f  decaps %8.4f\n",
+           name, DISP_W, label, kg, en, de);
     EVP_PKEY_free(key);
 }
 
@@ -717,8 +721,8 @@ static void perf_sig_row(OSSL_LIB_CTX *libctx, const char *name,
         sg = bench_time_sign(libctx, key, NULL, propq);
         vf = bench_time_verify(libctx, key, NULL, propq, sig, siglen);
     }
-    printf("    %-34s %-26s keygen %8.4f  sign   %8.4f  verify %8.4f\n",
-           name, label, kg, sg, vf);
+    printf("    %-34s %-*s keygen %8.4f  sign   %8.4f  verify %8.4f\n",
+           name, DISP_W, label, kg, sg, vf);
     OPENSSL_free(sig);
     EVP_PKEY_free(key);
 }
@@ -795,8 +799,8 @@ static void perf_one_composed_kem(OSSL_LIB_CTX *libctx, const char *name,
     }
     en = bench_time_kem_encaps(libctx, key, HYBRID_TEST_PROPQ);
     de = bench_time_kem_decaps(libctx, key, HYBRID_TEST_PROPQ);
-    printf("    %-34s PQ=%-24s keygen %8.4f  encaps %8.4f  decaps %8.4f\n",
-           name, src_disp, kg, en, de);
+    printf("    %-34s PQ=%-*s keygen %8.4f  encaps %8.4f  decaps %8.4f\n",
+           name, DISP_W, src_disp, kg, en, de);
     EVP_PKEY_free(key);
 }
 
@@ -821,8 +825,8 @@ static void perf_one_composed_sig(OSSL_LIB_CTX *libctx, const char *name,
         vf = bench_time_verify(libctx, key, NULL,
                                HYBRID_TEST_PROPQ, sig, siglen);
     }
-    printf("    %-34s PQ=%-24s keygen %8.4f  sign   %8.4f  verify %8.4f\n",
-           name, src_disp, kg, sg, vf);
+    printf("    %-34s PQ=%-*s keygen %8.4f  sign   %8.4f  verify %8.4f\n",
+           name, DISP_W, src_disp, kg, sg, vf);
     OPENSSL_free(sig);
     EVP_PKEY_free(key);
 }
@@ -912,6 +916,8 @@ int main(int argc, char **argv)
 {
     OSSL_LIB_CTX *base;
     size_t i, v;
+    char default_disp[64];
+    const char *full;
 
     if (argc > 1 && atof(argv[1]) > 0.0)
         g_budget_ms = atof(argv[1]);
@@ -941,6 +947,12 @@ int main(int argc, char **argv)
     /* Confirm each candidate actually loaded + record what it serves. */
     printf("Cross-provider interop + performance matrix\n");
     printf("OpenSSL %s\n", OpenSSL_version(OPENSSL_VERSION));
+    /* the version with its pre-release tag (4.2.0-dev), without the "+..."
+     * build metadata a vendor build may append */
+    full = OpenSSL_version(OPENSSL_FULL_VERSION_STRING);
+    snprintf(default_disp, sizeof(default_disp), "default (OpenSSL %.*s)",
+             (int)strcspn(full, "+"), full);
+    provs[0].disp = default_disp;   /* provs[0] is the built-in default */
     printf("Module path: %s\n", g_module_dir);
     printf("Providers:\n");
     for (i = 0; i < NPROV; i++) {
@@ -955,13 +967,13 @@ int main(int argc, char **argv)
                 kem_served_name(base, kem_pq[v], provs[i].query) != NULL;
         for (v = 0; v < n_sig_pq && !provs[i].serves_sig; v++)
             provs[i].serves_sig = serves(base, sig_pq[v], provs[i].query);
-        printf("  %-26s loaded  [%s%s%s]\n", provs[i].disp,
+        printf("  %-*s loaded  [%s%s%s]\n", DISP_W, provs[i].disp,
                provs[i].serves_sig ? "ML-DSA " : "",
                provs[i].serves_kem ? "ML-KEM" : "",
                (!provs[i].serves_sig && !provs[i].serves_kem)
                    ? "no standalone ML-KEM/ML-DSA; composed-only (see C3)" : "");
     }
-    printf("  %-26s %s\n", "hybrid-provider",
+    printf("  %-*s %s\n", DISP_W, "hybrid-provider",
            OSSL_PROVIDER_available(base, HYBRID_TEST_PROV) ? "loaded"
                                                            : "NOT LOADED");
 
