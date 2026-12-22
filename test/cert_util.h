@@ -1,5 +1,5 @@
 /*
- * Copyright 2026 The hybrid-provider Authors
+ * Copyright 2026 hybrid-provider contributors
  *
  * Licensed under the Apache License 2.0 (the "License"). You may not use
  * this file except in compliance with the License. You can obtain a copy
