@@ -80,6 +80,7 @@ hybrid-provider/
 ├── USAGE.md               ← loading, calling, mixing components, cnf configuration
 ├── TESTING.md             ← test suite, CLI harness, benchmarking
 ├── CONTRIBUTING.md        ← code conventions, layout, adding a hybrid (contributor doc)
+├── REVIEW.md              ← what a PR review looks for, what it leaves to CI
 ├── CHANGES.md             ← release notes; the version itself is set in CMakeLists.txt project()
 ├── openssl/               ← reference OpenSSL checkout (not built)
 ├── hybrid_prov.c          ← provider init, query_operation, capabilities
@@ -178,3 +179,28 @@ hybrid-provider/
   See CONTRIBUTING.md "Security conventions" for the concrete rules (validate
   untrusted wire lengths, wipe secret buffers on every path, no secrets in error
   strings, constant-time secret compares, negative/fuzz tests).
+
+## Review rules
+
+For pull request reviews; REVIEW.md has the background and lists what is left to
+CI. A review MUST report every violation of these rules in the changed code,
+explicitly including missing tests for changed behaviour and any violation of
+CONTRIBUTING.md "Security conventions".
+
+- Cryptographic operations MUST use only the public EVP API; internal OpenSSL
+  headers MUST NOT be included.
+- Every length taken from untrusted input MUST be bounds-checked before it is
+  used to split or copy data.
+- Every dispatch function MUST check its own pointer arguments and state.
+- Private-key and shared-secret buffers MUST be wiped on every exit path,
+  including error paths.
+- Secret bytes MUST be compared in constant time, never with `memcmp`.
+- Error strings and logs MUST NOT contain key or secret bytes.
+- Changed behaviour MUST come with a test that covers it, including its failure
+  paths.
+- A test MUST NOT skip, or print a note instead of failing, unless a probe
+  detected a missing prerequisite (one exception: rows deferred through
+  `HYBRID_TEST_DEFER`).
+- Every added skip or note MUST print its reason, carry a comment naming the
+  probe that triggers it, and be justified in the PR description.
+- Documentation MUST be updated in the same PR as the code it describes.
