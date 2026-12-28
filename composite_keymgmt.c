@@ -367,7 +367,7 @@ static int load_pub(COMPOSITE_KEY *key,
 }
 
 /* Rebuild one classical private component: raw for Ed/X, DER (i2d_PrivateKey)
- * for EC/RSA — symmetric with composite_encoder.c's component_priv(). */
+ * for EC/RSA — symmetric with composite_encoder.c's trad_priv(). */
 static EVP_PKEY *load_trad_priv(OSSL_LIB_CTX *libctx, const char *propq,
                                 const COMPOSITE_INFO *info,
                                 const unsigned char *priv, size_t len)

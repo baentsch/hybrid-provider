@@ -374,8 +374,7 @@ int hybrid_key_load_prv_components_kem(HYBRID_KEY *key,
     int sel = OSSL_KEYMGMT_SELECT_DOMAIN_PARAMETERS
             | OSSL_KEYMGMT_SELECT_PRIVATE_KEY;
     const char *cl_name, *cl_propq;
-    EVP_PKEY_CTX *pctx;
-    int raw, ok;
+    int ok;
 
     /* The key-file blob is oqsprovider's layout, whose one length prefix
      * splits it into exactly HYBRID_BLOB_NCOMP parts (see there); in-memory
@@ -387,17 +386,10 @@ int hybrid_key_load_prv_components_kem(HYBRID_KEY *key,
         return 0;
     cl_name = hybrid_key_comp_name(key, cl_slot);
     cl_propq = hybrid_key_comp_propq(key, cl_slot);
-    /* The classical part is raw where the encoder wrote it raw: where the
-     * component has a raw private key (encode_component_priv probes
-     * EVP_PKEY_get_raw_private_key), i.e. imports PRIV_KEY as octets, which
-     * is what EVP_PKEY_new_raw_private_key_ex passes (X25519/X448). Otherwise
-     * DER. Its public key comes from the private key: raw X25519/X448 always
-     * derive it, and d2i_PrivateKey derives an EC point the DER omits. */
-    pctx = EVP_PKEY_CTX_new_from_name(key->libctx, cl_name, cl_propq);
-    raw = pctx != NULL
-        && priv_param_type(pctx, sel) == OSSL_PARAM_OCTET_STRING;
-    EVP_PKEY_CTX_free(pctx);
-    if (raw) {
+    /* The classical part is raw or DER, as hybrid_component_priv() wrote it. Its
+     * public key comes from the private key: raw X25519/X448 always derive it,
+     * and d2i_PrivateKey derives an EC point the DER omits. */
+    if (hybrid_alg_is_raw(cl_name)) {
         HYBRID_KEY_COMP(key, cl_slot) =
             EVP_PKEY_new_raw_private_key_ex(key->libctx, cl_name, cl_propq,
                                             cder, cderlen);

@@ -40,62 +40,6 @@ static void enc_uint32_be(unsigned char *p, uint32_t v)
 }
 
 /*
- * A classical component's private key in oqsprovider's on-wire form: the raw
- * private key for raw-key types (X25519/X448), or i2d_PrivateKey DER otherwise
- * (EC/RSA). Mirrors oqsprovider's raw_key_support branch. Caller frees *buf
- * with OPENSSL_clear_free.
- */
-static int get_component_priv(EVP_PKEY *pkey, unsigned char **buf, size_t *len)
-{
-    size_t n = 0;
-    unsigned char *der = NULL;
-    int dlen;
-
-    if (EVP_PKEY_get_raw_private_key(pkey, NULL, &n) > 0 && n > 0) {
-        if ((*buf = OPENSSL_malloc(n)) == NULL
-            || EVP_PKEY_get_raw_private_key(pkey, *buf, &n) <= 0) {
-            OPENSSL_clear_free(*buf, n);
-            *buf = NULL;
-            return 0;
-        }
-        *len = n;
-        return 1;
-    }
-    ERR_clear_error();
-    if ((dlen = i2d_PrivateKey(pkey, &der)) > 0) {
-        *buf = der;
-        *len = (size_t)dlen;
-        return 1;
-    }
-    /*
-     * Some provider keytypes can keygen but ship no type-specific i2d encoder —
-     * notably the default provider's curveSM2 ("No encoders were found"). For the
-     * text dump (the only path that reaches this for such a NULL-OID hybrid; the
-     * key-file encoders need an OID and are gated out), fall back to the raw
-     * private scalar so the classical component still renders. For EC-family keys
-     * the private key is a BIGNUM param (not an octet), so read it as one. Only
-     * reached once both the raw-key and i2d encodings have failed, so EC/RSA/
-     * X25519 output is unchanged.
-     */
-    ERR_clear_error();
-    {
-        BIGNUM *bn = NULL;
-        int blen;
-
-        if (EVP_PKEY_get_bn_param(pkey, OSSL_PKEY_PARAM_PRIV_KEY, &bn) <= 0)
-            return 0;
-        blen = BN_num_bytes(bn);
-        if (blen <= 0 || (*buf = OPENSSL_malloc((size_t)blen)) == NULL) {
-            BN_clear_free(bn);
-            return 0;
-        }
-        *len = (size_t)BN_bn2bin(bn, *buf);
-        BN_clear_free(bn);
-        return 1;
-    }
-}
-
-/*
  * Build the oqsprovider public-key blob (UINT32 classical-length prefix +
  * ordered component public keys). Caller frees *out.
  */
@@ -195,7 +139,7 @@ static int get_pq_octets(const char *hyb, EVP_PKEY *pkey, const char *param,
 /*
  * Serialize one component's private material in this provider's on-wire form,
  * dispatched by kind so a half renders the same way whichever slot it occupies:
- * a classical component via get_component_priv (i2d_PrivateKey DER for EC/RSA, or
+ * a classical component via hybrid_component_priv (i2d_PrivateKey DER for EC/RSA, or
  * raw for X25519/X448); a PQ component as raw private || raw public (the public
  * appended so a research keytype that cannot re-derive it still decodes to a
  * complete key). `prv`/`pub` are the fixed PQ component sizes.
@@ -217,7 +161,7 @@ static int encode_component_priv(const char *hyb, EVP_PKEY *pkey,
     unsigned char *b;
 
     if (hybrid_component_is_classical(alg, group))
-        return get_component_priv(pkey, buf, len);
+        return hybrid_component_priv(pkey, alg, buf, len);
 
     if ((b = OPENSSL_malloc(prv + pub)) == NULL)
         return 0;
@@ -374,7 +318,9 @@ int hybrid_encode_priv_blob(HYBRID_KEY *key, unsigned char **out, size_t *outlen
         if (hybrid_component_is_classical(hybrid_key_comp_name(key, i),
                                           hybrid_key_comp_group(key, i))) {
             if (clas != NULL            /* a second classical: unrepresentable */
-                || !get_component_priv(HYBRID_KEY_COMP(key, i), &clas, &claslen))
+                || !hybrid_component_priv(HYBRID_KEY_COMP(key, i),
+                                          hybrid_key_comp_name(key, i),
+                                          &clas, &claslen))
                 goto err;
         } else {
             if (have_pq)                /* a second PQ: unrepresentable */
@@ -693,6 +639,47 @@ HYBRID_ENCODER_TABLE(hybrid_pkcs8_pem, hybrid_encode_pkcs8_pem, priv);
 /* --- Human-readable text encoder (openssl pkey -text), matching oqsprovider's
  * layout: a header line then a colon-hex dump of each component's material. --- */
 
+/* A classical component's private key for the text output: as key files store it
+ * or, for a key type without such a format (curveSM2, whose hybrids have no key
+ * files), the bare private scalar. */
+static int text_classical_priv(EVP_PKEY *pkey, const char *alg,
+                               unsigned char **buf, size_t *len)
+{
+    BIGNUM *bn = NULL;
+    int n;
+
+    if (hybrid_alg_is_raw(alg) || strcmp(alg, "EC") == 0
+            || strcmp(alg, "RSA") == 0)
+        return hybrid_component_priv(pkey, alg, buf, len);
+    if (EVP_PKEY_get_bn_param(pkey, OSSL_PKEY_PARAM_PRIV_KEY, &bn) <= 0)
+        return hybrid_component_priv_failed(pkey, "it gives no private scalar");
+    n = BN_num_bytes(bn);
+    if (n > 0 && (*buf = OPENSSL_malloc((size_t)n)) != NULL)
+        *len = (size_t)BN_bn2bin(bn, *buf);
+    BN_clear_free(bn);
+    return *buf != NULL;
+}
+
+/* Component i's private or public key for the text output, by its kind and not by
+ * its slot: either slot may hold the classical or the PQ component. The caller
+ * frees *buf with OPENSSL_clear_free, also on failure. */
+static int text_component(const HYBRID_KEY *key, unsigned i, int priv,
+                          unsigned char **buf, size_t *len)
+{
+    EVP_PKEY *pkey = HYBRID_KEY_COMP(key, i);
+    const char *alg = hybrid_key_comp_name(key, i);
+
+    if (hybrid_component_is_classical(alg, hybrid_key_comp_group(key, i)))
+        return priv ? text_classical_priv(pkey, alg, buf, len)
+                    : get_component_pub(pkey, buf, len);
+    *len = priv ? hybrid_key_comp_prv_bytes(key, i)
+                : hybrid_key_comp_pub_bytes(key, i);
+    return (*buf = OPENSSL_malloc(*len)) != NULL
+        && get_pq_octets(hybrid_key_name(key), pkey,
+                         priv ? OSSL_PKEY_PARAM_PRIV_KEY
+                              : OSSL_PKEY_PARAM_PUB_KEY, *buf, *len);
+}
+
 static int hybrid_encode_text(void *vctx, OSSL_CORE_BIO *cout, const void *key,
                               const OSSL_PARAM key_abstract[], int selection,
                               OSSL_PASSPHRASE_CALLBACK *cb, void *cbarg)
@@ -701,7 +688,7 @@ static int hybrid_encode_text(void *vctx, OSSL_CORE_BIO *cout, const void *key,
     HYBRID_KEY *hkey = (HYBRID_KEY *)key;
     BIO *mem = NULL;
     unsigned char *slot1buf = NULL, *slot2buf = NULL;
-    size_t slot1len = 0, slot2len = 0, got = 0;
+    size_t slot1len = 0, slot2len = 0;
     const char *slot1name, *slot2name;
     int priv, seeded, ret = 0;
 
@@ -716,57 +703,12 @@ static int hybrid_encode_text(void *vctx, OSSL_CORE_BIO *cout, const void *key,
     if (seeded)
         priv = 0;
 
-    /*
-     * Gather component 1 and component 2 material (private or public). Each half
-     * is rendered by its own kind, not by assuming "slot 1 is classical": a
-     * classical half (EC/RSA DER, raw X25519/X448, or a BN scalar) via
-     * get_component_{priv,pub}; a PQ half as its fixed-size raw octet. This makes
-     * the dump slot-symmetric, so a classical EC component in slot 2 (e.g.
-     * mldsa65_p256, whose EC private key is a BN, not an octet) renders too.
-     * The slotN* names are deliberately slot-neutral: either slot may hold the
-     * classical or the PQ half.
-     */
     if (!hybrid_have_pubkey(hkey))
         goto end;
-    if (priv) {
-        if (!get_component_priv(HYBRID_KEY_COMP(hkey, HYBRID_COMP_ALG1),
-                                &slot1buf, &slot1len))
-            goto end;
-        if (hybrid_component_is_classical(
-                    hybrid_key_comp_name(hkey, HYBRID_COMP_ALG2),
-                    hybrid_key_comp_group(hkey, HYBRID_COMP_ALG2))) {
-            if (!get_component_priv(HYBRID_KEY_COMP(hkey, HYBRID_COMP_ALG2),
-                                    &slot2buf, &slot2len))
-                goto end;
-        } else {
-            slot2len = hybrid_key_comp_prv_bytes(hkey, HYBRID_COMP_ALG2);
-            if ((slot2buf = OPENSSL_malloc(slot2len)) == NULL
-                || EVP_PKEY_get_octet_string_param(
-                       HYBRID_KEY_COMP(hkey, HYBRID_COMP_ALG2),
-                       OSSL_PKEY_PARAM_PRIV_KEY, slot2buf, slot2len, &got) <= 0
-                || got != slot2len)
-                goto end;
-        }
-    } else {
-        if (!get_component_pub(HYBRID_KEY_COMP(hkey, HYBRID_COMP_ALG1),
-                               &slot1buf, &slot1len))
-            goto end;
-        if (hybrid_component_is_classical(
-                    hybrid_key_comp_name(hkey, HYBRID_COMP_ALG2),
-                    hybrid_key_comp_group(hkey, HYBRID_COMP_ALG2))) {
-            if (!get_component_pub(HYBRID_KEY_COMP(hkey, HYBRID_COMP_ALG2),
-                                   &slot2buf, &slot2len))
-                goto end;
-        } else {
-            slot2len = hybrid_key_comp_pub_bytes(hkey, HYBRID_COMP_ALG2);
-            if ((slot2buf = OPENSSL_malloc(slot2len)) == NULL
-                || EVP_PKEY_get_octet_string_param(
-                       HYBRID_KEY_COMP(hkey, HYBRID_COMP_ALG2),
-                       OSSL_PKEY_PARAM_PUB_KEY, slot2buf, slot2len, &got) <= 0
-                || got != slot2len)
-                goto end;
-        }
-    }
+    if (!text_component(hkey, HYBRID_COMP_ALG1, priv, &slot1buf, &slot1len)
+            || !text_component(hkey, HYBRID_COMP_ALG2, priv, &slot2buf,
+                               &slot2len))
+        goto end;
 
     /* Label each component with its curve ("P-256") if it has one, else its
      * algorithm name ("RSA", "MLDSA65", …) — symmetric across both slots. */

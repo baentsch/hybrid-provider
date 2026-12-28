@@ -24,8 +24,13 @@
 #include <openssl/params.h>
 #include <openssl/x509.h>
 #include <openssl/pem.h>
+#include <openssl/asn1.h>
 #include <openssl/err.h>
+#include <limits.h>
 #include <string.h>
+
+/* The [1] of ECPrivateKey's optional publicKey field (RFC 5915 sec. 3). */
+#define ECPRIVKEY_PUB_TAG 1
 
 /* The PQ component's raw public key. Fails if its length is not the size table's:
  * a composite key stores no lengths, so the decoders split at the table's sizes
@@ -94,50 +99,64 @@ err:
     return NULL;
 }
 
-/*
- * One classical private component: raw for raw-key types (Ed, X), else i2d DER.
- * A key type that can leave its public key out of its private encoding (EC's
- * "include-public") is encoded without it: the composite specs define a single
- * encoding, "ECPrivateKey ... but without the 'publicKey' field" (RFC 10073
- * sec. 4; draft-ietf-lamps-pq-composite-kem-24, "Serialization", ECDH). OpenSSL
- * writes the field by default for a generated key, so it is switched off on a
- * duplicate, leaving the component key itself unchanged.
- */
-static int component_priv(EVP_PKEY *pkey, unsigned char **buf, size_t *len)
+/* 1 if `der`, an ECPrivateKey (RFC 5915), has no publicKey field; 0 if it has one
+ * or is malformed. */
+static int ec_priv_omits_pub(const unsigned char *der, size_t len)
 {
-    size_t n = 0;
-    unsigned char *der = NULL;
-    EVP_PKEY *nopub = NULL;
-    int dlen;
+    const unsigned char *p = der, *end;
+    long n;
+    int tag, cls;
 
-    if (EVP_PKEY_get_raw_private_key(pkey, NULL, &n) > 0 && n > 0) {
-        if ((*buf = OPENSSL_malloc(n)) == NULL
-                || EVP_PKEY_get_raw_private_key(pkey, *buf, &n) <= 0) {
-            OPENSSL_clear_free(*buf, n);
-            *buf = NULL;
-            return 0;
-        }
-        *len = n;
-        return 1;
-    }
-    ERR_clear_error();
-    if (OSSL_PARAM_locate_const(EVP_PKEY_settable_params(pkey),
-                                OSSL_PKEY_PARAM_EC_INCLUDE_PUBLIC) != NULL) {
-        if ((nopub = EVP_PKEY_dup(pkey)) == NULL
-                || !EVP_PKEY_set_int_param(nopub,
-                                           OSSL_PKEY_PARAM_EC_INCLUDE_PUBLIC, 0)) {
-            EVP_PKEY_free(nopub);
-            return 0;
-        }
-        pkey = nopub;
-    }
-    dlen = i2d_PrivateKey(pkey, &der);
-    EVP_PKEY_free(nopub);
-    if (dlen <= 0)
+    if (len > LONG_MAX
+            || ASN1_get_object(&p, &n, &tag, &cls, (long)len) != V_ASN1_CONSTRUCTED
+            || cls != V_ASN1_UNIVERSAL || tag != V_ASN1_SEQUENCE)
         return 0;
-    *buf = der;
-    *len = (size_t)dlen;
-    return 1;
+    for (end = p + n; p < end; p += n)
+        if ((ASN1_get_object(&p, &n, &tag, &cls, end - p) & 0x81) != 0
+                || (cls == V_ASN1_CONTEXT_SPECIFIC && tag == ECPRIVKEY_PUB_TAG))
+            return 0;                       /* 0x80: error, 0x01: no length */
+    return p == end;
+}
+
+/*
+ * The classical component's private key as the composite stores it: raw or DER,
+ * as hybrid_component_priv() decides. An EC key must not contain the public key:
+ * the composite specs define a single encoding, "ECPrivateKey ... but without
+ * the 'publicKey' field" (RFC 10073 sec. 4;
+ * draft-ietf-lamps-pq-composite-kem-24, "Serialization", ECDH). OpenSSL writes
+ * the field by default for a generated key, so it is switched off on a
+ * duplicate, leaving the component key itself unchanged. A provider that has no
+ * such switch, or ignores it, may still write the field: then this fails.
+ */
+static int trad_priv(const COMPOSITE_KEY *key, unsigned char **buf, size_t *len)
+{
+    const char *alg = composite_trad_keytype(key->info);
+    EVP_PKEY *nopub = NULL;
+    int ok;
+
+    if (strcmp(alg, "EC") != 0)
+        return hybrid_component_priv(key->trad_key, alg, buf, len);
+    if (OSSL_PARAM_locate_const(EVP_PKEY_settable_params(key->trad_key),
+                                OSSL_PKEY_PARAM_EC_INCLUDE_PUBLIC) != NULL
+            && ((nopub = EVP_PKEY_dup(key->trad_key)) == NULL
+                || !EVP_PKEY_set_int_param(nopub,
+                                           OSSL_PKEY_PARAM_EC_INCLUDE_PUBLIC,
+                                           0))) {
+        EVP_PKEY_free(nopub);
+        return hybrid_component_priv_failed(key->trad_key,
+                                            "cannot leave out its public key");
+    }
+    ok = hybrid_component_priv(nopub != NULL ? nopub : key->trad_key, alg, buf,
+                               len);
+    EVP_PKEY_free(nopub);
+    if (ok && !ec_priv_omits_pub(*buf, *len)) {
+        OPENSSL_clear_free(*buf, *len);
+        *buf = NULL;
+        return hybrid_component_priv_failed(key->trad_key,
+                                            "its encoding contains the public "
+                                            "key, which composites must not");
+    }
+    return ok;
 }
 
 /* PQ private material: the param named by the row (the ML-DSA / ML-KEM seed
@@ -179,7 +198,7 @@ int composite_encode_priv_blob(const COMPOSITE_KEY *key, unsigned char **out,
             || !hybrid_component_len_ok(key->info->name, key->pq_key,
                                         "private key", pqlen,
                                         key->info->sizes->pq_priv)
-            || !component_priv(key->trad_key, &trbuf, &trlen))
+            || !trad_priv(key, &trbuf, &trlen))
         goto end;
     /* The experimental tier appends the PQ raw public key:
      * pqPriv || pqPub || tradPriv; the decoders split symmetrically. */
@@ -354,11 +373,11 @@ static int enc_text(void *vctx, OSSL_CORE_BIO *cout, const void *vkey,
      * seed), a signature's as the PQ component's raw private key: each
      * family's form before the encoders were shared. */
     if (priv) {
-        if (!(info->family == COMPOSITE_FAMILY_KEM
-                  ? component_pq_priv(key->pq_key, info->pq_priv_param,
-                                      &pqbuf, &pqlen)
-                  : component_priv(key->pq_key, &pqbuf, &pqlen))
-            || !component_priv(key->trad_key, &trbuf, &trlen))
+        if (!component_pq_priv(key->pq_key,
+                               info->family == COMPOSITE_FAMILY_KEM
+                                   ? info->pq_priv_param
+                                   : OSSL_PKEY_PARAM_PRIV_KEY, &pqbuf, &pqlen)
+            || !trad_priv(key, &trbuf, &trlen))
             goto end;
     } else if (key->state < COMPOSITE_HAVE_PUBKEY
             || !hybrid_component_raw_pub(key->pq_key, &pqbuf, &pqlen)

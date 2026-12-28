@@ -93,6 +93,8 @@ instead of a per-call-site sample),
 component keys of other sizes than the tables, and no component provider that
 imports a seed (`hybrid_component_check_test`, against a stub provider built into
 the test, so it needs no oqsprovider),
+saving a private key when its classical component cannot be written in the format
+key files use (`hybrid_private_format_test`),
 TLS code-point parity (`hybrid_capability_test`), provider coexistence
 (`hybrid_coexist_test`), cede-to-default withdrawal of the default provider's
 hybrids (`hybrid_cede_test`), robustness under adverse load and query/init

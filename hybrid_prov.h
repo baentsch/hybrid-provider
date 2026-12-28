@@ -1287,6 +1287,20 @@ static inline int hybrid_component_is_classical(const char *alg,
         || strcmp(alg, "X448") == 0;
 }
 
+/* Whether a classical component of key type `alg` is stored as its raw private
+ * key (EdDSA, X25519/X448). The others (EC, RSA) are stored as DER. The encoders
+ * and decoders of all families decide by this, so they agree. */
+static inline int hybrid_alg_is_raw(const char *alg)
+{
+    static const char *const raw[] = { "ED25519", "ED448", "X25519", "X448" };
+    size_t i;
+
+    for (i = 0; i < sizeof(raw) / sizeof(raw[0]); i++)
+        if (strcmp(alg, raw[i]) == 0)
+            return 1;
+    return 0;
+}
+
 /*
  * Size accessors read key->sizes (the constant sizes copied in at construction)
  * for both KEM and SIG keys.
@@ -1787,6 +1801,17 @@ int hybrid_component_pkcs8_param(OSSL_PARAM *p, EVP_PKEY *comp);
 /* Raw-concat component primitives shared by the hybrid slots and the composite
  * families (hybrid_prov.c; see design.md "Precondition"). */
 int hybrid_component_raw_pub(EVP_PKEY *comp, unsigned char **out, size_t *outlen);
+
+/*
+ * The private key of classical component `comp`, of key type `alg` ("EC", "RSA",
+ * "X25519", ...), as key files store it: raw or DER, see hybrid_alg_is_raw().
+ * If that fails, this fails with an error; another format could not be read
+ * back. Caller frees *out with OPENSSL_clear_free.
+ */
+int hybrid_component_priv(EVP_PKEY *comp, const char *alg, unsigned char **out,
+                          size_t *outlen);
+/* Raises the error for a component private key that cannot be stored. Returns 0. */
+int hybrid_component_priv_failed(EVP_PKEY *comp, const char *why);
 
 /*
  * 1 if `got`, the length of the `what` ("public key", "private key") of

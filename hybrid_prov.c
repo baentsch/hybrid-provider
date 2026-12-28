@@ -95,6 +95,45 @@ int hybrid_component_raw_pub(EVP_PKEY *comp, unsigned char **out, size_t *outlen
     return 1;
 }
 
+/* See hybrid_prov.h. Names only: no key bytes in the error. */
+int hybrid_component_priv_failed(EVP_PKEY *comp, const char *why)
+{
+    const OSSL_PROVIDER *prov = EVP_PKEY_get0_provider(comp);
+    const char *type = EVP_PKEY_get0_type_name(comp);
+
+    ERR_raise_data(ERR_LIB_PROV, ERR_R_UNSUPPORTED,
+                   "cannot store the private key of component %s from "
+                   "provider %s: %s", type != NULL ? type : "?",
+                   prov != NULL ? OSSL_PROVIDER_get0_name(prov) : "?", why);
+    return 0;
+}
+
+/* See hybrid_prov.h. */
+int hybrid_component_priv(EVP_PKEY *comp, const char *alg, unsigned char **out,
+                          size_t *outlen)
+{
+    unsigned char *buf = NULL;
+    size_t cap = 0, n;
+    int dlen;
+
+    if (!hybrid_alg_is_raw(alg)) {
+        if ((dlen = i2d_PrivateKey(comp, &buf)) <= 0)
+            return hybrid_component_priv_failed(comp, "it has no DER encoding");
+        *out = buf;
+        *outlen = (size_t)dlen;
+        return 1;
+    }
+    if (EVP_PKEY_get_raw_private_key(comp, NULL, &cap) <= 0 || cap == 0
+            || (buf = OPENSSL_malloc(n = cap)) == NULL
+            || EVP_PKEY_get_raw_private_key(comp, buf, &n) <= 0) {
+        OPENSSL_clear_free(buf, cap);
+        return hybrid_component_priv_failed(comp, "it gives no raw key");
+    }
+    *out = buf;
+    *outlen = n;
+    return 1;
+}
+
 /* See hybrid_prov.h. Lengths and names only: no key bytes in the error. */
 int hybrid_component_len_ok(const char *alg, EVP_PKEY *comp, const char *what,
                             size_t got, size_t want)

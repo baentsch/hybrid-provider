@@ -152,13 +152,7 @@ const COMPOSITE_INFO *composite_info_for_oid(const char *oid);
 /* Whether the classical half is a raw-key algorithm (EdDSA, X25519/X448). */
 static inline int composite_trad_is_raw(const COMPOSITE_INFO *info)
 {
-    static const char *const raw[] = { "ED25519", "ED448", "X25519", "X448" };
-    size_t i;
-
-    for (i = 0; i < sizeof(raw) / sizeof(raw[0]); i++)
-        if (strcmp(info->trad_alg, raw[i]) == 0)
-            return 1;
-    return 0;
+    return hybrid_alg_is_raw(info->trad_alg);
 }
 
 /* The key type the classical half is generated as: EC (on trad_group), the

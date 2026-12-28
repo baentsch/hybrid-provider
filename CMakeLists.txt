@@ -472,6 +472,21 @@ set_tests_properties(hybrid_component_check_test PROPERTIES
     ENVIRONMENT "OPENSSL_MODULES=${CMAKE_BINARY_DIR}"
 )
 
+# Saving a private key when a component's own encoding fails. The test replaces
+# libcrypto functions that the provider calls, so it must export its symbols.
+add_executable(hybrid_private_format_test test/hybrid_private_format_test.c)
+target_include_directories(hybrid_private_format_test PRIVATE ${OPENSSL_INCLUDE_DIR} ${CMAKE_SOURCE_DIR})
+target_link_libraries(hybrid_private_format_test PRIVATE OpenSSL::Crypto ${CMAKE_DL_LIBS})
+set_target_properties(hybrid_private_format_test PROPERTIES ENABLE_EXPORTS ON)
+if(HYBRID_COMPOSITE)
+    target_compile_definitions(hybrid_private_format_test PRIVATE HYBRID_COMPOSITE)
+endif()
+add_test(NAME hybrid_private_format_test
+         COMMAND hybrid_private_format_test)
+set_tests_properties(hybrid_private_format_test PROPERTIES
+    ENVIRONMENT "OPENSSL_MODULES=${CMAKE_BINARY_DIR}"
+)
+
 # Hybrid components from a PKCS#11 token (TESTING.md). Off by default: it needs
 # pkcs11-provider and the token modules, which test/setup_pkcs11_interop.sh
 # builds (it prints these options). One ctest per token in
@@ -1339,7 +1354,7 @@ endif()
 set(_hp_kem_encoder_tests)
 foreach(_t hybrid_kem_encode_test hybrid_decode_neg_test hybrid_cms_kem_test
            hybrid_leakcheck_test hybrid_entry_guard_test
-           hybrid_component_check_test)
+           hybrid_component_check_test hybrid_private_format_test)
     if(TEST ${_t})
         list(APPEND _hp_kem_encoder_tests ${_t})
         if(HYBRID_KEM_ENCODERS)

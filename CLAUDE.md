@@ -117,6 +117,7 @@ hybrid-provider/
     ├── hybrid_cede_providers_test.c ← cede-to-providers: withdraw what named other providers serve
     ├── hybrid_log_test.c          ← HYBRID_LOG diagnostics for dropped (inoperable) groups
     ├── hybrid_component_check_test.c ← component keys of other sizes than the tables; no provider that imports a seed (stub provider)
+    ├── hybrid_private_format_test.c ← saving a private key fails if its classical component cannot be written in the one format
     ├── hybrid_adverse_test.c      ← load/coexistence/init-ordering robustness
     ├── hybrid_methodology_test.c  ← unpinned (store) resolution + explicit activation paths
     ├── hybrid_leakcheck_test.c    ← reach every path under LSan (leak detection with teeth)
