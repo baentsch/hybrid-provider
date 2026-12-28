@@ -1802,6 +1802,32 @@ int hybrid_component_len_ok(const char *alg, EVP_PKEY *comp, const char *what,
                             size_t got, size_t want);
 EVP_PKEY *hybrid_component_dup_public(OSSL_LIB_CTX *libctx, const char *propq,
                                       EVP_PKEY *comp);
+
+/*
+ * 1 if `got`, the length of the `what` ("ciphertext", "shared secret", "public
+ * key") that KEM component `comp` returned, is `want`. Otherwise 0 with an error
+ * that names the component. A value of another length must not be used: the
+ * operation would succeed with a ciphertext or secret the peer does not get.
+ * Used by both KEM families; inline because composite_kem_test builds
+ * composite_kem.c without the rest of the provider.
+ */
+static inline int hybrid_kem_len_ok(EVP_PKEY *comp, const char *what,
+                                    size_t got, size_t want)
+{
+    const OSSL_PROVIDER *prov;
+    const char *type;
+
+    if (got == want)
+        return 1;
+    prov = EVP_PKEY_get0_provider(comp);
+    type = EVP_PKEY_get0_type_name(comp);
+    ERR_raise_data(ERR_LIB_PROV, ERR_R_INTERNAL_ERROR,
+                   "KEM component %s from provider %s: %s is %zu bytes, "
+                   "expected %zu", type != NULL ? type : "?",
+                   prov != NULL ? OSSL_PROVIDER_get0_name(prov) : "?",
+                   what, got, want);
+    return 0;
+}
 /* Signature context strings carry a one-octet length: at most 255 bytes
  * (FIPS 204 sec. 5.2, FIPS 205, draft-ietf-lamps-pq-composite-sigs). */
 #define HYBRID_SIG_CTX_MAX 255

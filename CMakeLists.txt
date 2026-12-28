@@ -876,11 +876,12 @@ if(HYBRID_COMPOSITE)
         ENVIRONMENT "OPENSSL_MODULES=${CMAKE_BINARY_DIR}"
     )
 
-    # Composite KEM combiner test (drives composite_kem.c directly): every
+    # Composite KEM combiner test (includes composite_kem.c): every
     # worked combiner example of the composite ML-KEM draft and the combiner
     # inputs of every composite FrodoKEM vector (the "combiner" rows of both KAT
-    # files) + encaps/decaps self-consistency across the combos.
-    add_executable(composite_kem_test test/composite_kem_test.c composite_kem.c)
+    # files) + encaps/decaps self-consistency across the combos + components
+    # that return a wrong length.
+    add_executable(composite_kem_test test/composite_kem_test.c)
     target_include_directories(composite_kem_test PRIVATE ${OPENSSL_INCLUDE_DIR} ${CMAKE_SOURCE_DIR})
     target_link_libraries(composite_kem_test PRIVATE OpenSSL::Crypto)
     add_test(NAME composite_kem_test

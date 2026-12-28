@@ -546,6 +546,12 @@ PQ/PQ KEM such as `hqc3_mlkem768_expxwing`, `alg1` is itself a native PQ KEM):
    - **Decapsulate**: load peer's public key from "ciphertext", derive shared
      secret via `EVP_PKEY_derive`
 
+In both KEM families, every ciphertext, shared secret and key-exchange public key
+a component returns must have the expected length (`hybrid_kem_len_ok()`).
+Otherwise the operation fails and names the component: with a secret of another
+length, for example without its leading zero bytes, it would succeed here but not
+match the peer's.
+
 ### Encapsulate
 
 ```

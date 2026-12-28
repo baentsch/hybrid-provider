@@ -127,7 +127,9 @@ over a
 PQ-only [oqsprovider](https://github.com/open-quantum-safe/oqs-provider)
 (`hybrid_replace_test`, below), and — with `-DHYBRID_COMPOSITE` — the composite
 combiner, provider and RFC 10073 KAT tests (`composite_sig_test`,
-`composite_sig_evp_test`, `composite_sig_kat_test`) plus composite CMS `SignedData`
+`composite_sig_evp_test`, `composite_sig_kat_test`), the composite KEM combiner test
+(`composite_kem_test`; for every combination it also makes each length that a
+component returns one byte wrong, which must be refused), plus composite CMS `SignedData`
 (`composite_sig_cms_test`, below). Each self-skips cleanly when its prerequisites are
 absent.
 
