@@ -262,7 +262,7 @@ hybrid-provider does not serve still comes from the other providers.
 
 The preference is essential. Without it, which of the two providers a fetch
 returns is unspecified
-([provider(7)](https://docs.openssl.org/master/man7/provider/#fetching-algorithms)),
+([provider(7)](https://docs.openssl.org/master/man7/provider/#note-on-naming-clashes)),
 nothing fails, and oqsprovider may serve some or all of the hybrids instead. A
 fetch's own query on the same property still takes precedence: an application
 that asks for `provider=oqsprovider` gets oqsprovider's.
