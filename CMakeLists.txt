@@ -457,6 +457,21 @@ set_tests_properties(hybrid_log_test PROPERTIES
     ENVIRONMENT "OPENSSL_MODULES=${CMAKE_BINARY_DIR}"
 )
 
+# What happens when a component's keys do not have the sizes in our tables, and
+# when no component provider can import a seed. Uses a stub component provider
+# built into the test.
+add_executable(hybrid_component_check_test test/hybrid_component_check_test.c)
+target_include_directories(hybrid_component_check_test PRIVATE ${OPENSSL_INCLUDE_DIR} ${CMAKE_SOURCE_DIR})
+target_link_libraries(hybrid_component_check_test PRIVATE OpenSSL::Crypto)
+if(HYBRID_COMPOSITE)
+    target_compile_definitions(hybrid_component_check_test PRIVATE HYBRID_COMPOSITE)
+endif()
+add_test(NAME hybrid_component_check_test
+         COMMAND hybrid_component_check_test)
+set_tests_properties(hybrid_component_check_test PROPERTIES
+    ENVIRONMENT "OPENSSL_MODULES=${CMAKE_BINARY_DIR}"
+)
+
 # Hybrid components from a PKCS#11 token (TESTING.md). Off by default: it needs
 # pkcs11-provider and the token modules, which test/setup_pkcs11_interop.sh
 # builds (it prints these options). One ctest per token in
@@ -1323,7 +1338,8 @@ endif()
 # ---------------------------------------------------------------------------
 set(_hp_kem_encoder_tests)
 foreach(_t hybrid_kem_encode_test hybrid_decode_neg_test hybrid_cms_kem_test
-           hybrid_leakcheck_test hybrid_entry_guard_test)
+           hybrid_leakcheck_test hybrid_entry_guard_test
+           hybrid_component_check_test)
     if(TEST ${_t})
         list(APPEND _hp_kem_encoder_tests ${_t})
         if(HYBRID_KEM_ENCODERS)

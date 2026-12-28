@@ -25,6 +25,9 @@ First release.
 <!-- The OpenSSL floors per family, as README.md states them and the weekly
      matrix confirms (checklist: "Platform and robustness"). -->
 
+Which oqsprovider and liboqs to use with it:
+[Component provider versions](README.md#component-provider-versions).
+
 ### Known gaps
 
 <!-- Every checklist item that could not be ticked, with its reason, and every

@@ -1787,6 +1787,19 @@ int hybrid_component_pkcs8_param(OSSL_PARAM *p, EVP_PKEY *comp);
 /* Raw-concat component primitives shared by the hybrid slots and the composite
  * families (hybrid_prov.c; see design.md "Precondition"). */
 int hybrid_component_raw_pub(EVP_PKEY *comp, unsigned char **out, size_t *outlen);
+
+/*
+ * 1 if `got`, the length of the `what` ("public key", "private key") of
+ * component `comp` of `alg`, is `want`, the size table's. Otherwise 0 with an
+ * error that names both lengths and the provider that holds the key.
+ *
+ * Call it only when writing a layout that stores no component lengths: its
+ * reader splits at the table's sizes, so any other size could not be read back.
+ * Elsewhere (key generation, layouts with a length) other sizes work and must
+ * not be refused.
+ */
+int hybrid_component_len_ok(const char *alg, EVP_PKEY *comp, const char *what,
+                            size_t got, size_t want);
 EVP_PKEY *hybrid_component_dup_public(OSSL_LIB_CTX *libctx, const char *propq,
                                       EVP_PKEY *comp);
 /* Signature context strings carry a one-octet length: at most 255 bytes

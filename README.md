@@ -290,8 +290,37 @@ ML-KEM and ML-DSA come from the default provider on 3.5+ and from
 [oqsprovider][oqs] below that. All other PQ algorithms (FrodoKEM, BIKE, HQC,
 Falcon, MAYO, UOV, SNOVA, MQOM3, CROSS, FAEST, SDitH, SQIsign, QR-UOV) always come from oqsprovider. Below 3.2
 the provider serves the hybrid KEMs only. Algorithms whose components are missing
-are simply not offered. CI runs only on 64-bit x86
+are simply not offered. [Component provider versions](#component-provider-versions)
+says which oqsprovider to use. CI runs only on 64-bit x86
 Linux; other platforms are best effort ([#51](https://github.com/baentsch/hybrid-provider/issues/51)).
+
+## Component provider versions
+
+The research algorithms change between releases of the libraries that implement
+them: key sizes, identifiers, or the algorithm itself under the same name. This
+provider is built and tested with the oqsprovider and liboqs in
+[test/oqs_pins.env](test/oqs_pins.env); `test/setup_oqs_interop.sh` builds them.
+Use these. Interoperability with other versions is not a goal: they are not
+refused, but algorithms may fail or not match a peer's, sometimes without an
+error that says why.
+
+Key sizes are fixed in this provider's tables. Where a layout depends on them, a
+component key of another size cannot be exported or saved, and the error names
+the component and both sizes. Serving it needs regenerated tables
+(`hybrid_sizes_test emit`) and a rebuild.
+
+To check another version, run `hybrid_sizes_test` from the build directory, with
+`OPENSSL_MODULES` set to the directory that holds that oqsprovider. It generates
+a key for each component, compares the sizes with the tables and lists the
+differences. It also counts hybrids as skipped if a component is missing; if most
+are, oqsprovider was not loaded. It cannot detect an algorithm that changed but
+kept its sizes.
+
+To see what you run: `openssl list -providers -verbose -provider oqsprovider`
+(`version`, and liboqs in `build info`). This is the liboqs that oqsprovider was
+compiled with. **Beware:** an oqsprovider linked dynamically against liboqs may run
+completely different versions of the algorithms: the ones in the shared
+`liboqs.so` it finds at run time.
 
 ## Build
 

@@ -727,8 +727,18 @@ static int seed_expand(HYBRID_KEY *key, const unsigned char *seed)
                                     HYBRID_KEY_ALG2_PROPQ(key));
     if (pc == NULL || EVP_PKEY_fromdata_init(pc) <= 0
             || EVP_PKEY_fromdata(pc, &HYBRID_KEY_COMP(key, HYBRID_COMP_ALG2),
-                                 EVP_PKEY_KEYPAIR, p) <= 0)
+                                 EVP_PKEY_KEYPAIR, p) <= 0) {
+        ERR_raise_data(ERR_LIB_PROV, ERR_R_UNSUPPORTED,
+                       "%s: its private key is a seed, which %s could not "
+                       "import (alg2-propquery: %s). This needs a provider "
+                       "that imports a seed: the default provider does from "
+                       "OpenSSL 3.5; running: %s",
+                       hybrid_key_name(key), HYBRID_KEY_ALG2_NAME(key),
+                       HYBRID_KEY_ALG2_PROPQ(key) != NULL
+                           ? HYBRID_KEY_ALG2_PROPQ(key) : "not set",
+                       OpenSSL_version(OPENSSL_VERSION));
         goto end;
+    }
     HYBRID_KEY_COMP(key, HYBRID_COMP_ALG1) =
         hybrid_group_key_from_seed(key->libctx, HYBRID_KEY_ALG1_PROPQ(key),
                                    HYBRID_KEY_ALG1_NAME(key),
@@ -913,14 +923,16 @@ static int hybrid_import(void *vkey, int selection,
  * Extract concatenated public key bytes from both sub-keys.
  * Caller provides buffer of hybrid_key_pubkey_bytes(key) size.
  */
-/* Write one component's raw public into buf[..len] (must fill exactly len) via the
- * shared hybrid_component_raw_pub; the exact-length check matches
- * discover_sig_component_sizes and the d2i_PublicKey import on load. */
-static int extract_component_pub(EVP_PKEY *pk, uint8_t *buf, size_t len)
+/* Copy the raw public key of `pk`, a component of the hybrid algorithm `alg`,
+ * into buf. `len` is its size in the size table; a key of another length fails
+ * with an error that says so. */
+static int extract_component_pub(const char *alg, EVP_PKEY *pk, uint8_t *buf,
+                                 size_t len)
 {
     unsigned char *tmp = NULL;
     size_t tlen = 0;
-    int ok = hybrid_component_raw_pub(pk, &tmp, &tlen) && tlen == len;
+    int ok = hybrid_component_raw_pub(pk, &tmp, &tlen)
+        && hybrid_component_len_ok(alg, pk, "public key", tlen, len);
 
     if (ok)
         memcpy(buf, tmp, len);
@@ -940,7 +952,7 @@ extract_pubkey(const HYBRID_KEY *key, uint8_t *buf, size_t buflen)
     key_slot_offsets(key, 1, off, len);
 
     for (i = 0; i < n; i++)
-        if (!extract_component_pub(HYBRID_KEY_COMP(key, i),
+        if (!extract_component_pub(hybrid_key_name(key), HYBRID_KEY_COMP(key, i),
                                    buf + off[i], len[i]))
             return 0;
     return 1;
@@ -952,6 +964,8 @@ typedef struct {
     size_t off;
     size_t len;
     int found;
+    const char *alg;    /* hybrid algorithm; named in errors */
+    EVP_PKEY *comp;     /* component being exported; named in errors */
 } EXPORT_PRV_ARG;
 
 static int export_prv_cb(const OSSL_PARAM *params, void *varg)
@@ -983,7 +997,8 @@ static int export_prv_cb(const OSSL_PARAM *params, void *varg)
     }
     if (OSSL_PARAM_get_octet_string_ptr(p, &data, &len) != 1)
         return 0;
-    if (len != arg->len)
+    if (!hybrid_component_len_ok(arg->alg, arg->comp, "private key", len,
+                                 arg->len))
         return 0;
 
     memcpy(arg->buf + arg->off, data, len);
@@ -1012,6 +1027,8 @@ extract_prvkey(const HYBRID_KEY *key, uint8_t *buf, size_t buflen)
         sub.found = 0;
         sub.off = off[i];
         sub.len = len[i];
+        sub.alg = hybrid_key_name(key);
+        sub.comp = HYBRID_KEY_COMP(key, i);
         if (!EVP_PKEY_export(HYBRID_KEY_COMP(key, i), prv_sel,
                              export_prv_cb, &sub)
                 || !sub.found)

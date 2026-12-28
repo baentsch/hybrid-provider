@@ -175,6 +175,23 @@ end:
     return ret;
 }
 
+/* Copy a raw key of `pkey`, a PQ component of the hybrid algorithm `hyb`, into
+ * buf. `param` says which: OSSL_PKEY_PARAM_PRIV_KEY or OSSL_PKEY_PARAM_PUB_KEY.
+ * `want` is its size in the size table and the size of buf. If the key has
+ * another length, fail with an error that says so and leave buf untouched. */
+static int get_pq_octets(const char *hyb, EVP_PKEY *pkey, const char *param,
+                         unsigned char *buf, size_t want)
+{
+    const char *what = strcmp(param, OSSL_PKEY_PARAM_PRIV_KEY) == 0
+                           ? "private key" : "public key";
+    size_t got = 0;
+
+    return EVP_PKEY_get_octet_string_param(pkey, param, NULL, 0, &got) > 0
+        && hybrid_component_len_ok(hyb, pkey, what, got, want)
+        && EVP_PKEY_get_octet_string_param(pkey, param, buf, want, &got) > 0
+        && got == want;
+}
+
 /*
  * Serialize one component's private material in this provider's on-wire form,
  * dispatched by kind so a half renders the same way whichever slot it occupies:
@@ -192,12 +209,12 @@ end:
  * defence-in-depth nicety into an encode failure. Caller frees *buf with
  * OPENSSL_clear_free.
  */
-static int encode_component_priv(EVP_PKEY *pkey, const char *alg,
+static int encode_component_priv(const char *hyb, EVP_PKEY *pkey,
+                                 const char *alg,
                                  const char *group, size_t prv, size_t pub,
                                  unsigned char **buf, size_t *len)
 {
     unsigned char *b;
-    size_t got;
 
     if (hybrid_component_is_classical(alg, group))
         return get_component_priv(pkey, buf, len);
@@ -205,12 +222,10 @@ static int encode_component_priv(EVP_PKEY *pkey, const char *alg,
     if ((b = OPENSSL_malloc(prv + pub)) == NULL)
         return 0;
     /* pub == 0: the private key alone (the raw keymgmt form) */
-    if (EVP_PKEY_get_octet_string_param(pkey, OSSL_PKEY_PARAM_PRIV_KEY,
-                                        b, prv, &got) <= 0 || got != prv
+    if (!get_pq_octets(hyb, pkey, OSSL_PKEY_PARAM_PRIV_KEY, b, prv)
         || (pub > 0
-            && (EVP_PKEY_get_octet_string_param(pkey, OSSL_PKEY_PARAM_PUB_KEY,
-                                                b + prv, pub, &got) <= 0
-                || got != pub))) {
+            && !get_pq_octets(hyb, pkey, OSSL_PKEY_PARAM_PUB_KEY,
+                              b + prv, pub))) {
         OPENSSL_clear_free(b, prv + pub);
         return 0;
     }
@@ -273,7 +288,8 @@ static int encode_priv_blob_sig(HYBRID_KEY *key, int raw, unsigned char **out,
         int classical = hybrid_component_is_classical(hybrid_key_comp_name(key, i),
                                                       hybrid_key_comp_group(key, i));
 
-        if (!encode_component_priv(HYBRID_KEY_COMP(key, i),
+        if (!encode_component_priv(hybrid_key_name(key),
+                                   HYBRID_KEY_COMP(key, i),
                                    hybrid_key_comp_name(key, i),
                                    hybrid_key_comp_group(key, i),
                                    hybrid_key_comp_prv_bytes(key, i),
@@ -332,7 +348,7 @@ int hybrid_encode_priv_blob(HYBRID_KEY *key, unsigned char **out, size_t *outlen
 {
     unsigned n = HYBRID_KEY_NCOMP(key), w, i, pqc = 0;
     unsigned char *clas = NULL, *buf = NULL;
-    size_t claslen = 0, pqv = 0, pqp = 0, total = 0, off, got;
+    size_t claslen = 0, pqv = 0, pqp = 0, total = 0, off;
     int have_pq = 0, ret = 0;
 
     if (!hybrid_have_prvkey(key))
@@ -382,9 +398,8 @@ int hybrid_encode_priv_blob(HYBRID_KEY *key, unsigned char **out, size_t *outlen
         unsigned ci = hybrid_wire_to_comp(key, w);
 
         if (ci == pqc) {                      /* PQ share: raw private key */
-            if (EVP_PKEY_get_octet_string_param(HYBRID_KEY_COMP(key, ci),
-                    OSSL_PKEY_PARAM_PRIV_KEY, buf + off, pqv, &got) <= 0
-                || got != pqv)
+            if (!get_pq_octets(hybrid_key_name(key), HYBRID_KEY_COMP(key, ci),
+                               OSSL_PKEY_PARAM_PRIV_KEY, buf + off, pqv))
                 goto err;
             off += pqv;
         } else {                              /* classical share: private DER */
@@ -393,8 +408,8 @@ int hybrid_encode_priv_blob(HYBRID_KEY *key, unsigned char **out, size_t *outlen
         }
     }
     /* PQ public key: the trailing block in every share order. */
-    if (EVP_PKEY_get_octet_string_param(HYBRID_KEY_COMP(key, pqc),
-            OSSL_PKEY_PARAM_PUB_KEY, buf + off, pqp, &got) <= 0 || got != pqp)
+    if (!get_pq_octets(hybrid_key_name(key), HYBRID_KEY_COMP(key, pqc),
+                       OSSL_PKEY_PARAM_PUB_KEY, buf + off, pqp))
         goto err;
 
     *out = buf;

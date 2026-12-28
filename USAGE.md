@@ -744,6 +744,20 @@ activate = 1
 log      = ops               # same values as HYBRID_LOG
 ```
 
+## Component provider of another version
+
+This provider does not check the version of a component provider; the README says
+[which ones it is tested with](README.md#component-provider-versions). Two errors
+point to one that does not fit:
+
+- **"the public key of component ... is N bytes, expected M"** (or "private key"),
+  when a key is exported or saved: the component has other key sizes than this
+  provider's tables, so what is stored could not be read back.
+- **"its private key is a seed, which ... could not import"**, at key generation:
+  X-Wing and the CFRG KEMs need a component provider that imports a seed. The
+  default provider does from OpenSSL 3.5, so this happens, for example, when a
+  build for 3.5 runs on 3.4.
+
 ## Environment variables
 
 The provider reads two environment variables, both at load time and both
