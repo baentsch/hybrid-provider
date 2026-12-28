@@ -12,14 +12,16 @@ untracked ones too.
 
   URLs        every http(s) URL in any file, comments and scripts included.
               Links into this repository's own main branch are checked against
-              the tree, without the network. An anchor has to exist in the page
-              (not on github.com, which builds its anchors in the browser).
+              the tree, without the network. A YouTube video is looked up
+              through oEmbed, because the page of a missing video still loads.
+              An anchor has to exist in the page (not on github.com, which
+              builds its anchors in the browser).
   file links  Markdown links, and href/src in HTML: the file has to exist, and
               the heading or id a "#..." names has to be in it.
 
 Each URL ends up as one of:
   ok          it loads;
-  stale       it is gone (404, 410, missing file or anchor), or
+  stale       it is gone (404, 410, missing video, file or anchor), or
               still fails (server error, timeout, unknown host) when tried
               again after --retry-after seconds;
   unverified  the site refuses automated requests (401, 403, 429 ...). Listed,
@@ -48,6 +50,16 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SELF = "scripts/check-links.py"     # not checked: it names URLs to match them
 OWN_REPO = "https://github.com/baentsch/hybrid-provider"
 OWN_FILE = re.compile(re.escape(OWN_REPO) + r"/(?:blob|tree)/main/([^?#]+)")
+# A link to one YouTube video, in any form; group 1 is the video's ID. The two
+# names under /embed/ are players for a playlist and for a channel.
+YOUTUBE = re.compile(
+    r"https?://(?:(?:www\.|m\.)?youtube(?:-nocookie)?\.com/"
+    r"(?:watch\?(?:[^#]*[&;])?v=|(?:embed|shorts|live)/)|youtu\.be/)"
+    r"(?!videoseries|live_stream)([\w-]+)")
+# oEmbed knows a video by its watch page only: /embed/ URLs always get a 404.
+OEMBED = ("https://www.youtube.com/oembed?format=json&url="
+          "https://www.youtube.com/watch?v%3D")
+NO_VIDEO = {400, 404}           # malformed ID, no such video
 USER_AGENT = "Mozilla/5.0 (compatible; link-check)"
 TIMEOUT = 30                    # seconds per request
 RETRY_AFTER = 60                # default pause before the second try
@@ -193,6 +205,9 @@ OPENER = urllib.request.build_opener(Redirects)
 def fetch(url):
     """("ok" | "stale" | "unverified" | "retry", reason)"""
     page, _, anchor = url.partition("#")
+    video = YOUTUBE.match(page)
+    if video:
+        page = OEMBED + video.group(1)
     req = urllib.request.Request(page, headers={"User-Agent": USER_AGENT})
     try:
         with OPENER.open(req, timeout=TIMEOUT) as f:
@@ -206,6 +221,8 @@ def fetch(url):
                     return "stale", "the page has no anchor #%s" % anchor
             return "ok", ""
     except urllib.error.HTTPError as e:
+        if video and e.code in NO_VIDEO:
+            return "stale", "no such video"
         if e.code in GONE:
             return "stale", "HTTP %d" % e.code
         if e.code == 429 or e.code >= 500:

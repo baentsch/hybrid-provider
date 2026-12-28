@@ -550,13 +550,14 @@ on a tooling error.
 Every link in the repository is checked weekly by `scripts/check-links.py`
 (`.github/workflows/link-check.yml`): the outward URLs in all tracked files,
 comments and scripts included, and the links between our own files, with their
-`#` anchors. A stale link opens a `stale-links` tracking issue, which follows
-the current list and closes once no link is stale. A server error or timeout
-counts only if a second try, 15 minutes later in the weekly run, fails too. A
-site that refuses automated requests is listed as unverified, not stale, and
-every skipped URL is listed with its reason. Run it locally with
-`python3 scripts/check-links.py [file ...]`; it exits 0 with no stale link, 1
-with stale links, and 2 on a tooling error.
+`#` anchors. YouTube videos are looked up through oEmbed, because the page of
+a missing video still loads. A stale link opens a `stale-links` tracking
+issue, which follows the current list and closes once no link is stale. A
+server error or timeout counts only if a second try, 15 minutes later in the
+weekly run, fails too. A site that refuses automated requests is listed as
+unverified, not stale, and every skipped URL is listed with its reason. Run it
+locally with `python3 scripts/check-links.py [file ...]`; it exits 0 with no
+stale link, 1 with stale links, and 2 on a tooling error.
 
 `hybrid_tls_test` verifies **TLS 1.3 handshake interop**: an in-process
 handshake between two `OSSL_LIB_CTX`s connected by memory BIOs, with one peer
