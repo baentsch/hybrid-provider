@@ -27,6 +27,22 @@
 #include <openssl/err.h>
 #include <string.h>
 
+/* The PQ component's raw public key. Fails if its length is not the size table's:
+ * a composite key stores no lengths, so the decoders split at the table's sizes
+ * and could not read it back. */
+static int component_pq_pub(const COMPOSITE_KEY *key, unsigned char **buf,
+                            size_t *len)
+{
+    if (!hybrid_component_raw_pub(key->pq_key, buf, len))
+        return 0;
+    if (hybrid_component_len_ok(key->info->name, key->pq_key, "public key",
+                                *len, key->info->sizes->pq_pub))
+        return 1;
+    OPENSSL_free(*buf);
+    *buf = NULL;
+    return 0;
+}
+
 int composite_encode_pub_blob(const COMPOSITE_KEY *key, unsigned char **out,
                               size_t *outlen)
 {
@@ -36,7 +52,7 @@ int composite_encode_pub_blob(const COMPOSITE_KEY *key, unsigned char **out,
 
     if (key->state < COMPOSITE_HAVE_PUBKEY)
         return 0;
-    if (!hybrid_component_raw_pub(key->pq_key, &pqbuf, &pqlen)
+    if (!component_pq_pub(key, &pqbuf, &pqlen)
             || !hybrid_component_raw_pub(key->trad_key, &trbuf, &trlen))
         goto end;
     if ((buf = OPENSSL_malloc(pqlen + trlen)) == NULL)
@@ -158,13 +174,17 @@ int composite_encode_priv_blob(const COMPOSITE_KEY *key, unsigned char **out,
 
     if (key->state < COMPOSITE_HAVE_PRVKEY)
         return 0;
+    /* The private key's length must be the table's too: see component_pq_pub. */
     if (!component_pq_priv(key->pq_key, key->info->pq_priv_param, &pqbuf, &pqlen)
+            || !hybrid_component_len_ok(key->info->name, key->pq_key,
+                                        "private key", pqlen,
+                                        key->info->sizes->pq_priv)
             || !component_priv(key->trad_key, &trbuf, &trlen))
         goto end;
     /* The experimental tier appends the PQ raw public key:
      * pqPriv || pqPub || tradPriv; the decoders split symmetrically. */
     if (COMPOSITE_PQ_CARRIES_PUB(key->info)
-            && !hybrid_component_raw_pub(key->pq_key, &pqpub, &pqpublen))
+            && !component_pq_pub(key, &pqpub, &pqpublen))
         goto end;
     total = pqlen + pqpublen + trlen;
     if ((buf = OPENSSL_malloc(total)) == NULL)

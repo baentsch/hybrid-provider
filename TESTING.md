@@ -90,6 +90,9 @@ allocation failed in turn must fail closed and leak-free
 (`hybrid_alloc_fail_test`, ctest label `slow`: run in CI's coverage and weekly legs, skip locally
 with `ctest -LE slow`; `HYBRID_ALLOC_FAIL_EXHAUSTIVE=1` fails every occurrence
 instead of a per-call-site sample),
+component keys of other sizes than the tables, and no component provider that
+imports a seed (`hybrid_component_check_test`, against a stub provider built into
+the test, so it needs no oqsprovider),
 TLS code-point parity (`hybrid_capability_test`), provider coexistence
 (`hybrid_coexist_test`), cede-to-default withdrawal of the default provider's
 hybrids (`hybrid_cede_test`), robustness under adverse load and query/init

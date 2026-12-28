@@ -95,6 +95,27 @@ int hybrid_component_raw_pub(EVP_PKEY *comp, unsigned char **out, size_t *outlen
     return 1;
 }
 
+/* See hybrid_prov.h. Lengths and names only: no key bytes in the error. */
+int hybrid_component_len_ok(const char *alg, EVP_PKEY *comp, const char *what,
+                            size_t got, size_t want)
+{
+    const OSSL_PROVIDER *prov;
+    const char *type;
+
+    if (got == want)
+        return 1;
+    prov = EVP_PKEY_get0_provider(comp);
+    type = EVP_PKEY_get0_type_name(comp);
+    ERR_raise_data(ERR_LIB_PROV, ERR_R_UNSUPPORTED,
+                   "%s: the %s of component %s from provider %s is %zu bytes, "
+                   "expected %zu: this provider's size tables are for another "
+                   "version or encoding of it",
+                   alg, what, type != NULL ? type : "?",
+                   prov != NULL ? OSSL_PROVIDER_get0_name(prov) : "?",
+                   got, want);
+    return 0;
+}
+
 /* A public-only copy of component |comp| (caller frees), re-imported as its own
  * keytype in |libctx| / |propq| from a PUBLIC_KEY export: a selection-honouring
  * dup through public EVP (EVP_PKEY_dup always copies the private key too). */

@@ -1325,7 +1325,13 @@ operational paths take **no locks at all**.
   machine-generated; `hybrid_sizes_test` re-derives them from live component
   keygens in CI and fails on any drift (a new parameter set or a changed
   private-key encoding), so the constants cannot silently diverge from what the
-  components produce.
+  components produce. At run time the component provider may still be another
+  version. That is not refused: experimental algorithms change, and an update
+  that keeps the sizes just works. Only writing a layout that is split at the
+  table's sizes compares them (`hybrid_component_len_ok`), because it could not
+  be read back, and the error says so. Component versions are not checked: peers
+  can tell versions apart only by code point and OID, where a change brings new
+  ones.
 
 Teardown is flat: keys free their two component `EVP_PKEY`s and the provctx frees
 its own tables, with no recursive free chains to bound and no shared object freed
