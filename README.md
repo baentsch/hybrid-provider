@@ -310,6 +310,17 @@ This builds the provider module `hybrid` (`hybrid.so` on Linux). Requires CMake
 | `HYBRID_COMPOSITE` | `ON` | Composite signatures and KEMs. Off below OpenSSL 3.2; below 3.5 only the experimental tiers and composite FrodoKEM are served. |
 | `HYBRID_KEM_ENCODERS` | `OFF` | Key files (SPKI / PKCS#8) for hybrid KEMs that have an oqsprovider OID, like oqsprovider's `OQS_KEM_ENCODERS`. Key files for signatures and X-Wing are always built. See [KEYS.md](KEYS.md). |
 
+## Versioning: no 1.0 planned
+
+hybrid-provider is for experimenting with hybrids and testing their
+interoperability before they are widely available. Its goal is not a 1.0, but to
+become unnecessary: where OpenSSL or another provider serves an algorithm,
+hybrid-provider can cede it.
+
+Until then, releases stay at 0.x: names, identifiers, key formats and
+configuration options can change between them. [CHANGES.md](CHANGES.md) lists
+such changes.
+
 ## Documentation
 
 | For | Document | Contents |
