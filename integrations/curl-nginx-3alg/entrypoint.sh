@@ -120,8 +120,10 @@ ready() {
         echo "port ${HYP_OQS_PORT}: oqsprovider, its own $(wc -l <"$OQS_GROUPS_FILE") of them, for the interop check"
     echo "Next, in another terminal:"
     echo "  docker exec -it ${id} bash        (then: demo-help)"
+    echo "or make a first handshake right away:"
+    echo "  docker exec ${id} connect.sh $(head -n 1 "$GROUPS_FILE")"
     echo "Stop: Ctrl-C, or: docker stop ${id}"
-    echo "Log lines for each TLS handshake follow."
+    echo "Waiting for connections; each TLS handshake on port ${HYP_PORT} is logged below."
 }
 
 start_oqs_server() {   # background; quiet on stdout, stderr to OQS_SERVER_LOG
