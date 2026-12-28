@@ -233,7 +233,7 @@ the functional suite without them (the fast inner loop). See design.md
 — CLI (`s_server`/`s_client`) TLS interop for Frodo/BIKE/HQC hybrids via the private component context, the bases sourced from the experimental peers (`HYBRID_TEST_EXP_PEERS`, else the build default): vs each peer that serves the group, both directions; hybrid↔hybrid where none does (PQ-only peers). Fails if a peer module is missing.
 #### 35. hybrid_scenarios_sig_certs
 
-— CLI end-to-end for hybrid + composite sigs: `genpkey` → self-signed cert → verify → `x509 -text` → CMS sign/verify.
+— CLI end-to-end for hybrid + composite sigs: `genpkey` → CA cert → cert issued by it → verify it, refuse a corrupted copy (needs `python3`) → `x509 -text` → CMS sign/verify.
 #### 36. hybrid_scenarios_sig_interop
 
 — Cross-provider private-key-file interop for hybrid signatures: hybrid-written key read back by oqs and vice versa (composite excluded).

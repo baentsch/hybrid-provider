@@ -1017,7 +1017,8 @@ if(OPENSSL_CLI AND NOT WIN32)
                 tls-compctx)
 
     # CLI end-to-end coverage for the hybrid + composite SIGNATURE algorithms:
-    # genpkey -> self-signed cert -> verify -> x509 -text -> CMS sign/verify.
+    # genpkey -> CA cert -> cert issued by it -> verify -> x509 -text -> CMS
+    # sign/verify. Needs python3, to corrupt a certificate that must be refused.
     # Complements the in-process hybrid_cert_tls_test (same signatures over TLS).
     # ML-DSA hybrids and the LAMPS composite combos run from the default provider;
     # the oqs-sourced research hybrids run when oqsprovider.so is present and

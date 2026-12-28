@@ -978,10 +978,14 @@ class Corpus:
         each row is the result of a composition it performs. A plain algorithm
         a component provider serves directly is that provider's result, not
         ours. Within that, no row means the check did not apply, N that it ran
-        and failed. None of our OIDs has the CHOICE key forms, so the corpus
-        counts no result for a key shipped under such a name, nor "consistent"
-        without a _priv.der; those checks run, but get no row. (A CMS row has no
-        key form: it is the message's result.)
+        and failed.
+
+        Private keys shipped as _seed, _expandedkey or _both are checked, but get
+        no row: only plain ML-DSA and ML-KEM have these forms, our algorithms do
+        not, and the corpus counts no such results for them. "consistent" (the
+        private key belongs to the certificate) gets a row only if a plain
+        _priv.der was checked. None of this applies to CMS, whose rows are about
+        a message, not a key file.
         """
         no_row = set()
         if fam != 'cms':

@@ -155,6 +155,7 @@ hybrid-provider/
     ├── pqc_corpus_interop.py      ← one capability-driven tool vs the IETF Hackathon pqc-certificates corpus: sig certs + composite KEM decaps + composite KEM CMS/KEMRI, verify/generate (see docs/pqc-corpus-interop.md)
     ├── pqc_corpus_common.py       ← shared OID/helper funcs for the corpus tool + check-pqc-certs-drift.sh
     ├── pqc_corpus_neg_test.py     ← the corpus tool refuses a trust anchor with a bad signature, writes only valid result rows (offline ctest)
+    ├── corrupt_cert.py            ← damage a certificate's signature, for tests that must see it refused
     ├── pqc_kem_cms_interop.sh     ← both-way composite KEM CMS interop vs kemri_toy
     ├── setup_oqs_interop.sh       ← (re)build the from-source liboqs + oqsprovider interop peer
     ├── setup_liboqs.sh            ← its liboqs half (CI caches liboqs on this file alone)
