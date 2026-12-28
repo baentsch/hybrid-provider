@@ -331,7 +331,7 @@ EVP API can be paired with any other, from any provider.** The hybrid code never
 touches the raw cryptography — it orchestrates the components over EVP and is
 agnostic to which provider implements them (steer each slot with
 `alg1-propquery` / `alg2-propquery`; see
-[USAGE.md](USAGE.md#selecting-component-providers-alg1-propquery--alg2-propquery),
+[USAGE.md](USAGE.md#selecting-component-providers-alg1-propquery--alg2-propquery--),
 where sourcing a hybrid's PQ half from
 [wolfProvider](https://github.com/wolfSSL/wolfProvider) is a worked example). So
 experimenting with a pairing no standard defines and no other provider serves is

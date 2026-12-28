@@ -1,0 +1,101 @@
+name: Link check
+
+# Every link in the repository, weekly: outward URLs in any tracked file
+# (docs, comments, scripts, web page) and links between our own files.
+# scripts/check-links.py does the work and explains what counts as stale.
+#
+# Links go stale because of others, not because of a PR, so this never runs on
+# one. A stale link opens a tracking issue; while that is open, the issue text
+# follows the current list, with a comment when the list changes; the issue
+# closes once no link is stale. A URL that fails with a server error or a
+# timeout counts only if it still fails RETRY_AFTER seconds later. Sites that
+# refuse automated requests are listed as unverified, not stale.
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "45 7 * * 1"   # Mondays 07:45 UTC (after the PKCS#11 job)
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: link-check
+  cancel-in-progress: false
+
+jobs:
+  links:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      LABEL: stale-links
+      RETRY_AFTER: 900
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check every link
+        id: check
+        run: |
+          set +e
+          python3 scripts/check-links.py --retry-after "$RETRY_AFTER" | tee report.txt
+          echo "status=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
+
+      # Anything but 0 or 1 = tooling error; a failed run, not an issue.
+      - name: Fail on tooling error
+        if: steps.check.outputs.status != '0' && steps.check.outputs.status != '1'
+        run: |
+          echo "link check errored (see log above)"
+          exit 1
+
+      - name: Open or update the tracking issue
+        if: steps.check.outputs.status == '1'
+        run: |
+          set -euo pipefail
+          gh label create "$LABEL" --color BFD4F2 --force \
+            --description "links in the repository that no longer work"
+          # the stale entries, each with the places that use it
+          awk '/^stale: / { p = 1; print; next } /^    / { if (p) print; next } { p = 0 }' \
+            report.txt > stale.txt
+          {
+            echo "Automated weekly check: these links no longer work."
+            echo
+            echo '```'
+            cat stale.txt
+            echo '```'
+            echo
+            echo "Point each one at the page's new address, or at an archived"
+            echo "copy, or remove it. If a URL is no link at all, list it in"
+            echo "\`NOT_LINKS\` in \`scripts/check-links.py\` with the reason."
+            echo "Check locally with \`python3 scripts/check-links.py\`."
+            echo
+            echo "_This text follows the weekly check, and the issue closes"
+            echo "itself once no link is stale. Links that could not be"
+            echo "verified are only in the run's log._"
+            echo "_Source: .github/workflows/link-check.yml · ${RUN_URL}_"
+          } > body.md
+          n=$(gh issue list --label "$LABEL" --state open \
+                --json number --jq '.[0].number // empty')
+          if [ -z "$n" ]; then
+            gh issue create --title "Stale links in the repository" \
+              --label "$LABEL" --body-file body.md
+          elif gh issue view "$n" --json body --jq .body | tr -d '\r' \
+                 | awk '/^```/ { p = !p; next } p' | cmp -s - stale.txt; then
+            echo "the same links are already tracked in #$n"
+          else
+            gh issue edit "$n" --body-file body.md
+            gh issue comment "$n" \
+              --body "The list of stale links changed; see the updated text above (${RUN_URL})."
+          fi
+
+      - name: Close the tracking issue when no link is stale
+        if: steps.check.outputs.status == '0'
+        run: |
+          set -euo pipefail
+          for n in $(gh issue list --label "$LABEL" --state open \
+                       --json number --jq '.[].number'); do
+            gh issue comment "$n" --body "No stale link as of ${RUN_URL}; closing."
+            gh issue close "$n"
+          done

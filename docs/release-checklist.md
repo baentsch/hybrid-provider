@@ -56,10 +56,14 @@ issue left untriaged.
       upstream churn that does not affect the release:
       `gh issue list --state open --label <label>` for `weekly-ci`, `fuzz`,
       `deprecation`, `oqs-hybrid-drift`, `spec-drift`, `pqc-certs-drift`,
-      `xwing-interop`, `pkcs11-interop`.
+      `xwing-interop`, `pkcs11-interop`, `stale-links`.
 - [ ] Dispatch the drift and interop workflows and confirm they pass:
       `oqs-hybrid-drift.yml`, `spec-drift.yml`, `pqc-certs-interop.yml`,
-      `xwing-interop.yml`, `pkcs11-interop.yml`, `deprecation-tripwire.yml`.
+      `xwing-interop.yml`, `pkcs11-interop.yml`, `deprecation-tripwire.yml`,
+      `link-check.yml`.
+- [ ] Open each link the `link-check.yml` run's log lists as `unverified` in a
+      browser: those sites refuse automated requests, so only a person can tell
+      whether the link still works.
 - [ ] After tagging: the tag's `demo-images.yml` run passed and published
       `ghcr.io/baentsch/hybrid-provider:<version>` (amd64 and arm64).
 

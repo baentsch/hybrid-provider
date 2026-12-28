@@ -547,6 +547,18 @@ it opens a `spec-drift` tracking issue. Run all four locally with
 `python3 scripts/check-spec-drift.py`; it exits 0 in sync, 1 on drift, and 2
 on a tooling error.
 
+Every link in the repository is checked weekly by `scripts/check-links.py`
+(`.github/workflows/link-check.yml`): the outward URLs in all tracked files,
+comments and scripts included, and the links between our own files, with their
+`#` anchors. YouTube videos are looked up through oEmbed, because the page of
+a missing video still loads. A stale link opens a `stale-links` tracking
+issue, which follows the current list and closes once no link is stale. A
+server error or timeout counts only if a second try, 15 minutes later in the
+weekly run, fails too. A site that refuses automated requests is listed as
+unverified, not stale, and every skipped URL is listed with its reason. Run it
+locally with `python3 scripts/check-links.py [file ...]`; it exits 0 with no
+stale link, 1 with stale links, and 2 on a tooling error.
+
 `hybrid_tls_test` verifies **TLS 1.3 handshake interop**: an in-process
 handshake between two `OSSL_LIB_CTX`s connected by memory BIOs, with one peer
 sourcing the hybrid MLX group from the hybrid provider (via `?provider=hybrid`)
@@ -563,7 +575,7 @@ To exercise the same interop through the `openssl` command line — and to selec
 component providers by **configuration alone** (no code), via the hybrid
 provider's `alg1-propquery` / `alg2-propquery` config keys — see the
 [CLI harness](#cli-harness-testhybrid_scenariossh) below and
-[Selecting component providers](USAGE.md#selecting-component-providers-alg1-propquery--alg2-propquery)
+[Selecting component providers](USAGE.md#selecting-component-providers-alg1-propquery--alg2-propquery--)
 in the usage guide.
 
 ### CLI harness (`test/hybrid_scenarios.sh`)
@@ -588,7 +600,7 @@ hybrid↔hybrid. `--pq-provider`/`--classic-provider` (property names) and
 
 Independent per-component provider selection is available via the
 provider's **config keys** `alg1-propquery` / `alg2-propquery` (see
-[Selecting component providers](USAGE.md#selecting-component-providers-alg1-propquery--alg2-propquery))
+[Selecting component providers](USAGE.md#selecting-component-providers-alg1-propquery--alg2-propquery--))
 — including on the TLS path, where a single CLI `-propquery` cannot express it.
 Signature key files serialize as SPKI/PKCS#8 (always built), and hybrid-KEM key
 files when `HYBRID_KEM_ENCODERS=ON` for the few KEMs with an assigned OID; those
@@ -885,7 +897,7 @@ and the assertion is skipped under a sanitizer (timing is unreliable there). See
 `hybrid_bench` section above for the shared timing model.
 
 An illustrative results snapshot and the deployment recommendations that follow
-from it are in [composite-sig-bench-results.md](composite-sig-bench-results.md)
+from it are in [composite-sig-bench-results.md](docs/composite-sig-bench-results.md)
 (numbers are hardware-specific — regenerate for your own environment).
 
 ### Composite KEM benchmark
@@ -917,7 +929,7 @@ cancels symmetrically rather than inflating fast Frodo/BIKE rows. Observed
 combiner's SHA3-256 KDF is a fixed cost on a ~0.07 ms base.
 
 An illustrative snapshot and per-axis analysis are in
-[composite-kem-bench-results.md](composite-kem-bench-results.md).
+[composite-kem-bench-results.md](docs/composite-kem-bench-results.md).
 
 ### Cross-provider interop + performance matrix
 
@@ -944,7 +956,7 @@ LD_LIBRARY_PATH=/path/to/openssl/lib64 OPENSSL_MODULES=$PWD ./provider_matrix 30
 ```
 
 Build and run instructions for the external providers, and a captured result
-set, are in [provider-interop-results.md](provider-interop-results.md).
+set, are in [provider-interop-results.md](docs/provider-interop-results.md).
 
 ### `openssl speed` per provider setup (`test/hybrid_speed.py`)
 

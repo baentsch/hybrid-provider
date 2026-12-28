@@ -281,7 +281,7 @@ alg2-propquery = provider=wolfprov    # PQ half: ML-KEM-768 from wolfProvider
 and the composed key interoperates byte-for-byte with wolfProvider's *native*
 `X25519MLKEM768` group (verified by the cross-provider matrix — see
 [TESTING.md](TESTING.md) and
-[provider-interop-results.md](provider-interop-results.md)). Note the query name
+[provider-interop-results.md](docs/provider-interop-results.md)). Note the query name
 is `wolfprov`, not the module name `libwolfprov.so`: a `provider=` query matches
 the name a provider registers under, which for wolfProvider differs from its
 module file.

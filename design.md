@@ -1112,7 +1112,10 @@ to `main` always run.
   OpenSSL) and once over NSS softokn (crypto: NSS's own), all built from
   `test/pkcs11_pins.env`, with oqsprovider (PQ-only, `test/oqs_pins.env`) for
   the components no token has, and files and auto-closes a `pkcs11-interop`
-  issue.
+  issue. A sixth, `link-check` (`scripts/check-links.py`), needs no build: it
+  loads every outward URL in the tree and resolves the links between our files,
+  and files and auto-closes a `stale-links` issue. It never runs on a PR,
+  because links go stale through no change of ours.
 
 The pinned tier caches its toolchain as **three independent `actions/cache`
 entries**, not one bundle, so a pin that did not change is never rebuilt: OpenSSL
