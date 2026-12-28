@@ -63,8 +63,7 @@ issue left untriaged.
       `link-check.yml`.
 - [ ] Open each link the `link-check.yml` run's log lists as `unverified` in a
       browser: those sites refuse automated requests, so only a person can tell
-      whether the link still works (currently
-      [coveralls.io](https://coveralls.io/github/baentsch/hybrid-provider)).
+      whether the link still works.
 - [ ] After tagging: the tag's `demo-images.yml` run passed and published
       `ghcr.io/baentsch/hybrid-provider:<version>` (amd64 and arm64).
 

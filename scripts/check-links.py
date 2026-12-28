@@ -12,16 +12,14 @@ untracked ones too.
 
   URLs        every http(s) URL in any file, comments and scripts included.
               Links into this repository's own main branch are checked against
-              the tree, without the network. A YouTube video is looked up
-              through oEmbed, because the watch page of a removed video still
-              loads. An anchor has to exist in the page (not on github.com,
-              which builds its anchors in the browser).
+              the tree, without the network. An anchor has to exist in the page
+              (not on github.com, which builds its anchors in the browser).
   file links  Markdown links, and href/src in HTML: the file has to exist, and
               the heading or id a "#..." names has to be in it.
 
 Each URL ends up as one of:
   ok          it loads;
-  stale       it is gone (404, 410, removed video, missing file or anchor), or
+  stale       it is gone (404, 410, missing file or anchor), or
               still fails (server error, timeout, unknown host) when tried
               again after --retry-after seconds;
   unverified  the site refuses automated requests (401, 403, 429 ...). Listed,
@@ -50,8 +48,6 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SELF = "scripts/check-links.py"     # not checked: it names URLs to match them
 OWN_REPO = "https://github.com/baentsch/hybrid-provider"
 OWN_FILE = re.compile(re.escape(OWN_REPO) + r"/(?:blob|tree)/main/([^?#]+)")
-YOUTUBE = re.compile(r"https://(?:www\.youtube\.com/watch\?v=|youtu\.be/)")
-OEMBED = "https://www.youtube.com/oembed?format=json&url="
 USER_AGENT = "Mozilla/5.0 (compatible; link-check)"
 TIMEOUT = 30                    # seconds per request
 RETRY_AFTER = 60                # default pause before the second try
@@ -197,12 +193,10 @@ OPENER = urllib.request.build_opener(Redirects)
 def fetch(url):
     """("ok" | "stale" | "unverified" | "retry", reason)"""
     page, _, anchor = url.partition("#")
-    video = YOUTUBE.match(page) is not None
-    target = OEMBED + urllib.parse.quote(page, safe="") if video else page
-    req = urllib.request.Request(target, headers={"User-Agent": USER_AGENT})
+    req = urllib.request.Request(page, headers={"User-Agent": USER_AGENT})
     try:
         with OPENER.open(req, timeout=TIMEOUT) as f:
-            was, now = (urllib.parse.urlsplit(u) for u in (target, f.geturl()))
+            was, now = (urllib.parse.urlsplit(u) for u in (page, f.geturl()))
             if was.path.strip("/") and not now.path.strip("/"):
                 return "stale", "redirects to the home page %s" % f.geturl()
             if (anchor and was.hostname != "github.com"
@@ -212,8 +206,8 @@ def fetch(url):
                     return "stale", "the page has no anchor #%s" % anchor
             return "ok", ""
     except urllib.error.HTTPError as e:
-        if e.code in GONE or (video and e.code == 400):
-            return "stale", "video not found" if video else "HTTP %d" % e.code
+        if e.code in GONE:
+            return "stale", "HTTP %d" % e.code
         if e.code == 429 or e.code >= 500:
             return "retry", "HTTP %d" % e.code
         if e.code in REFUSED:
