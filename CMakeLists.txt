@@ -848,6 +848,23 @@ if(HYBRID_COMPOSITE)
     # composite KEMs by the composite rows in hybrid_test, which self-skip the
     # standardized rows.
     if(SEED_API)
+    # The corpus tool must reject a trust anchor with a bad signature (offline).
+    # It drives the openssl CLI, which cannot load an instrumented provider.
+    if(OPENSSL_CLI AND NOT WIN32 AND NOT HYBRID_SANITIZE AND NOT HYBRID_TSAN)
+        find_package(Python3 COMPONENTS Interpreter)
+        if(Python3_FOUND)
+            add_test(NAME pqc_corpus_neg_test
+                COMMAND ${Python3_EXECUTABLE} -B
+                        ${CMAKE_SOURCE_DIR}/test/pqc_corpus_neg_test.py
+                        --openssl ${OPENSSL_CLI}
+                        --libpath ${_ossl_libdir}
+                        --module-dir ${CMAKE_BINARY_DIR}
+                        --providers "default hybrid")
+        else()
+            message(STATUS "pqc_corpus_neg_test not registered: no Python 3")
+        endif()
+    endif()
+
     # KAT interop: verify the RFC 10073 test vectors (real cross-impl
     # check against RFC 10073 Appendix E, distilled into composite_sig_kat.txt).
     add_executable(composite_sig_kat_test test/composite_sig_kat_test.c)

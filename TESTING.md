@@ -299,6 +299,14 @@ absent, and FAILs only on a real mismatch:
   `providers/hybrid-provider/` submission (none made yet). See
   [docs/pqc-corpus-interop.md](docs/pqc-corpus-interop.md).
 
+`test/pqc_corpus_neg_test.py` (ctest `pqc_corpus_neg_test`, 3.5+, needs Python 3)
+checks that tool offline: a trust anchor whose signature was corrupted must be
+refused, both when read from a peer and when we generate it, and a key shipped
+in a form its algorithm does not have gets no result row. A KEM certificate whose
+trust anchor matches only by name or only by key identifier must count as
+verified exactly when that anchor signed it. The certificates we generate must be
+linked to their issuer by key identifier.
+
 `test/pqc_corpus_interop.py` also runs weekly in
 `.github/workflows/pqc-certs-interop.yml`, via `scripts/check-pqc-certs-drift.sh`.
 That script drives its `generate` (for the composite OIDs our encoder emits) and

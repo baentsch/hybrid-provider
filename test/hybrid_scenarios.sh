@@ -157,8 +157,8 @@ Commands:
               serves (PQ-only peers) hybrid-vs-hybrid. Fails when a peer is
               not on the module path.
   sig-certs   Drive PQ-hybrid / composite signature algorithms through the
-              openssl CLI end to end: genpkey -> self-signed cert -> verify ->
-              x509 -text -> CMS sign/verify. Algorithms are enumerated from the
+              openssl CLI end to end: genpkey -> self-signed cert -> verify
+              (and refuse it corrupted) -> x509 -text -> CMS sign/verify. Algorithms are enumerated from the
               provider; ML-DSA hybrids and LAMPS composite run from the default
               provider, the oqs-sourced research hybrids run when oqsprovider is
               on the module path and otherwise self-skip.
@@ -661,6 +661,21 @@ sig_certs_cnf() {   # echo path to a cnf: default + hybrid (+ private oqs if pre
     echo "$cnf"
 }
 
+# openssl verify's text for X509_V_ERR_CERT_SIGNATURE_FAILURE (x509_txt.c).
+VERIFY_BAD_SIG="certificate signature failure"
+
+# Copy certificate $2 to $3 (both PEM) with the last bit of its signature, the
+# last field of a Certificate (RFC 5280, sec. 4.1), flipped. $1 = cnf path.
+corrupt_cert() {
+    local cnf="$1" der="$3.der" bad="$3.bad.der" n last
+    OPENSSL_CONF="$cnf" "$OPENSSL_BIN" x509 -in "$2" -outform DER -out "$der" || return 1
+    n=$(($(wc -c < "$der")))
+    last=$(($(tail -c 1 "$der" | od -An -tu1)))
+    # shellcheck disable=SC2059  # the format is the byte, as an octal escape
+    { head -c $((n - 1)) "$der"; printf "\\$(printf '%03o' $((last ^ 1)))"; } > "$bad"
+    OPENSSL_CONF="$cnf" "$OPENSSL_BIN" x509 -inform DER -in "$bad" -out "$3"
+}
+
 # One signature algorithm through the full CLI cert + CMS path.
 # $1 = cnf path, $2 = algorithm name.
 sig_cert_one() {
@@ -694,9 +709,19 @@ sig_cert_one() {
             -days 1 -subj "/CN=$alg" >"$log" 2>&1; then
         no "$alg  (req -x509)"; sed 's/^/        /' "$log" | head -2; return
     fi
-    if ! OPENSSL_CONF="$cnf" "$OPENSSL_BIN" verify -CAfile "$crt" "$crt" \
-            >"$log" 2>&1; then
+    if ! OPENSSL_CONF="$cnf" "$OPENSSL_BIN" verify -check_ss_sig \
+            -CAfile "$crt" "$crt" >"$log" 2>&1; then
         no "$alg  (self-signed verify)"; sed 's/^/        /' "$log" | head -2; return
+    fi
+    # ... and with a bad signature it must not verify, for that reason.
+    if ! corrupt_cert "$cnf" "$crt" "$d/bad.pem" 2>"$log"; then
+        no "$alg  (cannot corrupt the certificate)"; sed 's/^/        /' "$log" | head -2; return
+    fi
+    if OPENSSL_CONF="$cnf" "$OPENSSL_BIN" verify -check_ss_sig \
+            -CAfile "$d/bad.pem" "$d/bad.pem" >"$log" 2>&1 \
+       || ! grep -q "$VERIFY_BAD_SIG" "$log"; then
+        no "$alg  (corrupted certificate not refused for its signature)"
+        sed 's/^/        /' "$log" | head -2; return
     fi
     # The certificate's signature algorithm must be this hybrid/composite alg.
     if ! OPENSSL_CONF="$cnf" "$OPENSSL_BIN" x509 -in "$crt" -noout -text \
