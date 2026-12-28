@@ -848,11 +848,12 @@ if(HYBRID_COMPOSITE)
     # composite KEMs by the composite rows in hybrid_test, which self-skip the
     # standardized rows.
     if(SEED_API)
-    # The corpus tool must reject a trust anchor with a bad signature (offline).
-    # It drives the openssl CLI, which cannot load an instrumented provider.
+    # Tests that need the openssl program to load our provider: not possible in
+    # sanitizer builds, where only programs built with the sanitizer can load it.
     if(OPENSSL_CLI AND NOT WIN32 AND NOT HYBRID_SANITIZE AND NOT HYBRID_TSAN)
         find_package(Python3 COMPONENTS Interpreter)
         if(Python3_FOUND)
+            # The corpus tool must reject a trust anchor with a bad signature.
             add_test(NAME pqc_corpus_neg_test
                 COMMAND ${Python3_EXECUTABLE} -B
                         ${CMAKE_SOURCE_DIR}/test/pqc_corpus_neg_test.py
