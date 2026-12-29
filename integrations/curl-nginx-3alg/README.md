@@ -126,7 +126,7 @@ interop.sh -v p384_hqc3             # plus, per pairing, what each side used
 ```
 
 ```
-built against: UPSTREAM=pinned liboqs=0.17.0 (53cad90) oqsprovider=4e35abdad7b53fd0f409edceb2ae448a9c2744eb (4e35abd) openssl=openssl-4.1.1
+built against: UPSTREAM=pinned liboqs=0.17.0 (53cad90) oqsprovider=a145b4ebac1cff34b8e7884a20f3a49c5e927671 (a145b4e) openssl=openssl-4.1.1
 
 group                    hyb>hyb   hyb>oqs   oqs>hyb   oqs>oqs
 p384_hqc3                OK        OK        OK        OK
