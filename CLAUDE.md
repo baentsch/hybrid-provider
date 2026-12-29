@@ -116,7 +116,7 @@ hybrid-provider/
     ├── hybrid_cede_test.c         ← cede-to-default: withdraw what the default provider serves
     ├── hybrid_cede_providers_test.c ← cede-to-providers: withdraw what named other providers serve
     ├── hybrid_log_test.c          ← HYBRID_LOG diagnostics for dropped (inoperable) groups
-    ├── hybrid_component_check_test.c ← component keys of other sizes than the tables; no provider that imports a seed (stub provider)
+    ├── hybrid_component_check_test.c ← component keys, ciphertexts and secrets of other sizes than the tables; no provider that imports a seed (stub provider)
     ├── hybrid_adverse_test.c      ← load/coexistence/init-ordering robustness
     ├── hybrid_methodology_test.c  ← unpinned (store) resolution + explicit activation paths
     ├── hybrid_leakcheck_test.c    ← reach every path under LSan (leak detection with teeth)
@@ -144,7 +144,7 @@ hybrid-provider/
     ├── composite_sig_evp_test.c   ← composite sig provider via EVP: keygen/sign/verify/tamper
     ├── composite_sig_test.c       ← composite sig combiner self-consistency (no provider)
     ├── composite_sig_kat_test.c   ← composite sig KAT vs RFC 10073 (ex draft-ietf-lamps-pq-composite-sigs)
-    ├── composite_kem_test.c       ← composite KEM combiner KAT + encaps/decaps self-consistency + wrong component lengths refused
+    ├── composite_kem_test.c       ← composite KEM combiner KAT + encaps/decaps self-consistency
     ├── composite_kem_kat_test.c   ← composite KEM KAT vs draft-ietf-lamps-pq-composite-kem
     ├── composite_sig_cms_test.c   ← composite signatures as CMS SignedData (attr + -noattr)
     ├── composite_sig_bench.c      ← composite cert size + cert-gen/verify benchmark

@@ -90,9 +90,11 @@ allocation failed in turn must fail closed and leak-free
 (`hybrid_alloc_fail_test`, ctest label `slow`: run in CI's coverage and weekly legs, skip locally
 with `ctest -LE slow`; `HYBRID_ALLOC_FAIL_EXHAUSTIVE=1` fails every occurrence
 instead of a per-call-site sample),
-component keys of other sizes than the tables, and no component provider that
-imports a seed (`hybrid_component_check_test`, against a stub provider built into
-the test, so it needs no oqsprovider),
+component keys of other sizes than the tables, component ciphertexts, shared
+secrets and public keys one byte too short or too long during a hybrid or
+composite KEM operation, and no component provider that imports a seed
+(`hybrid_component_check_test`, against a stub provider built into the test, so it
+needs no oqsprovider),
 TLS code-point parity (`hybrid_capability_test`), provider coexistence
 (`hybrid_coexist_test`), cede-to-default withdrawal of the default provider's
 hybrids (`hybrid_cede_test`), robustness under adverse load and query/init
@@ -127,9 +129,7 @@ over a
 PQ-only [oqsprovider](https://github.com/open-quantum-safe/oqs-provider)
 (`hybrid_replace_test`, below), and — with `-DHYBRID_COMPOSITE` — the composite
 combiner, provider and RFC 10073 KAT tests (`composite_sig_test`,
-`composite_sig_evp_test`, `composite_sig_kat_test`), the composite KEM combiner test
-(`composite_kem_test`; for every combination it also makes each length that a
-component returns one byte wrong, which must be refused), plus composite CMS `SignedData`
+`composite_sig_evp_test`, `composite_sig_kat_test`) plus composite CMS `SignedData`
 (`composite_sig_cms_test`, below). Each self-skips cleanly when its prerequisites are
 absent.
 

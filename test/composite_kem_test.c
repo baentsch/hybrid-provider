@@ -4,7 +4,7 @@
  *
  * Composite (LAMPS) ML-KEM combiner test — drives composite_kem.c directly with
  * EVP-generated component keys, independent of the provider plumbing (the KEM
- * analogue of composite_sig_test.c). Three checks:
+ * analogue of composite_sig_test.c). Two checks:
  *
  *   1. Combiner KAT: every worked example the draft includes (its appendix
  *      "Combiner Function Examples": X25519, P-256 and P-384), vendored as the
@@ -22,11 +22,6 @@
  *      oqsprovider for the experimental tier (Frodo/BIKE/HQC) — mirroring
  *      composite_sig_test's tier split; each combo self-skips when its PQ provider
  *      is absent (oqsprovider optional, loaded best-effort in main()).
- *
- *   3. Component lengths: for each combo of check 2, every length a component
- *      returns (public key, ciphertext, shared secret) is made one byte too
- *      short, then one too long, one at a time. Encapsulation or decapsulation
- *      must fail with an error that names the component.
  */
 #define _POSIX_C_SOURCE 200809L
 #include <stdio.h>
@@ -41,95 +36,6 @@
 #include "prov_util.h"   /* hybrid_test_load, hybrid_test_libctx_free */
 
 static int tests, passed, failed, skipped;
-
-/* --- wrong component lengths (check 3) ------------------------------------ */
-
-/* composite_kem.c is included below with these EVP calls replaced, so that one
- * returned length at a time can be changed. */
-static int len_delta;           /* added to the chosen length; 0: change none */
-static int len_target;          /* which length to change, counted from 0 */
-static int len_seen;            /* lengths returned so far */
-static char len_comp[64];       /* component whose length was changed */
-
-static void returned_len(EVP_PKEY *comp, size_t *len)
-{
-    if (len_seen++ != len_target || len_delta == 0)
-        return;
-    *len += (size_t)len_delta;
-    snprintf(len_comp, sizeof(len_comp), "component %s ",
-             EVP_PKEY_get0_type_name(comp));
-}
-
-static int test_get_octets(EVP_PKEY *k, const char *name, unsigned char *buf,
-                           size_t max, size_t *len)
-{
-    int ok = EVP_PKEY_get_octet_string_param(k, name, buf, max, len);
-
-    if (ok > 0 && buf != NULL)
-        returned_len(k, len);
-    return ok;
-}
-
-static int test_derive(EVP_PKEY_CTX *c, unsigned char *ss, size_t *sslen)
-{
-    int ok = EVP_PKEY_derive(c, ss, sslen);
-
-    if (ok > 0 && ss != NULL)
-        returned_len(EVP_PKEY_CTX_get0_pkey(c), sslen);
-    return ok;
-}
-
-static int test_encapsulate(EVP_PKEY_CTX *c, unsigned char *ct, size_t *ctlen,
-                            unsigned char *ss, size_t *sslen)
-{
-    int ok = EVP_PKEY_encapsulate(c, ct, ctlen, ss, sslen);
-
-    if (ok > 0 && ct != NULL) {
-        returned_len(EVP_PKEY_CTX_get0_pkey(c), ctlen);
-        returned_len(EVP_PKEY_CTX_get0_pkey(c), sslen);
-    }
-    return ok;
-}
-
-static int test_decapsulate(EVP_PKEY_CTX *c, unsigned char *ss, size_t *sslen,
-                            const unsigned char *ct, size_t ctlen)
-{
-    int ok = EVP_PKEY_decapsulate(c, ss, sslen, ct, ctlen);
-
-    if (ok > 0 && ss != NULL)
-        returned_len(EVP_PKEY_CTX_get0_pkey(c), sslen);
-    return ok;
-}
-
-static int test_encrypt(EVP_PKEY_CTX *c, unsigned char *ct, size_t *ctlen,
-                        const unsigned char *in, size_t inlen)
-{
-    int ok = EVP_PKEY_encrypt(c, ct, ctlen, in, inlen);
-
-    if (ok > 0 && ct != NULL)
-        returned_len(EVP_PKEY_CTX_get0_pkey(c), ctlen);
-    return ok;
-}
-
-#define EVP_PKEY_get_octet_string_param test_get_octets
-#define EVP_PKEY_derive test_derive
-#define EVP_PKEY_encapsulate test_encapsulate
-#define EVP_PKEY_decapsulate test_decapsulate
-#define EVP_PKEY_encrypt test_encrypt
-#include "../composite_kem.c"
-#undef EVP_PKEY_get_octet_string_param
-#undef EVP_PKEY_derive
-#undef EVP_PKEY_encapsulate
-#undef EVP_PKEY_decapsulate
-#undef EVP_PKEY_encrypt
-
-/* Lengths that components return per operation. Encapsulation: PQ ciphertext and
- * secret; with RSA also its ciphertext; with a key-exchange half also the
- * ephemeral key, its secret and the recipient's key. Decapsulation: PQ secret;
- * with a key-exchange half also its secret and the own public key. (The RSA
- * secret has its own check, oaep_wrong_len_refused.) */
-enum { ENCAPS_LENS_RSA = 3, ENCAPS_LENS_KEX = 5,
-       DECAPS_LENS_RSA = 1, DECAPS_LENS_KEX = 3 };
 
 static unsigned char *hexdec(const char *h, size_t *outlen)
 {
@@ -363,68 +269,43 @@ end:
     return ok;
 }
 
-/* Whether an error in the queue contains the text. Empties the queue. */
-static int queue_says(const char *text)
+static int rsa_ct_len_tested;
+
+/* RSA-OAEP rows: with an RSA key 8 bits shorter or longer than the row's, the
+ * component's ciphertext is one byte too short or too long. Encapsulation must
+ * fail with an error that names the component. Returns 1 iff both do. (The other
+ * component lengths: hybrid_component_check_test.) */
+static int rsa_wrong_ct_len_refused(OSSL_LIB_CTX *ctx, const COMPOSITE_INFO *info,
+                                    EVP_PKEY *pq, const char *pqprop)
 {
-    const char *data;
-    int flags, found = 0;
+    static const int delta_bits[] = { -8, 8 };
+    size_t i;
 
-    while (ERR_get_error_all(NULL, NULL, NULL, &data, &flags) != 0)
-        if ((flags & ERR_TXT_STRING) != 0 && strstr(data, text) != NULL)
-            found = 1;
-    return found;
-}
+    for (i = 0; i < sizeof(delta_bits) / sizeof(delta_bits[0]); i++) {
+        EVP_PKEY *rsa = EVP_PKEY_Q_keygen(ctx, tradprop, "RSA",
+                            (size_t)(info->trad_rsa_bits + delta_bits[i]));
+        unsigned char *ct = NULL, *ss = NULL;
+        size_t ctlen = 0, sslen = 0;
+        const char *data = NULL;
+        int flags = 0, done, named;
 
-/* Check 3 for one combo. ct is a genuine ciphertext for the keys. */
-static void wrong_lengths(OSSL_LIB_CTX *ctx, const COMPOSITE_INFO *info,
-                          EVP_PKEY *pq, EVP_PKEY *trad, const char *pqprop,
-                          const unsigned char *ct, size_t ctlen)
-{
-    static const int deltas[] = { -1, 1 };
-    const int rsa = strcmp(info->trad_alg, "RSA-OAEP") == 0;
-    const int n_encaps = rsa ? ENCAPS_LENS_RSA : ENCAPS_LENS_KEX;
-    const int n_decaps = rsa ? DECAPS_LENS_RSA : DECAPS_LENS_KEX;
-    int decaps, t, bad = 0;
-    size_t d;
-
-    tests++;
-    printf("  %-22s component lengths off by one refused ... ", info->name);
-    for (decaps = 0; decaps <= 1; decaps++)
-        for (d = 0; d < sizeof(deltas) / sizeof(deltas[0]); d++)
-            for (t = 0; t <= (decaps ? n_decaps : n_encaps); t++) {
-                const int last = t == (decaps ? n_decaps : n_encaps);
-                unsigned char *c2 = NULL, *ss = NULL;
-                size_t c2len = 0, sslen = 0;
-                int ok;
-
-                len_delta = deltas[d];
-                len_target = t;
-                len_seen = 0;
-                len_comp[0] = '\0';
-                ERR_clear_error();
-                ok = decaps
-                    ? composite_kem_decaps(info, pq, trad, ctx, pqprop, tradprop,
-                                           ct, ctlen, &ss, &sslen, NULL)
-                    : composite_kem_encaps(info, pq, trad, ctx, pqprop, tradprop,
-                                           &c2, &c2len, &ss, &sslen, NULL);
-                len_delta = 0;
-                OPENSSL_free(c2);
-                OPENSSL_clear_free(ss, sslen);
-                /* Past the last length nothing is changed: it must work, and
-                 * so show that the loop reached every length. */
-                if (last ? ok && len_seen == t
-                         : !ok && len_comp[0] != '\0' && queue_says(len_comp))
-                    continue;
-                printf("%s%s, length %d, %+d byte: %s", bad++ ? "; " : "FAIL (",
-                       decaps ? "decaps" : "encaps", t, deltas[d],
-                       last ? "expected no further length"
-                            : ok ? "accepted" : "no error naming the component");
-            }
-    printf("%s\n", bad ? ")" : "PASS");
-    if (bad)
-        failed++;
-    else
-        passed++;
+        if (rsa == NULL)
+            return 0;
+        ERR_clear_error();
+        done = composite_kem_encaps(info, pq, rsa, ctx, pqprop, tradprop, &ct,
+                                    &ctlen, &ss, &sslen, NULL);
+        ERR_peek_last_error_all(NULL, NULL, NULL, &data, &flags);
+        named = (flags & ERR_TXT_STRING) != 0
+            && strstr(data, "component RSA ") != NULL
+            && strstr(data, "ciphertext") != NULL;
+        ERR_clear_error();
+        OPENSSL_free(ct);
+        OPENSSL_clear_free(ss, sslen);
+        EVP_PKEY_free(rsa);
+        if (done || !named)
+            return 0;
+    }
+    return 1;
 }
 
 /* Check 2 — encaps/decaps self-consistency for one combo, its PQ half from
@@ -472,12 +353,24 @@ static void roundtrip(OSSL_LIB_CTX *ctx, const COMPOSITE_INFO *info,
         printf("FAIL (shared secrets differ)\n"); failed++;
         goto done;
     }
-    wrong_lengths(ctx, info, pq, trad, pqprop, ct, ctlen);
     if (strcmp(info->trad_alg, "RSA-OAEP") == 0) {
         tests++;
         printf("  %-22s RSA-OAEP tradSS of %d +/- 1 bytes refused ... ",
                info->name, COMPOSITE_KEM_SS_BYTES);
         if (oaep_wrong_len_refused(ctx, info, pq, trad, pqprop, ct, ctlen)) {
+            printf("PASS\n"); passed++;
+        } else {
+            printf("FAIL\n"); failed++;
+        }
+    }
+    /* The same code for every RSA row, so the first one (the smallest key) is
+     * enough: RSA key generation is slow. */
+    if (strcmp(info->trad_alg, "RSA-OAEP") == 0 && !rsa_ct_len_tested) {
+        rsa_ct_len_tested = 1;
+        tests++;
+        printf("  %-22s RSA ciphertext of %zu +/- 1 bytes refused ... ",
+               info->name, info->sizes->trad_ct);
+        if (rsa_wrong_ct_len_refused(ctx, info, pq, pqprop)) {
             printf("PASS\n"); passed++;
         } else {
             printf("FAIL\n"); failed++;
