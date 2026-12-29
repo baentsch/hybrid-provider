@@ -223,7 +223,7 @@ static void check_sig(OSSL_LIB_CTX *ctx, const char *alg, SIG_FAMILY fam)
     unsigned char *sig = NULL, *bad = NULL, *big = NULL;
     EVP_SIGNATURE *ms = NULL;           /* S7 */
     EVP_PKEY_CTX *mpc = NULL;           /* S7 */
-    size_t maxlen = 0, siglen = 0, small;
+    size_t maxlen = 0, siglen = 0, small, cut;
     int ok = 1;
 
     printf("  %-34s sig negatives ... ", alg);
@@ -283,7 +283,11 @@ static void check_sig(OSSL_LIB_CTX *ctx, const char *alg, SIG_FAMILY fam)
     EXPECT(!VERIFIES(pub, sig, 0), "empty signature");
     EXPECT(!VERIFIES(pub, sig, HYBRID_TEST_SIG_PREFIX_LEN - 1),
            "signature shorter than a prefix");
-    EXPECT(!VERIFIES(pub, sig, siglen - 1), "truncated signature");
+    /* Cut off the last non-zero byte too: a padded signature (Falcon-padded)
+     * ends in zero bytes, and without them it can still be a complete one. */
+    for (cut = siglen - 1; cut > 0 && sig[cut] == 0; cut--)
+        ;
+    EXPECT(!VERIFIES(pub, sig, cut), "truncated signature");
     memcpy(bad, sig, siglen);
     bad[siglen - 1] ^= 0x01;
     EXPECT(!VERIFIES(pub, bad, siglen), "bit-flipped signature (last half)");
