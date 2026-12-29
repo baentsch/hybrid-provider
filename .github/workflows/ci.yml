@@ -226,9 +226,11 @@ jobs:
       # OpenSSL is keyed on its resolved commit (moves on each patch release);
       # liboqs and oqs-provider are both built against this leg's OpenSSL (as
       # deployed: liboqs uses libcrypto for its symmetric primitives), so each is
-      # keyed on the OpenSSL commit and the pins (test/oqs_pins.env) and rebuilt
-      # only when one moves. Each key also hashes its build recipe: liboqs only
-      # test/setup_liboqs.sh, oqs-provider that and test/setup_oqs_interop.sh.
+      # keyed on the OpenSSL commit and its pins (test/oqs_pins.env) and rebuilt
+      # only when one moves: liboqs on its own pin, since building it takes
+      # minutes, oqs-provider on both. Each key also hashes its build recipe:
+      # liboqs only test/setup_liboqs.sh, oqs-provider that and
+      # test/setup_oqs_interop.sh.
       - name: Cache OpenSSL
         id: cache-ossl
         uses: actions/cache@v4
@@ -247,12 +249,16 @@ jobs:
           make -j"$(nproc)"
           make install_sw
 
+      - name: Read the liboqs pin
+        id: pins
+        run: grep '^LIBOQS_REF=' test/oqs_pins.env >> "$GITHUB_OUTPUT"
+
       - name: Cache liboqs (pinned)
         id: cache-liboqs
         uses: actions/cache@v4
         with:
           path: ${{ env.OQS_INSTALL }}
-          key: liboqs-${{ runner.os }}-ossl-${{ steps.ossl.outputs.sha }}-${{ hashFiles('test/setup_liboqs.sh', 'test/oqs_pins.env') }}
+          key: liboqs-${{ runner.os }}-ossl-${{ steps.ossl.outputs.sha }}-${{ steps.pins.outputs.LIBOQS_REF }}-${{ hashFiles('test/setup_liboqs.sh') }}
 
       - name: Build liboqs (pinned)
         if: steps.cache-liboqs.outputs.cache-hit != 'true'
@@ -472,12 +478,16 @@ jobs:
           make -j"$(nproc)"
           make install_sw
 
+      - name: Read the liboqs pin
+        id: pins
+        run: grep '^LIBOQS_REF=' test/oqs_pins.env >> "$GITHUB_OUTPUT"
+
       - name: Cache liboqs (pinned)
         id: cache-liboqs
         uses: actions/cache@v4
         with:
           path: ${{ env.OQS_INSTALL }}
-          key: liboqs-${{ runner.os }}-ossl-${{ steps.ossl.outputs.sha }}-${{ hashFiles('test/setup_liboqs.sh', 'test/oqs_pins.env') }}
+          key: liboqs-${{ runner.os }}-ossl-${{ steps.ossl.outputs.sha }}-${{ steps.pins.outputs.LIBOQS_REF }}-${{ hashFiles('test/setup_liboqs.sh') }}
 
       - name: Build liboqs (pinned)
         if: steps.cache-liboqs.outputs.cache-hit != 'true'
@@ -600,12 +610,16 @@ jobs:
           make -j"$(nproc)"
           make install_sw
 
+      - name: Read the liboqs pin
+        id: pins
+        run: grep '^LIBOQS_REF=' test/oqs_pins.env >> "$GITHUB_OUTPUT"
+
       - name: Cache liboqs (pinned)
         id: cache-liboqs
         uses: actions/cache@v4
         with:
           path: ${{ env.OQS_INSTALL }}
-          key: liboqs-${{ runner.os }}-ossl-${{ steps.ossl.outputs.sha }}-${{ hashFiles('test/setup_liboqs.sh', 'test/oqs_pins.env') }}
+          key: liboqs-${{ runner.os }}-ossl-${{ steps.ossl.outputs.sha }}-${{ steps.pins.outputs.LIBOQS_REF }}-${{ hashFiles('test/setup_liboqs.sh') }}
 
       - name: Build liboqs (pinned)
         if: steps.cache-liboqs.outputs.cache-hit != 'true'
@@ -737,12 +751,16 @@ jobs:
           make -j"$(nproc)"
           make install_sw
 
+      - name: Read the liboqs pin
+        id: pins
+        run: grep '^LIBOQS_REF=' test/oqs_pins.env >> "$GITHUB_OUTPUT"
+
       - name: Cache liboqs (pinned)
         id: cache-liboqs
         uses: actions/cache@v4
         with:
           path: ${{ env.OQS_INSTALL }}
-          key: liboqs-${{ runner.os }}-ossl-${{ steps.ossl.outputs.sha }}-${{ hashFiles('test/setup_liboqs.sh', 'test/oqs_pins.env') }}
+          key: liboqs-${{ runner.os }}-ossl-${{ steps.ossl.outputs.sha }}-${{ steps.pins.outputs.LIBOQS_REF }}-${{ hashFiles('test/setup_liboqs.sh') }}
 
       - name: Build liboqs (pinned)
         if: steps.cache-liboqs.outputs.cache-hit != 'true'
@@ -918,12 +936,16 @@ jobs:
           make -j"$(nproc)"
           make install_sw
 
+      - name: Read the liboqs pin
+        id: pins
+        run: grep '^LIBOQS_REF=' test/oqs_pins.env >> "$GITHUB_OUTPUT"
+
       - name: Cache liboqs (pinned)
         id: cache-liboqs
         uses: actions/cache@v4
         with:
           path: ${{ env.OQS_INSTALL }}
-          key: liboqs-${{ runner.os }}-ossl-${{ steps.ossl.outputs.sha }}-${{ hashFiles('test/setup_liboqs.sh', 'test/oqs_pins.env') }}
+          key: liboqs-${{ runner.os }}-ossl-${{ steps.ossl.outputs.sha }}-${{ steps.pins.outputs.LIBOQS_REF }}-${{ hashFiles('test/setup_liboqs.sh') }}
 
       - name: Build liboqs (pinned)
         if: steps.cache-liboqs.outputs.cache-hit != 'true'
