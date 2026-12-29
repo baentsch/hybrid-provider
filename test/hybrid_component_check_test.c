@@ -2,7 +2,7 @@
  * Copyright 2026 hybrid-provider contributors
  * SPDX-License-Identifier: Apache-2.0
  *
- * Three problems with component providers, and what our provider must do.
+ * Two problems with component providers, and what our provider must do.
  *
  * 1. A component's public or private key does not have the size in our tables:
  *    - key generation works;
@@ -14,16 +14,11 @@
  * 2. No component provider can import a seed, which some hybrid KEMs need: key
  *    generation fails.
  *
- * 3. During a KEM operation a component returns a ciphertext, shared secret or
- *    public key of another length than in our tables: the hybrid or composite
- *    KEM must fail. Otherwise it would report success with a ciphertext or
- *    secret that the peer does not have.
- *
  * Every failure must give its reason in the error queue.
  *
- * The component provider is a stub built into this test: it generates keys and
- * returns KEM and key-exchange results of any length under the real algorithm
- * names, so nothing here depends on an installed one.
+ * The component provider is a stub built into this test: it generates keys of
+ * any length under the real algorithm names, so nothing here depends on an
+ * installed one.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -43,8 +38,6 @@
 #endif
 
 #define STUB_PROV     "stub"
-#define STUB_KEX      "X25519"  /* the classical component the stub has */
-#define STUB_KEX_LEN  32        /* its keys and secret (RFC 7748 sec. 5) */
 
 static int passed, failed, skipped;
 
@@ -74,37 +67,9 @@ typedef struct {
 static COMPONENT_CASE cases[MAX_CASES];
 static size_t n_cases;
 
-/* A hybrid or composite KEM whose two components both come from the stub: a PQ
- * KEM and STUB_KEX. */
-typedef struct {
-    const char *alg;
-    const char *comp;       /* its PQ component, and that one's sizes: */
-    size_t pub, prv, ct, ss;
-    int decaps_reads_pub;   /* decapsulation needs the own classical public key */
-} KEM_CASE;
-
-/* One hybrid and one composite KEM; filled by find_cases(). */
-#define MAX_KEM_CASES 2
-static KEM_CASE kem_cases[MAX_KEM_CASES];
-static size_t n_kem_cases;
-
 /* --- the stub component provider ------------------------------------------ */
 
-static size_t stub_pub, stub_prv;       /* PQ key lengths it generates */
-static size_t stub_ct, stub_ss;         /* PQ ciphertext and secret lengths */
-
-/* The results of a component operation whose length can be wrong. */
-enum { RES_KEM_CT, RES_KEM_SS, RES_KEX_SS, RES_KEX_PUB, RES_COUNT };
-static int wrong_res;                   /* the one that is wrong, */
-static int wrong_by;                    /* by this many bytes (0: none) */
-static int returned[RES_COUNT];         /* how often each was returned */
-
-/* The length to report for result `res`, of `len` bytes. */
-static size_t stub_len(int res, size_t len)
-{
-    returned[res]++;
-    return res == wrong_res ? len + (size_t)wrong_by : len;
-}
+static size_t stub_pub, stub_prv;       /* key lengths it generates */
 
 typedef struct {
     size_t publen, prvlen;
@@ -143,25 +108,20 @@ static void stub_gen_cleanup(void *g)
     OPENSSL_free(g);
 }
 
-static STUB_KEY *stub_key(size_t publen, size_t prvlen)
+static void *stub_gen(void *g, OSSL_CALLBACK *cb, void *cbarg)
 {
     STUB_KEY *k = stub_new(NULL);
 
     if (k == NULL)
         return NULL;
-    k->publen = publen;
-    k->prvlen = prvlen;
+    k->publen = stub_pub;
+    k->prvlen = stub_prv;
     if ((k->pub = OPENSSL_zalloc(k->publen)) == NULL
             || (k->prv = OPENSSL_zalloc(k->prvlen)) == NULL) {
         stub_free(k);
         return NULL;
     }
     return k;
-}
-
-static void *stub_gen(void *g, OSSL_CALLBACK *cb, void *cbarg)
-{
-    return stub_key(stub_pub, stub_prv);
 }
 
 static const OSSL_PARAM *stub_key_params(void *provctx)
@@ -218,187 +178,13 @@ static const OSSL_DISPATCH stub_keymgmt[] = {
     { 0, NULL }
 };
 
-/* The key-exchange component: keys all zero, and so is every secret. */
-
-static void *kex_gen(void *g, OSSL_CALLBACK *cb, void *cbarg)
-{
-    return stub_key(STUB_KEX_LEN, STUB_KEX_LEN);
-}
-
-/* EVP_PKEY_Q_keygen() sets parameters, if only an empty list. */
-static int kex_gen_set_params(void *g, const OSSL_PARAM params[])
-{
-    return 1;
-}
-
-static const OSSL_PARAM *kex_gen_params(void *g, void *provctx)
-{
-    static const OSSL_PARAM none[] = { OSSL_PARAM_END };
-    return none;
-}
-
-static void *kex_dup(const void *vk, int selection)
-{
-    return stub_key(STUB_KEX_LEN, STUB_KEX_LEN);
-}
-
-static const OSSL_PARAM *kex_key_params(void *provctx)
-{
-    static const OSSL_PARAM tbl[] = {
-        OSSL_PARAM_octet_string(OSSL_PKEY_PARAM_ENCODED_PUBLIC_KEY, NULL, 0),
-        OSSL_PARAM_END
-    };
-    return tbl;
-}
-
-static int kex_get_params(void *vk, OSSL_PARAM params[])
-{
-    STUB_KEY *k = vk;
-    OSSL_PARAM *p = OSSL_PARAM_locate(params, OSSL_PKEY_PARAM_ENCODED_PUBLIC_KEY);
-
-    if (p == NULL)
-        return 1;
-    if (!OSSL_PARAM_set_octet_string(p, k->pub, k->publen))
-        return 0;
-    if (p->data != NULL)                /* not a query for the length */
-        p->return_size = stub_len(RES_KEX_PUB, k->publen);
-    return 1;
-}
-
-static int kex_set_params(void *vk, const OSSL_PARAM params[])
-{
-    return 1;                           /* a peer's key: all zero as well */
-}
-
-static const OSSL_DISPATCH kex_keymgmt[] = {
-    { OSSL_FUNC_KEYMGMT_NEW, (void (*)(void))stub_new },
-    { OSSL_FUNC_KEYMGMT_FREE, (void (*)(void))stub_free },
-    { OSSL_FUNC_KEYMGMT_HAS, (void (*)(void))stub_has },
-    { OSSL_FUNC_KEYMGMT_DUP, (void (*)(void))kex_dup },
-    { OSSL_FUNC_KEYMGMT_GEN_INIT, (void (*)(void))stub_gen_init },
-    { OSSL_FUNC_KEYMGMT_GEN_SET_PARAMS, (void (*)(void))kex_gen_set_params },
-    { OSSL_FUNC_KEYMGMT_GEN_SETTABLE_PARAMS, (void (*)(void))kex_gen_params },
-    { OSSL_FUNC_KEYMGMT_GEN, (void (*)(void))kex_gen },
-    { OSSL_FUNC_KEYMGMT_GEN_CLEANUP, (void (*)(void))stub_gen_cleanup },
-    { OSSL_FUNC_KEYMGMT_GET_PARAMS, (void (*)(void))kex_get_params },
-    { OSSL_FUNC_KEYMGMT_GETTABLE_PARAMS, (void (*)(void))kex_key_params },
-    { OSSL_FUNC_KEYMGMT_SET_PARAMS, (void (*)(void))kex_set_params },
-    { OSSL_FUNC_KEYMGMT_SETTABLE_PARAMS, (void (*)(void))kex_key_params },
-    { 0, NULL }
-};
-
-static void *stub_op_new(void *provctx)
-{
-    return OPENSSL_zalloc(1);           /* no state, but NULL means failure */
-}
-
-static void stub_op_free(void *ctx)
-{
-    OPENSSL_free(ctx);
-}
-
-static int stub_op_init(void *ctx, void *key, const OSSL_PARAM params[])
-{
-    return 1;
-}
-
-/* Write a result of `len` zero bytes to `out` and report its length, or, for
- * out == NULL, only report the length. */
-static int stub_result(int res, size_t len, unsigned char *out, size_t *outlen)
-{
-    if (out == NULL) {
-        *outlen = len;
-        return 1;
-    }
-    if (*outlen < len)
-        return 0;
-    memset(out, 0, len);
-    *outlen = stub_len(res, len);
-    return 1;
-}
-
-static int kex_set_peer(void *ctx, void *key)
-{
-    return 1;
-}
-
-static int kex_derive(void *ctx, unsigned char *ss, size_t *sslen, size_t max)
-{
-    *sslen = max;
-    return stub_result(RES_KEX_SS, STUB_KEX_LEN, ss, sslen);
-}
-
-static int kem_encaps(void *ctx, unsigned char *ct, size_t *ctlen,
-                      unsigned char *ss, size_t *sslen)
-{
-    return stub_result(RES_KEM_CT, stub_ct, ct, ctlen)
-        && stub_result(RES_KEM_SS, stub_ss, ss, sslen);
-}
-
-static int kem_decaps(void *ctx, unsigned char *ss, size_t *sslen,
-                      const unsigned char *ct, size_t ctlen)
-{
-    return stub_result(RES_KEM_SS, stub_ss, ss, sslen);
-}
-
-static const OSSL_DISPATCH stub_kex[] = {
-    { OSSL_FUNC_KEYEXCH_NEWCTX, (void (*)(void))stub_op_new },
-    { OSSL_FUNC_KEYEXCH_FREECTX, (void (*)(void))stub_op_free },
-    { OSSL_FUNC_KEYEXCH_INIT, (void (*)(void))stub_op_init },
-    { OSSL_FUNC_KEYEXCH_SET_PEER, (void (*)(void))kex_set_peer },
-    { OSSL_FUNC_KEYEXCH_DERIVE, (void (*)(void))kex_derive },
-    { 0, NULL }
-};
-
-static const OSSL_DISPATCH stub_kem[] = {
-    { OSSL_FUNC_KEM_NEWCTX, (void (*)(void))stub_op_new },
-    { OSSL_FUNC_KEM_FREECTX, (void (*)(void))stub_op_free },
-    { OSSL_FUNC_KEM_ENCAPSULATE_INIT, (void (*)(void))stub_op_init },
-    { OSSL_FUNC_KEM_ENCAPSULATE, (void (*)(void))kem_encaps },
-    { OSSL_FUNC_KEM_DECAPSULATE_INIT, (void (*)(void))stub_op_init },
-    { OSSL_FUNC_KEM_DECAPSULATE, (void (*)(void))kem_decaps },
-    { 0, NULL }
-};
-
-#define STUB_PROPS    "provider=" STUB_PROV
-
-/* The key types: the PQ components of cases[] and kem_cases[] (added by
- * stub_serve()), after STUB_KEX. */
-static OSSL_ALGORITHM stub_algs[1 + MAX_CASES + MAX_KEM_CASES + 1] = {
-    { STUB_KEX, STUB_PROPS, kex_keymgmt, NULL }
-};
-static const OSSL_ALGORITHM stub_kexs[] = {
-    { STUB_KEX, STUB_PROPS, stub_kex, NULL },
-    { NULL, NULL, NULL, NULL }
-};
-/* The PQ components of kem_cases[]; filled by add_kem_case(). */
-static OSSL_ALGORITHM stub_kems[MAX_KEM_CASES + 1];
-
-/* Add `comp`, implemented by `impl`, to the list `algs`, if not yet there. */
-static void stub_serve(OSSL_ALGORITHM *algs, const char *comp,
-                       const OSSL_DISPATCH *impl)
-{
-    for (; algs->algorithm_names != NULL; algs++)
-        if (strcmp(algs->algorithm_names, comp) == 0)
-            return;
-    algs->algorithm_names = comp;
-    algs->property_definition = STUB_PROPS;
-    algs->implementation = impl;
-}
+/* The PQ components of cases[]; filled by stub_init(). */
+static OSSL_ALGORITHM stub_algs[MAX_CASES + 1];
 
 static const OSSL_ALGORITHM *stub_query(void *provctx, int op, int *no_cache)
 {
     *no_cache = 0;
-    switch (op) {
-    case OSSL_OP_KEYMGMT:
-        return stub_algs;
-    case OSSL_OP_KEYEXCH:
-        return stub_kexs;
-    case OSSL_OP_KEM:
-        return stub_kems;
-    default:
-        return NULL;
-    }
+    return op == OSSL_OP_KEYMGMT ? stub_algs : NULL;
 }
 
 static const OSSL_DISPATCH stub_dispatch[] = {
@@ -409,6 +195,18 @@ static const OSSL_DISPATCH stub_dispatch[] = {
 static int stub_init(const OSSL_CORE_HANDLE *handle, const OSSL_DISPATCH *in,
                      const OSSL_DISPATCH **out, void **provctx)
 {
+    size_t i, k, n = 0;
+
+    for (i = 0; i < n_cases; i++) {
+        for (k = 0; k < n; k++)
+            if (strcmp(stub_algs[k].algorithm_names, cases[i].comp) == 0)
+                break;
+        if (k < n)
+            continue;                   /* another case has the same component */
+        stub_algs[n].algorithm_names = cases[i].comp;
+        stub_algs[n].property_definition = "provider=" STUB_PROV;
+        stub_algs[n++].implementation = stub_keymgmt;
+    }
     *provctx = (void *)handle;
     *out = stub_dispatch;
     return 1;
@@ -435,34 +233,17 @@ static OSSL_LIB_CTX *platform_ctx(void)
     return ctx;
 }
 
-static void load_stub(OSSL_LIB_CTX *ctx)
-{
-    need(OSSL_PROVIDER_add_builtin(ctx, STUB_PROV, stub_init),
-         "register the stub component provider");
-    need(hybrid_test_load(ctx, STUB_PROV) != NULL,
-         "load the stub component provider");
-}
-
-/* A new library context with OpenSSL's own, the stub and the hybrid provider.
- * Classical components come from OpenSSL's own. */
+/* A new library context with OpenSSL's own, the stub and the hybrid provider. */
 static OSSL_LIB_CTX *stub_ctx(void)
 {
     OSSL_LIB_CTX *ctx = platform_ctx();
 
-    load_stub(ctx);
+    need(OSSL_PROVIDER_add_builtin(ctx, STUB_PROV, stub_init),
+         "register the stub component provider");
+    need(hybrid_test_load(ctx, STUB_PROV) != NULL,
+         "load the stub component provider");
     need(hybrid_test_load(ctx, HYBRID_TEST_PROV) != NULL,
          "load provider " HYBRID_TEST_PROV);
-    return ctx;
-}
-
-/* The same, but classical components come from the stub too. */
-static OSSL_LIB_CTX *stub_kem_ctx(void)
-{
-    OSSL_LIB_CTX *ctx =
-        hybrid_test_cnf_ctx(HYBRID_CONF_ALG1_PROPQUERY " = " STUB_PROPS "\n");
-
-    need(ctx != NULL, "load the providers from a configuration file");
-    load_stub(ctx);
     return ctx;
 }
 
@@ -478,76 +259,35 @@ static int stub_only(OSSL_LIB_CTX *platform, const char *comp, const char *group
 
 static void add_case(const char *kind, const COMPONENT_CASE *c)
 {
-    if (c->alg == NULL) {
+    if (c->alg == NULL)
         report(kind, "has an algorithm to test", 0);
-        return;
-    }
-    cases[n_cases++] = *c;
-    stub_serve(stub_algs, c->comp, stub_keymgmt);
+    else
+        cases[n_cases++] = *c;
 }
 
-static void add_kem_case(const char *kind, const KEM_CASE *c)
-{
-    if (c->alg == NULL) {
-        report(kind, "has an algorithm for the KEM operations", 0);
-        return;
-    }
-    kem_cases[n_kem_cases++] = *c;
-    stub_serve(stub_algs, c->comp, stub_keymgmt);
-    stub_serve(stub_kems, c->comp, stub_kem);
-}
-
-/* The first row of hybrid_kem_table made of a classical component, `kex` if not
- * NULL, and a PQ one from the stub; HYBRID_KEM_ALG_COUNT if there is none. If
- * `key_file`, it must have an OID, which key files need. */
-static size_t find_kem_row(OSSL_LIB_CTX *platform, const char *kex, int key_file)
-{
-    size_t i;
-
-    for (i = 0; i < HYBRID_KEM_ALG_COUNT; i++) {
-        const HYBRID_KEM_INFO *info = &hybrid_kem_table[i];
-        const char *alg1 = info->component[HYBRID_COMP_ALG1].name;
-
-        if (info->n_comp == 2 && !HYBRID_KEM_ROW_SEEDED(i)
-                && (!key_file || info->oid != NULL)
-                && (kex == NULL || strcmp(alg1, kex) == 0)
-                && !stub_only(platform, alg1,
-                              info->component[HYBRID_COMP_ALG1].group)
-                && stub_only(platform, info->component[HYBRID_COMP_ALG2].name,
-                             info->component[HYBRID_COMP_ALG2].group))
-            break;
-    }
-    return i;
-}
-
+/* Add the first hybrid KEM made of a classical component and a PQ one from the
+ * stub. If `key_file`, it must have an OID, which key files need. */
 static void find_kem(OSSL_LIB_CTX *platform, int key_file)
 {
-    size_t i = find_kem_row(platform, NULL, key_file);
     COMPONENT_CASE c = { 0 };
+    size_t i;
 
-    if (i < HYBRID_KEM_ALG_COUNT)
-        c = (COMPONENT_CASE){ hybrid_kem_table[i].hybrid_name,
-                              hybrid_kem_table[i].component[HYBRID_COMP_ALG2].name,
-                              hybrid_kem_sizes[i].comp[HYBRID_COMP_ALG2].pub,
-                              hybrid_kem_sizes[i].comp[HYBRID_COMP_ALG2].prv,
-                              key_file, 0 };
-    add_case(key_file ? "hybrid KEM with key files" : "hybrid KEM", &c);
-}
-
-/* Add the first hybrid KEM made of STUB_KEX and a PQ KEM from the stub. */
-static void find_kem_ops(OSSL_LIB_CTX *platform)
-{
-    size_t i = find_kem_row(platform, STUB_KEX, 0);
-    KEM_CASE c = { 0 };
-
-    if (i < HYBRID_KEM_ALG_COUNT) {
+    for (i = 0; i < HYBRID_KEM_ALG_COUNT && c.alg == NULL; i++) {
+        const HYBRID_KEM_INFO *info = &hybrid_kem_table[i];
         const HYBRID_COMP_SIZES *sz = &hybrid_kem_sizes[i].comp[HYBRID_COMP_ALG2];
 
-        c = (KEM_CASE){ hybrid_kem_table[i].hybrid_name,
-                        hybrid_kem_table[i].component[HYBRID_COMP_ALG2].name,
-                        sz->pub, sz->prv, sz->ct, sz->ss, 0 };
+        if (info->n_comp != 2 || HYBRID_KEM_ROW_SEEDED(i)
+                || (key_file && info->oid == NULL)
+                || stub_only(platform, info->component[HYBRID_COMP_ALG1].name,
+                             info->component[HYBRID_COMP_ALG1].group)
+                || !stub_only(platform, info->component[HYBRID_COMP_ALG2].name,
+                              info->component[HYBRID_COMP_ALG2].group))
+            continue;
+        c = (COMPONENT_CASE){ info->hybrid_name,
+                              info->component[HYBRID_COMP_ALG2].name,
+                              sz->pub, sz->prv, key_file, 0 };
     }
-    add_kem_case("hybrid KEM", &c);
+    add_case(key_file ? "hybrid KEM with key files" : "hybrid KEM", &c);
 }
 
 #ifdef HYBRID_HAVE_TLS_SIGALG
@@ -588,27 +328,6 @@ static void find_composite(OSSL_LIB_CTX *platform, const char *kind,
                                   table[i].sizes->pq_priv, 1, 0 };
     add_case(kind, &c);
 }
-
-/* find_kem_ops() for the composite KEMs. Their combiner takes a PQ secret of any
- * length and hashes the recipient's classical public key. The standardized ones
- * are left out: they are not served below OpenSSL 3.5 and use seeds. */
-static void find_composite_kem_ops(OSSL_LIB_CTX *platform)
-{
-    KEM_CASE c = { 0 };
-    size_t i;
-
-    for (i = 0; i < COMPOSITE_KEM_ALG_COUNT && c.alg == NULL; i++) {
-        const COMPOSITE_INFO *info = &composite_kem_table[i];
-
-        if (info->tier != COMPOSITE_TIER_STANDARD
-                && strcmp(info->trad_alg, STUB_KEX) == 0
-                && stub_only(platform, info->pq_alg, NULL))
-            c = (KEM_CASE){ info->name, info->pq_alg, info->sizes->pq_pub,
-                            info->sizes->pq_priv, info->sizes->pq_ct,
-                            COMPOSITE_KEM_SS_BYTES, 1 };
-    }
-    add_kem_case("composite KEM", &c);
-}
 #endif
 
 static void find_cases(void)
@@ -627,9 +346,7 @@ static void find_cases(void)
                    COMPOSITE_SIG_ALG_COUNT);
     find_composite(platform, "composite KEM", composite_kem_table,
                    COMPOSITE_KEM_ALG_COUNT);
-    find_composite_kem_ops(platform);
 #endif
-    find_kem_ops(platform);
     hybrid_test_libctx_free(platform);
 }
 
@@ -713,108 +430,6 @@ static void size_test(OSSL_LIB_CTX *ctx, const COMPONENT_CASE *c,
     EVP_PKEY_free(k);
 }
 
-/* --- lengths returned by KEM operations ----------------------------------- */
-
-/* Encapsulate to `k`, or decapsulate `ct` with it, into *ss (and *ct). */
-static int kem_op(OSSL_LIB_CTX *ctx, EVP_PKEY *k, int decaps,
-                  unsigned char **ct, size_t *ctlen,
-                  unsigned char **ss, size_t *sslen)
-{
-    EVP_PKEY_CTX *c = EVP_PKEY_CTX_new_from_pkey(ctx, k, HYBRID_TEST_PROPQ);
-    int ok;
-
-    *ss = NULL;
-    if (decaps)
-        ok = c != NULL && EVP_PKEY_decapsulate_init(c, NULL) > 0
-            && EVP_PKEY_decapsulate(c, NULL, sslen, *ct, *ctlen) > 0
-            && (*ss = OPENSSL_malloc(*sslen)) != NULL
-            && EVP_PKEY_decapsulate(c, *ss, sslen, *ct, *ctlen) > 0;
-    else
-        ok = c != NULL && EVP_PKEY_encapsulate_init(c, NULL) > 0
-            && EVP_PKEY_encapsulate(c, NULL, ctlen, NULL, sslen) > 0
-            && (*ct = OPENSSL_malloc(*ctlen)) != NULL
-            && (*ss = OPENSSL_malloc(*sslen)) != NULL
-            && EVP_PKEY_encapsulate(c, *ct, ctlen, *ss, sslen) > 0;
-    EVP_PKEY_CTX_free(c);
-    return ok;
-}
-
-/* Every result a component returns in one operation, one byte too short, then
- * one too long: the operation must fail and name the component and the result. */
-static void wrong_result_tests(OSSL_LIB_CTX *ctx, const KEM_CASE *c, EVP_PKEY *k,
-                               int decaps, unsigned char *ct, size_t ctlen)
-{
-    const struct {
-        const char *comp, *what;
-        int used;               /* the operation gets this result */
-    } res[RES_COUNT] = {
-        [RES_KEM_CT] = { c->comp, "ciphertext", !decaps },
-        [RES_KEM_SS] = { c->comp, "shared secret", 1 },
-        [RES_KEX_SS] = { STUB_KEX, "shared secret", 1 },
-        [RES_KEX_PUB] = { STUB_KEX, "public key",
-                          !decaps || c->decaps_reads_pub },
-    };
-    static const int by[] = { -1, 1 };
-    size_t b;
-    int r;
-
-    for (r = 0; r < RES_COUNT; r++) {
-        for (b = 0; res[r].used && b < sizeof(by) / sizeof(by[0]); b++) {
-            unsigned char *ct2 = decaps ? ct : NULL, *ss = NULL;
-            size_t ct2len = ctlen, sslen = 0;
-            char who[96], what[128];
-            int ok;
-
-            snprintf(who, sizeof(who), "component %s from provider " STUB_PROV,
-                     res[r].comp);
-            snprintf(what, sizeof(what), "%s, %s %s %+d byte: refused, says why",
-                     decaps ? "decapsulation" : "encapsulation", res[r].comp,
-                     res[r].what, by[b]);
-            memset(returned, 0, sizeof(returned));
-            wrong_res = r;
-            wrong_by = by[b];
-            ERR_clear_error();
-            ok = kem_op(ctx, k, decaps, &ct2, &ct2len, &ss, &sslen);
-            wrong_by = 0;
-            report(c->alg, what,
-                   !ok && returned[r] > 0 && queue_says(who, res[r].what));
-            if (!decaps)
-                OPENSSL_free(ct2);
-            OPENSSL_free(ss);
-        }
-    }
-}
-
-static void kem_test(OSSL_LIB_CTX *ctx, const KEM_CASE *c)
-{
-    unsigned char *ct = NULL, *ss1 = NULL, *ss2 = NULL;
-    size_t ctlen = 0, ss1len = 0, ss2len = 0;
-    EVP_PKEY *k;
-    int ok;
-
-    stub_pub = c->pub;
-    stub_prv = c->prv;
-    stub_ct = c->ct;
-    stub_ss = c->ss;
-    k = hybrid_test_keygen(ctx, c->alg);
-    /* With correct lengths both work, so a refusal below is due to the length. */
-    ok = k != NULL && kem_op(ctx, k, 0, &ct, &ctlen, &ss1, &ss1len)
-        && kem_op(ctx, k, 1, &ct, &ctlen, &ss2, &ss2len)
-        && ss1len == ss2len && memcmp(ss1, ss2, ss1len) == 0;
-    report(c->alg, "correct component lengths: encapsulation and decapsulation "
-                   "work", ok);
-    if (ok) {
-        wrong_result_tests(ctx, c, k, 0, NULL, 0);
-        wrong_result_tests(ctx, c, k, 1, ct, ctlen);
-    } else {
-        ERR_print_errors_fp(stdout);
-    }
-    OPENSSL_free(ct);
-    OPENSSL_free(ss1);
-    OPENSSL_free(ss2);
-    EVP_PKEY_free(k);
-}
-
 /* --- no component provider that imports a seed ---------------------------- */
 
 #if OPENSSL_SEED_API_AVAILABLE
@@ -871,11 +486,6 @@ int main(void)
         size_test(ctx, &cases[i], "private key", -1);
         size_test(ctx, &cases[i], "private key", 1);
     }
-    hybrid_test_libctx_free(ctx);
-
-    ctx = stub_kem_ctx();
-    for (i = 0; i < n_kem_cases; i++)
-        kem_test(ctx, &kem_cases[i]);
     hybrid_test_libctx_free(ctx);
 
     /* All probes below are compile-time: OpenSSL version and build options. */

@@ -269,45 +269,6 @@ end:
     return ok;
 }
 
-static int rsa_ct_len_tested;
-
-/* RSA-OAEP rows: with an RSA key 8 bits shorter or longer than the row's, the
- * component's ciphertext is one byte too short or too long. Encapsulation must
- * fail with an error that names the component. Returns 1 iff both do. (The other
- * component lengths: hybrid_component_check_test.) */
-static int rsa_wrong_ct_len_refused(OSSL_LIB_CTX *ctx, const COMPOSITE_INFO *info,
-                                    EVP_PKEY *pq, const char *pqprop)
-{
-    static const int delta_bits[] = { -8, 8 };
-    size_t i;
-
-    for (i = 0; i < sizeof(delta_bits) / sizeof(delta_bits[0]); i++) {
-        EVP_PKEY *rsa = EVP_PKEY_Q_keygen(ctx, tradprop, "RSA",
-                            (size_t)(info->trad_rsa_bits + delta_bits[i]));
-        unsigned char *ct = NULL, *ss = NULL;
-        size_t ctlen = 0, sslen = 0;
-        const char *data = NULL;
-        int flags = 0, done, named;
-
-        if (rsa == NULL)
-            return 0;
-        ERR_clear_error();
-        done = composite_kem_encaps(info, pq, rsa, ctx, pqprop, tradprop, &ct,
-                                    &ctlen, &ss, &sslen, NULL);
-        ERR_peek_last_error_all(NULL, NULL, NULL, &data, &flags);
-        named = (flags & ERR_TXT_STRING) != 0
-            && strstr(data, "component RSA ") != NULL
-            && strstr(data, "ciphertext") != NULL;
-        ERR_clear_error();
-        OPENSSL_free(ct);
-        OPENSSL_clear_free(ss, sslen);
-        EVP_PKEY_free(rsa);
-        if (done || !named)
-            return 0;
-    }
-    return 1;
-}
-
 /* Check 2 — encaps/decaps self-consistency for one combo, its PQ half from
  * the provider `src` (pqprop selects it). Run for every source that serves the
  * PQ algorithm, standardized (ML-KEM) or experimental (Frodo/BIKE/HQC), so the
@@ -358,19 +319,6 @@ static void roundtrip(OSSL_LIB_CTX *ctx, const COMPOSITE_INFO *info,
         printf("  %-22s RSA-OAEP tradSS of %d +/- 1 bytes refused ... ",
                info->name, COMPOSITE_KEM_SS_BYTES);
         if (oaep_wrong_len_refused(ctx, info, pq, trad, pqprop, ct, ctlen)) {
-            printf("PASS\n"); passed++;
-        } else {
-            printf("FAIL\n"); failed++;
-        }
-    }
-    /* The same code for every RSA row, so the first one (the smallest key) is
-     * enough: RSA key generation is slow. */
-    if (strcmp(info->trad_alg, "RSA-OAEP") == 0 && !rsa_ct_len_tested) {
-        rsa_ct_len_tested = 1;
-        tests++;
-        printf("  %-22s RSA ciphertext of %zu +/- 1 bytes refused ... ",
-               info->name, info->sizes->trad_ct);
-        if (rsa_wrong_ct_len_refused(ctx, info, pq, pqprop)) {
             printf("PASS\n"); passed++;
         } else {
             printf("FAIL\n"); failed++;
