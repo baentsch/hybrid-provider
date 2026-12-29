@@ -304,7 +304,7 @@ jobs:
       - name: Test — full suite (OpenSSL >= 3.5)
         if: matrix.openssl.pre35 != 'true' && matrix.kem_encoders == 'OFF'
         working-directory: build
-        run: LD_LIBRARY_PATH="$PREFIX/lib64" ctest --output-on-failure --parallel "$(nproc)" --test-load "$(nproc)" -LE 'bench|slow'
+        run: LD_LIBRARY_PATH="$PREFIX/lib64" ctest --output-on-failure --parallel "$(nproc)" -LE 'bench|slow'
 
       # Pre-3.5 the default provider has no native ML-KEM/ML-DSA (and no seed
       # API), so MLX-vs-default checks and the STANDARDIZED composite tiers
@@ -324,7 +324,7 @@ jobs:
       - name: Test — pre-3.5 subset (drop-in over PQ-only oqsprovider)
         if: matrix.openssl.pre35 == 'true' && matrix.kem_encoders == 'OFF'
         working-directory: build
-        run: LD_LIBRARY_PATH="$PREFIX/lib64" ctest --output-on-failure --parallel "$(nproc)" --test-load "$(nproc)" -R "$PRE35_TESTS"
+        run: LD_LIBRARY_PATH="$PREFIX/lib64" ctest --output-on-failure --parallel "$(nproc)" -R "$PRE35_TESTS"
 
       # The tests labelled "kem-encoders", with KEM encoders built into both
       # providers: their encoder parts, skipped in the OFF job, are required
@@ -336,7 +336,7 @@ jobs:
           set -euo pipefail
           sub=()
           if [ "${{ matrix.openssl.pre35 }}" = "true" ]; then sub=(-R "$PRE35_TESTS"); fi
-          LD_LIBRARY_PATH="$PREFIX/lib64" ctest --output-on-failure --parallel "$(nproc)" --test-load "$(nproc)" -L kem-encoders "${sub[@]}"
+          LD_LIBRARY_PATH="$PREFIX/lib64" ctest --output-on-failure --parallel "$(nproc)" -L kem-encoders "${sub[@]}"
 
       # Test-results record (not code coverage; that is the "Code coverage"
       # job): a test can keep passing while it quietly stops
@@ -519,7 +519,7 @@ jobs:
           # dedicated `bench` job's responsibility. -LE slow: the tests labelled
           # slow in CMakeLists.txt (hybrid_alloc_fail_test ~100 s under ASan) run
           # in the weekly legs only.
-          ctest --output-on-failure --parallel "$(nproc)" --test-load "$(nproc)" -E 'hybrid_scenarios_' -LE 'bench|slow'
+          ctest --output-on-failure --parallel "$(nproc)" -E 'hybrid_scenarios_' -LE 'bench|slow'
 
       # The KEM-encoders build beside the shipped one (see the regular job's
       # kem_encoders axis), under the same sanitizers: both providers with KEM
@@ -545,7 +545,7 @@ jobs:
           export LD_LIBRARY_PATH="$PREFIX/lib64"
           export ASAN_OPTIONS="abort_on_error=1:detect_leaks=1:strict_string_checks=1"
           export UBSAN_OPTIONS="print_stacktrace=1:halt_on_error=1"
-          ctest --output-on-failure --parallel "$(nproc)" --test-load "$(nproc)" -L kem-encoders -LE slow
+          ctest --output-on-failure --parallel "$(nproc)" -L kem-encoders -LE slow
 
   # ---------------------------------------------------------------- coverage ---
   # Line/branch/function coverage of the provider sources (HYBRID_COVERAGE=ON,
@@ -645,7 +645,7 @@ jobs:
           # `slow` is included: hybrid_alloc_fail_test's allocation-failure
           # unwinds are most of the reachable error branches, and the slow tests'
           # extra minute or so is cheap on this post-merge leg.
-          ctest --output-on-failure --parallel "$(nproc)" --test-load "$(nproc)" -LE bench
+          ctest --output-on-failure --parallel "$(nproc)" -LE bench
 
       - name: Coverage report
         run: |
@@ -959,7 +959,7 @@ jobs:
           export LD_LIBRARY_PATH="$PREFIX/lib64"
           export ASAN_OPTIONS="abort_on_error=1:detect_leaks=1:strict_string_checks=1"
           export UBSAN_OPTIONS="print_stacktrace=1:halt_on_error=1"
-          ctest --output-on-failure --parallel "$(nproc)" --test-load "$(nproc)" -R "$SAN_PRE35_TESTS"
+          ctest --output-on-failure --parallel "$(nproc)" -R "$SAN_PRE35_TESTS"
 
       # The KEM-encoders build beside the shipped one (see the regular job's
       # kem_encoders axis), under the same sanitizers: both providers with KEM
@@ -985,7 +985,7 @@ jobs:
           export LD_LIBRARY_PATH="$PREFIX/lib64"
           export ASAN_OPTIONS="abort_on_error=1:detect_leaks=1:strict_string_checks=1"
           export UBSAN_OPTIONS="print_stacktrace=1:halt_on_error=1"
-          ctest --output-on-failure --parallel "$(nproc)" --test-load "$(nproc)" -L kem-encoders -R "$SAN_PRE35_TESTS"
+          ctest --output-on-failure --parallel "$(nproc)" -L kem-encoders -R "$SAN_PRE35_TESTS"
 
   # ----------------------------------------------------------------- weekly ---
   # Exhaustive per-OpenSSL-version floor matrix against bleeding-edge liboqs +
@@ -1088,13 +1088,13 @@ jobs:
       - name: Test — full suite (OpenSSL >= 3.5)
         if: matrix.openssl.pre35 != 'true'
         working-directory: build
-        run: LD_LIBRARY_PATH="$PREFIX/lib64" ctest --output-on-failure --parallel "$(nproc)" --test-load "$(nproc)"
+        run: LD_LIBRARY_PATH="$PREFIX/lib64" ctest --output-on-failure --parallel "$(nproc)"
 
       - name: Test — pre-3.5 subset (drop-in over PQ-only oqsprovider)
         if: matrix.openssl.pre35 == 'true'
         working-directory: build
         run: |
-          LD_LIBRARY_PATH="$PREFIX/lib64" ctest --output-on-failure --parallel "$(nproc)" --test-load "$(nproc)" -R "$PRE35_TESTS"
+          LD_LIBRARY_PATH="$PREFIX/lib64" ctest --output-on-failure --parallel "$(nproc)" -R "$PRE35_TESTS"
 
       # The KEM-encoders build beside the shipped one (see the regular job's
       # kem_encoders axis): both providers with KEM encoders, running only the
@@ -1115,7 +1115,7 @@ jobs:
           set -euo pipefail
           sub=()
           if [ "${{ matrix.openssl.pre35 }}" = "true" ]; then sub=(-R "$PRE35_TESTS"); fi
-          LD_LIBRARY_PATH="$PREFIX/lib64" ctest --output-on-failure --parallel "$(nproc)" --test-load "$(nproc)" -L kem-encoders "${sub[@]}"
+          LD_LIBRARY_PATH="$PREFIX/lib64" ctest --output-on-failure --parallel "$(nproc)" -L kem-encoders "${sub[@]}"
 
       # One tracking issue PER OpenSSL leg (the legs fail for different reasons — a
       # build break on the 3.0 floor is not the master test failure), deduped by
