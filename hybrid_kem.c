@@ -89,20 +89,12 @@ hybrid_kem_decapsulate_init(void *vctx, void *vkey, const OSSL_PARAM params[])
 }
 
 /*
- * The component must produce exactly the sizes the row's constant size table
- * lays out on the wire (the lengths passed in). A shorter output would leave
- * unwritten bytes inside the concatenated ciphertext/secret; a different
- * component version (e.g. resized research KEM) must fail, not misframe.
+ * Every component operation below must produce exactly the sizes the row's
+ * constant size table lays out on the wire (hybrid_kem_len_ok). A shorter output
+ * would leave unwritten bytes inside the concatenated ciphertext/secret; a
+ * different component version (e.g. resized research KEM) must fail, not
+ * misframe.
  */
-static int comp_len_ok(const char *what, size_t got, size_t want)
-{
-    if (got == want)
-        return 1;
-    ERR_raise_data(ERR_LIB_PROV, ERR_R_INTERNAL_ERROR,
-                   "hybrid KEM component %s is %zu bytes, expected %zu",
-                   what, got, want);
-    return 0;
-}
 
 /*
  * Encapsulate for a key-exchange component (X25519/ECDH):
@@ -140,7 +132,7 @@ encap_keyexchange(OSSL_LIB_CTX *libctx, const char *propq, const char *alg,
     if (EVP_PKEY_get_octet_string_param(ephemeral,
             OSSL_PKEY_PARAM_ENCODED_PUBLIC_KEY,
             ctext, publen, &publen) <= 0
-        || !comp_len_ok("ephemeral public key", publen, *ctlen))
+        || !hybrid_kem_len_ok(ephemeral, "public key", publen, *ctlen))
         goto end;
 
     /* Derive shared secret: ephemeral private + peer public */
@@ -152,7 +144,7 @@ encap_keyexchange(OSSL_LIB_CTX *libctx, const char *propq, const char *alg,
 
     derlen = *sslen;
     if (EVP_PKEY_derive(dctx, shsec, &derlen) <= 0
-        || !comp_len_ok("key-exchange secret", derlen, *sslen))
+        || !hybrid_kem_len_ok(ephemeral, "shared secret", derlen, *sslen))
         goto end;
 
     *prov = EVP_PKEY_CTX_get0_provider(dctx);   /* the key agreement's provider */
@@ -195,7 +187,7 @@ decap_keyexchange(OSSL_LIB_CTX *libctx, const char *propq,
 
     derlen = *sslen;
     if (EVP_PKEY_derive(dctx, shsec, &derlen) <= 0
-        || !comp_len_ok("key-exchange secret", derlen, *sslen))
+        || !hybrid_kem_len_ok(own_prv, "shared secret", derlen, *sslen))
         goto end;
 
     *prov = EVP_PKEY_CTX_get0_provider(dctx);
@@ -246,8 +238,8 @@ encap_kem(OSSL_LIB_CTX *libctx, const char *propq,
             goto end;
     }
     if (EVP_PKEY_encapsulate(ctx, ctext, ctlen, shsec, sslen) <= 0
-        || !comp_len_ok("ciphertext", *ctlen, want_ct)
-        || !comp_len_ok("shared secret", *sslen, want_ss))
+        || !hybrid_kem_len_ok(pub_key, "ciphertext", *ctlen, want_ct)
+        || !hybrid_kem_len_ok(pub_key, "shared secret", *sslen, want_ss))
         goto end;
     *prov = EVP_PKEY_CTX_get0_provider(ctx);
     ret = 1;
@@ -274,7 +266,7 @@ decap_kem(OSSL_LIB_CTX *libctx, const char *propq,
     if (ctx == NULL
         || EVP_PKEY_decapsulate_init(ctx, NULL) <= 0
         || EVP_PKEY_decapsulate(ctx, shsec, sslen, ctext, ctlen) <= 0
-        || !comp_len_ok("shared secret", *sslen, want_ss))
+        || !hybrid_kem_len_ok(prv_key, "shared secret", *sslen, want_ss))
         goto end;
     *prov = EVP_PKEY_CTX_get0_provider(ctx);
     ret = 1;
