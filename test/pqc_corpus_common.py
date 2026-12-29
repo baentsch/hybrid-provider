@@ -196,6 +196,30 @@ def _der_children(data, start, end):
     return out
 
 
+# DER contents of the two key-identifier extension OIDs (RFC 5280, sec. 4.2.1).
+_OID_SKI = bytes.fromhex('551d0e')      # 2.5.29.14 subjectKeyIdentifier
+_OID_AKI = bytes.fromhex('551d23')      # 2.5.29.35 authorityKeyIdentifier
+
+
+def _bit_string(der, tlv):
+    """The octets of a BIT STRING without unused bits."""
+    tag, start, end = tlv
+    if tag != 0x03 or end <= start or der[start] != 0:
+        raise ValueError('not an octet-aligned BIT STRING')
+    return der[start + 1:end]
+
+
+def _cert_tbs(der):
+    """(tbsCertificate, signature) TLVs of a Certificate and the TLVs of the
+    TBSCertificate fields after the version (RFC 5280, sec. 4.1)."""
+    (_, cs, ce), = _der_children(der, 0, len(der))
+    tbs, _alg, sig = _der_children(der, cs, ce)
+    fields = _der_children(der, tbs[1], tbs[2])
+    if fields and fields[0][0] == 0xa0:              # [0] version
+        fields = fields[1:]
+    return (cs, tbs[2]), sig, fields
+
+
 def cert_public_key_bits(der):
     """The subjectPublicKey bytes of an X.509 certificate (DER), or None.
 
@@ -204,16 +228,38 @@ def cert_public_key_bits(der):
     that no loaded provider would accept.
     """
     try:
-        (_, cs, ce), = _der_children(der, 0, len(der))
-        tbs = _der_children(der, cs, ce)[0]
-        fields = _der_children(der, tbs[1], tbs[2])
-        if fields and fields[0][0] == 0xa0:          # [0] version
-            fields = fields[1:]
+        _tbs, _sig, fields = _cert_tbs(der)
         _, ss, se = fields[5]                        # subjectPublicKeyInfo
-        alg, bits = _der_children(der, ss, se)
-        if bits[0] != 0x03 or bits[2] <= bits[1] or der[bits[1]] != 0:
-            return None
-        return der[bits[1] + 1:bits[2]]
+        _alg, bits = _der_children(der, ss, se)
+        return _bit_string(der, bits)
+    except (ValueError, IndexError):
+        return None
+
+
+def cert_issuance(der):
+    """What links an X.509 certificate (DER) to its issuer, or None if it is
+    malformed: a dict of `tbs` and `signature` (bytes), `issuer` and `subject`
+    (DER Names), `ski` and `aki` (key identifiers, None if absent)."""
+    try:
+        (ts, te), sig, fields = _cert_tbs(der)
+        out = {'tbs': der[ts:te], 'signature': _bit_string(der, sig),
+               'issuer': der[fields[2][1]:fields[2][2]],
+               'subject': der[fields[4][1]:fields[4][2]],
+               'ski': None, 'aki': None}
+        for _, xs, xe in (f for f in fields[6:] if f[0] == 0xa3):  # [3] extensions
+            (_, ls, le), = _der_children(der, xs, xe)
+            for _, es, ee in _der_children(der, ls, le):
+                ext = _der_children(der, es, ee)
+                oid, (_, vs, ve) = der[ext[0][1]:ext[0][2]], ext[-1]
+                if oid == _OID_SKI:
+                    (_, ks, ke), = _der_children(der, vs, ve)
+                    out['ski'] = der[ks:ke]
+                elif oid == _OID_AKI:
+                    (_, ks, ke), = _der_children(der, vs, ve)
+                    out['aki'] = next((der[a:b] for tag, a, b in
+                                       _der_children(der, ks, ke)
+                                       if tag == 0x80), None)  # [0] keyIdentifier
+        return out
     except (ValueError, IndexError):
         return None
 

@@ -863,6 +863,24 @@ if(HYBRID_COMPOSITE)
     # composite KEMs by the composite rows in hybrid_test, which self-skip the
     # standardized rows.
     if(SEED_API)
+    # Tests that need the openssl program to load our provider: not possible in
+    # sanitizer builds, where only programs built with the sanitizer can load it.
+    if(OPENSSL_CLI AND NOT WIN32 AND NOT HYBRID_SANITIZE AND NOT HYBRID_TSAN)
+        find_package(Python3 COMPONENTS Interpreter)
+        if(Python3_FOUND)
+            # The corpus tool must reject a trust anchor with a bad signature.
+            add_test(NAME pqc_corpus_neg_test
+                COMMAND ${Python3_EXECUTABLE} -B
+                        ${CMAKE_SOURCE_DIR}/test/pqc_corpus_neg_test.py
+                        --openssl ${OPENSSL_CLI}
+                        --libpath ${_ossl_libdir}
+                        --module-dir ${CMAKE_BINARY_DIR}
+                        --providers "default hybrid")
+        else()
+            message(STATUS "pqc_corpus_neg_test not registered: no Python 3")
+        endif()
+    endif()
+
     # KAT interop: verify the RFC 10073 test vectors (real cross-impl
     # check against RFC 10073 Appendix E, distilled into composite_sig_kat.txt).
     add_executable(composite_sig_kat_test test/composite_sig_kat_test.c)
@@ -1014,7 +1032,8 @@ if(OPENSSL_CLI AND NOT WIN32)
                 tls-compctx)
 
     # CLI end-to-end coverage for the hybrid + composite SIGNATURE algorithms:
-    # genpkey -> self-signed cert -> verify -> x509 -text -> CMS sign/verify.
+    # genpkey -> CA cert -> cert issued by it -> verify -> x509 -text -> CMS
+    # sign/verify. Needs python3, to corrupt a certificate that must be refused.
     # Complements the in-process hybrid_cert_tls_test (same signatures over TLS).
     # ML-DSA hybrids and the LAMPS composite combos run from the default provider;
     # the oqs-sourced research hybrids run when oqsprovider.so is present and

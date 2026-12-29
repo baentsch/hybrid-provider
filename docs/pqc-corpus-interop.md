@@ -59,7 +59,7 @@ One walk covers all three overlaps the corpus and this provider share:
 
 | Kind | Corpus artifact | Check | Floor |
 |---|---|---|---|
-| `sig` | `…_ta.der` trust-anchor cert | `openssl verify` the self-signed cert | 3.5+ |
+| `sig` | `…_ta.der` trust-anchor cert | `openssl verify -check_ss_sig` the self-signed cert (without the flag OpenSSL trusts an anchor without checking its own signature) | 3.5+ |
 | `kem` | `…_ciphertext.bin` + `…_ss.bin` + `…_priv.der` (+ `…_ee.der`) | decapsulate → match the shipped shared secret; the KEM certificate verifies under the shipped trust anchors (informational) | 3.5+ |
 | `cms` | `…_kemri_*.der` — all RFC 9629 recipient variants (plain HKDF-SHA256, authenticated `_kemri_auth`, user-keying-material `_kemri_ukm`) | `cms -decrypt` → match `expected_plaintext.txt` | 3.6+ |
 
@@ -136,10 +136,12 @@ private key form and the certificate carry the same public key. The certificate
 also gets the corpus's `cert` row, defined by its signature alone ("a valid
 signature, by the associated ML-DSA TA"), from a plain `openssl verify` under
 the trust anchors shipped in the same zip: `Y` when it verifies, `N` when
-OpenSSL reports the signature itself bad, and no row otherwise. "Otherwise"
-covers no anchors shipped, a key no loaded provider decodes, and any other
-verify error, e.g. no shipped anchor matching the issuer the certificate names,
-which says nothing about the signature. The check is informational: the
+OpenSSL reports the signature itself bad, and no row otherwise. When OpenSSL
+finds no issuer, an anchor matching in only one of issuer name and key
+identifier is tried on the signature alone: `Y` if its key verifies it (`-v`
+names the anchor and what matched). "Otherwise" covers no anchors shipped, a key
+no loaded provider decodes, and any other verify error, e.g. no shipped anchor
+that issued the certificate, which says nothing about the signature. The check is informational: the
 signature is the issuer's algorithm, not this provider's code.
 
 Useful flags: `--providers "name[=/path] …"` (what to load), `--propquery` (pin a
@@ -153,7 +155,9 @@ rows
 only for the OIDs this provider serves, each the result of a composition it
 performs: a plain algorithm a component provider serves directly is that
 provider's result, not ours; a missing row means the check did not apply, `N`
-that it ran and failed),
+that it ran and failed; keys shipped as `_seed` / `_expandedkey` / `_both` get
+no row, since only plain ML-DSA/ML-KEM have those forms, but are still
+checked),
 `-v/--verbose` (per-artifact trail behind the summary — each line ends in
 `PASS (ours)`, `PASS (component: <provider>)` naming the component that served
 it, `FAIL (...)`, `NONCONF (...)` with the broken rule,

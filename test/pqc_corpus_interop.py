@@ -76,8 +76,8 @@ from pqc_corpus_common import (  # noqa: E402  (import must follow sys.path setu
     ARC, KEMRI_GLOB, KEMRI_KDF, N_COMPOSITE_KEM_OIDS, N_COMPOSITE_SIG_OIDS,
     OUR_ARCS, OUR_PROJECT, OUR_PROVIDER, PLAINTEXT_FILE, RAW_BASE, SUF_CT,
     SUF_EE, SUF_KEMRI, SUF_KEMRI_AUTH, SUF_KEMRI_AUTH_KDF, SUF_KEMRI_UKM,
-    SUF_PRIV, SUF_SS, SUF_TA, _objects, cert_public_key_bits, embedded_oids,
-    file_oid, files_equal, oid_check, privs, report_oid, soext)
+    SUF_PRIV, SUF_SS, SUF_TA, _objects, cert_issuance, cert_public_key_bits,
+    embedded_oids, file_oid, files_equal, oid_check, privs, report_oid, soext)
 
 # Peers that publish each artifact kind.  Classification is arc-free/capability-
 # driven, but *which peers* ship a given kind is curated: it mirrors the corpus
@@ -103,16 +103,21 @@ PLAINTEXT = os.environ.get('PLAINTEXT', 'Hello, World!')
 
 # x509_vfy.h: the certificate's signature does not verify under its issuer.
 X509_V_ERR_CERT_SIGNATURE_FAILURE = 7
+# x509_vfy.h: no trust anchor matches the issuer the certificate names.
+X509_V_ERR_UNABLE_TO_GET_ISSUER_CERT_LOCALLY = 20
 
 # What generate writes: the corpus readme's "Zip Format (R5)" and "CMS --
 # artifacts_cms_v3.zip" layouts, one directory and one zip each.
 GEN_CERTS = 'artifacts_certs_r5'
 GEN_CMS = 'artifacts_cms_v3'
+# Key identifiers link a certificate to its issuer: a CA certificate must have one
+# (RFC 5280, sec. 4.2.1.2). keyid:always fails, not omits, if the issuer has none.
 GEN_TA_EXT = ('-addext', 'basicConstraints=critical,CA:TRUE',
-              '-addext', 'keyUsage=critical,keyCertSign,cRLSign')
+              '-addext', 'keyUsage=critical,keyCertSign,cRLSign',
+              '-addext', 'subjectKeyIdentifier=hash')
 GEN_EE_EXT = ('basicConstraints=critical,CA:FALSE\n'
               'keyUsage=critical,keyEncipherment\n'
-              'subjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid\n')
+              'subjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid:always\n')
 # A KEM's end-entity certificate is issued by one of our own composite
 # signature trust anchors (the ones _gen_sig writes), so every artifact in the
 # zip is a composition this provider performs. The readme's rule for plain
@@ -579,15 +584,18 @@ class Corpus:
     # load (a SKIP -- peers also ship encodings the spec does not define).  It
     # feeds the compatMatrices CSV and the key-form checks (see _walk_kind).
 
-    @staticmethod
-    def _key_form(priv):
-        """Name a private-key form from its filename (corpus convention)."""
+    # Private-key forms by filename (corpus convention). The CHOICE forms belong
+    # to plain ML-DSA / ML-KEM alone (RFC 9881, RFC 9935; the corpus lists their
+    # OIDs in docs/choice_oids.txt); every other key is the plain _priv.der.
+    PLAIN_FORM = 'priv'
+    CHOICE_FORMS = ('seed', 'expandedkey', 'both')
+
+    @classmethod
+    def _key_form(cls, priv):
+        """Name a private-key form from its filename."""
         b = os.path.basename(priv)
-        for tag, name in (('_seed', 'seed'), ('_expandedkey', 'expandedkey'),
-                          ('_both', 'both')):
-            if b.endswith(tag + SUF_PRIV):
-                return name
-        return 'priv'
+        return next((f for f in cls.CHOICE_FORMS
+                     if b.endswith(f'_{f}{SUF_PRIV}')), cls.PLAIN_FORM)
 
     def _sign_check(self, priv, pub_pem):
         """Sign a fixed message with PRIV (DER) and verify it under PUB_PEM.
@@ -633,7 +641,10 @@ class Corpus:
         pem = ta + '.pem'
         if not self.oss_ok('x509', '-inform', 'DER', '-in', ta, '-out', pem):
             pem = ta
-        served = self.oss_ok('verify', '-no_check_time', '-CAfile', pem, pem)
+        # -check_ss_sig: by default OpenSSL trusts an anchor without checking
+        # its own signature (openssl-verification-options(1)).
+        served = self.oss_ok('verify', '-no_check_time', '-check_ss_sig',
+                             '-CAfile', pem, pem)
         rows = [('cert', served)]
         # Key forms: each shipped private key must load, yield the trust anchor's
         # public key ("consistent") and sign a message that verifies under it --
@@ -676,14 +687,15 @@ class Corpus:
         """(verdict, public key PEM) of a KEM end-entity certificate for the
         corpus compat-matrix `cert` row, defined by the signature alone ("had a
         valid signature, by the associated ML-DSA TA"), from a plain `openssl
-        verify` under the trust anchors shipped beside it:
+        verify` under the trust anchors shipped beside it, or, if that finds no
+        issuer, from _signed_by_anchor:
           True   it verifies (path validation includes that signature);
           False  OpenSSL reports the signature itself bad (error
                  X509_V_ERR_CERT_SIGNATURE_FAILURE);
           None   no row: no anchors shipped, the key does not decode (path
                  validation decodes every key on the path), or any other error,
-                 e.g. no shipped anchor matches the issuer the certificate
-                 names -- which says nothing about its signature."""
+                 e.g. no shipped anchor issued the certificate -- which says
+                 nothing about its signature."""
         pem = ee + '.pem'
         if not self.oss_ok('x509', '-inform', 'DER', '-in', ee, '-out', pem):
             return False, ''
@@ -696,8 +708,53 @@ class Corpus:
         if r.returncode == 0:
             return True, pub
         m = re.search(r'^error (\d+) at ', r.stdout + r.stderr, re.M)
-        return (False if m and int(m.group(1)) == X509_V_ERR_CERT_SIGNATURE_FAILURE
-                else None), pub
+        err = int(m.group(1)) if m else None
+        if err == X509_V_ERR_CERT_SIGNATURE_FAILURE:
+            return False, pub
+        if err != X509_V_ERR_UNABLE_TO_GET_ISSUER_CERT_LOCALLY:
+            return None, pub
+        anchor, link = self._signed_by_anchor(ee)
+        if anchor and self.verbose:
+            print(f'    .. {os.path.basename(ee)}: path validation finds no '
+                  f'issuer; its signature verifies under '
+                  f'{os.path.basename(anchor)}, matched by {link} only')
+        return (True if anchor else None), pub
+
+    def _signed_by_anchor(self, ee):
+        """(anchor, what links them) of the shipped trust anchor whose key
+        verifies certificate *ee*, or (None, '').
+
+        Path validation wants both the issuer name and the authority key
+        identifier to match; some peers get one of them wrong. An anchor that
+        matches either is tried here on the signature alone. No match never
+        means a bad signature: the anchor that issued *ee* may be missing.
+        """
+        with open(ee, 'rb') as f:
+            cert = cert_issuance(f.read())
+        if cert is None:
+            return None, ''
+        tbs, sig, pub = (os.path.join(self.workdir, 'issued-' + n)
+                         for n in ('tbs', 'sig', 'pub.pem'))
+        for path, data in ((tbs, cert['tbs']), (sig, cert['signature'])):
+            with open(path, 'wb') as f:
+                f.write(data)
+        for ta in sorted(glob.glob(os.path.join(os.path.dirname(ee), '*' + SUF_TA))):
+            with open(ta, 'rb') as f:
+                anchor = cert_issuance(f.read())
+            if anchor is None:
+                continue
+            if anchor['subject'] == cert['issuer']:
+                link = 'issuer name'
+            elif cert['aki'] is not None and anchor['ski'] == cert['aki']:
+                link = 'key identifier'
+            else:
+                continue
+            if (self.oss_ok('x509', '-inform', 'DER', '-in', ta, '-noout',
+                            '-pubkey', '-out', pub)
+                    and self.oss_ok('pkeyutl', '-verify', '-pubin', '-inkey', pub,
+                                    '-rawin', '-in', tbs, '-sigfile', sig)):
+                return ta, link
+        return None, ''
 
     def probe_kem(self, ss):
         base = ss[:-len(SUF_SS)]
@@ -922,9 +979,26 @@ class Corpus:
         a component provider serves directly is that provider's result, not
         ours. Within that, no row means the check did not apply, N that it ran
         and failed.
+
+        Private keys shipped as _seed, _expandedkey or _both are checked, but get
+        no row: only plain ML-DSA and ML-KEM have these forms, our algorithms do
+        not, and the corpus counts no such results for them. "consistent" (the
+        private key belongs to the certificate) gets a row only if a plain
+        _priv.der was checked. None of this applies to CMS, whose rows are about
+        a message, not a key file.
         """
+        no_row = set()
+        if fam != 'cms':
+            no_row.update(self.CHOICE_FORMS)
+            if not any(t == self.PLAIN_FORM and ok is not None for t, ok in rows):
+                no_row.add('consistent')
+        left_out = [t for t, ok in rows if t in no_row and ok is not None]
+        if self.verbose and oid in self.ours and left_out:
+            print(f'    .. {peer}: {oid} checked, but no result row: '
+                  f'{", ".join(left_out)} (this algorithm has no such key form)')
         for typ, ok in rows:
-            if self.compat_dir and ok is not None and oid in self.ours:
+            if (self.compat_dir and ok is not None and oid in self.ours
+                    and typ not in no_row):
                 self._compat_row(peer, fam, zip_tag, oid, typ, ok)
             # A cert row is the primary check (handled by _classify) except for
             # a KEM, whose primary is decapsulation.
@@ -939,7 +1013,7 @@ class Corpus:
                     print(f'    .. {label}: ' + (
                         'no row (no anchors shipped, its key not loadable, or '
                         'not verified for a reason other than its signature, '
-                        'e.g. no shipped anchor matches its issuer)'
+                        'e.g. no shipped anchor issued it)'
                         if typ == 'cert' else 'not loadable'))
             elif typ == 'cert':
                 # Informational: the signature is the issuer's algorithm (a
@@ -1176,8 +1250,8 @@ class Corpus:
                 return None
         if (self.oss_ok('req', '-x509', '-key', key, '-subj', subj,
                         '-days', '3650', *GEN_TA_EXT, '-out', pem)
-                and self.oss_ok('verify', '-no_check_time', '-CAfile', pem,
-                                pem)):
+                and self.oss_ok('verify', '-no_check_time', '-check_ss_sig',
+                                '-CAfile', pem, pem)):
             return key, pem
         return None
 
