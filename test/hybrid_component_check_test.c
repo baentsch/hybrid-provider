@@ -497,50 +497,57 @@ static void add_kem_case(const char *kind, const KEM_CASE *c)
     stub_serve(stub_kems, c->comp, stub_kem);
 }
 
+/* The first row of hybrid_kem_table made of a classical component, `kex` if not
+ * NULL, and a PQ one from the stub; HYBRID_KEM_ALG_COUNT if there is none. If
+ * `key_file`, it must have an OID, which key files need. */
+static size_t find_kem_row(OSSL_LIB_CTX *platform, const char *kex, int key_file)
+{
+    size_t i;
+
+    for (i = 0; i < HYBRID_KEM_ALG_COUNT; i++) {
+        const HYBRID_KEM_INFO *info = &hybrid_kem_table[i];
+        const char *alg1 = info->component[HYBRID_COMP_ALG1].name;
+
+        if (info->n_comp == 2 && !HYBRID_KEM_ROW_SEEDED(i)
+                && (!key_file || info->oid != NULL)
+                && (kex == NULL || strcmp(alg1, kex) == 0)
+                && !stub_only(platform, alg1,
+                              info->component[HYBRID_COMP_ALG1].group)
+                && stub_only(platform, info->component[HYBRID_COMP_ALG2].name,
+                             info->component[HYBRID_COMP_ALG2].group))
+            break;
+    }
+    return i;
+}
+
+static void find_kem(OSSL_LIB_CTX *platform, int key_file)
+{
+    size_t i = find_kem_row(platform, NULL, key_file);
+    COMPONENT_CASE c = { 0 };
+
+    if (i < HYBRID_KEM_ALG_COUNT)
+        c = (COMPONENT_CASE){ hybrid_kem_table[i].hybrid_name,
+                              hybrid_kem_table[i].component[HYBRID_COMP_ALG2].name,
+                              hybrid_kem_sizes[i].comp[HYBRID_COMP_ALG2].pub,
+                              hybrid_kem_sizes[i].comp[HYBRID_COMP_ALG2].prv,
+                              key_file, 0 };
+    add_case(key_file ? "hybrid KEM with key files" : "hybrid KEM", &c);
+}
+
 /* Add the first hybrid KEM made of STUB_KEX and a PQ KEM from the stub. */
 static void find_kem_ops(OSSL_LIB_CTX *platform)
 {
+    size_t i = find_kem_row(platform, STUB_KEX, 0);
     KEM_CASE c = { 0 };
-    size_t i;
 
-    for (i = 0; i < HYBRID_KEM_ALG_COUNT && c.alg == NULL; i++) {
-        const HYBRID_KEM_INFO *info = &hybrid_kem_table[i];
+    if (i < HYBRID_KEM_ALG_COUNT) {
         const HYBRID_COMP_SIZES *sz = &hybrid_kem_sizes[i].comp[HYBRID_COMP_ALG2];
 
-        if (info->n_comp == 2 && !HYBRID_KEM_ROW_SEEDED(i)
-                && strcmp(info->component[HYBRID_COMP_ALG1].name, STUB_KEX) == 0
-                && stub_only(platform, info->component[HYBRID_COMP_ALG2].name,
-                             info->component[HYBRID_COMP_ALG2].group))
-            c = (KEM_CASE){ info->hybrid_name,
-                            info->component[HYBRID_COMP_ALG2].name,
-                            sz->pub, sz->prv, sz->ct, sz->ss, 0 };
+        c = (KEM_CASE){ hybrid_kem_table[i].hybrid_name,
+                        hybrid_kem_table[i].component[HYBRID_COMP_ALG2].name,
+                        sz->pub, sz->prv, sz->ct, sz->ss, 0 };
     }
     add_kem_case("hybrid KEM", &c);
-}
-
-/* Add the first hybrid KEM made of a classical component and a PQ one from the
- * stub. If `key_file`, it must have an OID, which key files need. */
-static void find_kem(OSSL_LIB_CTX *platform, int key_file)
-{
-    COMPONENT_CASE c = { 0 };
-    size_t i;
-
-    for (i = 0; i < HYBRID_KEM_ALG_COUNT && c.alg == NULL; i++) {
-        const HYBRID_KEM_INFO *info = &hybrid_kem_table[i];
-        const HYBRID_COMP_SIZES *sz = &hybrid_kem_sizes[i].comp[HYBRID_COMP_ALG2];
-
-        if (info->n_comp != 2 || HYBRID_KEM_ROW_SEEDED(i)
-                || (key_file && info->oid == NULL)
-                || stub_only(platform, info->component[HYBRID_COMP_ALG1].name,
-                             info->component[HYBRID_COMP_ALG1].group)
-                || !stub_only(platform, info->component[HYBRID_COMP_ALG2].name,
-                              info->component[HYBRID_COMP_ALG2].group))
-            continue;
-        c = (COMPONENT_CASE){ info->hybrid_name,
-                              info->component[HYBRID_COMP_ALG2].name,
-                              sz->pub, sz->prv, key_file, 0 };
-    }
-    add_case(key_file ? "hybrid KEM with key files" : "hybrid KEM", &c);
 }
 
 #ifdef HYBRID_HAVE_TLS_SIGALG
