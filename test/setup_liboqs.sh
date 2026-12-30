@@ -7,8 +7,8 @@
 #
 # Run on its own (CI fills its liboqs cache this way), or sourced by
 # setup_oqs_interop.sh, which builds oqs-provider on top. CI keys its liboqs
-# cache on this file and test/oqs_pins.env: everything that decides how liboqs
-# is built belongs in them, and nothing about oqs-provider does here.
+# cache on this file and the LIBOQS_REF pin: everything that decides how
+# liboqs is built belongs in them, and nothing about oqs-provider does here.
 #
 #   OPENSSL_PREFIX  OpenSSL to build against (default: the repo's .local/, which
 #                   you build yourself first). No system OpenSSL is assumed.
