@@ -49,3 +49,20 @@ whichever OpenSSL provider supplies them — this is provider-agnostic by design
 and any provider may be used (for example the OpenSSL default provider or
 oqsprovider). Issues in those upstream components should be reported to the
 respective projects rather than here.
+
+## Verifying a release
+
+The maintainer signs the git tag of each release with an SSH key used only for
+that. To check a tag in a clone of this repository (git 2.34 and OpenSSH 8.2 or
+later):
+
+```sh
+echo 'hybrid-provider ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILIYEbOahw/0dBpRpKULlZWHLgEL4yxampTXNaueAP2L' > allowed_signers
+git -c gpg.ssh.allowedSignersFile=allowed_signers verify-tag v0.1.0
+```
+
+A valid tag gives `Good "git" signature for hybrid-provider`. If the output says
+`No principal matched`, another key signed it: do not trust the tag. A valid
+signature shows that the release is the maintainer's; it says nothing about how
+secure the code is. GitHub lists the same key at
+<https://api.github.com/users/baentsch/ssh_signing_keys>.

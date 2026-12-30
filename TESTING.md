@@ -95,7 +95,8 @@ imports a seed (`hybrid_component_check_test`, against a stub provider built int
 the test, so it needs no oqsprovider),
 TLS code-point parity (`hybrid_capability_test`), provider coexistence
 (`hybrid_coexist_test`), cede-to-default withdrawal of the default provider's
-hybrids (`hybrid_cede_test`), robustness under adverse load and query/init
+hybrids (`hybrid_cede_test`), cede-to-providers withdrawal of what other named
+providers serve (`hybrid_cede_providers_test`), robustness under adverse load and query/init
 ordering (`hybrid_adverse_test` — merely activating the provider must not break
 `SSL_CTX_new`; init tolerates being loaded before the default provider, being
 activated twice, and a pre-registered colliding OID; the first fetch after load

@@ -136,6 +136,7 @@ hybrid-provider/
     ├── hybrid_cfrg_test.c         ← CFRG framework instances vs a reference from draft-irtf-cfrg-hybrid-kems
     ├── hybrid_config_test.c       ← cnf-driven component selection
     ├── hybrid_compctx_test.c      ← private component context (Frodo/BIKE/HQC)
+    ├── hybrid_pkcs11_test.c       ← components from PKCS#11 tokens (Kryoptic, NSS softokn); opt-in, weekly
     ├── hybrid_coexist_test.c      ← provider coexistence
     ├── hybrid_threads_test.c      ← concurrency/fork/teardown stress (ASan/TSan)
     ├── hybrid_matrix_test.c       ← full cross-version matrix vs oqsprovider
@@ -150,6 +151,7 @@ hybrid-provider/
     ├── composite_sig_bench.c      ← composite cert size + cert-gen/verify benchmark
 │   ├── composite_kem_bench.c      ← composite KEM keygen/encaps/decaps + pk/ct/sk sizes
     ├── hybrid_bench.c             ← keygen/encaps/decaps benchmark vs default provider
+    ├── hybrid_speed.py            ← `openssl speed` for hybrids per provider setup, with the providers that ran
     ├── bench_util.c               ← shared benchmark/perf-guard helpers (min single-op latency)
     ├── provider_matrix.c          ← cross-provider interop + perf matrix (wolf/mldsa-native/oqs)
     ├── probe_oqs_hybrid.c         ← probe oqsprovider hybrid KEM raw/wire layout
@@ -160,6 +162,7 @@ hybrid-provider/
     ├── pqc_kem_cms_interop.sh     ← both-way composite KEM CMS interop vs kemri_toy
     ├── setup_oqs_interop.sh       ← (re)build the from-source liboqs + oqsprovider interop peer
     ├── setup_liboqs.sh            ← its liboqs half (CI caches liboqs on this file alone)
+    ├── setup_pkcs11_interop.sh    ← build pkcs11-provider + the two PKCS#11 soft tokens from source
     └── hybrid_scenarios.sh        ← CLI (s_server/s_client) TLS interop harness
 └── integrations/          ← downstream integration demos (Docker; not built by CMake)
     └── curl-nginx-3alg/   ← curl↔nginx TLS 1.3: interop vs oqsprovider's own hybrids
