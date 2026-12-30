@@ -294,7 +294,7 @@ docker run --rm hyp-3alg-perf speed X25519MLKEM768 SecP384r1MLKEM1024 \
 
 runs `openssl speed` for each algorithm under each setup and says which
 providers ran it. An excerpt (one local run, `-t 1`, OpenSSL 4.1.1,
-oqsprovider a145b4e, liboqs 0.17.0):
+oqsprovider 4e35abd, liboqs 0.17.0):
 
 ```
 X25519MLKEM768                        keygen/s          encaps/s          decaps/s

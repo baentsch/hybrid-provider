@@ -159,7 +159,7 @@ to the corpus yet — the capability is in place, participation would be opt-in.
 | ML-DSA-87 | `mldsa87_ecdsa_p384`, `mldsa87_ecdsa_bp384`, `mldsa87_ed448`, `mldsa87_rsa3072_pss`, `mldsa87_rsa4096_pss`, `mldsa87_ecdsa_p521` |
 
 **TLS code points** for these are the one documented exception to "code points
-match their origin": `draft-reddy-tls-composite-mldsa` (not WG-adopted) proposed
+match their origin": `draft-reddy-tls-composite-mldsa` (now `draft-ietf-tls-composite-mldsa`) proposed
 points in a range that collided with OpenSSL 4.1 native SLH-DSA (`0x0912`), so the
 provider assigns **private-use** points `0xFFE0…` (RFC 8446 §4.2.3) instead. See
 `design.md` §get_capabilities.

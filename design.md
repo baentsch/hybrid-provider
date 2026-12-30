@@ -880,7 +880,7 @@ which compares them against the live default/oqsprovider capabilities.
 
 The **standardized composite signatures** (`composite_sig_caps.c`) are the one
 exception to "code points match their origin". `draft-reddy-tls-composite-mldsa`
-(an individual draft, not WG-adopted, TBD in IANA) enumerates which composite
+(now `draft-ietf-tls-composite-mldsa`, not registered by IANA) enumerates which composite
 combos become TLS sigalgs, but its own code points sit in IANA-managed
 SignatureScheme space — where a later real allocation can overrun a provisional
 value. That happened: OpenSSL 4.1 added native SLH-DSA at `0x0911`–`0x091C`,

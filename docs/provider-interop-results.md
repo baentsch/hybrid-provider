@@ -9,11 +9,12 @@ loaded into one process on OpenSSL master:
 | **default** (OpenSSL master, 4.2.0-dev, 13 Oct 2026 build) | native PQ + native MLX hybrids | ML-KEM-512/768/1024, ML-DSA-44/65/87, MLX hybrids |
 | **wolfProvider** (1.2.2, wolfSSL master, `--enable-mlkem --enable-mldsa`) | native PQ + native MLX hybrids | ML-KEM-512/768/1024, ML-DSA-44/65/87, X25519MLKEM768 / SecP256r1MLKEM768 / SecP384r1MLKEM1024 |
 | **mldsa-native-provider** (e06123f, version 0.1.0-dev-2.1.0: mldsa-native v2.1.0, native backend) | native ML-DSA only | ML-DSA-44/65/87 |
-| **oqsprovider** (a145b4e with liboqs 0.17.0, the pins in `test/oqs_pins.env`) | native *hybrids* only on ≥3.5 | p384_mlkem768, p256_mldsa44, Falcon/MAYO/Frodo/BIKE… — **not** standalone ML-KEM/ML-DSA (ceded to default) |
+| **oqsprovider** (4e35abd with liboqs 0.17.0) | native *hybrids* only on ≥3.5 | p384_mlkem768, p256_mldsa44, Falcon/MAYO/Frodo/BIKE… — **not** standalone ML-KEM/ML-DSA (ceded to default) |
 | **hybrid-provider** (this repo, main f172cbf) | composes hybrids & composites from any of the above | all hybrid KEMs/sigs + composites |
 
 **Run:** 2026-12-21, local machine (x86_64), both legs (master and 3.4.2) on the
-same day with the same provider commits.
+same day with the same provider commits. A re-run on 2026-12-30 (main 9010dc7,
+oqsprovider a145b4e) gave the same interoperability results.
 
 On OpenSSL ≥3.5 oqsprovider stops registering the standardized ML-KEM/ML-DSA
 primitives (the default provider now owns them), so it cannot be measured

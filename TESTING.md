@@ -123,14 +123,23 @@ copy a key pair); it also decodes and re-encodes the draft's X.509 example keys,
 check that tests every seeded row, X-Wing and the two experimental ML-KEM-1024
 instances, against a reference written from `draft-irtf-cfrg-hybrid-kems`
 (`hybrid_cfrg_test`: key from seed, derandomized encapsulation with the row's
-label, decapsulation, suffix-free labels; 3.5+, SKIP below), the drop-in replacement test
+label, decapsulation, suffix-free labels; 3.5+, SKIP below), the three instances
+of `draft-irtf-cfrg-concrete-hybrid-kems` against the draft's vectors
+(`cfrg_kat_test`; 3.5+, SKIP below), extraction of each component as a key of its
+own, with the same bytes as inside the hybrid (`hybrid_extract_test`), the
+`pkey -text` output of every key type (`hybrid_text_test`), the `HYBRID_LOG`
+output for dropped groups and per operation (`hybrid_log_test`), the drop-in replacement test
 over a
 PQ-only [oqsprovider](https://github.com/open-quantum-safe/oqs-provider)
 (`hybrid_replace_test`, below), and — with `-DHYBRID_COMPOSITE` — the composite
 combiner, provider and RFC 10073 KAT tests (`composite_sig_test`,
-`composite_sig_evp_test`, `composite_sig_kat_test`) plus composite CMS `SignedData`
-(`composite_sig_cms_test`, below). Each self-skips cleanly when its prerequisites are
-absent.
+`composite_sig_evp_test`, `composite_sig_kat_test`), the composite KEM combiner
+and KAT tests (`composite_kem_test`; `composite_kem_kat_test`, run on the
+composite ML-KEM and the composite FrodoKEM vectors), composite CMS `SignedData`
+(`composite_sig_cms_test`, below) and the check of README.md's algorithm counts
+against the tables (`hybrid_count_test`). Each self-skips cleanly when its
+prerequisites are absent. The fuzz harnesses are described in
+[docs/FUZZING.md](docs/FUZZING.md).
 
 ### Cross-provider methodology (`hybrid_methodology_test`)
 
