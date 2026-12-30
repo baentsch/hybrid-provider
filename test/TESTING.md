@@ -5,9 +5,6 @@ tabulates how many tests each of the provider's 162 algorithms is actually
 exercised by. The root [TESTING.md](../TESTING.md) remains the how-to-run guide;
 this file is the *what-covers-what* map.
 
-> **Note on the path:** the request asked for `tests/TESTING.md`; this project's
-> test directory is `test/` (singular), so the file lives at `test/TESTING.md`.
-
 ## How the counts were produced
 
 - Build: `build-exp-kemenc` — OpenSSL **4.2.0-dev**, `-DHYBRID_COMPOSITE=ON`,
@@ -63,7 +60,7 @@ TLS-share `ENCODED_PUBLIC_KEY` exchange path for the OQS-legacy ML-KEM hybrids;
 
 ## Test purposes (two lines each)
 
-### In-process functional (`ctest` #1–#30, #37–#39, #41–#47)
+### In-process functional (`ctest` #1–#30, #37–#39, #41–#47, #49–#51)
 
 #### 1. hybrid_interop_test
 
@@ -185,6 +182,15 @@ TLS-share `ENCODED_PUBLIC_KEY` exchange path for the OQS-legacy ML-KEM hybrids;
 #### 47. composite_frodokem_kat_test
 
 — `composite_kem_kat_test` (#29) over the composite FrodoKEM vectors of `draft-song-lamps-pq-composite-frodokem-02` (`test/composite_frodokem_kat.txt`, from `test/regen_composite_frodokem_kat.py`): the same checks, plus `dk_pkcs8_v2` (a version 2 OneAsymmetricKey carrying `ek`) decoding to `dk`'s key. FrodoKEM comes from oqsprovider, required (fails closed without it); the vectors' CA is ML-DSA-65, so 3.5+. `composite_frodokem_kat_failclosed_test` checks that failure: the same run with `HYBRID_TEST_EXP_PEERS` naming no loadable provider must FAIL with "experimental-PQ role providers unavailable"; a skip fails it.
+#### 49. hybrid_cede_providers_test
+
+— cede-to-providers, over the whole inventory: with oqsprovider named, this provider withdraws exactly the names oqsprovider serves, whichever is loaded first; without the key, both keep them. A listed provider that cannot be loaded, or this provider itself, cedes nothing. If both give way to each other (`OQS_CEDE_HYBRIDS`), nothing is left unserved. Fails without oqsprovider. Not in the per-algorithm counts below.
+#### 50. hybrid_component_check_test
+
+— Component providers that do not fit, played by a stub provider built into the test: a key of another size than in our tables can be generated, but not exported or saved in a layout that stores no lengths; a seed that no provider imports fails key generation. Every failure must give its reason. Not in the per-algorithm counts below.
+#### 51. hybrid_entry_guard_test
+
+— Every dispatch function the provider registers, called directly with hostile arguments (NULL pointers, contexts without a successful init, incomplete keys, wrongly typed or sized params): each must return cleanly and fail closed. The functions come from the loaded provider, so new ones are covered automatically. Not in the per-algorithm counts below.
 
 ### Benchmarks (guard-only smoke under `ctest`)
 
@@ -237,6 +243,12 @@ the functional suite without them (the fast inner loop). See design.md
 #### 36. hybrid_scenarios_sig_interop
 
 — Cross-provider private-key-file interop for hybrid signatures: hybrid-written key read back by oqs and vice versa (composite excluded).
+
+### Corpus tool
+
+#### 52. pqc_corpus_neg_test
+
+— Offline test of `pqc_corpus_interop.py`: a trust anchor with a corrupted signature is refused, result rows follow the corpus's key forms, a KEM certificate counts as verified only if the anchor signed it, and generated certificates name their issuer by key identifier. 3.5+, needs Python 3; not registered in sanitizer builds. Not in the per-algorithm counts below.
 
 ### Opt-in peer tests (off unless enabled in CMake)
 

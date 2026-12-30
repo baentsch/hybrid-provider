@@ -2,8 +2,10 @@
 
 Everything that has to be repeated or re-validated for each release. Copy the
 list into the release's tracking issue and tick each item there. An item that
-cannot be ticked blocks the release, or is recorded in the release notes
-([CHANGES.md](../CHANGES.md)) as a known gap, with a reason.
+cannot be ticked blocks the release, or gets its reason in the tracking issue.
+If users of the release can run into it, it is also a known gap: listed under
+*Known gaps* in the release notes ([CHANGES.md](../CHANGES.md)), unless another
+document already states it.
 
 Rule for contributors: a PR that adds something to repeat per release (a new
 drift job, a new external interop peer, a new vendored vector file, a new
@@ -23,22 +25,18 @@ These hold the first release and do not repeat afterwards.
       `composite_sig_*` / `COMPOSITE_SIG_*` (files, functions, types, tests)
       beside the KEM family's `composite_kem_*` / `COMPOSITE_KEM_*`. Renamed
       before the first release, while no downstream code depended on the names.
-- [ ] IETF Hackathon corpus, both directions. *We read them* is in place
-      ([pqc-corpus-interop.md](pqc-corpus-interop.md)). *They read us* is not
-      yet: our `generate` artifacts have to be submitted to
-      [IETF-Hackathon/pqc-certificates](https://github.com/IETF-Hackathon/pqc-certificates)
-      and the corpus CI has to verify them against every other implementation
-      there. Every failure on either side must be explained: full conformance
-      of every peer cannot be achieved before a release, so a peer failure
-      does not block it if we can name the spec rule the peer breaks (a
-      NONCONF in our tool, or the corresponding report on their side). An
-      unexplained failure blocks. Submit last: only once every other
-      item here is done and our own tests show compliance, that is, every
-      STANDARDS.md §2 *Conformance evidence* block for a submitted algorithm
-      lists nothing as *not yet tested*. The submission is a maintainer
-      action.
+- [x] IETF Hackathon corpus, *we read them*: every artifact of the corpus's
+      producers for an algorithm we serve is read, or its failure is explained by
+      the spec rule it breaks or the wrong OID it carries
+      ([pqc-corpus-interop.md](pqc-corpus-interop.md)). Checked on 2026-12-30 at
+      `0d76fc8` against corpus `ac57d88`. *They read us*, the confirmation by the
+      other producers, is still open: it needs our submission, which follows the
+      tag (section B, *Interoperability*).
 
 ## B. Every release
+
+The boxes in this section stay empty here: they are ticked in the release's
+tracking issue.
 
 ### Scheduled jobs and their issues
 
@@ -80,10 +78,11 @@ is reviewed at code freeze, early enough to fix what has to be fixed.
       interop failure), a documented claim that is not true, or a provisional
       identifier that clashes with a released one. It can stay open if it is a
       feature or future work, if it waits for an upstream release, or if it is
-      a gap the release notes state. The report goes into the release's
+      a gap the documentation states. The report goes into the release's
       tracking issue, and a maintainer decides on each recommendation.
 - [ ] Each issue kept open that users of the release can run into is listed,
-      with its number, under *Known gaps* in [CHANGES.md](../CHANGES.md).
+      with its number, under *Known gaps* in [CHANGES.md](../CHANGES.md),
+      unless another document already states it.
       Before tagging, issues opened since the report are reviewed the same way.
 
 ### Security review ([SECURITY.md](../SECURITY.md))
@@ -142,8 +141,19 @@ is reviewed at code freeze, early enough to fix what has to be fixed.
       peer's artifact breaks: check it still holds, and that it is listed under
       *Peer non-conformance* in [pqc-corpus-interop.md](pqc-corpus-interop.md),
       with any new one added there. A FAIL is unexplained and blocks.
-      If our `generate` output differs from what was last submitted, submit it
-      again.
+- [ ] Rehearse the corpus submission locally: other implementations read our
+      `generate` output (the corpus CI's checkers that implement our
+      algorithms), and the corpus's own file checks pass on it. Every failure is
+      explained, as above. Every STANDARDS.md §2 *Conformance evidence* block for
+      a submitted algorithm lists nothing as *not yet tested*.
+- [ ] After tagging: if there is no submission yet, or our `generate` output
+      has changed since the last one, submit artifacts generated from the release
+      commit to
+      [IETF-Hackathon/pqc-certificates](https://github.com/IETF-Hackathon/pqc-certificates),
+      whose CI and other producers then check them. It does not hold the release,
+      as it depends on others. The submission is a maintainer action. Then update
+      the statements in STANDARDS.md and
+      [pqc-corpus-interop.md](pqc-corpus-interop.md) on what has been submitted.
 - [ ] Composite ML-KEM CMS (KEMRI) both ways against kemri_toy:
       `test/pqc_kem_cms_interop.sh`, with no FAIL.
 - [ ] Third-party component providers: rerun `provider_matrix` and update
@@ -168,13 +178,17 @@ is reviewed at code freeze, early enough to fix what has to be fixed.
 - [ ] Set the release version in `project()` in `CMakeLists.txt`, its one
       source. The provider reports it as `OSSL_PROV_PARAM_VERSION`, and
       `hybrid_dispatch_test` (D3) checks that it does.
-- [ ] [CHANGES.md](../CHANGES.md) has the release's entry: contents,
-      requirements, known gaps (including every item above that could not be
-      ticked) and provisional identifiers. Each links to where the facts live
-      instead of copying them.
+- [ ] [CHANGES.md](../CHANGES.md) has the release's entry, with its date: what
+      changed since the previous release, first of all what breaks existing use
+      (algorithms removed, identifiers, key formats or defaults changed), and
+      the known gaps no other document states. It does not repeat README.md or
+      STANDARDS.md.
 - [ ] README.md's *Algorithms served* line matches the tables
       (`hybrid_count_test`).
 - [ ] CLAUDE.md's project structure lists every test file, and TESTING.md
       describes every test.
 - [ ] SECURITY.md's *Status* section and the README banner still describe the
       project's status correctly.
+- [ ] The release tag `v<version>` is signed (`git tag -s`) and, before it is
+      pushed, passes the check in SECURITY.md, *Verifying a release*. The version
+      in that section's command is this release's.

@@ -6,36 +6,15 @@ metadata*). The version is set once, by `project()` in
 [CMakeLists.txt](CMakeLists.txt). The provider reports it as
 `OSSL_PROV_PARAM_VERSION`, as shown by `openssl list -providers -verbose`.
 
-An entry links to the documents that hold the facts and does not copy them:
-the algorithm inventory is in [README.md](README.md), conformance per
-specification in [STANDARDS.md](STANDARDS.md) §2, key formats in
-[KEYS.md](KEYS.md).
+An entry lists what changed since the previous release, and the known gaps no
+other document states. What the provider contains and requires is in
+[README.md](README.md), conformance per specification in
+[STANDARDS.md](STANDARDS.md) §2.
 
-## 0.1.0 (unreleased)
+## 0.1.0 (2027-01-01)
 
-First release.
+First release. [README.md](README.md) describes what it contains and requires,
+[STANDARDS.md](STANDARDS.md) what has been tested against which specification.
 
-### Contents
-
-<!-- What the release serves, one line per family, each linking to its
-     README.md table and its STANDARDS.md section. -->
-
-### Requirements
-
-<!-- The OpenSSL floors per family, as README.md states them and the weekly
-     matrix confirms (checklist: "Platform and robustness"). -->
-
-Which oqsprovider and liboqs to use with it:
-[Component provider versions](README.md#component-provider-versions).
-
-### Known gaps
-
-<!-- Every checklist item that could not be ticked, with its reason, and every
-     *Not yet tested* item of a STANDARDS.md §2 *Conformance evidence* block,
-     linked rather than restated. -->
-
-### Provisional identifiers
-
-<!-- The private-use TLS code points and private OID arcs this release uses,
-     and that they give way to assigned values (checklist: "Provisional
-     identifiers"). -->
+Private-use and prototype identifiers (OIDs, TLS code points) can change in a
+later release. Keys and certificates that use them may then stop working.
