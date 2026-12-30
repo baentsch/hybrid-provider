@@ -18,3 +18,12 @@ First release. [README.md](README.md) describes what it contains and requires,
 
 Private-use and prototype identifiers (OIDs, TLS code points) can change in a
 later release. Keys and certificates that use them may then stop working.
+
+### Known gaps
+
+- A hybrid signature accepts any fixed-length digest the caller names, weak ones
+  such as MD5 and SHA-1 included, and is then only as collision-resistant as that
+  digest ([USAGE.md](USAGE.md), *Digests*).
+- `component-providers` takes at most 8 providers. Further names are ignored
+  without an error.
+- Some malformed private keys are refused without an error that says what is wrong.
