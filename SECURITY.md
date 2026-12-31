@@ -41,6 +41,9 @@ project's experimentation and interoperability goals.
 - There is no guaranteed response time or fix commitment; triage is best-effort
   by the maintainer(s).
 
+When a fix for a security-relevant defect is published, the project notifies
+known redistributions of this project (see [GOVERNANCE.md](GOVERNANCE.md)).
+
 ## Scope
 
 This repository implements hybrid and composite constructions on top of

@@ -22,14 +22,22 @@ AI coding assistant — this is the project's method by design. Whatever tools a
 used, the bar for merging is unchanged: the change must be correct, keep the test
 suite green, and keep the docs in step with the code. Every contribution —
 including AI-generated code — has been and will continue to be reviewed and
-approved by a human maintainer before it is merged; AI tooling may assist that
-review but never replaces it, and a human maintainer is accountable for each
-change that lands. This is development review for correctness, test coverage and
-design fit — **not** a formal security audit, and it does not change the
-project's "not for production use" status (see [SECURITY.md](SECURITY.md)).
+approved by a human committer or maintainer (see [GOVERNANCE.md](GOVERNANCE.md))
+before it is merged; AI tooling may assist that review but never replaces it, and
+a human committer or maintainer is accountable for each change that lands. This
+is development review for correctness, test coverage and design fit — **not** a
+formal security audit, and it does not change the project's "not for production
+use" status (see [SECURITY.md](SECURITY.md)).
 
 ## Getting started
 
+- Looking for something to work on? Issues labelled
+  [good first issue](https://github.com/baentsch/hybrid-provider/labels/good%20first%20issue)
+  are suited to newcomers; those labelled
+  [help wanted](https://github.com/baentsch/hybrid-provider/labels/help%20wanted)
+  are larger, or need a setup or experience the project lacks. Questions are
+  welcome in the issue itself. [GOVERNANCE.md](GOVERNANCE.md#roles) describes
+  how contributors can become committers and maintainers.
 - Build the provider as described in the [README](README.md#build). A dev build
   is the same build — there is no separate developer configuration.
 - Run the test suite (`ctest`) before and after your change; see
