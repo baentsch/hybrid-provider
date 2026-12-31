@@ -82,6 +82,7 @@ hybrid-provider/
 ├── CONTRIBUTING.md        ← code conventions, layout, adding a hybrid (contributor doc)
 ├── REVIEW.md              ← what a PR review looks for, what it leaves to CI
 ├── CHANGES.md             ← release notes; the version itself is set in CMakeLists.txt project()
+├── GOVERNANCE.md          ← principles, roles, decision making, redistributions
 ├── openssl/               ← reference OpenSSL checkout (not built)
 ├── hybrid_prov.c          ← provider init, query_operation, capabilities
 ├── hybrid_keymgmt.c       ← keymgmt dispatch (hybrid keys)

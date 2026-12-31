@@ -365,6 +365,7 @@ such changes.
 | | [docs/](docs/) | Interop results, benchmarks, fuzzing, release checklist |
 | Project | [SECURITY.md](SECURITY.md) | Security status and reporting (no embargo or CVE process) |
 | | [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) | Expected conduct |
+| | [GOVERNANCE.md](GOVERNANCE.md) | Principles, roles, decision making, redistributions and continuity |
 
 ## License
 
