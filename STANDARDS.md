@@ -94,8 +94,8 @@ clean failure on a tampered ciphertext or malformed key. The §4.2 and §4.3
 checks, through this provider (`hybrid_op_neg_test` K7, every row): a client key
 share whose ML-KEM encapsulation key fails the FIPS 203 §7.2 check (a
 coefficient ≥ q) gives no encapsulation; an ECDHE point of the right
-size that is off the curve, or in SEC 1 hybrid form (`0x06`/`0x07`) instead of
-uncompressed, is refused in the client's key share and in the server's; and an X25519 or
+size that is off the curve, or starts with `0x06` or `0x07` instead of `0x04`
+(uncompressed), is refused in the client's key share and in the server's; and an X25519 or
 X448 point of low order (u = 0 and u = 1), which gives the all-zero shared
 secret, is refused on either side. Each refusal is a failure, never a secret.
 

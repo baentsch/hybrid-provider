@@ -1802,12 +1802,13 @@ int hybrid_component_len_ok(const char *alg, EVP_PKEY *comp, const char *what,
                             size_t got, size_t want);
 /*
  * 1 if pub[0..len), an EC component's public key on curve `group`, starts as an
- * uncompressed point (0x04 || X || Y), the only form our fixed-size layouts
- * hold. The SEC 1 hybrid form (0x06/0x07) has the same length, and EC import
- * takes it, but RFC 5480 sec. 2.2 says it MUST be rejected; TLS 1.3 (RFC 9846
- * sec. 4.3.8.2), the CFRG KEMs and the composite specifications allow only the
- * uncompressed form. Otherwise 0, error raised. Always 1 for a component
- * without a curve (`group` NULL).
+ * uncompressed point (0x04 || X || Y). For raw KEM public keys and ciphertexts
+ * and for composite keys: TLS 1.3 (RFC 9846 sec. 4.3.8.2), the CFRG KEMs and the
+ * composite specifications allow no other form. A length check is not enough: the
+ * form SEC 1 calls "hybrid" (0x06/0x07; unrelated to our hybrids) has the same
+ * length, and EC import takes it.
+ * Otherwise 0, error raised. Always 1 for a component without a curve (`group`
+ * NULL).
  */
 int hybrid_component_point_ok(const char *group, const unsigned char *pub,
                               size_t len);
