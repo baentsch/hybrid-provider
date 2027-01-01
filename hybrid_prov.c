@@ -514,9 +514,9 @@ err:
     return 0;
 }
 
-/* Set once, by project() in CMakeLists.txt. */
+/* Set once, in CMakeLists.txt. */
 #if !defined(HYBRID_PROV_NAME) || !defined(HYBRID_PROV_VERSION)
-# error "HYBRID_PROV_NAME / HYBRID_PROV_VERSION come from CMakeLists.txt project()"
+# error "HYBRID_PROV_NAME / HYBRID_PROV_VERSION come from CMakeLists.txt"
 #endif
 
 static const OSSL_PARAM *hybrid_gettable_params(void *provctx)

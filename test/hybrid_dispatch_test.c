@@ -30,7 +30,7 @@
  *   D3. Introspection: the keymgmt gettable/settable/gen-settable/import-types
  *       lists, the signature/KEM ctx-param lists, and the provider's own
  *       gettable list must each be a well-formed (terminated) OSSL_PARAM array.
- *       The provider reports the name and version set by CMake's project().
+ *       The provider reports the name and version set in CMakeLists.txt.
  *   D4. set_params guards, driven by what each family DECLARES settable (not a
  *       hardcoded list): an encoded public key must not overwrite an existing
  *       key, must be length-checked on a material-less key, and the correct

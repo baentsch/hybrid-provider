@@ -613,7 +613,7 @@ foreach(_t hybrid_op_neg_test hybrid_dispatch_test hybrid_entry_guard_test)
     set_tests_properties(${_t} PROPERTIES
         ENVIRONMENT "OPENSSL_MODULES=${CMAKE_BINARY_DIR}")
 endforeach()
-# D3 checks the name and version the provider reports against project().
+# D3 checks the name and version the provider reports against HYBRID_PROV_DEFS.
 target_compile_definitions(hybrid_dispatch_test PRIVATE ${HYBRID_PROV_DEFS})
 
 # Allocation-failure injection: fails each provider-site OPENSSL_*alloc in turn

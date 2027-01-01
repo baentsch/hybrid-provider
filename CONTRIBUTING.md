@@ -15,7 +15,11 @@ with that:
 - **AI may be used to evaluate pull requests.** Submissions may be reviewed with
   the help of AI tooling in addition to a human reviewer. Expect automated review
   feedback and feel free to address it the same way you would a human reviewer's
-  comments.
+  comments. A PR from a branch of this repository gets a quick automatic look,
+  which says whether a full review is worthwhile. A maintainer starts that one,
+  and both for PRs from forks, with
+  [scripts/claude-review.sh](scripts/claude-review.sh). The rules such a review
+  follows: [REVIEW.md](REVIEW.md#when-an-ai-reviews).
 
 The provider is developed in close collaboration between its maintainer(s) and an
 AI coding assistant — this is the project's method by design. Whatever tools are
