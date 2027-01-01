@@ -231,9 +231,24 @@ Pure ML-DSA/ML-KEM/SLH-DSA artifacts from the same corpus come out as
 components this provider composes with; loading another component provider
 qualifies its algorithms the same way. Write direction: `generate` produces and
 self-verifies **18 sig + 20 kem + 20 cms** (×4 messages) composite artifact
-sets (the 8 composite FrodoKEM ones with oqsprovider loaded). No artifacts
-have been submitted to the corpus yet — the capability is in place, participation
-would be opt-in.
+sets (the 8 composite FrodoKEM ones with oqsprovider loaded).
+
+## Our submission
+
+All of these sets, made with release 0.1.0, and our results for the other producers
+were submitted in
+[pqc-certificates#381](https://github.com/IETF-Hackathon/pqc-certificates/pull/381)
+(corpus `ac57d88`, January 2027). Read there by the corpus CI, without a failure:
+
+| Verifier | Algorithms read |
+|---|---|
+| composite reference implementations | 18 composite ML-DSA, 12 composite ML-KEM |
+| Bouncy Castle | 18 composite ML-DSA |
+| pittv3 | 15 composite ML-DSA |
+| qubip-aurora | 2 composite ML-DSA |
+
+The corpus CI has no verifier for the composite FrodoKEM certificates or for
+composite KEMs in CMS; for those it checks only the files' structure.
 
 ## Weekly drift guard
 

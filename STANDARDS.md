@@ -143,14 +143,12 @@ signed attributes CMS hands the composite the encoded attributes; with
 RFC 10073's "External Pre-hashing", which yields the same signature as signing
 the content. Both modes work from OpenSSL 3.5.
 
-This family *can* take part in the IETF Hackathon
+This family takes part in the IETF Hackathon
 [`pqc-certificates`](https://github.com/IETF-Hackathon/pqc-certificates)
 multi-vendor interop in both roles via
-[`test/pqc_corpus_interop.py`](test/pqc_corpus_interop.py) (see
-[docs/pqc-corpus-interop.md](docs/pqc-corpus-interop.md)): it reads/validates
-peers' composite-signature certs and can `generate` ours in the
-`providers/hybrid-provider/` submission layout. No artifacts have been submitted
-to the corpus yet — the capability is in place, participation would be opt-in.
+[`test/pqc_corpus_interop.py`](test/pqc_corpus_interop.py): it reads/validates
+peers' composite-signature certs and generates ours. What was submitted, and who
+read it: [docs/pqc-corpus-interop.md](docs/pqc-corpus-interop.md#our-submission).
 
 | Tier | Algorithms |
 |---|---|
@@ -203,16 +201,15 @@ and as CMS `EnvelopedData` / `KEMRecipientInfo` recipients (RFC 9629, issue #108
 Single fixed KDF combiner `ss = SHA3-256(mlkemSS || tradSS || tradCT || tradPK || Label)`.
 PKI/CMS only — **no** TLS key-exchange code point. **Normative.**
 
-This family *can* take part in the IETF Hackathon
+This family takes part in the IETF Hackathon
 [`pqc-certificates`](https://github.com/IETF-Hackathon/pqc-certificates)
 multi-vendor interop in both roles via
 [`test/pqc_corpus_interop.py`](test/pqc_corpus_interop.py), which reads/validates
 peers' artifacts both as X.509 recipients (raw composite-KEM decaps vectors) and
-as CMS `cms_v3` `EnvelopedData` / KEMRI recipients, and can `generate` ours in the
-`providers/hybrid-provider/` submission layout (see
-[docs/pqc-corpus-interop.md](docs/pqc-corpus-interop.md)). No artifacts have been
-submitted to the corpus yet — the capability is in place, participation would be
-opt-in. Beyond the static corpus, the CMS KEMRI wire format is also checked
+as CMS `cms_v3` `EnvelopedData` / KEMRI recipients, and generates ours (what was
+submitted, and who read it:
+[docs/pqc-corpus-interop.md](docs/pqc-corpus-interop.md#our-submission)).
+Beyond the static corpus, the CMS KEMRI wire format is also checked
 **live, both ways** against the independent
 [kemri_toy](https://github.com/carl-wallace/kemri_toy) implementation by
 [`test/pqc_kem_cms_interop.sh`](test/pqc_kem_cms_interop.sh).

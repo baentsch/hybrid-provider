@@ -30,8 +30,8 @@ These hold the first release and do not repeat afterwards.
       the spec rule it breaks or the wrong OID it carries
       ([pqc-corpus-interop.md](pqc-corpus-interop.md)). Checked on 2026-12-30 at
       `0d76fc8` against corpus `ac57d88`. *They read us*, the confirmation by the
-      other producers, is still open: it needs our submission, which follows the
-      tag (section B, *Interoperability*).
+      other producers, followed the tag:
+      [our submission](pqc-corpus-interop.md#our-submission).
 
 ## B. Every release
 

@@ -7,7 +7,9 @@ benchmark. Build the provider first as described in the
 All currently supported algorithms and their per-test coverage (which tests run,
 pass or skip each algorithm, and why) are documented in
 [test/TESTING.md](test/TESTING.md). What has to be re-run or re-checked for
-each release is listed in [docs/release-checklist.md](docs/release-checklist.md).
+each release is listed in [docs/release-checklist.md](docs/release-checklist.md);
+[#301](https://github.com/baentsch/hybrid-provider/issues/301) is the completed
+list for 0.1.0.
 
 ## Test
 
@@ -309,7 +311,7 @@ absent, and FAILs only on a real mismatch:
   chooses what to load, `--csv` writes the per-OID table, `--strict` makes an
   unreachable peer or an unreadable composite OID a FAIL; a `generate` mode emits
   our own `sig`/`kem`/`cms` artifacts (+ self-verify) for a
-  `providers/hybrid-provider/` submission (none made yet). See
+  `providers/hybrid-provider/` submission. See
   [docs/pqc-corpus-interop.md](docs/pqc-corpus-interop.md).
 
 `test/pqc_corpus_neg_test.py` (ctest `pqc_corpus_neg_test`, 3.5+, needs Python 3)
