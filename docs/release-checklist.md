@@ -175,9 +175,10 @@ is reviewed at code freeze, early enough to fix what has to be fixed.
 
 ### Release metadata
 
-- [ ] Set the release version in `project()` in `CMakeLists.txt`, its one
-      source. The provider reports it as `OSSL_PROV_PARAM_VERSION`, and
-      `hybrid_dispatch_test` (D3) checks that it does.
+- [ ] Set the release version in `CMakeLists.txt`, its one source: the number
+      in `project()`, and an empty `HYBRID_PROV_VERSION_SUFFIX`. The provider
+      reports it as `OSSL_PROV_PARAM_VERSION`, and `hybrid_dispatch_test` (D3)
+      checks that it does.
 - [ ] [CHANGES.md](../CHANGES.md) has the release's entry, with its date: what
       changed since the previous release, first of all what breaks existing use
       (algorithms removed, identifiers, key formats or defaults changed), and
@@ -192,3 +193,5 @@ is reviewed at code freeze, early enough to fix what has to be fixed.
 - [ ] The release tag `v<version>` is signed (`git tag -s`) and, before it is
       pushed, passes the check in SECURITY.md, *Verifying a release*. The version
       in that section's command is this release's.
+- [ ] After tagging: a PR opens the next version: its number in `project()`,
+      the suffix `-dev`, and a new top entry in CHANGES.md.

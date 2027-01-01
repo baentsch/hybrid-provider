@@ -2,9 +2,11 @@ cmake_minimum_required(VERSION 3.16)
 # The provider reports this name and version (OSSL_PROV_PARAM_NAME /
 # OSSL_PROV_PARAM_VERSION, `openssl list -providers -verbose`): bump the version
 # here and nowhere else (docs/release-checklist.md).
-project(hybrid-provider VERSION 0.1.0 LANGUAGES C)
+project(hybrid-provider VERSION 0.2.0 LANGUAGES C)
+# project() takes numbers only. "-dev" between releases, empty in a release.
+set(HYBRID_PROV_VERSION_SUFFIX "-dev")
 set(HYBRID_PROV_DEFS HYBRID_PROV_NAME="${PROJECT_NAME}"
-                     HYBRID_PROV_VERSION="${PROJECT_VERSION}")
+                     HYBRID_PROV_VERSION="${PROJECT_VERSION}${HYBRID_PROV_VERSION_SUFFIX}")
 
 set(CMAKE_C_STANDARD 11)
 
