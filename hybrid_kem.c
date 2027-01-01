@@ -156,12 +156,13 @@ end:
 }
 
 /*
- * Decapsulate for a key-exchange component:
+ * Decapsulate for a key-exchange component (on curve |group|, NULL for
+ * X25519/X448):
  * Load peer public key from ctext, derive shared secret with our private key.
  */
 static int
 decap_keyexchange(OSSL_LIB_CTX *libctx, const char *propq,
-                  EVP_PKEY *own_prv,
+                  const char *group, EVP_PKEY *own_prv,
                   const uint8_t *ctext, size_t ctlen,
                   uint8_t *shsec, size_t *sslen,
                   const OSSL_PROVIDER **prov)
@@ -171,6 +172,8 @@ decap_keyexchange(OSSL_LIB_CTX *libctx, const char *propq,
     size_t derlen;
     int ret = 0;
 
+    if (!hybrid_component_point_ok(group, ctext, ctlen))
+        goto end;
     /* Reconstruct peer public key from ciphertext */
     peer_pub = EVP_PKEY_new();
     if (peer_pub == NULL
@@ -554,6 +557,7 @@ static int hybrid_kem_decapsulate(void *vctx,
                 goto err;
         } else {
             if (!decap_keyexchange(key->libctx, hybrid_key_comp_propq(key, i),
+                                   hybrid_key_comp_group(key, i),
                                    HYBRID_KEY_COMP(key, i),
                                    ctp[i], l.ctl[i], ssp[i], &l.ssl[i],
                                    &prov[i]))

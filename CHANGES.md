@@ -15,7 +15,10 @@ other document states. What the provider contains and requires is in
 
 ## 0.2.0 (in development)
 
-Nothing yet.
+- Fixed: hybrid KEMs with an EC half accepted a public key or ciphertext whose
+  EC point was in SEC 1 hybrid form (first byte `0x06` or `0x07`). They now take
+  only the uncompressed form. RFC 5480 requires rejecting the hybrid form, and
+  RFC 10024 (TLS 1.3) and the CFRG hybrid KEMs allow only the uncompressed one.
 
 ## 0.1.0 (2027-01-01)
 

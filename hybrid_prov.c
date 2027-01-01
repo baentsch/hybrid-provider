@@ -116,6 +116,18 @@ int hybrid_component_len_ok(const char *alg, EVP_PKEY *comp, const char *what,
     return 0;
 }
 
+/* See hybrid_prov.h. */
+int hybrid_component_point_ok(const char *group, const unsigned char *pub,
+                              size_t len)
+{
+    if (group == NULL || (len > 0 && pub[0] == POINT_CONVERSION_UNCOMPRESSED))
+        return 1;
+    ERR_raise_data(ERR_LIB_PROV, ERR_R_PASSED_INVALID_ARGUMENT,
+                   "component %s public key is not an uncompressed point",
+                   group);
+    return 0;
+}
+
 /* A public-only copy of component |comp| (caller frees), re-imported as its own
  * keytype in |libctx| / |propq| from a PUBLIC_KEY export: a selection-honouring
  * dup through public EVP (EVP_PKEY_dup always copies the private key too). */
