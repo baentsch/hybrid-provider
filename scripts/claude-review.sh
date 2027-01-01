@@ -13,7 +13,9 @@
 #   - takes its rules and instructions from main, never from the PR
 #   - can only read: no shell, no file changes, no code of the PR is run
 #   - reads the web from the hosts in WEB_HOSTS only (full review)
-#   - stops at the cost limit
+#   - stops at the cost or time limit; there is no partial review then
+#
+# Without a review it fails, and the last line on stderr is the reason.
 #
 # REVIEW_RULES_REF names another source than main for the rules, to try a change
 # to them.
@@ -72,23 +74,33 @@ find "$work/pr" -depth \( -iname 'CLAUDE*.md' -o -iname 'AGENTS*.md' \
     -o -name '.claude*' -o -name '.mcp.json' \) -exec mv {} {}.under-review \;
 
 cd "$work"
+last='if type == "array" then .[-1] else . end'
 # The session variables are unset so that it also starts from within Claude Code.
-if ! env -u GH_TOKEN -u GITHUB_TOKEN -u CLAUDECODE -u CLAUDE_CODE_ENTRYPOINT \
-        -u CLAUDE_CODE_SSE_PORT timeout "$max_secs" \
-        claude -p --model "$model" --effort "$effort" \
-        --max-budget-usd "$max_usd" --tools "$tools" \
-        ${allowed[@]+--allowedTools "${allowed[@]}"} \
-        --setting-sources project --strict-mcp-config --no-session-persistence \
-        --output-format json <<< "$prompt" > "$work/result.json"; then
-    echo "the review did not finish (limits: \$$max_usd, $max_secs s): $work" >&2
+rc=0
+env -u GH_TOKEN -u GITHUB_TOKEN -u CLAUDECODE -u CLAUDE_CODE_ENTRYPOINT \
+    -u CLAUDE_CODE_SSE_PORT timeout "$max_secs" \
+    claude -p --model "$model" --effort "$effort" \
+    --max-budget-usd "$max_usd" --tools "$tools" \
+    ${allowed[@]+--allowedTools "${allowed[@]}"} \
+    --setting-sources project --strict-mcp-config --no-session-persistence \
+    --output-format json <<< "$prompt" > "$work/result.json" || rc=$?
+if [ $rc -ne 0 ]; then
+    echo "output: $work/result.json" >&2
+    if [ $rc -eq 124 ]; then    # from timeout(1)
+        echo "stopped at the time limit of $max_secs s" >&2
+    elif [ "$(jq -r "$last | .subtype" result.json 2>/dev/null)" = error_max_budget_usd ]; then
+        echo "stopped at the cost limit of \$$max_usd" >&2
+    else
+        echo "Claude Code failed with exit code $rc" >&2
+    fi
     exit 1
 fi
-last='if type == "array" then .[-1] else . end'
 jq -r "$last | \"cost: \$\(.total_cost_usd), \(.duration_ms / 1000 | floor) s\"" \
     result.json >&2
 jq -r "$last | .result // empty" result.json > review.md
 if ! grep -qE "$first_line" review.md; then
-    echo "no review in the expected form: $work/result.json" >&2
+    echo "output: $work/result.json" >&2
+    echo "the answer was not in the expected form" >&2
     exit 1
 fi
 cat review.md
