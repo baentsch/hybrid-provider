@@ -437,7 +437,9 @@ Open a pull request against
 [`baentsch/hybrid-provider`](https://github.com/baentsch/hybrid-provider). Keep
 `ctest` green (including the composite and oqsprovider-interop tests when their
 prerequisites are present), and keep the docs in step with the code — the tables,
-the README inventory and design.md are expected to agree. A PR that adds a skip
+the README inventory and design.md are expected to agree. A PR that changes
+something users notice (algorithms, identifiers, key formats, configuration,
+defaults) adds it to the top entry of [CHANGES.md](CHANGES.md). A PR that adds a skip
 or a note to a test says in its description why it is needed (see
 [Skips and notes in tests](#skips-and-notes-in-tests)).
 
