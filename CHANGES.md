@@ -23,6 +23,8 @@ other document states. What the provider contains and requires is in
   of `0x04` (uncompressed). They now refuse it: RFC 10024 (TLS 1.3) and the CFRG
   hybrid KEMs allow only the uncompressed form, and the CFRG ones derived a
   different secret from such a ciphertext.
+- The default build is now optimised (`CMAKE_BUILD_TYPE=Release`), which makes
+  the module about a third smaller. Use `-DCMAKE_BUILD_TYPE=Debug` for debugging.
 
 ## 0.1.0 (2027-01-01)
 
