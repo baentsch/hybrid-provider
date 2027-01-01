@@ -67,17 +67,18 @@ component, and `openssl.cnf` configuration.
 
 <!-- The three bold-prefixed lines below are parsed by hybrid_count_test:
      keep each line's numbers in order and add no other digits before them. -->
-**Algorithms served:** 56 hybrid KEMs + 46 hybrid signatures = 102 hybrid algorithms; with `-DHYBRID_COMPOSITE`, 31 composite signatures + 29 composite KEMs = 60 more, for 162 total.
+**Algorithms served:** 57 hybrid KEMs + 46 hybrid signatures = 103 hybrid algorithms; with `-DHYBRID_COMPOSITE`, 31 composite signatures + 29 composite KEMs = 60 more, for 163 total.
 
-**Usable in TLS:** 49 of the 56 hybrid KEMs have a TLS group code point; the rest, and all composite KEMs, are KEM-API only. A given installation offers fewer: a group is offered only if every component is available, and groups the default provider already serves are left to it, as, when configured, are those of other named providers (`cede-to-providers`).
+**Usable in TLS:** 50 of the 57 hybrid KEMs have a TLS group code point; the rest, and all composite KEMs, are KEM-API only. A given installation offers fewer: a group is offered only if every component is available, and groups the default provider already serves are left to it, as, when configured, are those of other named providers (`cede-to-providers`).
 
-**Below OpenSSL 3.5:** 5 seed-keyed hybrid KEMs and the standardized composites are withdrawn, leaving 97 hybrids plus the experimental and prototype composites (13 signatures + 17 KEMs), 127 in total.
+**Below OpenSSL 3.5:** 5 seed-keyed hybrid KEMs and the standardized composites are withdrawn, leaving 98 hybrids plus the experimental and prototype composites (13 signatures + 17 KEMs), 128 in total.
 
 | Family | Specification ([STANDARDS.md](STANDARDS.md)) | Checked against | OpenSSL |
 |---|---|---|---|
 | [MLX hybrid KEMs](#mlx-hybrid-kems) | RFC 10024 (`X25519MLKEM768`, …); draft-preussmattsson-tls-mlkem1024-x448 (`MLKEM1024X448`) | default provider (cross encaps/decaps, key bytes) | 3.0+ |
 | [OQS-legacy hybrid KEMs](#oqs-legacy-hybrid-kems) | oqsprovider convention; mlkem512 groups: draft-rosomakho-tls-ecdhe-mlkem512 | oqsprovider | 3.0+ |
 | [X-Wing and CFRG hybrid KEMs](#x-wing-and-cfrg-hybrid-kems) | draft-connolly-cfrg-xwing-kem, draft-irtf-cfrg-hybrid-kems | draft vectors; BoringSSL (X-Wing) | 3.5+ |
+| [SecP384r1MLKEM768](#secp384r1mlkem768) | draft-stein-tls-secp384r1-mlkem768 | same KEM as `p384_mlkem768`, which is checked against oqsprovider | 3.0+ |
 | [HQC-KEM groups](#hqc-kem-groups) | draft-preussmattsson-tls-hqckem | this provider only | 3.0+ |
 | [Hybrid signatures](#hybrid-signatures) | oqsprovider convention | oqsprovider | 3.2+ |
 | [PQ/PQ and PQ-first signatures](#pqpq-and-pq-first-signatures) | none (private-use identifiers) | this provider only | 3.2+ |
@@ -131,6 +132,13 @@ implementation, oqsprovider's, and this provider adds only what it lacks (see
 | HQC | `p256_hqc1`, `x25519_hqc1`, `p384_hqc3`, `x448_hqc3`, `p521_hqc5` |
 
 </details>
+
+### SecP384r1MLKEM768
+
+ECDH P-384 + ML-KEM-768 as a TLS 1.3 group, registered by IANA from an
+individual draft, draft-stein-tls-secp384r1-mlkem768. oqsprovider serves the
+same KEM as `p384_mlkem768`, under a private code point, so a TLS peer that
+knows only that name needs the `p384_mlkem768` group.
 
 ### X-Wing and CFRG hybrid KEMs
 

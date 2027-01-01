@@ -15,6 +15,9 @@ other document states. What the provider contains and requires is in
 
 ## 0.2.0 (in development)
 
+- New TLS group `SecP384r1MLKEM768` (`0x11F0`, draft-stein-tls-secp384r1-mlkem768).
+  It is the same KEM as `p384_mlkem768`, which stays available under
+  oqsprovider's private code point.
 - Fixed: hybrid KEMs with an EC half accepted a raw public key, such as a TLS
   key share, or a ciphertext whose EC point started with `0x06` or `0x07` instead
   of `0x04` (uncompressed). They now refuse it: RFC 10024 (TLS 1.3) and the CFRG
