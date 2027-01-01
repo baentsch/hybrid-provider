@@ -21,6 +21,8 @@ Read the rules, `pr.txt` and the whole of `pr.diff`, then work through these:
 2. **Completeness.** When the change treats some algorithms, sizes, versions or
    files in a special way, find out whether the list is complete: look for the
    members that should be on it and aren't.
+   When something is refused or restricted in one place, check every other place
+   that offers, advertises or uses it.
 3. **Facts about other software.** Check each statement about OpenSSL, liboqs,
    oqsprovider or a specification (sizes, versions, behaviour) at its source, for
    the versions concerned: the headers and sources on
