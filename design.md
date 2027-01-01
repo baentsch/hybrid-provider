@@ -877,7 +877,8 @@ provider from 4.2), `SecP384r1MLKEM768` 0x11F0
 (draft-stein-tls-secp384r1-mlkem768), plus the oqsprovider-assigned code points for the
 OQS-legacy KEM and signature hybrids. The
 code points are kept in lockstep with their origins by `hybrid_capability_test`,
-which compares them against the live default/oqsprovider capabilities.
+which compares them against the live default/oqsprovider capabilities, where
+these offer the group.
 
 The **standardized composite signatures** (`composite_sig_caps.c`) are the one
 exception to "code points match their origin". `draft-reddy-tls-composite-mldsa`

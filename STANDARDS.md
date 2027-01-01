@@ -499,13 +499,15 @@ same way (RFC 9954 concatenation, P-384 first). IANA registered the group from
 | `SecP384r1MLKEM768` | P-384 + ML-KEM-768 | `0x11F0` |
 
 oqsprovider's `p384_mlkem768` ([§3.1](#31-oqs-legacy-hybrid-kems--oqsprovider-namingwire-format))
-has the same layout under the private code point `0xFE3B`. Both rows are served,
-so that peers with either code point can connect.
+has the same layout under the private code point `0xFE3B`. They are separate
+groups, so that peers with either code point can connect.
 
-**Conformance evidence.** The draft ships no test vectors, and neither OpenSSL
-nor oqsprovider serves the group yet, so it is *not yet tested* against another
-implementation. Its table entry has the components, order and sizes of
-`p384_mlkem768`, which is tested against oqsprovider (`hybrid_oqs_test`).
+**Conformance evidence.** The draft ships no test vectors. The evidence is for
+the same KEM under its other name: the table entry has the components, order and
+sizes of `p384_mlkem768`, which is tested against oqsprovider
+(`hybrid_oqs_test`). The group itself is compared with another implementation
+only where a loaded provider serves it (`hybrid_capability_test`,
+`hybrid_matrix_test`).
 *Tested:* key share sizes 1281/1185 and the 80-byte shared secret (Table 1)
 through the size table, which `hybrid_sizes_test` checks against live
 components; a TLS 1.3 handshake of this provider with itself; and the §2.2
@@ -810,6 +812,7 @@ it, and flags a newer revision or an RFC weekly
 - [draft-preussmattsson-tls-hqckem-03](https://datatracker.ietf.org/doc/draft-preussmattsson-tls-hqckem/) — HQC-KEM hybrid TLS groups
 - [draft-rosomakho-tls-ecdhe-mlkem512-01](https://datatracker.ietf.org/doc/draft-rosomakho-tls-ecdhe-mlkem512/) — ML-KEM-512 TLS groups
 - [draft-preussmattsson-tls-mlkem1024-x448-04](https://datatracker.ietf.org/doc/draft-preussmattsson-tls-mlkem1024-x448/) — ML-KEM/X448 TLS groups (MLKEM1024X448)
+- [draft-stein-tls-secp384r1-mlkem768-00](https://datatracker.ietf.org/doc/draft-stein-tls-secp384r1-mlkem768/) — P-384/ML-KEM-768 TLS group (SecP384r1MLKEM768)
 - [draft-song-lamps-pq-composite-frodokem-02](https://datatracker.ietf.org/doc/draft-song-lamps-pq-composite-frodokem/) — Composite FrodoKEM for X.509 (prototype OIDs)
 - [draft-song-lamps-cms-composite-frodokem-02](https://datatracker.ietf.org/doc/draft-song-lamps-cms-composite-frodokem/) — Composite FrodoKEM in CMS (KEMRecipientInfo)
 - [draft-irtf-cfrg-hybrid-kems-12](https://datatracker.ietf.org/doc/draft-irtf-cfrg-hybrid-kems/) — generic PQ/T hybrid KEM frameworks

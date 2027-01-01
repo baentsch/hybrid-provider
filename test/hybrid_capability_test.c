@@ -434,8 +434,8 @@ int main(void)
 
     /*
      * Self-assigned code points: a point no origin advertises under our name
-     * (the SKIP rows above, the composite sigalgs) is one we chose, in a
-     * private-use range the peers draw from too. It must still be free there,
+     * (the SKIP rows above, the composite sigalgs) is IANA's or one we chose, in
+     * a private-use range the peers draw from too. It must still be free there,
      * so a peer's newly assigned point fails here instead of in a handshake.
      */
     printf("\nSelf-assigned code points are free in default + peers\n");

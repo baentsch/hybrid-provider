@@ -78,7 +78,7 @@ component, and `openssl.cnf` configuration.
 | [MLX hybrid KEMs](#mlx-hybrid-kems) | RFC 10024 (`X25519MLKEM768`, …); draft-preussmattsson-tls-mlkem1024-x448 (`MLKEM1024X448`) | default provider (cross encaps/decaps, key bytes) | 3.0+ |
 | [OQS-legacy hybrid KEMs](#oqs-legacy-hybrid-kems) | oqsprovider convention; mlkem512 groups: draft-rosomakho-tls-ecdhe-mlkem512 | oqsprovider | 3.0+ |
 | [X-Wing and CFRG hybrid KEMs](#x-wing-and-cfrg-hybrid-kems) | draft-connolly-cfrg-xwing-kem, draft-irtf-cfrg-hybrid-kems | draft vectors; BoringSSL (X-Wing) | 3.5+ |
-| [SecP384r1MLKEM768](#secp384r1mlkem768) | draft-stein-tls-secp384r1-mlkem768 | this provider only; same KEM as `p384_mlkem768`, checked against oqsprovider | 3.0+ |
+| [SecP384r1MLKEM768](#secp384r1mlkem768) | draft-stein-tls-secp384r1-mlkem768 | same KEM as `p384_mlkem768`, which is checked against oqsprovider | 3.0+ |
 | [HQC-KEM groups](#hqc-kem-groups) | draft-preussmattsson-tls-hqckem | this provider only | 3.0+ |
 | [Hybrid signatures](#hybrid-signatures) | oqsprovider convention | oqsprovider | 3.2+ |
 | [PQ/PQ and PQ-first signatures](#pqpq-and-pq-first-signatures) | none (private-use identifiers) | this provider only | 3.2+ |

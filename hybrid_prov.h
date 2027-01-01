@@ -528,12 +528,13 @@ static inline int hybrid_arg_check(int ok, int reason, const char *fn,
  *   - MLX names (X25519MLKEM768, …): code points are IETF RFC 10024
  *     (ex draft-ietf-tls-ecdhe-mlkem), implemented by OpenSSL's default provider.
  *     MLKEM1024X448 is IANA's 0x11EF (draft-preussmattsson-tls-mlkem1024-x448).
+ *     SecP384r1MLKEM768 is IANA's 0x11F0 (draft-stein-tls-secp384r1-mlkem768).
  *     These groups have no key-file encoders anywhere, hence oid = NULL.
  *   - OQS-legacy names: code points and OIDs are oqsprovider's, defined in its
  *     `oqs-template/generate.yml` (see ALGORITHMS.md). Most hybrid KEMs have
  *     oid = NULL there too (not key-file encodable); only a few carry one.
- * Drift is caught automatically: `hybrid_capability_test` compares every
- * code point against the default/oqsprovider live TLS-GROUP capabilities, and
+ * Drift is caught automatically: `hybrid_capability_test` compares every code
+ * point the default provider or oqsprovider offers with its live value, and
  * the encode round-trip tests fail on any OID mismatch. `secbits` is the
  * oqsprovider/IETF default; a 0 code point means "no TLS group" (KEM API only,
  * e.g. X-Wing).
