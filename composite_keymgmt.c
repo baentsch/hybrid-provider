@@ -14,7 +14,6 @@
 #include "composite_kem_prov.h"
 #include <openssl/core_dispatch.h>
 #include <openssl/core_names.h>
-#include <openssl/ec.h>          /* POINT_CONVERSION_UNCOMPRESSED */
 #include <openssl/err.h>
 #include <openssl/evp.h>
 #include <openssl/params.h>
@@ -296,9 +295,7 @@ static void *key_load(const void *reference, size_t reference_sz)
  * An EC public key on |group| from its raw point, which must be uncompressed
  * (0x04 || X || Y): the encoding RFC 10073 (composite ML-DSA) and
  * draft-ietf-lamps-pq-composite-kem both require (sec. 4, Serialization).
- * EC import would take any SEC 1 form (compressed 0x02/0x03, hybrid
- * 0x06/0x07). Return NULL (error raised) for any other form or an invalid
- * point.
+ * Return NULL (error raised) for any other form or an invalid point.
  */
 static EVP_PKEY *load_ec_pub(OSSL_LIB_CTX *libctx, const char *propq,
                              const char *group,
@@ -308,12 +305,8 @@ static EVP_PKEY *load_ec_pub(OSSL_LIB_CTX *libctx, const char *propq,
     EVP_PKEY *pk = NULL;
     OSSL_PARAM p[3];
 
-    if (len == 0 || pub[0] != POINT_CONVERSION_UNCOMPRESSED) {
-        ERR_raise_data(ERR_LIB_PROV, ERR_R_PASSED_INVALID_ARGUMENT,
-                       "component %s public key is not an uncompressed point",
-                       group);
+    if (!hybrid_component_point_ok(group, pub, len))
         return NULL;
-    }
     c = EVP_PKEY_CTX_new_from_name(libctx, "EC", propq);
     p[0] = OSSL_PARAM_construct_utf8_string(OSSL_PKEY_PARAM_GROUP_NAME,
                                             (char *)group, 0);

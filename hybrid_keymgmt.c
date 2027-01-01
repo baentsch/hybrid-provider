@@ -650,11 +650,12 @@ static int load_concat_kem_keys(HYBRID_KEY *key, const uint8_t *enc,
         EVP_PKEY **comp = &HYBRID_KEY_COMP(key, i);
 
         if (is_pub)
-            ok = load_component(key->libctx, propq, name, group,
-                                OSSL_PKEY_PARAM_PUB_KEY,
-                                OSSL_KEYMGMT_SELECT_DOMAIN_PARAMETERS
-                                | OSSL_KEYMGMT_SELECT_PUBLIC_KEY,
-                                enc + off[i], len[i], comp);
+            ok = hybrid_component_point_ok(group, enc + off[i], len[i])
+                && load_component(key->libctx, propq, name, group,
+                                  OSSL_PKEY_PARAM_PUB_KEY,
+                                  OSSL_KEYMGMT_SELECT_DOMAIN_PARAMETERS
+                                  | OSSL_KEYMGMT_SELECT_PUBLIC_KEY,
+                                  enc + off[i], len[i], comp);
         else if (pub != NULL && !hybrid_component_is_classical(name, group))
             ok = hybrid_component_load_privpub(key->libctx, propq, name,
                                                enc + off[i], len[i],

@@ -93,8 +93,9 @@ decapsulation both ways, key round-trip), TLS 1.3 handshakes against it, and
 clean failure on a tampered ciphertext or malformed key. The §4.2 and §4.3
 checks, through this provider (`hybrid_op_neg_test` K7, every row): a client key
 share whose ML-KEM encapsulation key fails the FIPS 203 §7.2 check (a
-coefficient ≥ q) gives no encapsulation; an off-curve ECDHE point of the right
-size is refused in the client's key share and in the server's; and an X25519 or
+coefficient ≥ q) gives no encapsulation; an ECDHE point of the right
+size that is off the curve, or starts with `0x06` or `0x07` instead of `0x04`
+(uncompressed), is refused in the client's key share and in the server's; and an X25519 or
 X448 point of low order (u = 0 and u = 1), which gives the all-zero shared
 secret, is refused on either side. Each refusal is a failure, never a secret.
 
@@ -346,8 +347,9 @@ the group order from OpenSSL's `EC_GROUP`); encapsulation with the vector's
 randomness gives its ciphertext and shared secret byte for byte; decapsulation
 recovers the shared secret. Rejection sampling, through the ephemeral seed: a
 first candidate of zero or of the group order is skipped (P-256), and a seed
-with no valid candidate is refused (P-256, P-384). An off-curve point in the
-encapsulation key or the ciphertext is refused (`hybrid_op_neg_test` K7). *Not
+with no valid candidate is refused (P-256, P-384). A point in the
+encapsulation key or the ciphertext that is off the curve, or not uncompressed,
+is refused (`hybrid_op_neg_test` K7). *Not
 yet tested:* a seed whose expansion needs a second candidate; none of the
 vectors has one (probability below 2^-32), and the provider expands the seed
 internally, so a test cannot choose it.

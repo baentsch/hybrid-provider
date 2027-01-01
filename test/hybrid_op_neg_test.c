@@ -43,8 +43,9 @@
  *         (0x06/0x07, same length) is refused, though EC would decode either
  *     K7. hybrid, peer-input validation per component: a key share of the
  *         wrong length, an ML-KEM encapsulation key failing the FIPS 203 §7.2
- *         check, an off-curve ECDH point (key or ciphertext), and a low-order
- *         X25519/X448 point (all-zero secret) are each refused
+ *         check, an ECDH point off the curve or not uncompressed (key or
+ *         ciphertext), and a low-order X25519/X448 point (all-zero secret) are
+ *         each refused
  *
  * Every family is iterated from its info table; a row whose components are not
  * available in this build self-skips. Driven through the public EVP API only.
@@ -853,8 +854,9 @@ static int encaps_refused(OSSL_LIB_CTX *ctx, const char *alg,
  *     ciphertext side is K3);
  *   - ML-KEM: an encapsulation key with a coefficient >= q fails the FIPS 203
  *     §7.2 modulus check (RFC 10024 §4.2, X-Wing §4, HQC-KEM draft §3.9);
- *   - ECDH: an off-curve point, in the key or the ciphertext, is refused (RFC
- *     10024 §4.2: RFC 9846 §4.3.8.2's validity checks);
+ *   - ECDH: an off-curve point, or one that starts with 0x06/0x07 (same length
+ *     as the uncompressed form), in the key or the ciphertext, is refused (RFC
+ *     10024 §4.2: RFC 9846 §4.3.8.2's format and validity checks);
  *   - X25519/X448: a low-order point (u = 0 and u = 1) gives the all-zero
  *     secret, which aborts (RFC 10024 §4.3, HQC-KEM draft §3.9: RFC 9846
  *     §7.4.2). Concatenation rows only: X-Wing and the other C2PRI rows define
@@ -939,6 +941,18 @@ static void check_kem_validation(OSSL_LIB_CTX *ctx, size_t row)
             snprintf(what, sizeof(what), "%s point form", cp->group);
             EXPECT(pub[poff] == POINT_CONVERSION_UNCOMPRESSED
                    && ct[coff] == POINT_CONVERSION_UNCOMPRESSED, what);
+            /* The same point as (0x06 | Y's low bit) || X || Y, SEC 1 "hybrid":
+             * the right length and on the curve, yet not allowed. */
+            memcpy(bad, pub, publen);
+            bad[poff] = POINT_CONVERSION_HYBRID | (pub[poff + pl - 1] & 1);
+            snprintf(what, sizeof(what), "%s 0x06/0x07 key share", cp->group);
+            EXPECT(encaps_refused(ctx, alg, bad, publen), what);
+            memcpy(badct, ct, ctlen);
+            badct[coff] = POINT_CONVERSION_HYBRID | (ct[coff + cl - 1] & 1);
+            l = sscap;
+            snprintf(what, sizeof(what), "%s 0x06/0x07 ciphertext",
+                     cp->group);
+            EXPECT(!hybrid_test_decaps(ctx, k, badct, ctlen, ss, &l), what);
             memcpy(bad, pub, publen);
             bad[poff + pl - 1] ^= 1;
             snprintf(what, sizeof(what), "%s off-curve key share", cp->group);

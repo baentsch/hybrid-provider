@@ -15,7 +15,11 @@ other document states. What the provider contains and requires is in
 
 ## 0.2.0 (in development)
 
-Nothing yet.
+- Fixed: hybrid KEMs with an EC half accepted a raw public key, such as a TLS
+  key share, or a ciphertext whose EC point started with `0x06` or `0x07` instead
+  of `0x04` (uncompressed). They now refuse it: RFC 10024 (TLS 1.3) and the CFRG
+  hybrid KEMs allow only the uncompressed form, and the CFRG ones derived a
+  different secret from such a ciphertext.
 
 ## 0.1.0 (2027-01-01)
 
