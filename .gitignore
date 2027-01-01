@@ -17,10 +17,12 @@ openssl-34/
 oqs-provider/
 liboqs/
 .interop/
-# Ignore everything under .claude/ (personal settings, local caches) except a
-# deliberately-shared team settings.json, should one ever be committed.
+# Ignore everything under .claude/ (personal settings, local caches) except the
+# shared skills and a deliberately-shared team settings.json, should one ever be
+# committed.
 .claude/*
 !.claude/settings.json
+!.claude/skills/
 
 # Generated local preview of test/TESTING.md (see the "view rendered" tooling)
 test/TESTING.preview.html
