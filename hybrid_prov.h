@@ -213,6 +213,7 @@ typedef struct {
      */
     unsigned char wire[HYBRID_MAX_COMP];
     int         tls_codepoint;  /* TLS group code point, 0 if none */
+    int         security_bits;  /* advertised for the TLS group */
     const char *oid;            /* X.509 OID, or NULL if not key-file encodable
                                  * (mirrors oqsprovider: most hybrid KEMs NULL) */
     /* Component sizes are constants in hybrid_kem_sizes[]; see HYBRID_SIZES. */
@@ -773,12 +774,12 @@ static inline int hybrid_arg_check(int ok, int reason, const char *fn,
  * first on the wire -> {1,0}, otherwise {0,1}. */
 #define HYBRID_KEM_ROW(cf, nm, a1, grp, a1k, a2, slot, cp, sb, ds, oid)       \
     { nm, 2, { { a1, grp, a1k }, { a2, NULL, 1 } },                          \
-      { (slot) ? 0u : 1u, (slot) ? 1u : 0u }, cp, oid },
+      { (slot) ? 0u : 1u, (slot) ? 1u : 0u }, cp, sb, oid },
 /* 3-component twin: logical components c0..c2, explicit wire[] (w0..w2). */
 #define HYBRID_KEM_ROW_3(cf, nm, a1, g1, k1, a2, g2, k2, a3, g3, k3,          \
                          w0, w1, w2, cp, sb, ds, oid)                         \
     { nm, 3, { { a1, g1, k1 }, { a2, g2, k2 }, { a3, g3, k3 } },             \
-      { w0, w1, w2 }, cp, oid },
+      { w0, w1, w2 }, cp, sb, oid },
 static const HYBRID_KEM_INFO hybrid_kem_table[] = {
     HYBRID_KEM_LIST(HYBRID_KEM_ROW, HYBRID_KEM_ROW_3)
 };
@@ -1652,6 +1653,11 @@ int hybrid_key_comp_modulus_bits(const HYBRID_KEY *key, unsigned i);
 
 /* TLS-GROUP capability advertising (hybrid_caps.c) */
 int hybrid_get_capabilities(void *provctx, const char *capability,
+                            OSSL_CALLBACK *cb, void *arg);
+/* Pass one TLS-SIGALG capability (TLS 1.3 only) to |cb|, whose result is
+ * returned. Shared by the hybrid and composite signatures; |oid| is not NULL. */
+int hybrid_advertise_sigalg(const char *name, const char *oid,
+                            unsigned int code_point, unsigned int secbits,
                             OSSL_CALLBACK *cb, void *arg);
 
 /* Whether every component `names[i]` (n of them, logical slot i) resolves in

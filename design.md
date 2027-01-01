@@ -170,6 +170,7 @@ typedef struct {
     HYBRID_KEM_COMPONENT component[HYBRID_MAX_COMP]; /* logical order */
     unsigned char wire[HYBRID_MAX_COMP]; /* wire position -> logical comp index */
     int         tls_codepoint;   /* TLS group code point, 0 if none */
+    int         security_bits;   /* advertised for the TLS group */
     const char *oid;             /* X.509 OID, or NULL if not key-file encodable */
 } HYBRID_KEM_INFO;
 ```

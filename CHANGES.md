@@ -25,6 +25,7 @@ other document states. What the provider contains and requires is in
   different secret from such a ciphertext.
 - The default build is now optimised (`CMAKE_BUILD_TYPE=Release`), which makes
   the module about a third smaller. Use `-DCMAKE_BUILD_TYPE=Debug` for debugging.
+- The module is about 100 KB smaller: TLS capabilities are built when asked for.
 
 ## 0.1.0 (2027-01-01)
 
