@@ -33,6 +33,7 @@
 #include <openssl/params.h>
 #include <openssl/provider.h>
 #include <openssl/err.h>
+#include "hybrid_prov.h" /* HYBRID_CONF_DEFINE_KEM */
 #include "prov_util.h"   /* hybrid_test_load, hybrid_test_libctx_free */
 
 #define BUF_BYTES   (64 * 1024)    /* above every served ct / sig / ss */
@@ -866,6 +867,29 @@ static void sweep_op(OSSL_PROVIDER *prov, void *pc, int op, const char *label)
     }
 }
 
+#define DECLARED "exp-guard"
+
+/* Declare a hybrid KEM, so that the functions of declared ones are swept too.
+ * 1 on success; takes effect when this provider loads. */
+static int declare_kem(OSSL_LIB_CTX *ctx)
+{
+    char cnf[HYBRID_TEST_PATH_MAX];
+    FILE *f = hybrid_test_tmpfile(cnf, sizeof(cnf), "hybrid_entry_guard");
+    int ok;
+
+    if (f == NULL)
+        return 0;
+    fprintf(f, "openssl_conf = c\n[c]\nproviders = p\n[p]\n"
+            HYBRID_TEST_PROV " = h\n[h]\nmodule = %s/hybrid.so\n"
+            HYBRID_CONF_DEFINE_KEM " = " DECLARED "\n"
+            DECLARED ".alg1 = X25519\n" DECLARED ".alg1-is-kem = 0\n"
+            DECLARED ".alg2 = X448\n" DECLARED ".alg2-is-kem = 0\n"
+            DECLARED ".combiner = concat\n", hybrid_test_modules_dir());
+    ok = fclose(f) == 0 && OSSL_LIB_CTX_load_config(ctx, cnf);
+    remove(cnf);
+    return ok;
+}
+
 int main(void)
 {
     OSSL_LIB_CTX *ctx = OSSL_LIB_CTX_new();
@@ -879,7 +903,7 @@ int main(void)
     setvbuf(stdout, NULL, _IONBF, 0);   /* a crash still shows the last line */
     if (mods != NULL)
         OSSL_PROVIDER_set_default_search_path(ctx, mods);
-    if (hybrid_test_load_platform(ctx) == NULL
+    if (hybrid_test_load_platform(ctx) == NULL || !declare_kem(ctx)
             || (hyb = hybrid_test_load(ctx, HYBRID_TEST_PROV)) == NULL) {
         fprintf(stderr, "failed to load default/hybrid providers\n");
         hybrid_test_libctx_free(ctx);
@@ -899,6 +923,8 @@ int main(void)
     sweep_op(hyb, pc, OSSL_OP_DECODER, "decoder");
 
     cur = "provider";
+    CHECK(hybrid_test_offers(ctx, DECLARED, HYBRID_TEST_PROPQ),
+          "the declared KEM is among the swept algorithms");
     CHECK(OSSL_PROVIDER_query_operation(hyb, 9999, &nc) == NULL,
           "query_operation(unknown operation)");
     (void)OSSL_PROVIDER_get_params(hyb, NULL);

@@ -44,9 +44,10 @@ endif()
 # Thread-safety audit automation (issue #43): build the provider + tests with
 # ThreadSanitizer to catch data races on the provider's shared/cached state.
 # Mutually exclusive with HYBRID_SANITIZE (ASan and TSan cannot be combined).
-# The tsan CI leg runs only hybrid_threads_test under this build, since races
-# internal to (uninstrumented) libcrypto/liboqs would otherwise dominate the
-# report; test/tsan.supp suppresses any that still surface from library frames.
+# The tsan CI leg runs only hybrid_threads_test and hybrid_define_first_use_test
+# under this build, since races internal to (uninstrumented) libcrypto/liboqs
+# would otherwise dominate the report; test/tsan.supp suppresses any that still
+# surface from library frames.
 option(HYBRID_TSAN "Build provider + tests with ThreadSanitizer (issue #43)" OFF)
 if(HYBRID_TSAN)
     if(MSVC)
@@ -362,6 +363,18 @@ add_test(NAME hybrid_config_test COMMAND hybrid_config_test)
 set_tests_properties(hybrid_config_test PROPERTIES
     ENVIRONMENT "OPENSSL_MODULES=${CMAKE_BINARY_DIR}"
     LABELS "slow")
+
+# cnf-declared hybrid KEMs ("define-kem"; issue #112)
+add_executable(hybrid_define_kem_test test/hybrid_define_kem_test.c)
+target_include_directories(hybrid_define_kem_test PRIVATE ${OPENSSL_INCLUDE_DIR} ${CMAKE_SOURCE_DIR})
+target_link_libraries(hybrid_define_kem_test PRIVATE OpenSSL::Crypto)
+if(HYBRID_COMPOSITE)
+    target_compile_definitions(hybrid_define_kem_test PRIVATE HYBRID_COMPOSITE)
+endif()
+add_test(NAME hybrid_define_kem_test COMMAND hybrid_define_kem_test)
+set_tests_properties(hybrid_define_kem_test PROPERTIES
+    ENVIRONMENT "OPENSSL_MODULES=${CMAKE_BINARY_DIR}"
+)
 
 # Cross-provider test-methodology: unpinned (store)
 # property-query resolution runs alongside the pinned runs, and the provider's
@@ -685,34 +698,37 @@ set_tests_properties(hybrid_cms_test PROPERTIES
 # gain, so the test is simply gated to UNIX rather than ported to Windows.
 if(UNIX)
 find_package(Threads REQUIRED)
-add_executable(hybrid_threads_test test/hybrid_threads_test.c)
-target_include_directories(hybrid_threads_test PRIVATE ${OPENSSL_INCLUDE_DIR} ${CMAKE_SOURCE_DIR})
-target_link_libraries(hybrid_threads_test PRIVATE OpenSSL::Crypto Threads::Threads)
+# hybrid_define_first_use_test: a define-kem declaration finds its component
+# sizes on first use, under a lock.
+set(_hp_thread_tests hybrid_threads_test hybrid_define_first_use_test)
+foreach(_t IN LISTS _hp_thread_tests)
+    add_executable(${_t} test/${_t}.c)
+    target_include_directories(${_t} PRIVATE ${OPENSSL_INCLUDE_DIR} ${CMAKE_SOURCE_DIR})
+    target_link_libraries(${_t} PRIVATE OpenSSL::Crypto Threads::Threads)
+endforeach()
 # Under ThreadSanitizer, disable ASLR (setarch -R) and point TSan at the
 # library-frame suppressions: modern kernels randomize mmap enough that TSan's
 # fixed shadow mapping aborts with "unexpected memory mapping" otherwise. The
 # wrapper is a no-op for non-TSan builds.
+set(_hp_thread_wrapper)
+set(_hp_thread_env "OPENSSL_MODULES=${CMAKE_BINARY_DIR}")
 if(HYBRID_TSAN)
     find_program(SETARCH_EXE setarch)
     if(SETARCH_EXE)
-        add_test(NAME hybrid_threads_test
-                 COMMAND ${SETARCH_EXE} -R $<TARGET_FILE:hybrid_threads_test>)
-    else()
-        add_test(NAME hybrid_threads_test COMMAND hybrid_threads_test)
+        set(_hp_thread_wrapper ${SETARCH_EXE} -R)
     endif()
-    # PROCESSORS 2: this test spawns its own worker threads, so tell ctest's -j
-    # load balancer it is not a single-core job (avoids oversubscription).
-    set_tests_properties(hybrid_threads_test PROPERTIES
-        ENVIRONMENT "OPENSSL_MODULES=${CMAKE_BINARY_DIR};TSAN_OPTIONS=suppressions=${CMAKE_SOURCE_DIR}/test/tsan.supp:halt_on_error=1"
-        PROCESSORS 2
-    )
-else()
-    add_test(NAME hybrid_threads_test COMMAND hybrid_threads_test)
-    set_tests_properties(hybrid_threads_test PROPERTIES
-        ENVIRONMENT "OPENSSL_MODULES=${CMAKE_BINARY_DIR}"
-        PROCESSORS 2
-    )
+    list(APPEND _hp_thread_env
+         "TSAN_OPTIONS=suppressions=${CMAKE_SOURCE_DIR}/test/tsan.supp:halt_on_error=1")
 endif()
+foreach(_t IN LISTS _hp_thread_tests)
+    add_test(NAME ${_t} COMMAND ${_hp_thread_wrapper} $<TARGET_FILE:${_t}>)
+    # PROCESSORS 2: these tests spawn their own worker threads, so tell ctest's
+    # -j load balancer they are not single-core jobs (avoids oversubscription).
+    set_tests_properties(${_t} PROPERTIES
+        ENVIRONMENT "${_hp_thread_env}"
+        PROCESSORS 2
+    )
+endforeach()
 endif()
 
 # Component-size constant-table verifier (issue #43 follow-up): the provider

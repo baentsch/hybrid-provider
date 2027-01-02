@@ -136,6 +136,8 @@ hybrid-provider/
     ├── setup_boringssl_interop.sh ← build BoringSSL + its xwing_peer from source
     ├── hybrid_cfrg_test.c         ← CFRG framework instances vs a reference from draft-irtf-cfrg-hybrid-kems
     ├── hybrid_config_test.c       ← cnf-driven component selection
+    ├── hybrid_define_kem_test.c   ← cnf-declared KEMs (define-kem): what is accepted, dropped and why, round-trips
+    ├── hybrid_define_first_use_test.c ← define-kem: component sizes found on first use, once (stub providers)
     ├── hybrid_compctx_test.c      ← private component context (Frodo/BIKE/HQC)
     ├── hybrid_pkcs11_test.c       ← components from PKCS#11 tokens (Kryoptic, NSS softokn); opt-in, weekly
     ├── hybrid_coexist_test.c      ← provider coexistence
