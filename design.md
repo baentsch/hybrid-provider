@@ -1312,7 +1312,8 @@ A provider is long-lived shared state used by many threads and across `fork()`,
 and torn down at unload and again at process exit, so it must be race-, fork- and
 teardown-safe (issue #43). The design goal here is stronger than "lock it
 correctly": the provider keeps **no shared mutable runtime state**, so its
-operational paths take **no locks at all**.
+operational paths take **no locks at all**, with one exception, the component
+sizes of config-declared KEMs (below).
 
 - **Cede-to-default runtime tables** — the withdrawn-algorithm-name list and the
   filtered query tables — are held **per `HYBRID_PROV_CTX`**, computed once during
@@ -1341,6 +1342,22 @@ operational paths take **no locks at all**.
   be read back, and the error says so. Component versions are not checked: peers
   can tell versions apart only by code point and OID, where a change brings new
   ones.
+- **Component sizes of a config-declared KEM** (`define-kem`, #112) are in no
+  table. They are measured on a throwaway key of each component when the first
+  key is constructed (`hybrid_kem_define_find_sizes`), not at load: generating a
+  key needs random numbers, which may not be there while the config is loading,
+  and liboqs ends the process then. Each declaration has a read-write lock.
+  Constructing a key takes it for reading; the first one takes it for writing
+  and holds it while the components generate their keys, so other threads wait
+  and the sizes are found once. Afterwards they never change and are read
+  without the lock, through the key. No key is constructed without them, so no
+  size accessor can see them unset. A failure is not stored. A process that
+  forks while another thread is in that first use leaves the lock held in the
+  child, so make a first key before forking from a multi-threaded process.
+  The components must not lead back to a declared KEM while the lock is held:
+  a thread would wait for its own lock, or two threads for each other's. So a
+  declaration is dropped at load when a component is the same algorithm as a
+  declared name (`hybrid_define_drop_reentrant`).
 
 Teardown is flat: keys free their two component `EVP_PKEY`s and the provctx frees
 its own tables, with no recursive free chains to bound and no shared object freed

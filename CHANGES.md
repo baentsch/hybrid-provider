@@ -26,6 +26,13 @@ other document states. What the provider contains and requires is in
 - The default build is now optimised (`CMAKE_BUILD_TYPE=Release`), which makes
   the module about a third smaller. Use `-DCMAKE_BUILD_TYPE=Debug` for debugging.
 - The module is about 100 KB smaller: TLS capabilities are built when asked for.
+- Config can declare an experimental hybrid KEM with `define-kem` (see
+  [USAGE.md](USAGE.md#declaring-an-experimental-hybrid-kem-define-kem)). The
+  name is operation-only: EVP fetch, keygen, encapsulate, and decapsulate; no
+  OID, TLS code point, or key files. `combiner` must be `concat`. Optional
+  `algN-group` sets an EC group. A wrong declaration is dropped and the
+  provider still loads; `HYBRID_LOG=caps` says why. The component sizes are
+  found when the first key is made or imported.
 
 ## 0.1.0 (2027-01-01)
 

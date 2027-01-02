@@ -605,12 +605,13 @@ keep that honest:
 and §3.5 enumerate (following oqsprovider and the LAMPS experimental tiers) — **not** the
 full classical×PQ cross-product. Pairings outside that set (e.g. X448 + ML-KEM-768
 as a *concatenation* KEM, Ed448 + ML-DSA-44 composite, RSA + ML-DSA concatenation)
-are not registered. Making **arbitrary** component pairs exercisable — without
-shipping a giant static table — is the subject of a planned runtime
-"define-a-hybrid" config mechanism
+are not registered as static rows. Arbitrary KEM pairs can be declared in
+config with `define-kem`
 ([#112](https://github.com/baentsch/hybrid-provider/issues/112); see
-[Tracking](#tracking)): cnf-declared experimental hybrids, operation-only by
-default, private identifiers optional, never shadowing a standardized identifier.
+[USAGE.md](USAGE.md#declaring-an-experimental-hybrid-kem-define-kem)):
+operation-only, `combiner=concat`, never shadowing a standardized identifier.
+Private identifiers and declared signatures stay later work
+([Tracking](#tracking)).
 
 **PQ/PQ hybrids.** RFC 9794 defines *PQ/PQ* as a hybrid whose components are
 **both** post-quantum. No PQ/PQ construction is standardized: for **KEMs** the
@@ -667,9 +668,10 @@ logic, advertise the PQ half's level because the classical half is the one quant
 is expected to break). The context
 string, when set, is applied to every md-less component (so both halves of a PQ/PQ
 pair); a component that does not support one ignores it (no hard failure), which
-is why `falcon512_mayo1` cannot enforce separation across both halves. The generic
-runtime-declared form (arbitrary PQ/PQ pairs, no static row) arrives with
-[#112](https://github.com/baentsch/hybrid-provider/issues/112).
+is why `falcon512_mayo1` cannot enforce separation across both halves. Arbitrary
+PQ/PQ KEM pairs can be declared with `define-kem`
+([#112](https://github.com/baentsch/hybrid-provider/issues/112)); declared
+signatures are still later work.
 
 ### 3.5 Experimental CFRG hybrid KEMs — [`draft-irtf-cfrg-hybrid-kems-12`](https://datatracker.ietf.org/doc/draft-irtf-cfrg-hybrid-kems/)
 
@@ -754,7 +756,7 @@ Each future-work item above is tracked as an issue:
 
 | Issue | Scope |
 |---|---|
-| [#112](https://github.com/baentsch/hybrid-provider/issues/112) Runtime "define-a-hybrid" config mechanism | cnf-declared experimental hybrids for arbitrary component pairs (operation-only; private IDs optional; §3.4) |
+| [#112](https://github.com/baentsch/hybrid-provider/issues/112) Runtime "define-a-hybrid" config mechanism | KEM pairs are done (`define-kem`, operation-only; §3.4). Left: declared signatures, optional private IDs |
 | [#215](https://github.com/baentsch/hybrid-provider/issues/215) CFRG hybrid KEM frameworks UG, UK, CK | Serve the draft's other three frameworks beside CG (§3.5), experimental, with the binding each row reaches stated; cnf-declared instances with #112 |
 
 ---

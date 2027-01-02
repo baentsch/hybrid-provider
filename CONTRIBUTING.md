@@ -384,9 +384,11 @@ a non-zero code point pulls it into `hybrid_cert_tls_test`, and an OID into
 provider actually serves the name — not by whether it has an OID — so a
 provider-private row is correctly left out of the interop sweep.
 
-A fully **config-declared** form — arbitrary pairings at runtime with no table
-edit or rebuild — is the planned "define-a-hybrid" mechanism, tracked in
-[#112](https://github.com/baentsch/hybrid-provider/issues/112).
+A KEM pairing for experiments needs no table row and no rebuild: declare it in
+the config with `define-kem` (see
+[USAGE.md](USAGE.md#declaring-an-experimental-hybrid-kem-define-kem)). Declared
+signatures are future work
+([#112](https://github.com/baentsch/hybrid-provider/issues/112)).
 
 ### The oqsprovider coverage invariant
 

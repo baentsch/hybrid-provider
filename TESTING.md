@@ -74,7 +74,10 @@ oqsprovider composition checks when it is present. To enable those, symlink
 
 Beyond `hybrid_test`, `ctest` runs the rest of the suite: signature certificates
 over TLS 1.3 (`hybrid_cert_tls_test`), config-driven component selection
-(`hybrid_config_test`), private component contexts for Frodo/BIKE/HQC
+(`hybrid_config_test`), cnf-declared experimental hybrid KEMs
+(`hybrid_define_kem_test`; `hybrid_define_first_use_test`, against stub providers,
+for finding their component sizes on first use and for components that have a
+declared name), private component contexts for Frodo/BIKE/HQC
 (`hybrid_compctx_test`), SPKI/PKCS8 and raw-param round-trips
 (`hybrid_encode_test`, `hybrid_param_test` — which also asserts that keygen,
 encapsulate and sign draw randomness from the provider's own library-context
@@ -173,13 +176,16 @@ the **same** key object (racing the first-use per-key size-cache fill); many
 threads loading the provider into their own libctx, operating, and unloading; and
 a `fork()`-then-operate leg. It uses `X25519MLKEM768` + `p256_mldsa44`, both
 resolvable from the default provider on OpenSSL ≥ 3.5, so it needs no
-oqsprovider. Run it under sanitizers:
+oqsprovider. `hybrid_define_first_use_test` adds the one thing the provider
+computes late and shares, the component sizes of a `define-kem` declaration:
+threads released together must find them once and all get complete keys. Run both
+under sanitizers:
 
 ```sh
 # ThreadSanitizer (data races). setarch -R (wired into ctest) disables ASLR.
 cmake -S . -B build-tsan -DOPENSSL_ROOT_DIR=/path/to/openssl -DHYBRID_TSAN=ON
-cmake --build build-tsan --target hybrid-provider hybrid_threads_test
-( cd build-tsan && ctest -R hybrid_threads_test --output-on-failure )
+cmake --build build-tsan --target hybrid-provider hybrid_threads_test hybrid_define_first_use_test
+( cd build-tsan && ctest -R 'hybrid_threads_test|hybrid_define_first_use_test' --output-on-failure )
 
 # It also runs in the full ASan/UBSan/LSan suite (-DHYBRID_SANITIZE=ON).
 ```
