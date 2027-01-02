@@ -136,12 +136,15 @@ static int self_assigned_clash(const char *name, unsigned int cp, int sigalg)
 }
 
 /*
- * A second collector that records (name -> code point) into a caller-supplied
- * set, so the hybrid provider's OWN advertisement can be enumerated
- * independently of the origin `adv[]` above. Handles both TLS-GROUP and
+ * A second collector that records (name -> code point, security bits) into a
+ * caller-supplied set, so the hybrid provider's OWN advertisement can be
+ * enumerated independently of the origin `adv[]` above. Handles both TLS-GROUP and
  * TLS-SIGALG entries (disjoint param keys / names).
  */
-typedef struct { char name[HYBRID_ALG_NAME_MAX]; unsigned int id; } ADV;
+typedef struct {
+    char name[HYBRID_ALG_NAME_MAX];
+    unsigned int id, secbits;
+} ADV;
 typedef struct { ADV a[MAX_ADV]; int n; } ADVSET;
 
 static int collect_set(const OSSL_PARAM params[], void *arg)
@@ -151,6 +154,8 @@ static int collect_set(const OSSL_PARAM params[], void *arg)
         OSSL_PARAM_locate_const(params, OSSL_CAPABILITY_TLS_GROUP_NAME);
     const OSSL_PARAM *pi =
         OSSL_PARAM_locate_const(params, OSSL_CAPABILITY_TLS_GROUP_ID);
+    const OSSL_PARAM *ps =
+        OSSL_PARAM_locate_const(params, OSSL_CAPABILITY_TLS_GROUP_SECURITY_BITS);
     const char *name = NULL;
     unsigned int id = 0;
 
@@ -158,6 +163,8 @@ static int collect_set(const OSSL_PARAM params[], void *arg)
     if (pn == NULL || pi == NULL) {          /* not a group -> try a sigalg */
         pn = OSSL_PARAM_locate_const(params, OSSL_CAPABILITY_TLS_SIGALG_IANA_NAME);
         pi = OSSL_PARAM_locate_const(params, OSSL_CAPABILITY_TLS_SIGALG_CODE_POINT);
+        ps = OSSL_PARAM_locate_const(params,
+                                     OSSL_CAPABILITY_TLS_SIGALG_SECURITY_BITS);
     }
 #endif
     if (pn != NULL && pi != NULL && s->n < MAX_ADV
@@ -165,6 +172,9 @@ static int collect_set(const OSSL_PARAM params[], void *arg)
         && OSSL_PARAM_get_uint(pi, &id)) {
         copy_name(s->a[s->n].name, name);
         s->a[s->n].id = id;
+        /* Missing: 0, which matches no table row. */
+        if (ps == NULL || !OSSL_PARAM_get_uint(ps, &s->a[s->n].secbits))
+            s->a[s->n].secbits = 0;
         s->n++;
     }
     return 1;
@@ -183,14 +193,15 @@ static int set_find(const ADVSET *s, const char *name, unsigned int *id)
     return 0;
 }
 
-/* Info-table code point for a hybrid group / sigalg by name. */
-static int table_group_cp(const char *name, unsigned int *cp)
+/* Code point and security bits of a group / sigalg by name, from the tables. */
+static int table_group(const char *name, unsigned int *cp, unsigned int *secbits)
 {
     size_t i;
 
     for (i = 0; i < HYBRID_KEM_ALG_COUNT; i++)
         if (strcmp(name, hybrid_kem_table[i].hybrid_name) == 0) {
             *cp = (unsigned int)hybrid_kem_table[i].tls_codepoint;
+            *secbits = (unsigned int)hybrid_kem_table[i].security_bits;
             return 1;
         }
     return 0;
@@ -200,17 +211,36 @@ static int table_group_cp(const char *name, unsigned int *cp)
  * without the guard it would be an unused-function error on OpenSSL < 3.2,
  * where TLS-SIGALG capabilities do not exist. */
 #ifdef HYBRID_HAVE_TLS_SIGALG
-static int table_sig_cp(const char *name, unsigned int *cp)
+static int table_sig(const char *name, unsigned int *cp, unsigned int *secbits)
 {
+    /* Security bits by NIST level, 1 to 5. */
+    static const unsigned int bits[] = { 0, 128, 128, 192, 192, 256 };
     size_t i;
 
     for (i = 0; i < HYBRID_SIG_ALG_COUNT; i++)
         if (strcmp(name, hybrid_sig_table[i].hybrid_name) == 0) {
             *cp = (unsigned int)hybrid_sig_table[i].tls_codepoint;
+            *secbits = bits[hybrid_sig_table[i].nist_level];
             return 1;
         }
     return 0;
 }
+
+# ifdef HYBRID_COMPOSITE
+static int table_composite_sig(const char *name, unsigned int *cp,
+                               unsigned int *secbits)
+{
+    size_t i;
+
+    for (i = 0; i < COMPOSITE_SIG_ALG_COUNT; i++)
+        if (strcmp(name, composite_sig_table[i].name) == 0) {
+            *cp = (unsigned int)composite_sig_table[i].tls_codepoint;
+            *secbits = (unsigned int)composite_sig_table[i].security_bits;
+            return 1;
+        }
+    return 0;
+}
+# endif
 #endif
 
 /* 1, printing the row, iff `name`'s advertisement in `set` is not `want`. */
@@ -540,7 +570,8 @@ int main(void)
      *       without the peers) so the with/without-component split is exercised
      *       generically, not against a hand-picked algorithm;
      *   (b) each under its own info-table code point (so marking one
-     *       not-advertisable never shifts another's point); and
+     *       not-advertisable never shifts another's point) and with its
+     *       security bits, which libssl's security level checks; and
      *   (c) no more than the per-enumeration cap (the master-list size).
      * Cede-to-default is off here (set by CMake), so operability is the only
      * reason a non-zero-code-point hybrid is dropped.
@@ -564,14 +595,15 @@ int main(void)
         enum_hybrid(actx, &ag, &as);
         enum_hybrid(dctx, &dg, &ds);
 
-        /* (b) identity: every advertised name maps to its table code point. */
+        /* (b) identity: every advertised name maps to its table row. */
         for (i2 = 0; i2 < ag.n; i2++) {
-            unsigned int tcp = 0;
-            int ok = table_group_cp(ag.a[i2].name, &tcp) && tcp == ag.a[i2].id;
+            unsigned int tcp = 0, tbits = 0;
+            int ok = table_group(ag.a[i2].name, &tcp, &tbits)
+                && tcp == ag.a[i2].id && tbits == ag.a[i2].secbits;
 
             tests++;
-            printf("  group %-22s 0x%04x == table  %s\n",
-                   ag.a[i2].name, ag.a[i2].id, ok ? "PASS" : "FAIL");
+            printf("  group %-22s 0x%04x, %u bits == table  %s\n", ag.a[i2].name,
+                   ag.a[i2].id, ag.a[i2].secbits, ok ? "PASS" : "FAIL");
             if (ok)
                 passed++;
             else
@@ -579,17 +611,16 @@ int main(void)
         }
 #ifdef HYBRID_HAVE_TLS_SIGALG
         for (i2 = 0; i2 < as.n; i2++) {
-            unsigned int tcp = 0;
-            int ok;
+            unsigned int tcp = 0, tbits = 0;
+            int ok = table_sig(as.a[i2].name, &tcp, &tbits);
 
-            /* Composite sigalgs (built with HYBRID_COMPOSITE) are not in the
-             * hybrid sig table; skip those and check the hybrid ones. */
-            if (!table_sig_cp(as.a[i2].name, &tcp))
-                continue;
-            ok = (tcp == as.a[i2].id);
+# ifdef HYBRID_COMPOSITE
+            ok = ok || table_composite_sig(as.a[i2].name, &tcp, &tbits);
+# endif
+            ok = ok && tcp == as.a[i2].id && tbits == as.a[i2].secbits;
             tests++;
-            printf("  sigalg %-21s 0x%04x == table  %s\n", as.a[i2].name,
-                   as.a[i2].id, ok ? "PASS" : "FAIL");
+            printf("  sigalg %-21s 0x%04x, %u bits == table  %s\n", as.a[i2].name,
+                   as.a[i2].id, as.a[i2].secbits, ok ? "PASS" : "FAIL");
             if (ok)
                 passed++;
             else
@@ -613,10 +644,10 @@ int main(void)
              * TLS-SIGALG enumeration but is bounded by its own master list. So
              * count just the advertised sigalgs that belong to the hybrid table. */
             int n_hybrid = 0;
-            unsigned int tcp;
+            unsigned int tcp, tbits;
 
             for (i2 = 0; i2 < as.n; i2++)
-                if (table_sig_cp(as.a[i2].name, &tcp))
+                if (table_sig(as.a[i2].name, &tcp, &tbits))
                     n_hybrid++;
             tests++;
             printf("  advertised hybrid sigalgs %d <= cap %d ... %s\n", n_hybrid,

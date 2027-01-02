@@ -181,7 +181,7 @@ static int hybrid_sigalg_operable(HYBRID_PROV_CTX *ctx,
 
 /*
  * TLS group capability of one hybrid KEM, built from its row in hybrid_prov.h:
- * a KEM listed there becomes a TLS group with its code point and security level.
+ * a KEM listed there with a non-zero code point becomes a TLS group.
  * The parameters live only for the call: a callback copies what it keeps (only
  * the *_PTR types of OSSL_PARAM(3) promise constant data).
  *
@@ -191,9 +191,7 @@ static int hybrid_sigalg_operable(HYBRID_PROV_CTX *ctx,
  * (matching oqsprovider, so the two interoperate on the wire). For the origin
  * of the code points see the provenance note in hybrid_prov.h.
  *
- * min_tls = TLS1_3_VERSION enables every group for TLS 1.3, including the
- * BIKE-L1 groups, which oqsprovider did not advertise for TLS at first
- * (enable_tls:false; re-enabled in its PR #711).
+ * min_tls = TLS1_3_VERSION enables every group for TLS 1.3.
  */
 static int hybrid_advertise_group(const HYBRID_KEM_INFO *info,
                                   OSSL_CALLBACK *cb, void *arg)
