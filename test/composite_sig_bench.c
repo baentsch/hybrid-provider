@@ -192,25 +192,28 @@ int main(int argc, char **argv)
         /*
          * Grouped by NIST security level so the standardized ML-DSA composites sit
          * side-by-side with the experimental OQS-family composites at the same level
-         * (security_bits: 128 -> L1, 192 -> L3, 256 -> L5). Within a level the std
-         * ML-DSA rows print first, then the experimental rows.
+         * (hybrid_nist_secbits). Within a level the std ML-DSA rows print first,
+         * then the experimental rows.
          */
-        static const struct { int sb; const char *title; } levels[] = {
-            { 128, "--- NIST level 1 (128-bit): ML-DSA-44 vs experimental ---" },
-            { 192, "--- NIST level 3 (192-bit): ML-DSA-65 vs experimental ---" },
-            { 256, "--- NIST level 5 (256-bit): ML-DSA-87 vs experimental ---" },
+        static const struct { int nist; const char *title; } levels[] = {
+            { 1, "ML-DSA-44 vs experimental" },
+            { 3, "ML-DSA-65 vs experimental" },
+            { 5, "ML-DSA-87 vs experimental" },
         };
         size_t lv;
         int tier;
 
         for (lv = 0; lv < sizeof(levels) / sizeof(levels[0]); lv++) {
-            printf("  %s\n", levels[lv].title);
+            int secbits = hybrid_nist_secbits(levels[lv].nist);
+
+            printf("  --- NIST level %d (%d-bit): %s ---\n", levels[lv].nist,
+                   secbits, levels[lv].title);
             for (tier = COMPOSITE_TIER_STANDARD;
                  tier <= COMPOSITE_TIER_EXPERIMENTAL; tier++) {
                 for (i = 0; i < COMPOSITE_SIG_ALG_COUNT; i++) {
                     const COMPOSITE_INFO *info = &composite_sig_table[i];
 
-                    if (info->security_bits != levels[lv].sb
+                    if (info->security_bits != secbits
                             || info->tier != tier)
                         continue;
                     bench_one(ctx, info->name,

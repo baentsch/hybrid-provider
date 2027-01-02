@@ -213,14 +213,13 @@ static int table_group(const char *name, unsigned int *cp, unsigned int *secbits
 #ifdef HYBRID_HAVE_TLS_SIGALG
 static int table_sig(const char *name, unsigned int *cp, unsigned int *secbits)
 {
-    /* Security bits by NIST level, 1 to 5. */
-    static const unsigned int bits[] = { 0, 128, 128, 192, 192, 256 };
     size_t i;
 
     for (i = 0; i < HYBRID_SIG_ALG_COUNT; i++)
         if (strcmp(name, hybrid_sig_table[i].hybrid_name) == 0) {
             *cp = (unsigned int)hybrid_sig_table[i].tls_codepoint;
-            *secbits = bits[hybrid_sig_table[i].nist_level];
+            *secbits =
+                (unsigned int)hybrid_nist_secbits(hybrid_sig_table[i].nist_level);
             return 1;
         }
     return 0;

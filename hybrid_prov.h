@@ -199,6 +199,13 @@ typedef struct {
     int         is_kem;         /* 0 = key-exchange, 1 = native KEM */
 } HYBRID_KEM_COMPONENT;
 
+/* The security bits that stand for a NIST level (1 to 5), which NIST defines by
+ * comparison with AES-128 (1, and 2 by SHA-256), AES-192 (3, 4) and AES-256. */
+static inline int hybrid_nist_secbits(int nist_level)
+{
+    return nist_level <= 2 ? 128 : nist_level <= 4 ? 192 : 256;
+}
+
 /* KEM hybrid info */
 typedef struct {
     const char *hybrid_name;    /* e.g., "X25519MLKEM768" */
@@ -225,8 +232,8 @@ typedef struct {
  * wire format:
  *   - nist_level: NIST level that selects the digest a *digest-taking* classical
  *     (ECDSA/RSA) component signs (1 -> SHA-256, 2/3 -> SHA-384, 4/5 -> SHA-512),
- *     and the advertised TLS-SIGALG security bits (hybrid_caps.c). For a PQ/PQ
- *     pair it selects no digest (neither half is digest-taking) — it then carries
+ *     and the advertised TLS-SIGALG security bits (hybrid_nist_secbits). For a
+ *     PQ/PQ pair it selects no digest (neither half is digest-taking) — it then carries
  *     only the security bits, set to the MIN of the two components' categories
  *     (the weaker survivor if one scheme is broken; §3.4, issue #126).
  *   - alg1/alg2 are component identities; the sign/verify path is slot-symmetric

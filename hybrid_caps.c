@@ -198,7 +198,7 @@ static int hybrid_advertise_group(const HYBRID_KEM_INFO *info,
 {
     char *name = (char *)info->hybrid_name;
     size_t namesz = strlen(name) + 1;
-    unsigned int id = (unsigned int)info->tls_codepoint;
+    unsigned int code_point = (unsigned int)info->tls_codepoint;
     unsigned int secbits = (unsigned int)info->security_bits;
     int mintls = TLS1_3_VERSION, maxtls = 0, no_dtls = -1, is_kem = 1;
     const OSSL_PARAM params[] = {
@@ -206,7 +206,7 @@ static int hybrid_advertise_group(const HYBRID_KEM_INFO *info,
         OSSL_PARAM_utf8_string(OSSL_CAPABILITY_TLS_GROUP_NAME_INTERNAL,
                                "", sizeof("")),
         OSSL_PARAM_utf8_string(OSSL_CAPABILITY_TLS_GROUP_ALG, name, namesz),
-        OSSL_PARAM_uint(OSSL_CAPABILITY_TLS_GROUP_ID, &id),
+        OSSL_PARAM_uint(OSSL_CAPABILITY_TLS_GROUP_ID, &code_point),
         OSSL_PARAM_uint(OSSL_CAPABILITY_TLS_GROUP_SECURITY_BITS, &secbits),
         OSSL_PARAM_int(OSSL_CAPABILITY_TLS_GROUP_MIN_TLS, &mintls),
         OSSL_PARAM_int(OSSL_CAPABILITY_TLS_GROUP_MAX_TLS, &maxtls),
@@ -243,14 +243,6 @@ int hybrid_advertise_sigalg(const char *name, const char *oid,
     };
 
     return cb(params, arg);
-}
-
-/* Security bits of a hybrid signature from its NIST level: for a classical×PQ
- * row the PQ component's level, for a PQ/PQ row the lower of the two (the
- * weaker survivor, design.md §3.4, issue #126). */
-static unsigned int hybrid_sigalg_secbits(int nist_level)
-{
-    return nist_level <= 2 ? 128 : nist_level <= 4 ? 192 : 256;
 }
 #endif /* HYBRID_HAVE_TLS_SIGALG */
 
@@ -324,7 +316,8 @@ int hybrid_get_capabilities(void *provctx, const char *capability,
             }
             if (!hybrid_advertise_sigalg(name, info->oid,
                                          (unsigned int)info->tls_codepoint,
-                                         hybrid_sigalg_secbits(info->nist_level),
+                                         (unsigned int)
+                                         hybrid_nist_secbits(info->nist_level),
                                          cb, arg))
                 return 0;
             advertised++;
