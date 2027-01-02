@@ -433,6 +433,7 @@ static OSSL_FUNC_provider_teardown_fn hybrid_teardown;
 static OSSL_FUNC_provider_gettable_params_fn hybrid_gettable_params;
 static OSSL_FUNC_provider_get_params_fn hybrid_get_params;
 static OSSL_FUNC_provider_query_operation_fn hybrid_query;
+static void hybrid_kem_define_free(HYBRID_KEM_DEFINE *d);
 
 static void hybrid_teardown(void *provctx)
 {
@@ -454,6 +455,11 @@ static void hybrid_teardown(void *provctx)
     OPENSSL_free(ctx->signatures_rt);
     OPENSSL_free(ctx->encoders_rt);
     OPENSSL_free(ctx->decoders_rt);
+    for (i = 0; i < (int)ctx->n_defined_kems; i++)
+        hybrid_kem_define_free(ctx->defined_kems[i]);
+    OPENSSL_free(ctx->defined_kems);
+    OPENSSL_free(ctx->keymgmts_with_defines);
+    OPENSSL_free(ctx->kems_with_defines);
     OPENSSL_free(ctx);
 }
 
@@ -1392,6 +1398,587 @@ static int hybrid_apply_cede(HYBRID_PROV_CTX *ctx, const HYBRID_CEDE_OPTS *o)
     return 1;
 }
 
+/* --- cnf-declared hybrid KEMs ("define-kem", issue #112) --- */
+
+/*
+ * Why a declaration cannot have `name`, or NULL if it can. Reserved are this
+ * provider's own names, withdrawn ones (cede-to-default) included, and what
+ * the default provider serves. Other providers' names are not checked.
+ */
+static const char *hybrid_define_name_taken(HYBRID_PROV_CTX *ctx,
+                                            const char *name)
+{
+    static const char ours[] = "already an algorithm of this provider";
+    OSSL_LIB_CTX *libctx = HYBRID_COMPONENT_LIBCTX(ctx);
+    EVP_KEM *kem;
+    EVP_KEYMGMT *km;
+    int taken;
+    size_t i;
+
+    /* One row serves every name in a ':'-separated list. */
+    if (strchr(name, ':') != NULL)
+        return "a name cannot contain ':'";
+    for (i = 0; i < ctx->n_defined_kems; i++)
+        if (OPENSSL_strcasecmp(name,
+                               ctx->defined_kems[i]->info.hybrid_name) == 0)
+            return "declared twice";
+    for (i = 0; i < HYBRID_KEM_ALG_COUNT; i++)
+        if (OPENSSL_strcasecmp(name, hybrid_kem_table[i].hybrid_name) == 0)
+            return ours;
+    for (i = 0; i < HYBRID_SIG_ALG_COUNT; i++)
+        if (OPENSSL_strcasecmp(name, hybrid_sig_table[i].hybrid_name) == 0)
+            return ours;
+#ifdef HYBRID_COMPOSITE
+    for (i = 0; i < COMPOSITE_SIG_ALG_COUNT; i++)
+        if (OPENSSL_strcasecmp(name, composite_sig_table[i].name) == 0)
+            return ours;
+    for (i = 0; i < COMPOSITE_KEM_ALG_COUNT; i++)
+        if (OPENSSL_strcasecmp(name, composite_kem_table[i].name) == 0)
+            return ours;
+#endif
+
+    /*
+     * The default provider of the component context, where the load order of
+     * the application's providers does not matter, else the application's. With
+     * neither, the name cannot be checked and is refused.
+     */
+    if (hybrid_find_prov(libctx, "default") == NULL) {
+        libctx = ctx->libctx;
+        if (hybrid_find_prov(libctx, "default") == NULL)
+            return "no default provider is loaded to check the name against";
+    }
+    /* A miss is the expected case: keep it off the error stack. */
+    ERR_set_mark();
+    kem = EVP_KEM_fetch(libctx, name, "provider=default");
+    km = EVP_KEYMGMT_fetch(libctx, name, "provider=default");
+    taken = kem != NULL || km != NULL;
+    EVP_KEM_free(kem);
+    EVP_KEYMGMT_free(km);
+    ERR_pop_to_mark();
+    return taken ? "already an algorithm of the default provider" : NULL;
+}
+
+/* A key generation context for component `c`, its group set; NULL on failure.
+ * Generates nothing. */
+static EVP_PKEY_CTX *hybrid_define_gen_ctx(OSSL_LIB_CTX *libctx,
+                                           const char *propq,
+                                           const HYBRID_KEM_COMPONENT *c)
+{
+    EVP_PKEY_CTX *ctx = EVP_PKEY_CTX_new_from_name(libctx, c->name, propq);
+    OSSL_PARAM p[2] = { OSSL_PARAM_END, OSSL_PARAM_END };
+
+    if (c->group != NULL)
+        p[0] = OSSL_PARAM_construct_utf8_string(OSSL_PKEY_PARAM_GROUP_NAME,
+                                                (char *)c->group, 0);
+    if (ctx != NULL && EVP_PKEY_keygen_init(ctx) > 0
+            && (c->group == NULL || EVP_PKEY_CTX_set_params(ctx, p) > 0))
+        return ctx;
+    EVP_PKEY_CTX_free(ctx);
+    return NULL;
+}
+
+/* The sizes of component `c`, from a key generated for the purpose, as
+ * hybrid_sizes_test checks the static tables. 1 on success. */
+static int hybrid_define_comp_sizes(OSSL_LIB_CTX *libctx, const char *propq,
+                                    const HYBRID_KEM_COMPONENT *c,
+                                    HYBRID_COMP_SIZES *out)
+{
+    EVP_PKEY_CTX *gen = hybrid_define_gen_ctx(libctx, propq, c), *op = NULL;
+    EVP_PKEY *key = NULL, *eph = NULL;
+    int ok = 0;
+
+    if (gen == NULL || EVP_PKEY_keygen(gen, &key) <= 0
+            || EVP_PKEY_get_octet_string_param(key, OSSL_PKEY_PARAM_PUB_KEY,
+                                               NULL, 0, &out->pub) <= 0)
+        goto end;
+    ERR_set_mark();
+    if (EVP_PKEY_get_octet_string_param(key, OSSL_PKEY_PARAM_PRIV_KEY, NULL, 0,
+                                        &out->prv) <= 0) {
+        /* Not given out, or not as octets: a scalar is as wide as its group. */
+        int bits = EVP_PKEY_get_bits(key);
+
+        out->prv = bits > 0 ? ((size_t)bits + 7) / 8 : 0;
+    }
+    ERR_pop_to_mark();
+    op = EVP_PKEY_CTX_new_from_pkey(libctx, key, propq);
+    if (op == NULL)
+        goto end;
+    if (c->is_kem) {
+        if (EVP_PKEY_encapsulate_init(op, NULL) <= 0
+                || EVP_PKEY_encapsulate(op, NULL, &out->ct, NULL,
+                                        &out->ss) <= 0)
+            goto end;
+    } else {
+        /* The ciphertext is an ephemeral public key. */
+        out->ct = out->pub;
+        if (EVP_PKEY_keygen_init(op) <= 0 || EVP_PKEY_keygen(op, &eph) <= 0)
+            goto end;
+        EVP_PKEY_CTX_free(op);
+        op = EVP_PKEY_CTX_new_from_pkey(libctx, eph, propq);
+        if (op == NULL || EVP_PKEY_derive_init(op) <= 0
+                || EVP_PKEY_derive_set_peer(op, key) <= 0
+                || EVP_PKEY_derive(op, NULL, &out->ss) <= 0)
+            goto end;
+    }
+    ok = out->pub > 0 && out->prv > 0 && out->ct > 0 && out->ss > 0;
+end:
+    EVP_PKEY_CTX_free(op);
+    EVP_PKEY_free(eph);
+    EVP_PKEY_free(key);
+    EVP_PKEY_CTX_free(gen);
+    return ok;
+}
+
+/* See hybrid_prov.h. */
+int hybrid_kem_define_find_sizes(HYBRID_KEM_DEFINE *d, OSSL_LIB_CTX *libctx)
+{
+    HYBRID_SIZES sizes;
+    unsigned i;
+    int ok;
+
+    if (!CRYPTO_THREAD_read_lock(d->lock))
+        return 0;
+    ok = d->sized;
+    CRYPTO_THREAD_unlock(d->lock);
+    if (ok)
+        return 1;
+
+    /* The lock is held while the components generate keys, so that one thread
+     * does and the others wait for its result. */
+    if (!CRYPTO_THREAD_write_lock(d->lock))
+        return 0;
+    if (!d->sized) {
+        memset(&sizes, 0, sizeof(sizes));
+        for (i = 0; i < d->info.n_comp; i++)
+            if (!hybrid_define_comp_sizes(libctx, d->comp_propq[i],
+                                          &d->info.component[i],
+                                          &sizes.comp[i])) {
+                ERR_raise_data(ERR_LIB_PROV, ERR_R_OPERATION_FAIL,
+                               "%s: cannot find the key sizes of component "
+                               "%s%s%s (%s): it must generate a key and %s",
+                               d->info.hybrid_name, d->info.component[i].name,
+                               d->info.component[i].group != NULL ? " " : "",
+                               d->info.component[i].group != NULL
+                                   ? d->info.component[i].group : "",
+                               d->comp_propq[i] != NULL ? d->comp_propq[i]
+                                                        : "any provider",
+                               d->info.component[i].is_kem ? "encapsulate"
+                                                           : "derive a secret");
+                break;
+            }
+        if (i == d->info.n_comp) {
+            d->sizes = sizes;
+            d->sized = 1;
+        }
+    }
+    ok = d->sized;
+    CRYPTO_THREAD_unlock(d->lock);
+    return ok;
+}
+
+/* Let go of the components found at load. */
+static void hybrid_kem_define_release(HYBRID_KEM_DEFINE *d)
+{
+    unsigned i;
+
+    for (i = 0; i < d->info.n_comp; i++) {
+        EVP_KEYMGMT_free(d->comp_found[i]);
+        d->comp_found[i] = NULL;
+    }
+}
+
+static void hybrid_kem_define_free(HYBRID_KEM_DEFINE *d)
+{
+    unsigned i;
+
+    if (d == NULL)
+        return;
+    hybrid_kem_define_release(d);
+    OPENSSL_free((char *)d->info.hybrid_name);
+    for (i = 0; i < d->info.n_comp; i++) {
+        OPENSSL_free((char *)d->info.component[i].name);
+        OPENSSL_free((char *)d->info.component[i].group);
+        OPENSSL_free(d->comp_propq[i]);
+    }
+    CRYPTO_THREAD_lock_free(d->lock);
+    OPENSSL_free(d);
+}
+
+/* Parsing one declaration: where its keys are read from, and its name. */
+typedef struct {
+    HYBRID_PROV_CTX *ctx;
+    OSSL_FUNC_core_get_params_fn *c_get_params;
+    const OSSL_CORE_HANDLE *handle;
+    const char *name;
+    int fatal;                  /* an allocation failed: not the config's fault */
+} HYBRID_DEFINE_PARSE;
+
+/* For "." and the longest HYBRID_CONF_DEFINE_* key, with its NUL. */
+#define HYBRID_DEFINE_KEY_ROOM  32
+
+/* The value of "<name>.<key>", allocated; NULL if the key is absent, or (fatal
+ * set) if it cannot be allocated. */
+static char *hybrid_define_get(HYBRID_DEFINE_PARSE *ps, const char *key)
+{
+    char keybuf[HYBRID_DEFINE_NAME_MAX + HYBRID_DEFINE_KEY_ROOM];
+    char *raw = NULL, *val;
+    OSSL_PARAM params[2];
+    int n = snprintf(keybuf, sizeof(keybuf), "%s.%s", ps->name, key);
+
+    if (n < 0 || (size_t)n >= sizeof(keybuf))
+        return NULL;            /* too long for a key */
+    params[0] = OSSL_PARAM_construct_utf8_ptr(keybuf, &raw, 0);
+    params[1] = OSSL_PARAM_construct_end();
+    if (!ps->c_get_params(ps->handle, params) || raw == NULL)
+        return NULL;
+    if ((val = OPENSSL_strdup(raw)) == NULL)
+        ps->fatal = 1;
+    return val;
+}
+
+/* As hybrid_define_get, for a key that must be there and not be empty. */
+static char *hybrid_define_need(HYBRID_DEFINE_PARSE *ps, const char *key)
+{
+    char *val = hybrid_define_get(ps, key);
+
+    if (val != NULL && *val != '\0')
+        return val;
+    if (!ps->fatal)
+        ERR_raise_data(ERR_LIB_PROV, ERR_R_PASSED_INVALID_ARGUMENT,
+                       "%s.%s: %s", ps->name, key,
+                       val == NULL ? "missing" : "empty");
+    OPENSSL_free(val);
+    return NULL;
+}
+
+/* The declaration keys of one component. */
+typedef struct {
+    const char *alg, *is_kem, *group, *propq;
+} HYBRID_DEFINE_COMP_KEYS;
+
+static const HYBRID_DEFINE_COMP_KEYS
+hybrid_define_comp_keys[HYBRID_DEFINE_NCOMP] = {
+    { HYBRID_CONF_DEFINE_ALG1, HYBRID_CONF_DEFINE_ALG1_IS_KEM,
+      HYBRID_CONF_DEFINE_ALG1_GROUP, HYBRID_CONF_DEFINE_ALG1_PROPQ },
+    { HYBRID_CONF_DEFINE_ALG2, HYBRID_CONF_DEFINE_ALG2_IS_KEM,
+      HYBRID_CONF_DEFINE_ALG2_GROUP, HYBRID_CONF_DEFINE_ALG2_PROPQ },
+};
+
+/*
+ * Whether component `c` exists, as far as can be told without generating a
+ * key. Key generation can need random numbers, and while the config is still
+ * loading there may be none: liboqs then ends the process. If it exists,
+ * *found is its keymgmt, for the caller to free.
+ */
+static int hybrid_define_comp_exists(HYBRID_DEFINE_PARSE *ps,
+                                     const HYBRID_DEFINE_COMP_KEYS *keys,
+                                     const HYBRID_KEM_COMPONENT *c,
+                                     const char *propq, EVP_KEYMGMT **found)
+{
+    OSSL_LIB_CTX *libctx = HYBRID_COMPONENT_LIBCTX(ps->ctx);
+    EVP_KEYMGMT *km = EVP_KEYMGMT_fetch(libctx, c->name, propq);
+    EVP_KEM *kem = c->is_kem ? EVP_KEM_fetch(libctx, c->name, propq) : NULL;
+    EVP_PKEY_CTX *gen = NULL;
+    int ok = 0;
+
+    if (km == NULL || (c->is_kem && kem == NULL)) {
+        ERR_raise_data(ERR_LIB_PROV, ERR_R_PASSED_INVALID_ARGUMENT,
+                       "%s.%s: no provider has \"%s\"%s (property query: %s)",
+                       ps->name, keys->alg, c->name,
+                       km != NULL ? " as a KEM" : "",
+                       propq != NULL ? propq : "none");
+    } else if (c->group == NULL && EVP_KEYMGMT_is_a(km, "EC")) {
+        ERR_raise_data(ERR_LIB_PROV, ERR_R_PASSED_INVALID_ARGUMENT,
+                       "%s.%s: missing (\"%s\" needs one)", ps->name,
+                       keys->group, c->name);
+    } else if (c->group != NULL
+               && (gen = hybrid_define_gen_ctx(libctx, propq, c)) == NULL) {
+        ERR_raise_data(ERR_LIB_PROV, ERR_R_PASSED_INVALID_ARGUMENT,
+                       "%s.%s: \"%s\" does not take \"%s\"", ps->name,
+                       keys->group, c->name, c->group);
+    } else {
+        *found = km;
+        km = NULL;
+        ok = 1;
+    }
+    EVP_PKEY_CTX_free(gen);
+    EVP_KEM_free(kem);
+    EVP_KEYMGMT_free(km);
+    return ok;
+}
+
+/* Component `i` of declaration `d`. 0 on failure (see hybrid_parse_define_kem). */
+static int hybrid_define_parse_comp(HYBRID_DEFINE_PARSE *ps,
+                                    HYBRID_KEM_DEFINE *d, unsigned i)
+{
+    const HYBRID_DEFINE_COMP_KEYS *keys = &hybrid_define_comp_keys[i];
+    HYBRID_KEM_COMPONENT *c = &d->info.component[i];
+    const char *wide = ps->ctx->comp_propq[i];
+    char *is_kem;
+
+    if ((c->name = hybrid_define_need(ps, keys->alg)) == NULL
+            || (is_kem = hybrid_define_need(ps, keys->is_kem)) == NULL)
+        return 0;
+    c->is_kem = hybrid_parse_bool(is_kem, -1);
+    if (c->is_kem < 0)
+        ERR_raise_data(ERR_LIB_PROV, ERR_R_PASSED_INVALID_ARGUMENT,
+                       "%s.%s: must be a boolean (got \"%s\")", ps->name,
+                       keys->is_kem, is_kem);
+    OPENSSL_free(is_kem);
+    if (c->is_kem < 0)
+        return 0;
+
+    c->group = hybrid_define_get(ps, keys->group);
+    if (c->group != NULL && *c->group == '\0') {
+        ERR_raise_data(ERR_LIB_PROV, ERR_R_PASSED_INVALID_ARGUMENT,
+                       "%s.%s: empty", ps->name, keys->group);
+        return 0;
+    }
+    /* The declaration's own property query, else the provider-wide one. */
+    d->comp_propq[i] = hybrid_define_get(ps, keys->propq);
+    if (d->comp_propq[i] == NULL && !ps->fatal && wide != NULL
+            && (d->comp_propq[i] = OPENSSL_strdup(wide)) == NULL)
+        ps->fatal = 1;
+    return !ps->fatal
+        && hybrid_define_comp_exists(ps, keys, c, d->comp_propq[i],
+                                     &d->comp_found[i]);
+}
+
+/* Parse and check one declaration. NULL if it is wrong, with the reason as the
+ * last error, or if an allocation fails (ps->fatal set). */
+static HYBRID_KEM_DEFINE *hybrid_parse_define_kem(HYBRID_DEFINE_PARSE *ps)
+{
+    const char *why;
+    HYBRID_KEM_DEFINE *d;
+    char *combiner;
+    unsigned i;
+    int ok;
+
+    if (ps->ctx->n_defined_kems >= HYBRID_MAX_DEFINE_KEM) {
+        ERR_raise_data(ERR_LIB_PROV, ERR_R_PASSED_INVALID_ARGUMENT,
+                       "more than %d declarations", HYBRID_MAX_DEFINE_KEM);
+        return NULL;
+    }
+    if (strlen(ps->name) > HYBRID_DEFINE_NAME_MAX) {
+        ERR_raise_data(ERR_LIB_PROV, ERR_R_PASSED_INVALID_ARGUMENT,
+                       "a name cannot be longer than %d characters",
+                       HYBRID_DEFINE_NAME_MAX);
+        return NULL;
+    }
+    if ((why = hybrid_define_name_taken(ps->ctx, ps->name)) != NULL) {
+        ERR_raise_data(ERR_LIB_PROV, ERR_R_PASSED_INVALID_ARGUMENT, "%s", why);
+        return NULL;
+    }
+    if ((combiner = hybrid_define_need(ps, HYBRID_CONF_DEFINE_COMBINER)) == NULL)
+        return NULL;
+    ok = strcmp(combiner, HYBRID_DEFINE_COMBINER_CONCAT) == 0;
+    if (!ok)
+        ERR_raise_data(ERR_LIB_PROV, ERR_R_PASSED_INVALID_ARGUMENT,
+                       "%s.%s: must be \"%s\" (got \"%s\")", ps->name,
+                       HYBRID_CONF_DEFINE_COMBINER,
+                       HYBRID_DEFINE_COMBINER_CONCAT, combiner);
+    OPENSSL_free(combiner);
+    if (!ok)
+        return NULL;
+
+    if ((d = OPENSSL_zalloc(sizeof(*d))) == NULL
+            || (d->lock = CRYPTO_THREAD_lock_new()) == NULL
+            || (d->info.hybrid_name = OPENSSL_strdup(ps->name)) == NULL) {
+        ps->fatal = 1;
+        hybrid_kem_define_free(d);
+        return NULL;
+    }
+    d->info.n_comp = HYBRID_DEFINE_NCOMP;
+    for (i = 0; i < HYBRID_DEFINE_NCOMP; i++) {
+        d->info.wire[i] = (unsigned char)i;
+        if (!hybrid_define_parse_comp(ps, d, i)) {
+            hybrid_kem_define_free(d);
+            return NULL;
+        }
+    }
+    return d;
+}
+
+/* Log that the declaration `name` is dropped, with the last error as the
+ * reason. */
+static void hybrid_define_log_drop(const HYBRID_PROV_CTX *ctx, const char *name)
+{
+    const char *why = NULL;
+
+    ERR_peek_last_error_all(NULL, NULL, NULL, &why, NULL);
+    hybrid_log(ctx, "hybrid: define-kem: dropping \"%s\": %s\n", name,
+               why != NULL ? why : "");
+}
+
+/*
+ * Whether no component of `d` is the same algorithm as a declared name, its
+ * own included; 0 with the reason as the last error. Fetching such a component
+ * could return this provider's row for that name, and the first use of `d`
+ * would then wait for its own lock, or for one held by a thread that waits for
+ * `d`'s. The names are compared as fetch does: an algorithm can have several,
+ * and case does not matter.
+ */
+static int hybrid_define_comps_foreign(const HYBRID_PROV_CTX *ctx,
+                                       const HYBRID_KEM_DEFINE *d)
+{
+    unsigned i;
+    size_t j;
+
+    for (i = 0; i < d->info.n_comp; i++) {
+        for (j = 0; j < ctx->n_defined_kems; j++) {
+            const char *name = ctx->defined_kems[j]->info.hybrid_name;
+
+            if (!EVP_KEYMGMT_is_a(d->comp_found[i], name))
+                continue;
+            ERR_raise_data(ERR_LIB_PROV, ERR_R_PASSED_INVALID_ARGUMENT,
+                           "%s.%s: \"%s\" is the same algorithm as the "
+                           "declared name \"%s\"", d->info.hybrid_name,
+                           hybrid_define_comp_keys[i].alg,
+                           d->info.component[i].name, name);
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/*
+ * Drop the declarations that have a declared name as a component. All are
+ * checked before any is dropped, so the order of the list does not matter. The
+ * rest move up: entry n of defined_kems is served by dispatch table n.
+ */
+static void hybrid_define_drop_reentrant(HYBRID_PROV_CTX *ctx)
+{
+    int drop[HYBRID_MAX_DEFINE_KEM];
+    size_t i, kept = 0;
+
+    for (i = 0; i < ctx->n_defined_kems; i++) {
+        ERR_set_mark();
+        drop[i] = !hybrid_define_comps_foreign(ctx, ctx->defined_kems[i]);
+        if (drop[i])
+            hybrid_define_log_drop(ctx, ctx->defined_kems[i]->info.hybrid_name);
+        ERR_pop_to_mark();
+    }
+    for (i = 0; i < ctx->n_defined_kems; i++) {
+        if (drop[i])
+            hybrid_kem_define_free(ctx->defined_kems[i]);
+        else
+            ctx->defined_kems[kept++] = ctx->defined_kems[i];
+    }
+    ctx->n_defined_kems = kept;
+}
+
+/*
+ * Parse the declarations named in `define_kem` (separated by commas or spaces,
+ * NULL: none) into ctx->defined_kems. A wrong one is dropped, with a
+ * HYBRID_LOG line that says why, and the provider loads without it. Returns 0
+ * only on allocation failure.
+ */
+static int hybrid_apply_define_kem(HYBRID_PROV_CTX *ctx,
+                                   OSSL_FUNC_core_get_params_fn *c_get_params,
+                                   const OSSL_CORE_HANDLE *handle,
+                                   const char *define_kem)
+{
+    HYBRID_DEFINE_PARSE ps = { ctx, c_get_params, handle, NULL, 0 };
+    char *list, *save = NULL;
+    size_t i;
+
+    if (define_kem == NULL || *define_kem == '\0')
+        return 1;
+    list = OPENSSL_strdup(define_kem);
+    ctx->defined_kems = OPENSSL_zalloc(HYBRID_MAX_DEFINE_KEM
+                                       * sizeof(*ctx->defined_kems));
+    if (list == NULL || ctx->defined_kems == NULL) {
+        OPENSSL_free(list);
+        return 0;
+    }
+    for (ps.name = strtok_r(list, " \t,", &save); ps.name != NULL && !ps.fatal;
+         ps.name = strtok_r(NULL, " \t,", &save)) {
+        HYBRID_KEM_DEFINE *d;
+
+        ERR_set_mark();
+        if ((d = hybrid_parse_define_kem(&ps)) != NULL) {
+            ctx->defined_kems[ctx->n_defined_kems++] = d;
+        } else if (!ps.fatal) {
+            hybrid_define_log_drop(ctx, ps.name);
+        }
+        ERR_pop_to_mark();
+    }
+    OPENSSL_free(list);
+    if (!ps.fatal)
+        hybrid_define_drop_reentrant(ctx);
+    for (i = 0; i < ctx->n_defined_kems; i++)
+        hybrid_kem_define_release(ctx->defined_kems[i]);
+    return !ps.fatal;
+}
+
+/*
+ * A heap copy of `base` (the keymgmt or KEM table this instance serves) with a
+ * row for each declared KEM after its own. Each keymgmt row has its own
+ * dispatch table, kmgmt_dispatch[i] (see hybrid_defined_kem_kmgmt_functions in
+ * hybrid_prov.h); for the KEM table that is NULL and every row has
+ * kem_dispatch. NULL on allocation failure.
+ */
+static OSSL_ALGORITHM *
+hybrid_append_defined_algs(const OSSL_ALGORITHM *base,
+                           HYBRID_KEM_DEFINE **defined_kems,
+                           size_t n_defined_kems,
+                           const OSSL_DISPATCH *const *kmgmt_dispatch,
+                           const OSSL_DISPATCH *kem_dispatch)
+{
+    size_t base_count = 0, i;
+    OSSL_ALGORITHM *out;
+
+    while (base[base_count].algorithm_names != NULL)
+        base_count++;
+    out = OPENSSL_malloc((base_count + n_defined_kems + 1) * sizeof(*out));
+    if (out == NULL)
+        return NULL;
+    memcpy(out, base, base_count * sizeof(*out));
+    for (i = 0; i < n_defined_kems; i++) {
+        out[base_count + i].algorithm_names = defined_kems[i]->info.hybrid_name;
+        out[base_count + i].property_definition = "provider=hybrid";
+        out[base_count + i].implementation =
+            kmgmt_dispatch != NULL ? kmgmt_dispatch[i] : kem_dispatch;
+        out[base_count + i].algorithm_description =
+            "cnf-declared experimental hybrid KEM (concat)";
+    }
+    out[base_count + n_defined_kems].algorithm_names = NULL;
+    out[base_count + n_defined_kems].property_definition = NULL;
+    out[base_count + n_defined_kems].implementation = NULL;
+    out[base_count + n_defined_kems].algorithm_description = NULL;
+    return out;
+}
+
+/*
+ * Build ctx->keymgmts_with_defines and ctx->kems_with_defines. Runs after
+ * hybrid_apply_cede, whose choice of base table it reads. Declared KEMs are
+ * served whether or not ceding is on: no name of theirs is one the default
+ * provider has. Without any, both stay NULL and hybrid_query serves the base
+ * tables. Returns 0 on allocation failure.
+ */
+static int hybrid_build_defined_algs(HYBRID_PROV_CTX *ctx)
+{
+    const OSSL_ALGORITHM *keymgmt_base, *kem_base;
+
+    if (ctx->n_defined_kems == 0)
+        return 1;
+    if (ctx->n_defined_kems > HYBRID_MAX_DEFINE_KEM)
+        return 0;   /* unreachable: hybrid_apply_define_kem already bounds this */
+
+    keymgmt_base = ctx->filter_enabled ? ctx->keymgmts_rt : hybrid_keymgmts;
+    kem_base = ctx->filter_enabled ? ctx->kems_rt : hybrid_kems;
+
+    ctx->keymgmts_with_defines =
+        hybrid_append_defined_algs(keymgmt_base, ctx->defined_kems,
+                                   ctx->n_defined_kems,
+                                   hybrid_defined_kem_kmgmt_functions, NULL);
+    ctx->kems_with_defines =
+        hybrid_append_defined_algs(kem_base, ctx->defined_kems,
+                                   ctx->n_defined_kems, NULL,
+                                   hybrid_kem_functions);
+    return ctx->keymgmts_with_defines != NULL && ctx->kems_with_defines != NULL;
+}
+
 /*
  * Return the algorithm table for an operation. The tables are fully populated
  * before this can ever run: the static tables are compile-time constants and the
@@ -1408,13 +1995,18 @@ hybrid_query(void *provctx, int operation_id, int *no_cache)
 {
     HYBRID_PROV_CTX *ctx = provctx;
     int filtered = (ctx != NULL && ctx->filter_enabled);
+    int has_defines = (ctx != NULL && ctx->n_defined_kems > 0);
 
     if (no_cache != NULL)
         *no_cache = 0;
     switch (operation_id) {
     case OSSL_OP_KEYMGMT:
+        if (has_defines)
+            return ctx->keymgmts_with_defines;
         return filtered ? ctx->keymgmts_rt : hybrid_keymgmts;
     case OSSL_OP_KEM:
+        if (has_defines)
+            return ctx->kems_with_defines;
         return filtered ? ctx->kems_rt : hybrid_kems;
     case OSSL_OP_SIGNATURE:
         return filtered ? ctx->signatures_rt : hybrid_signatures;
@@ -1517,7 +2109,8 @@ int OSSL_provider_init(const OSSL_CORE_HANDLE *handle,
             HYBRID_CONF_ALGN_PROPQUERY;
         char *propq_vals[HYBRID_MAX_COMP] = { NULL };
         char *comp = NULL, *comp_path = NULL, *cede = NULL, *cede_provs = NULL;
-        OSSL_PARAM core_params[HYBRID_MAX_COMP + 7];
+        char *define_kem = NULL;
+        OSSL_PARAM core_params[HYBRID_MAX_COMP + 8];
         unsigned ci;
         int np = 0;
 
@@ -1537,6 +2130,8 @@ int OSSL_provider_init(const OSSL_CORE_HANDLE *handle,
         /* Our own provider name, so cede-to-providers skips ourselves. */
         core_params[np++] = OSSL_PARAM_construct_utf8_ptr(
             OSSL_PROV_PARAM_CORE_PROV_NAME, &self_name, 0);
+        core_params[np++] = OSSL_PARAM_construct_utf8_ptr(
+            HYBRID_CONF_DEFINE_KEM, &define_kem, 0);
         core_params[np] = OSSL_PARAM_construct_end();
 
         if (c_get_params(handle, core_params)) {
@@ -1553,6 +2148,12 @@ int OSSL_provider_init(const OSSL_CORE_HANDLE *handle,
                         && (cede_path = OPENSSL_strdup(comp_path)) == NULL))
                 goto err;
             if (!hybrid_setup_component_ctx(ctx, comp, comp_path))
+                goto err;
+            /* HYBRID_LOG must be live before define-kem so a dropped
+             * declaration can print. */
+            ctx->log_mask = hybrid_log_mask(log_conf);
+            if (!hybrid_apply_define_kem(ctx, c_get_params, handle,
+                                         define_kem))
                 goto err;
         }
     }
@@ -1576,6 +2177,9 @@ int OSSL_provider_init(const OSSL_CORE_HANDLE *handle,
     OPENSSL_free(cede_list);
     OPENSSL_free(cede_path);
     cede_list = cede_path = NULL;
+    /* After hybrid_apply_cede, whose tables it adds the declared KEMs to. */
+    if (!hybrid_build_defined_algs(ctx))
+        goto err;
 
     /*
      * Register the hybrid signature OIDs so the X.509 / TLS layers can map a

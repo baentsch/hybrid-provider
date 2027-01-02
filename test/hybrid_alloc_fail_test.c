@@ -29,7 +29,9 @@
  * injected the same way in a fresh libctx, every allocation: once loaded
  * directly, and once from a config naming cede-to-providers (and
  * component-path), which reaches the config copies, the probe loop and the
- * per-instance filtered tables.
+ * per-instance filtered tables, and once from a config with define-kem, up to
+ * the first key of the declared KEM. An allocation failure there must fail the
+ * load, not drop the declaration as if it were a wrong one.
  *
  * Only the provider's allocations are failed, so an unwind reached solely by a
  * libcrypto failure (e.g. an EVP call after the provider allocated) stays
@@ -530,6 +532,16 @@ static void check_alg(OSSL_LIB_CTX *ctx, const char *alg, int is_sig,
 
 /* --- provider load --- */
 
+/* Load the platform provider and this one into `ctx`, searching `mods` if it is
+ * not NULL. 1 on success. */
+static int load_pair(OSSL_LIB_CTX *ctx, const char *mods)
+{
+    if (mods != NULL)
+        OSSL_PROVIDER_set_default_search_path(ctx, mods);
+    return hybrid_test_load_platform(ctx) != NULL
+        && hybrid_test_load(ctx, HYBRID_TEST_PROV) != NULL;
+}
+
 /*
  * Load the providers into a fresh libctx and generate one `alg` key. Only the
  * load is required to succeed (the key also needs its components); the keygen
@@ -544,19 +556,20 @@ static int load_providers(const char *mods, const char *alg, const char *cnf)
 
     if (ctx == NULL)
         goto end;
-    if (mods != NULL)
-        OSSL_PROVIDER_set_default_search_path(ctx, mods);
-    if (cnf != NULL) {
-        if (!OSSL_LIB_CTX_load_config(ctx, cnf))
+    if (cnf == NULL) {
+        if (!load_pair(ctx, mods))
             goto end;
-    } else if (hybrid_test_load_platform(ctx) == NULL
-            || hybrid_test_load(ctx, HYBRID_TEST_PROV) == NULL) {
+    } else if ((mods != NULL
+                    && !OSSL_PROVIDER_set_default_search_path(ctx, mods))
+            || !OSSL_LIB_CTX_load_config(ctx, cnf)) {
         goto end;
     }
     /* Best effort: the role providers as component sources. */
     hybrid_test_roles_load(ctx, HYBRID_TEST_ALL);
     k = hybrid_test_keygen(ctx, alg);
-    r = RUN_OK;
+    /* A provider that came up without an algorithm it should have. */
+    r = hybrid_test_offers(ctx, hybrid_kem_table[0].hybrid_name, PROPQ)
+            && !hybrid_test_offers(ctx, alg, PROPQ) ? RUN_UNSOUND : RUN_OK;
 end:
     EVP_PKEY_free(k);
     hybrid_test_libctx_free(ctx);
@@ -568,6 +581,7 @@ static void check_load(const char *mods, const char *alg, const char *cnf,
                        const char *label)
 {
     long n, i, live;
+    int r;
 
     printf("  %-34s ", label);
     fflush(stdout);
@@ -585,12 +599,14 @@ static void check_load(const char *mods, const char *alg, const char *cnf,
         prov_allocs = 0;
         injected = 0;
         fail_at = i;
-        load_providers(mods, alg, cnf);
+        r = load_providers(mods, alg, cnf);
         fail_at = -1;
-        if (prov_live != live || !injected) {
-            printf("FAIL: allocation %ld/%ld: %s\n", i, n,
+        if (prov_live != live || !injected || r == RUN_UNSOUND) {
+            printf("FAIL: allocation %ld/%ld (%s:%d): %s\n", i, n,
+                   injected ? inj_file : "?", injected ? inj_line : 0,
                    prov_live != live ? "provider blocks leaked"
-                   : "failure point not reached");
+                   : !injected ? "failure point not reached"
+                   : "loaded without the algorithm");
             failed++;
             return;
         }
@@ -656,6 +672,43 @@ static void check_load_cede(const char *mods, const char *alg)
     remove(cnf);
 }
 
+/* Provider load from a config that declares a KEM, with every optional key. */
+static void check_load_define(const char *mods)
+{
+    static const char label[] = "load with define-kem";
+    static const char alg[] = "exp-alloc-fail";
+    static const char *const sub[][2] = {
+        { HYBRID_CONF_DEFINE_ALG1, "EC" },
+        { HYBRID_CONF_DEFINE_ALG1_GROUP, "P-256" },
+        { HYBRID_CONF_DEFINE_ALG1_IS_KEM, "0" },
+        { HYBRID_CONF_DEFINE_ALG1_PROPQ, HYBRID_TEST_PLATFORM_PROPQ },
+        { HYBRID_CONF_DEFINE_ALG2, "X25519" },
+        { HYBRID_CONF_DEFINE_ALG2_IS_KEM, "0" },
+        { HYBRID_CONF_DEFINE_COMBINER, HYBRID_DEFINE_COMBINER_CONCAT },
+    };
+    char cnf[HYBRID_TEST_PATH_MAX];
+    FILE *f = hybrid_test_tmpfile(cnf, sizeof(cnf), "hybrid_alloc_define");
+    size_t i;
+
+    if (f == NULL) {
+        printf("  %-34s FAIL: cannot write config\n", label);
+        tests++;
+        failed++;
+        return;
+    }
+    fprintf(f, "openssl_conf = c\n[c]\nproviders = p\n"
+            "[p]\n" HYBRID_TEST_PLATFORM " = d\n" HYBRID_TEST_PROV " = h\n"
+            "[d]\nactivate = 1\n[h]\nactivate = 1\n"
+            /* load_providers looks for a built-in one beside it */
+            HYBRID_CONF_CEDE_TO_DEFAULT " = no\n"
+            HYBRID_CONF_DEFINE_KEM " = %s\n", alg);
+    for (i = 0; i < sizeof(sub) / sizeof(sub[0]); i++)
+        fprintf(f, "%s.%s = %s\n", alg, sub[i][0], sub[i][1]);
+    fclose(f);
+    check_load(mods, alg, cnf, label);
+    remove(cnf);
+}
+
 /*
  * The rows whose PQ private key is a seed, in a libctx with the default
  * provider only: X-Wing (served from 3.5, HYBRID_KEM_ROW_SERVABLE) and the
@@ -670,10 +723,7 @@ static void check_seeded(const char *mods, int exhaustive)
 
     if (sctx == NULL)
         return;
-    if (mods != NULL)
-        OSSL_PROVIDER_set_default_search_path(sctx, mods);
-    if (hybrid_test_load_platform(sctx) != NULL
-            && hybrid_test_load(sctx, HYBRID_TEST_PROV) != NULL) {
+    if (load_pair(sctx, mods)) {
         for (i = 0; i < HYBRID_KEM_ALG_COUNT; i++)
             if (HYBRID_KEM_ROW_SEEDED(i) && HYBRID_KEM_ROW_SERVABLE(i))
                 check_alg(sctx, hybrid_kem_table[i].hybrid_name, 0, 1,
@@ -701,10 +751,7 @@ int main(void)
     }
     if ((ctx = OSSL_LIB_CTX_new()) == NULL)
         return 1;
-    if (mods != NULL)
-        OSSL_PROVIDER_set_default_search_path(ctx, mods);
-    if (hybrid_test_load_platform(ctx) == NULL
-            || hybrid_test_load(ctx, HYBRID_TEST_PROV) == NULL) {
+    if (!load_pair(ctx, mods)) {
         fprintf(stderr, "failed to load default/hybrid providers\n");
         hybrid_test_libctx_free(ctx);
         return 1;
@@ -727,6 +774,7 @@ int main(void)
     check_load(mods, hybrid_kem_table[0].hybrid_name, NULL,
                "provider load + first fetch");
     check_load_cede(mods, hybrid_kem_table[0].hybrid_name);
+    check_load_define(mods);
     for (i = 0; i < HYBRID_SIG_ALG_COUNT; i++)
         check_alg(ctx, hybrid_sig_table[i].hybrid_name, 1, 0, exhaustive);
     for (i = 0; i < HYBRID_KEM_ALG_COUNT; i++)

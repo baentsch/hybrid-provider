@@ -89,6 +89,44 @@
  * variable, when set, takes precedence over the config key.
  */
 #define HYBRID_CONF_LOG                 "log"
+/*
+ * cnf-declared experimental hybrid KEMs (issue #112): "define-kem" is a list
+ * of names, separated by commas or spaces. Each name has its own keys,
+ * "<name>.<key>":
+ *
+ *   alg1, alg2                      the components, in wire order
+ *   alg1-is-kem, alg2-is-kem        1: a KEM; 0: a key exchange
+ *   combiner                        "concat", the only one there is
+ *   alg1-group, alg2-group          the group, which EC needs (optional)
+ *   alg1-propquery, alg2-propquery  where the component comes from (optional;
+ *                                   else the provider-wide key of that name)
+ *
+ * A declared KEM has no OID and is no TLS group. A wrong declaration is
+ * dropped, HYBRID_LOG=caps says why, and the provider loads without it. Names
+ * are compared ignoring case. A component cannot be the same algorithm as a
+ * declared name.
+ *
+ * At load each component is only looked up. Its sizes are found when the first
+ * key is made or imported (hybrid_kem_define_find_sizes), so a component that
+ * exists but does not work fails then.
+ */
+#define HYBRID_CONF_DEFINE_KEM          "define-kem"
+#define HYBRID_CONF_DEFINE_ALG1         "alg1"
+#define HYBRID_CONF_DEFINE_ALG2         "alg2"
+#define HYBRID_CONF_DEFINE_ALG1_IS_KEM  "alg1-is-kem"
+#define HYBRID_CONF_DEFINE_ALG2_IS_KEM  "alg2-is-kem"
+#define HYBRID_CONF_DEFINE_ALG1_GROUP   "alg1-group"
+#define HYBRID_CONF_DEFINE_ALG2_GROUP   "alg2-group"
+#define HYBRID_CONF_DEFINE_ALG1_PROPQ   "alg1-propquery"
+#define HYBRID_CONF_DEFINE_ALG2_PROPQ   "alg2-propquery"
+#define HYBRID_CONF_DEFINE_COMBINER     "combiner"
+#define HYBRID_DEFINE_COMBINER_CONCAT   "concat"
+#define HYBRID_DEFINE_NCOMP             2
+/* Most declarations per provider instance: each needs a keymgmt dispatch table
+ * of its own (hybrid_defined_kem_kmgmt_functions). */
+#define HYBRID_MAX_DEFINE_KEM           16
+/* Longest name of a declaration, in characters: room for any "<name>.<key>". */
+#define HYBRID_DEFINE_NAME_MAX          200
 
 /*
  * Cede-to-providers: the same withdrawal for providers NAMED in the config.
@@ -119,6 +157,11 @@
 #define HYBRID_CONF_CEDE_TO_PROVIDERS   "cede-to-providers"
 
 #define HYBRID_MAX_COMPONENT_PROVIDERS  8
+
+/* Forward declaration: HYBRID_PROV_CTX stores defined_kems before the full
+ * HYBRID_KEM_DEFINE definition (which needs HYBRID_KEM_INFO/HYBRID_SIZES,
+ * defined later in this header). */
+typedef struct hybrid_kem_define_st HYBRID_KEM_DEFINE;
 
 /* Provider context */
 typedef struct {
@@ -164,6 +207,16 @@ typedef struct {
     /* HYBRID_LOG categories (HYBRID_LOG_*), read from the environment at init
      * and immutable thereafter; operation contexts copy it at creation. */
     unsigned int log_mask;
+    /*
+     * The declared KEMs (HYBRID_CONF_DEFINE_KEM), NULL/0 if none. The list is
+     * built at init and immutable thereafter; an entry finds its component
+     * sizes later, under its own lock. Owned here, freed at teardown.
+     */
+    HYBRID_KEM_DEFINE **defined_kems;
+    size_t n_defined_kems;
+    /* The keymgmt and KEM tables served when there are declared KEMs: the
+     * static or cede-filtered ones with a row for each. Built at init. */
+    OSSL_ALGORITHM *keymgmts_with_defines, *kems_with_defines;
 } HYBRID_PROV_CTX;
 
 /*
@@ -319,6 +372,42 @@ static inline int hybrid_sizes_modulus_bits(const char *name,
 }
 
 /*
+ * A declared hybrid KEM (HYBRID_CONF_DEFINE_KEM): what hybrid_kem_table[] and
+ * hybrid_kem_sizes[] hold for a static one. Its strings are its own.
+ */
+struct hybrid_kem_define_st {
+    HYBRID_KEM_INFO info;       /* no OID, no TLS code point */
+    /* Per component: the declaration's property query, else the provider-wide
+     * one, else NULL. Every fetch for the component uses it. */
+    char *comp_propq[HYBRID_MAX_COMP];
+    /* The components as found at load, until all declarations are checked
+     * against each other; NULL after that. */
+    EVP_KEYMGMT *comp_found[HYBRID_MAX_COMP];
+    CRYPTO_RWLOCK *lock;        /* guards sizes and sized */
+    HYBRID_SIZES sizes;         /* once sized is 1: constant */
+    int sized;
+};
+
+/*
+ * Make sure d->sizes is filled in: the first call generates a key of each
+ * component and measures it, later ones return at once. After a 1, d->sizes
+ * never changes and is read without the lock. 0 with the reason on the error
+ * queue if a component does not work; the next call tries again. Called for
+ * every key constructed, so no key has unknown sizes.
+ */
+int hybrid_kem_define_find_sizes(HYBRID_KEM_DEFINE *d, OSSL_LIB_CTX *libctx);
+
+/*
+ * The keymgmt dispatch tables of the declared KEMs, in the order of
+ * HYBRID_PROV_CTX.defined_kems. Key construction (OSSL_FUNC_KEYMGMT_NEW and
+ * _GEN_INIT) is not told which algorithm was fetched, so each algorithm needs
+ * functions of its own. A static row's know their table index; those of entry
+ * n here know n. The KEM functions get a key, which has its row, and are
+ * shared.
+ */
+extern const OSSL_DISPATCH *hybrid_defined_kem_kmgmt_functions[HYBRID_MAX_DEFINE_KEM];
+
+/*
  * X-Wing's decapsulation key is a 32-byte seed sk (draft-connolly-cfrg-xwing-kem-11
  * §5.1); expandDecapsulationKey (§5.2) stretches it with SHAKE-256 to the
  * ML-KEM-768 seed d||z (64 bytes, the same for every ML-KEM parameter set: FIPS
@@ -433,8 +522,9 @@ typedef struct hybrid_key_st {
     unsigned n_comp;
     unsigned int state;
     const HYBRID_SIZES *sizes;  /* -> this variant's row in the constant size
-                                 * table (hybrid_kem_sizes[]/hybrid_sig_sizes[]);
-                                 * borrowed, static-lifetime, not freed here */
+                                 * table (hybrid_kem_sizes[]/hybrid_sig_sizes[]),
+                                 * or a declared KEM's own, which outlives the
+                                 * key; borrowed, not freed here */
     /*
      * Per-component property queries, indexed by logical component (borrowed
      * pointers into the provider context, which outlives the key; not freed
@@ -1303,7 +1393,7 @@ static inline int hybrid_component_is_classical(const char *alg,
 }
 
 /*
- * Size accessors read key->sizes (the constant sizes copied in at construction)
+ * Size accessors read key->sizes (known and constant from construction on)
  * for both KEM and SIG keys.
  */
 #define HYBRID_KEY_ALG1_PUBKEY_BYTES(k) ((k)->sizes->comp[HYBRID_COMP_ALG1].pub)

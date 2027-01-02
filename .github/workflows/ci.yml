@@ -193,7 +193,7 @@ jobs:
     env:
       PREFIX: ${{ github.workspace }}/.local
       # The drop-in subset run below 3.5 (see the pre-3.5 test step).
-      PRE35_TESTS: "hybrid_config_test|hybrid_component_check_test|hybrid_replace_test|hybrid_oqs_test|hybrid_compctx_test|hybrid_capability_test|hybrid_sizes_test|hybrid_threads_test|composite_sig_test|composite_sig_evp_test|hybrid_interop_test|hybrid_kem_encode_test|hybrid_oqs_digest_test|hybrid_cms_test|hybrid_tls_test|hybrid_cert_tls_test"
+      PRE35_TESTS: "hybrid_config_test|hybrid_define_first_use_test|hybrid_component_check_test|hybrid_replace_test|hybrid_oqs_test|hybrid_compctx_test|hybrid_capability_test|hybrid_sizes_test|hybrid_threads_test|composite_sig_test|composite_sig_evp_test|hybrid_interop_test|hybrid_kem_encode_test|hybrid_oqs_digest_test|hybrid_cms_test|hybrid_tls_test|hybrid_cert_tls_test"
       # The test-results record of this job (see "Test results summary"). The
       # artifact keeps its coverage-* name so main's existing records still match.
       COVERAGE_NAME: coverage-${{ matrix.openssl.name }}${{ matrix.kem_encoders == 'ON' && '-kem-encoders' || '' }}
@@ -810,10 +810,12 @@ jobs:
   # X25519MLKEM768 + p256_mldsa44 resolve entirely from the default provider, no
   # oqsprovider needed) and run hybrid_threads_test — many threads doing
   # keygen/encaps/decaps/sign/verify on shared algorithms and a shared key,
-  # concurrent provider load/unload, and a fork-then-operate leg. Scoped to that
-  # one test: races inside the uninstrumented libcrypto would otherwise dominate
-  # the report (test/tsan.supp filters any that still surface). setarch -R (wired
-  # into the ctest command) disables ASLR so TSan's shadow mapping does not abort.
+  # concurrent provider load/unload, and a fork-then-operate leg — and
+  # hybrid_define_first_use_test, threads racing for the first use of a
+  # define-kem declaration. Scoped to those two tests: races inside the
+  # uninstrumented libcrypto would otherwise dominate the report (test/tsan.supp
+  # filters any that still surface). setarch -R (wired into the ctest command)
+  # disables ASLR so TSan's shadow mapping does not abort.
   #
   # POST-MERGE ONLY (push to main), like the sanitize leg: off the PR critical
   # path, guards every merge, and ties any failure to a specific merge commit
@@ -869,8 +871,8 @@ jobs:
       - name: Configure hybrid provider (ThreadSanitizer)
         run: cmake -S . -B build -G Ninja -DOPENSSL_ROOT_DIR="$PREFIX" -DHYBRID_TSAN=ON
 
-      - name: Build provider + threads test
-        run: cmake --build build --target hybrid-provider hybrid_threads_test -j"$(nproc)"
+      - name: Build provider + threads tests
+        run: cmake --build build --target hybrid-provider hybrid_threads_test hybrid_define_first_use_test -j"$(nproc)"
 
       - name: Test — concurrency/fork/teardown under TSan
         working-directory: build
@@ -878,7 +880,7 @@ jobs:
           set -euo pipefail
           export LD_LIBRARY_PATH="$PREFIX/lib64"
           export HYBRID_CEDE_TO_DEFAULT=0
-          ctest --output-on-failure -R hybrid_threads_test
+          ctest --output-on-failure -R 'hybrid_threads_test|hybrid_define_first_use_test'
 
   # -------------------------------------------------------- sanitize (pre-3.5) ---
   # ASan/UBSan/LSan on a pre-3.5 OpenSSL (3.4), where the default provider has no
@@ -898,7 +900,7 @@ jobs:
     env:
       PREFIX: ${{ github.workspace }}/.local
       # The pre-3.5 subset run here (both builds).
-      SAN_PRE35_TESTS: "hybrid_config_test|hybrid_component_check_test|hybrid_replace_test|hybrid_oqs_test|hybrid_compctx_test|hybrid_capability_test|hybrid_bench|hybrid_sizes_test|hybrid_threads_test|hybrid_leakcheck_test|composite_sig_test|composite_sig_evp_test|composite_sig_bench|composite_kem_bench|hybrid_interop_test|hybrid_kem_encode_test|hybrid_oqs_digest_test|hybrid_cms_test|hybrid_tls_test|hybrid_cert_tls_test"
+      SAN_PRE35_TESTS: "hybrid_config_test|hybrid_define_first_use_test|hybrid_component_check_test|hybrid_replace_test|hybrid_oqs_test|hybrid_compctx_test|hybrid_capability_test|hybrid_bench|hybrid_sizes_test|hybrid_threads_test|hybrid_leakcheck_test|composite_sig_test|composite_sig_evp_test|composite_sig_bench|composite_kem_bench|hybrid_interop_test|hybrid_kem_encode_test|hybrid_oqs_digest_test|hybrid_cms_test|hybrid_tls_test|hybrid_cert_tls_test"
       OSSL_INSTALL: ${{ github.workspace }}/ossl-install
       OQS_INSTALL: ${{ github.workspace }}/oqs-install
     steps:
@@ -1046,7 +1048,7 @@ jobs:
     env:
       PREFIX: ${{ github.workspace }}/.local
       # The drop-in subset run below 3.5 (both builds).
-      PRE35_TESTS: "hybrid_config_test|hybrid_component_check_test|hybrid_replace_test|hybrid_oqs_test|hybrid_compctx_test|hybrid_capability_test|hybrid_bench|hybrid_sizes_test|hybrid_threads_test|composite_sig_test|composite_sig_evp_test|composite_sig_bench|composite_kem_bench|hybrid_interop_test|hybrid_kem_encode_test|hybrid_oqs_digest_test|hybrid_cms_test|hybrid_tls_test|hybrid_cert_tls_test"
+      PRE35_TESTS: "hybrid_config_test|hybrid_define_first_use_test|hybrid_component_check_test|hybrid_replace_test|hybrid_oqs_test|hybrid_compctx_test|hybrid_capability_test|hybrid_bench|hybrid_sizes_test|hybrid_threads_test|composite_sig_test|composite_sig_evp_test|composite_sig_bench|composite_kem_bench|hybrid_interop_test|hybrid_kem_encode_test|hybrid_oqs_digest_test|hybrid_cms_test|hybrid_tls_test|hybrid_cert_tls_test"
       OSSL_INSTALL: ${{ github.workspace }}/ossl-install
       LIBOQS_REF: "main"
       OQSPROV_REF: "main"
