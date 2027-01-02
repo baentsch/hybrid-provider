@@ -119,6 +119,15 @@ if(HYBRID_HARDEN)
     add_link_options(-Wl,-z,relro -Wl,-z,now -Wl,-z,noexecstack)
 endif()
 
+# Without a build type CMake passes no optimisation flag, and the module is over
+# half as large again. Default to Release, which also defines NDEBUG. Not for
+# the instrumented builds: they choose their own flags and keep assert() active.
+if(NOT CMAKE_BUILD_TYPE AND NOT HYBRID_SANITIZE AND NOT HYBRID_TSAN
+   AND NOT HYBRID_COVERAGE AND NOT HYBRID_FUZZ)
+    set(CMAKE_BUILD_TYPE Release)
+    message(STATUS "No CMAKE_BUILD_TYPE given, using ${CMAKE_BUILD_TYPE}")
+endif()
+
 # Compile-time warning policy (issue #133). The broad -Wall -Wextra set is ON for
 # *every* build — there is no reason to hide warnings from a local developer. Two
 # categories are suppressed deliberately, matching OpenSSL's own build:
