@@ -180,162 +180,70 @@ static int hybrid_sigalg_operable(HYBRID_PROV_CTX *ctx,
 #endif
 
 /*
- * TLS group capabilities for the hybrid KEMs.
+ * TLS group capability of one hybrid KEM, built from its row in hybrid_prov.h:
+ * a KEM listed there with a non-zero code point becomes a TLS group.
+ * The parameters live only for the call: a callback copies what it keeps (only
+ * the *_PTR types of OSSL_PARAM(3) promise constant data).
  *
- * Both the constants table and the per-group OSSL_PARAM arrays are generated
- * from the single master list in hybrid_prov.h, so a hybrid KEM automatically
- * becomes a TLS group with its listed code point and security level. Groups
- * whose code point is 0 (e.g. X-Wing, which has no registered code point) are
- * skipped at advertisement time and remain usable only via the KEM API.
+ * The group name and the fetched ALG name are the algorithm name registered in
+ * hybrid_prov.c: the MLX name for the standardized hybrids (so hybrid vs.
+ * default provider is a config-only choice) and the OQS name for the rest
+ * (matching oqsprovider, so the two interoperate on the wire). For the origin
+ * of the code points see the provenance note in hybrid_prov.h.
  *
- * The group name and the fetched ALG name are identical to the algorithm names
- * registered in hybrid_prov.c — the canonical MLX names for the standardized
- * hybrids (so hybrid vs. default provider is a config-only choice) and the OQS
- * names for the rest (matching oqsprovider, so the two interoperate on the
- * wire). Code points come from their standards: the MLX groups from IETF
- * RFC 10024 (ex draft-ietf-tls-ecdhe-mlkem; also what OpenSSL's default provider registers),
- * the OQS-legacy groups from oqsprovider's `oqs-template/generate.yml`. They are
- * fixed integer constants, so there is nothing to "pull" at build time (a spec
- * document is not machine-readable, and OpenSSL's own group tables live behind
- * internal headers we must not use). Instead, drift is caught at test time:
- * `hybrid_capability_test` compares every code point here against the values the
- * default provider / oqsprovider actually advertise via OSSL_PROVIDER_get_
- * capabilities("TLS-GROUP"). See the provenance note in hybrid_prov.h.
+ * min_tls = TLS1_3_VERSION enables every group for TLS 1.3.
  */
+static int hybrid_advertise_group(const HYBRID_KEM_INFO *info,
+                                  OSSL_CALLBACK *cb, void *arg)
+{
+    char *name = (char *)info->hybrid_name;
+    size_t namesz = strlen(name) + 1;
+    unsigned int code_point = (unsigned int)info->tls_codepoint;
+    unsigned int secbits = (unsigned int)info->security_bits;
+    int mintls = TLS1_3_VERSION, maxtls = 0, no_dtls = -1, is_kem = 1;
+    const OSSL_PARAM params[] = {
+        OSSL_PARAM_utf8_string(OSSL_CAPABILITY_TLS_GROUP_NAME, name, namesz),
+        OSSL_PARAM_utf8_string(OSSL_CAPABILITY_TLS_GROUP_NAME_INTERNAL,
+                               "", sizeof("")),
+        OSSL_PARAM_utf8_string(OSSL_CAPABILITY_TLS_GROUP_ALG, name, namesz),
+        OSSL_PARAM_uint(OSSL_CAPABILITY_TLS_GROUP_ID, &code_point),
+        OSSL_PARAM_uint(OSSL_CAPABILITY_TLS_GROUP_SECURITY_BITS, &secbits),
+        OSSL_PARAM_int(OSSL_CAPABILITY_TLS_GROUP_MIN_TLS, &mintls),
+        OSSL_PARAM_int(OSSL_CAPABILITY_TLS_GROUP_MAX_TLS, &maxtls),
+        OSSL_PARAM_int(OSSL_CAPABILITY_TLS_GROUP_MIN_DTLS, &no_dtls),
+        OSSL_PARAM_int(OSSL_CAPABILITY_TLS_GROUP_MAX_DTLS, &no_dtls),
+        OSSL_PARAM_int(OSSL_CAPABILITY_TLS_GROUP_IS_KEM, &is_kem),
+        OSSL_PARAM_END
+    };
 
-typedef struct {
-    unsigned int group_id;
-    unsigned int secbits;
-    int mintls;
-    int maxtls;
-    int mindtls;
-    int maxdtls;
-    int is_kem;
-} HYBRID_TLS_GROUP_CONSTANTS;
+    return cb(params, arg);
+}
 
-/*
- * Per-group constants, generated in master-list order. min_tls = TLS1_3_VERSION
- * enables every group for TLS 1.3 — including the BIKE-L1 groups, which
- * oqsprovider does not advertise for TLS (enable_tls:false -> min_tls=-1). We
- * deliberately enable them here: the components are standard BIKE-L1 + classical
- * and we treat the group as usable for TLS 1.3. (oqsprovider PR #711 later
- * re-enabled them there too.)
- */
-#define HYBRID_CAPS_CONST_ROW(cf, nm, a1, grp, a1k, a2, slot, cp, sb, ds, oid) \
-    { (cp), (sb), TLS1_3_VERSION, 0, -1, -1, 1 },
-#define HYBRID_CAPS_CONST_ROW_3(cf, nm, a1, g1, k1, a2, g2, k2, a3, g3, k3,   \
-                                w0, w1, w2, cp, sb, ds, oid)                  \
-    { (cp), (sb), TLS1_3_VERSION, 0, -1, -1, 1 },
-static const HYBRID_TLS_GROUP_CONSTANTS hybrid_group_list[] = {
-    HYBRID_KEM_LIST(HYBRID_CAPS_CONST_ROW, HYBRID_CAPS_CONST_ROW_3)
-};
-#undef HYBRID_CAPS_CONST_ROW
-#undef HYBRID_CAPS_CONST_ROW_3
-
-/*
- * One OSSL_PARAM array per group. NAME and ALG are the algorithm name; the ALG
- * name is what the TLS layer fetches as a KEM. The row index into the constants
- * table is the algorithm's list-order index (HYBRID_KEM_IDX_*), so the two
- * generated tables stay aligned.
- */
-#define HYBRID_TLS_GROUP_ENTRY(tlsname, idx)                            \
-    {                                                                   \
-        OSSL_PARAM_utf8_string(OSSL_CAPABILITY_TLS_GROUP_NAME,          \
-            tlsname, sizeof(tlsname)),                                  \
-        OSSL_PARAM_utf8_string(OSSL_CAPABILITY_TLS_GROUP_NAME_INTERNAL, \
-            "", sizeof("")),                                            \
-        OSSL_PARAM_utf8_string(OSSL_CAPABILITY_TLS_GROUP_ALG,           \
-            tlsname, sizeof(tlsname)),                                  \
-        OSSL_PARAM_uint(OSSL_CAPABILITY_TLS_GROUP_ID,                   \
-            (unsigned int *)&hybrid_group_list[idx].group_id),          \
-        OSSL_PARAM_uint(OSSL_CAPABILITY_TLS_GROUP_SECURITY_BITS,        \
-            (unsigned int *)&hybrid_group_list[idx].secbits),           \
-        OSSL_PARAM_int(OSSL_CAPABILITY_TLS_GROUP_MIN_TLS,               \
-            (int *)&hybrid_group_list[idx].mintls),                     \
-        OSSL_PARAM_int(OSSL_CAPABILITY_TLS_GROUP_MAX_TLS,               \
-            (int *)&hybrid_group_list[idx].maxtls),                     \
-        OSSL_PARAM_int(OSSL_CAPABILITY_TLS_GROUP_MIN_DTLS,              \
-            (int *)&hybrid_group_list[idx].mindtls),                    \
-        OSSL_PARAM_int(OSSL_CAPABILITY_TLS_GROUP_MAX_DTLS,              \
-            (int *)&hybrid_group_list[idx].maxdtls),                    \
-        OSSL_PARAM_int(OSSL_CAPABILITY_TLS_GROUP_IS_KEM,                \
-            (int *)&hybrid_group_list[idx].is_kem),                     \
-        OSSL_PARAM_END                                                  \
-    }
-
-#define HYBRID_CAPS_PARAM_ROW(cf, nm, a1, grp, a1k, a2, slot, cp, sb, ds, oid) \
-    HYBRID_TLS_GROUP_ENTRY(nm, HYBRID_KEM_IDX_##cf),
-#define HYBRID_CAPS_PARAM_ROW_3(cf, nm, a1, g1, k1, a2, g2, k2, a3, g3, k3,   \
-                                w0, w1, w2, cp, sb, ds, oid)                  \
-    HYBRID_TLS_GROUP_ENTRY(nm, HYBRID_KEM_IDX_##cf),
-static const OSSL_PARAM hybrid_param_group_list[][11] = {
-    HYBRID_KEM_LIST(HYBRID_CAPS_PARAM_ROW, HYBRID_CAPS_PARAM_ROW_3)
-};
-#undef HYBRID_CAPS_PARAM_ROW
-#undef HYBRID_CAPS_PARAM_ROW_3
-
-#define HYBRID_TLS_GROUP_COUNT \
-    (sizeof(hybrid_param_group_list) / sizeof(hybrid_param_group_list[0]))
-
-/*
- * TLS signature-algorithm capabilities for the hybrid signatures — the
- * signature-side analogue of the TLS groups above, so hybrid signatures can be
- * negotiated for certificate authentication in a TLS 1.3 handshake. Generated
- * from HYBRID_SIG_LIST: each signature becomes a TLS SignatureScheme with its
- * code point (oqsprovider's, from `oqs-template/generate.yml`, or a private-use
- * value for the provider-private PQ/PQ rows) and the same OID the encoders use.
- * Security bits derive from the NIST level (1/2 -> 128, 3/4 -> 192, 5 -> 256):
- * for a classical×PQ row that is the PQ component's level; for a PQ/PQ row the
- * level column holds the MIN of the two components (the weaker survivor — §3.4,
- * issue #126). Drift is caught by hybrid_capability_test.
- */
 #ifdef HYBRID_HAVE_TLS_SIGALG
-typedef struct {
-    unsigned int code_point;
-    unsigned int secbits;
-    int mintls;
-    int maxtls;
-} HYBRID_TLS_SIGALG_CONSTANTS;
+/* See hybrid_prov.h. NAME is the algorithm the TLS layer fetches to build the
+ * signature context; OID matches the SPKI/PKCS8 encoders. */
+int hybrid_advertise_sigalg(const char *name, const char *oid,
+                            unsigned int code_point, unsigned int secbits,
+                            OSSL_CALLBACK *cb, void *arg)
+{
+    size_t namesz = strlen(name) + 1;
+    int mintls = TLS1_3_VERSION, maxtls = 0;
+    const OSSL_PARAM params[] = {
+        OSSL_PARAM_utf8_string(OSSL_CAPABILITY_TLS_SIGALG_IANA_NAME,
+                               (char *)name, namesz),
+        OSSL_PARAM_utf8_string(OSSL_CAPABILITY_TLS_SIGALG_NAME,
+                               (char *)name, namesz),
+        OSSL_PARAM_utf8_string(OSSL_CAPABILITY_TLS_SIGALG_OID,
+                               (char *)oid, strlen(oid) + 1),
+        OSSL_PARAM_uint(OSSL_CAPABILITY_TLS_SIGALG_CODE_POINT, &code_point),
+        OSSL_PARAM_uint(OSSL_CAPABILITY_TLS_SIGALG_SECURITY_BITS, &secbits),
+        OSSL_PARAM_int(OSSL_CAPABILITY_TLS_SIGALG_MIN_TLS, &mintls),
+        OSSL_PARAM_int(OSSL_CAPABILITY_TLS_SIGALG_MAX_TLS, &maxtls),
+        OSSL_PARAM_END
+    };
 
-#define HYBRID_SIGALG_SECBITS(lvl) ((lvl) <= 2 ? 128u : (lvl) <= 4 ? 192u : 256u)
-
-#define HYBRID_CAPS_SIG_CONST_ROW(cf, nm, a1, grp, a2, grp2, lvl, oid, ds, cp)\
-    { (unsigned int)(cp), HYBRID_SIGALG_SECBITS(lvl), TLS1_3_VERSION, 0 },
-static const HYBRID_TLS_SIGALG_CONSTANTS hybrid_sigalg_list[] = {
-    HYBRID_SIG_LIST(HYBRID_CAPS_SIG_CONST_ROW)
-};
-#undef HYBRID_CAPS_SIG_CONST_ROW
-
-/* One OSSL_PARAM array per signature. NAME is the algorithm the TLS layer
- * fetches to build the signature context; OID matches the SPKI/PKCS8 encoders. */
-#define HYBRID_TLS_SIGALG_ENTRY(signame, sigoid, idx)                         \
-    {                                                                         \
-        OSSL_PARAM_utf8_string(OSSL_CAPABILITY_TLS_SIGALG_IANA_NAME,          \
-            signame, sizeof(signame)),                                        \
-        OSSL_PARAM_utf8_string(OSSL_CAPABILITY_TLS_SIGALG_NAME,               \
-            signame, sizeof(signame)),                                        \
-        OSSL_PARAM_utf8_string(OSSL_CAPABILITY_TLS_SIGALG_OID,                \
-            sigoid, sizeof(sigoid)),                                          \
-        OSSL_PARAM_uint(OSSL_CAPABILITY_TLS_SIGALG_CODE_POINT,                \
-            (unsigned int *)&hybrid_sigalg_list[idx].code_point),            \
-        OSSL_PARAM_uint(OSSL_CAPABILITY_TLS_SIGALG_SECURITY_BITS,             \
-            (unsigned int *)&hybrid_sigalg_list[idx].secbits),               \
-        OSSL_PARAM_int(OSSL_CAPABILITY_TLS_SIGALG_MIN_TLS,                    \
-            (int *)&hybrid_sigalg_list[idx].mintls),                         \
-        OSSL_PARAM_int(OSSL_CAPABILITY_TLS_SIGALG_MAX_TLS,                    \
-            (int *)&hybrid_sigalg_list[idx].maxtls),                         \
-        OSSL_PARAM_END                                                        \
-    }
-
-#define HYBRID_CAPS_SIG_PARAM_ROW(cf, nm, a1, grp, a2, grp2, lvl, oid, ds, cp)\
-    HYBRID_TLS_SIGALG_ENTRY(nm, oid, HYBRID_SIG_IDX_##cf),
-static const OSSL_PARAM hybrid_param_sigalg_list[][8] = {
-    HYBRID_SIG_LIST(HYBRID_CAPS_SIG_PARAM_ROW)
-};
-#undef HYBRID_CAPS_SIG_PARAM_ROW
-
-#define HYBRID_TLS_SIGALG_COUNT \
-    (sizeof(hybrid_param_sigalg_list) / sizeof(hybrid_param_sigalg_list[0]))
+    return cb(params, arg);
+}
 #endif /* HYBRID_HAVE_TLS_SIGALG */
 
 int hybrid_get_capabilities(void *provctx, const char *capability,
@@ -349,33 +257,32 @@ int hybrid_get_capabilities(void *provctx, const char *capability,
         return 0;
 
     if (OPENSSL_strcasecmp(capability, "TLS-GROUP") == 0) {
-        for (i = 0; i < HYBRID_TLS_GROUP_COUNT; i++) {
-            const char *name = hybrid_kem_table[i].hybrid_name;
+        for (i = 0; i < HYBRID_KEM_ALG_COUNT; i++) {
+            const HYBRID_KEM_INFO *info = &hybrid_kem_table[i];
+            const char *name = info->hybrid_name;
 
-            if (hybrid_group_list[i].group_id == 0)
+            if (info->tls_codepoint == 0)
                 continue;   /* no registered TLS code point */
-            /* Withdrawn because the default provider serves it (cede-to-default);
-             * the group index is the master-list order, shared with the KEM
-             * table, so match by that KEM's name. */
+            /* Withdrawn because the default provider serves it (cede-to-default). */
             if (hybrid_is_ceded(provctx, name))
                 continue;
             /* Never advertise a group whose components are not both fetchable
              * here — libssl would otherwise negotiate it and fail mid-handshake. */
-            if (ctx != NULL && !hybrid_group_operable(ctx, &hybrid_kem_table[i])) {
+            if (ctx != NULL && !hybrid_group_operable(ctx, info)) {
                 hybrid_log(ctx,
                            "hybrid: not advertising TLS group %s (0x%04x): "
                            "a component is not fetchable in this libctx\n",
-                           name, hybrid_group_list[i].group_id);
+                           name, info->tls_codepoint);
                 continue;
             }
             if (advertised >= HYBRID_MAX_TLS_GROUPS) {
                 hybrid_log(ctx,
                            "hybrid: TLS-GROUP advertisement cap (%d) reached; "
                            "dropping %s (0x%04x)\n", (int)HYBRID_MAX_TLS_GROUPS,
-                           name, hybrid_group_list[i].group_id);
+                           name, info->tls_codepoint);
                 continue;
             }
-            if (!cb(hybrid_param_group_list[i], arg))
+            if (!hybrid_advertise_group(info, cb, arg))
                 return 0;
             advertised++;
         }
@@ -384,31 +291,34 @@ int hybrid_get_capabilities(void *provctx, const char *capability,
 
 #ifdef HYBRID_HAVE_TLS_SIGALG
     if (OPENSSL_strcasecmp(capability, "TLS-SIGALG") == 0) {
-        for (i = 0; i < HYBRID_TLS_SIGALG_COUNT; i++) {
-            const char *name = hybrid_sig_table[i].hybrid_name;
+        for (i = 0; i < HYBRID_SIG_ALG_COUNT; i++) {
+            const HYBRID_SIG_INFO *info = &hybrid_sig_table[i];
+            const char *name = info->hybrid_name;
 
-            if (hybrid_sigalg_list[i].code_point == 0)
+            if (info->tls_codepoint == 0)
                 continue;
-            /* Withdrawn because the default provider serves it (cede-to-default);
-             * the sigalg index is the master-list order, shared with the SIG
-             * table, so match by that signature's name. */
+            /* Withdrawn because the default provider serves it (cede-to-default). */
             if (hybrid_is_ceded(provctx, name))
                 continue;
-            if (ctx != NULL && !hybrid_sigalg_operable(ctx, &hybrid_sig_table[i])) {
+            if (ctx != NULL && !hybrid_sigalg_operable(ctx, info)) {
                 hybrid_log(ctx,
                            "hybrid: not advertising TLS sigalg %s (0x%04x): "
                            "a component is not fetchable in this libctx\n",
-                           name, hybrid_sigalg_list[i].code_point);
+                           name, info->tls_codepoint);
                 continue;
             }
             if (advertised >= HYBRID_MAX_TLS_SIGALGS) {
                 hybrid_log(ctx,
                            "hybrid: TLS-SIGALG advertisement cap (%d) reached; "
                            "dropping %s (0x%04x)\n", (int)HYBRID_MAX_TLS_SIGALGS,
-                           name, hybrid_sigalg_list[i].code_point);
+                           name, info->tls_codepoint);
                 continue;
             }
-            if (!cb(hybrid_param_sigalg_list[i], arg))
+            if (!hybrid_advertise_sigalg(name, info->oid,
+                                         (unsigned int)info->tls_codepoint,
+                                         (unsigned int)
+                                         hybrid_nist_secbits(info->nist_level),
+                                         cb, arg))
                 return 0;
             advertised++;
         }
